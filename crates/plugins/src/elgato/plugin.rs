@@ -115,8 +115,8 @@ struct Item {
     place: Place,
     size: (u32, u32),
     is_shown: bool,
-    /// The last dial that was used.
-    dial: u8,
+    /// The key or dial. A widget over several dials has the one that was used last.
+    position: u8,
     state: usize,
     /// What the plugin set, for each state.
     titles: Vec<Option<String>>,
@@ -138,7 +138,7 @@ impl Item {
             place,
             size: (0, 0),
             is_shown: false,
-            dial: 0,
+            position: 0,
             state: 0,
             titles: Vec::new(),
             images: Vec::new(),
@@ -438,11 +438,11 @@ impl Plugin {
 
     /// The payload that most events have.
     fn payload(&self, item: &Item) -> Value {
+        let columns = self.deck.as_ref().map_or(1, |deck| deck.columns.max(1));
         let (column, row) = if item.is_dial() {
-            (item.dial, 0)
+            (item.position, 0)
         } else {
-            // The daemon does not say where the key is.
-            (0, 0)
+            (item.position % columns, item.position / columns)
         };
         let mut payload = json!({
             "controller": item.controller(),
@@ -525,6 +525,7 @@ impl Plugin {
                 action,
                 settings,
                 place,
+                position,
                 width,
                 height,
             } => {
@@ -533,6 +534,10 @@ impl Plugin {
                     self.shared.log.add(&format!("usrdeck: {problem}"));
                     return;
                 };
+                // It moved, and plugins only learn the new place when it appears again.
+                if self.items.get(&item).is_some_and(|known| known.is_shown) {
+                    self.full_event("willDisappear", &item, json!({}));
+                }
                 let known = self.items.entry(item.clone());
                 let known = known.or_insert_with(|| Item::new(action, place));
                 if known.action != action || known.is_dial() != (place != Place::Key) {
@@ -540,6 +545,7 @@ impl Plugin {
                 }
                 known.settings = object(settings);
                 known.place = place;
+                known.position = position;
                 known.size = (width, height);
                 known.is_shown = true;
                 if known.is_dial() && known.layout.is_none() {
@@ -613,7 +619,7 @@ impl Plugin {
 
     fn set_dial(&mut self, id: &str, dial: u8) {
         if let Some(item) = self.items.get_mut(id) {
-            item.dial = dial;
+            item.position = dial;
         }
     }
 

@@ -33,6 +33,17 @@ impl Slot {
         }
     }
 
+    /// The key or dial. For a widget it is the first dial below.
+    pub fn position(&self, deck: &DeckInfo) -> u8 {
+        match self.spot {
+            Spot::Key(number) | Spot::Dial(number) => number,
+            Spot::Strip(x) => {
+                let width = deck.strip.map_or(1, |(width, _)| width.max(1));
+                (x * u32::from(deck.dials) / width) as u8
+            }
+        }
+    }
+
     pub fn part(&self) -> Option<Part> {
         match self.spot {
             Spot::Key(key) => Some(Part::Key(key)),

@@ -137,7 +137,7 @@ Every message has a `type` and an `item`. An item is one action on one key, dial
 
 | Type | More keys | |
 |---|---|---|
-| `show` | `action`, `settings`, `place`, `width`, `height` | It is on the deck now. Draw it |
+| `show` | `action`, `settings`, `place`, `position`, `width`, `height` | It is on the deck now. Draw it. `position` is the key or dial, counted from 0, and for a widget the first dial below it. The message comes again when the item moves |
 | `hide` | | It is not on the deck any more |
 | `settings` | `settings` | The user changed them |
 | `key-down`, `key-up` | | |

@@ -29,6 +29,18 @@ impl Daemon {
             .filter(|(id, shown)| !new.get(*id).is_some_and(|slot| slot.is_like(&shown.slot)))
             .map(|(id, _)| id.clone())
             .collect();
+        let moved: Vec<String> = self
+            .shown
+            .iter()
+            .filter(|(id, shown)| {
+                new.get(*id)
+                    .is_some_and(|slot| slot.spot != shown.slot.spot)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in moved {
+            self.release_item(&id);
+        }
         for id in gone {
             self.release_item(&id);
             if let Some(shown) = self.shown.remove(&id) {
@@ -42,6 +54,10 @@ impl Daemon {
             let slot = &shown.slot;
             if old.item.look != slot.item.look || old.spot != slot.spot {
                 shown.is_outdated = true;
+            }
+            if old.position(&deck) != slot.position(&deck) {
+                // Makes it appear again below, with its new settings.
+                shown.is_told = false;
             }
             if old.item.settings != slot.item.settings && shown.is_told {
                 let name = provider_of(&slot.item.action);
@@ -90,6 +106,7 @@ impl Daemon {
                         action: item.action.clone(),
                         settings: item.settings.clone(),
                         place: shown.slot.place(),
+                        position: shown.slot.position(&deck),
                         width: shown.slot.width,
                         height: shown.slot.height,
                     });

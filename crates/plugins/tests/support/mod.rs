@@ -86,6 +86,7 @@ impl Bench {
             action: action.into(),
             settings,
             place,
+            position: if place == Place::Key { 5 } else { 0 },
             width,
             height,
         };

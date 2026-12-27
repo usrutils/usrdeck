@@ -16,12 +16,15 @@ use crate::draw::Drawing;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum ToProvider {
-    /// The item is on the deck now. Draw it.
+    /// The item is on the deck now. Draw it. Comes again when the item moves.
     Show {
         item: String,
         action: String,
         settings: Value,
         place: Place,
+        /// The key or dial, counted from 0. For a widget it is the first dial below.
+        #[serde(default)]
+        position: u8,
         width: u32,
         height: u32,
     },

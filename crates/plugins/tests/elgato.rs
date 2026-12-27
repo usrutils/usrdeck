@@ -125,6 +125,11 @@ fn plugins_in_the_format_of_elgato() {
     assert!(bench.log(ID).contains("info com.example.fake 7"));
     assert_eq!(heard(&bench, "deviceDidConnect")[0]["device"], "TEST1");
     let appeared = &heard(&bench, "willAppear")[0];
+    // The sixth key, in the second row of four.
+    assert_eq!(
+        appeared["payload"]["coordinates"],
+        json!({"column": 1, "row": 1})
+    );
     assert_eq!(appeared["context"], "key");
     assert_eq!(appeared["action"], "com.example.fake.key");
     assert_eq!(appeared["payload"]["settings"], json!({"a": 1}));

@@ -213,6 +213,7 @@ impl Engine {
                 place,
                 width,
                 height,
+                ..
             } => {
                 let before = self
                     .shown
@@ -396,6 +397,7 @@ mod tests {
             action: "builtin/clock".into(),
             settings: json!({"seconds": true}),
             place: Place::Strip,
+            position: 0,
             width: 400,
             height: 100,
         });

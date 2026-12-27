@@ -287,6 +287,7 @@ impl Engine {
                 place,
                 width,
                 height,
+                ..
             } => {
                 let Some(kind) = Kind::from_id(&action) else {
                     self.out.failed(&item, "There is no such action");
@@ -464,6 +465,7 @@ mod tests {
                 action: format!("openxlr/{action}"),
                 settings,
                 place: Place::Strip,
+                position: 0,
                 width: 200,
                 height: 100,
             };
@@ -717,6 +719,7 @@ mod tests {
                 action: format!("openxlr/{action}"),
                 settings,
                 place: Place::Strip,
+                position: 0,
                 width,
                 height: 100,
             });

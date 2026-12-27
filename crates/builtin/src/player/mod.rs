@@ -277,6 +277,7 @@ impl Engine {
                 place,
                 width,
                 height,
+                ..
             } => {
                 let action = action.strip_prefix("spotify/").unwrap_or_default();
                 let known = infos(&Known::default());
@@ -617,6 +618,7 @@ mod tests {
                     action: format!("spotify/{action}"),
                     settings: json!({}),
                     place,
+                    position: 0,
                     width,
                     height,
                 },
@@ -773,6 +775,7 @@ mod tests {
                 action: "spotify/now".into(),
                 settings: json!({"player": "any"}),
                 place: Place::Strip,
+                position: 0,
                 width,
                 height: 100,
             });

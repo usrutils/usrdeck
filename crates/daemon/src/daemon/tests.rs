@@ -267,6 +267,7 @@ fn input_goes_to_the_widget_at_its_place() {
         &shows[1],
         ToProvider::Show { place: Place::Dial, item, .. } if item == "dial"
     ));
+    assert!(matches!(&shows[0], ToProvider::Show { position: 1, .. }));
 
     let input = |input| running.deck.input(input);
     input(Input::Tap {
@@ -351,6 +352,31 @@ fn a_key_is_released_before_its_page_goes() {
             .recv_timeout(Duration::from_millis(50))
             .is_err()
     );
+}
+
+#[test]
+fn a_moved_item_appears_again_at_its_new_place() {
+    let page = |key| {
+        profile(vec![Page {
+            keys: [(key, item("a", "fake/a"))].into(),
+            ..Page::default()
+        }])
+    };
+    let running = Running::start(&page(1));
+    running.key_becomes(1, RED);
+    assert!(matches!(
+        running.hear(),
+        ToProvider::Show { position: 1, .. }
+    ));
+    let call = Call::SaveProfile(page(6));
+    let save = Event::Request(0, Request { id: 1, call });
+    running.events.send(save).unwrap();
+    assert!(matches!(
+        running.hear(),
+        ToProvider::Show { position: 6, .. }
+    ));
+    running.key_becomes(6, RED);
+    running.key_becomes(1, BLACK);
 }
 
 #[test]
