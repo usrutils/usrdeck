@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use usrdeck_core::action::ActionInfo;
 use usrdeck_core::draw::Drawing;
-use usrdeck_core::provider::{FromProvider, Outbox, PanelChange};
+use usrdeck_core::provider::{FromProvider, Outbox, PanelChange, PanelKey};
 
 /// More messages than this in a second are dropped, for each provider, and for each page that
 /// calls or writes to its console.
@@ -33,6 +33,7 @@ pub struct Mail {
     pub settings: HashMap<(Name, ItemId), Value>,
     pub drawings: HashMap<(Name, ItemId), Drawing>,
     pub panels: HashMap<(Name, ItemId), Drawing>,
+    pub panel_keys: HashMap<(Name, ItemId), Option<Vec<PanelKey>>>,
     pub others: Vec<(Name, FromProvider)>,
 }
 
@@ -83,6 +84,14 @@ impl Mailbox {
                 } => {
                     if mail.panels.len() < MOST_ITEMS {
                         mail.panels.insert((name, item), drawing);
+                    }
+                }
+                FromProvider::Panel {
+                    item,
+                    change: PanelChange::Keys { keys },
+                } => {
+                    if mail.panel_keys.len() < MOST_ITEMS {
+                        mail.panel_keys.insert((name, item), keys);
                     }
                 }
                 FromProvider::Settings { item, settings } => {

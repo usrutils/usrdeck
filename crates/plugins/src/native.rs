@@ -314,6 +314,14 @@ impl Native {
                 change: PanelChange::Draw { drawing },
                 ..
             } => find_images(folder, drawing),
+            FromProvider::Panel {
+                change: PanelChange::Keys { keys: Some(keys) },
+                ..
+            } => {
+                for key in keys {
+                    find_images(folder, &mut key.drawing);
+                }
+            }
             FromProvider::Settings { item, settings } => {
                 if let Some(ToProvider::Show { settings: old, .. }) = self.shown.get_mut(item) {
                     old.clone_from(settings);

@@ -571,6 +571,8 @@ pub fn event(event: &Event) -> Option<String> {
                 .map_or(String::new(), |number| format!(", line {number}"));
             format!("Page {}{place}: {}", line.item, line.text)
         }
+        Event::Panel { item: Some(item) } => format!("{item} covers the touch strip"),
+        Event::Panel { item: None } => "Nothing covers the touch strip".into(),
         Event::Plugins(_) => "The list of plugins changed".into(),
         Event::Settings(_) => "Settings saved".into(),
         Event::Slide { show, index } => format!("Slide {} of {show}", index + 1),

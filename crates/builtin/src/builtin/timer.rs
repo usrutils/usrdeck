@@ -778,6 +778,7 @@ mod tests {
                 FromProvider::Panel { change, .. } => match change {
                     PanelChange::Open => "open".into(),
                     PanelChange::Close => "close".into(),
+                    PanelChange::Keys { .. } => "keys".into(),
                     PanelChange::Draw { drawing } => {
                         check(&drawing, 800, 100);
                         let is_end = format!("{drawing:?}").contains("Started");
@@ -806,6 +807,9 @@ mod tests {
                 width: 800,
                 height: 100,
                 dials: 4,
+                columns: 4,
+                rows: 2,
+                key_size: 120,
             };
             assert_eq!(self.panel(0.0, opened), ["draw"]);
         }

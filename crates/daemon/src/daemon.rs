@@ -168,6 +168,8 @@ struct Held {
     connection: Option<u64>,
     /// For a key that is linked to a widget: the items get it as a press of this dial.
     as_dial: Option<u8>,
+    /// The release goes to the panel that has borrowed the key.
+    is_for_panel: bool,
 }
 
 impl Held {
@@ -176,6 +178,7 @@ impl Held {
             items,
             connection,
             as_dial: None,
+            is_for_panel: false,
         }
     }
 

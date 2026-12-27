@@ -13,6 +13,8 @@ use crate::slides::blend;
 const PATIENCE: Duration = Duration::from_secs(15);
 /// How long the first drawing may take. Until then nobody sees where the touches go.
 const FIRST: Duration = Duration::from_secs(1);
+/// Without a touch for this long, it goes away softly.
+const CALM: Duration = Duration::from_millis(300);
 /// How long after a press an item may open one. A plugin must not take the strip by itself.
 const PRESS: Duration = Duration::from_secs(2);
 
@@ -24,6 +26,18 @@ pub(super) struct Panel {
     is_outdated: bool,
     fade: Fade,
     until: Instant,
+    touched: Option<Instant>,
+    keys: Option<Keys>,
+}
+
+/// The keys while a panel has them.
+struct Keys {
+    /// Those that are not here are black.
+    drawings: BTreeMap<u8, Drawing>,
+    /// Of all keys. One that is missing has to be painted.
+    pictures: BTreeMap<u8, RgbaImage>,
+    fade: Fade,
+    is_seen: bool,
 }
 
 impl Panel {
@@ -36,6 +50,8 @@ impl Panel {
             is_outdated: false,
             fade: Fade::new(now),
             until: now + FIRST,
+            touched: None,
+            keys: None,
         }
     }
 
@@ -49,16 +65,47 @@ impl Panel {
     }
 
     pub(super) fn is_moving(&self) -> bool {
-        self.picture.is_some() && self.fade.is_moving()
+        (self.picture.is_some() && self.fade.is_moving()) || self.are_keys_moving()
     }
 
     pub(super) fn repaint(&mut self) {
         self.is_outdated = self.drawing.is_some();
+        if let Some(keys) = &mut self.keys {
+            keys.pictures.clear();
+        }
     }
 
     fn touched(&mut self, now: Instant) {
+        self.touched = Some(now);
         if self.drawing.is_some() {
             self.until = now + PATIENCE;
+        }
+    }
+
+    pub(super) fn are_keys_moving(&self) -> bool {
+        self.keys.as_ref().is_some_and(|keys| keys.fade.is_moving())
+    }
+
+    /// The keys belong to the panel, and are not on their way back.
+    fn has_keys(&self) -> bool {
+        self.keys.as_ref().is_some_and(|keys| !keys.fade.is_closing)
+    }
+
+    fn take_keys(&mut self, drawings: BTreeMap<u8, Drawing>, now: Instant) {
+        match self.keys.as_mut().filter(|keys| !keys.fade.is_closing) {
+            Some(keys) => {
+                let old = std::mem::replace(&mut keys.drawings, drawings);
+                let new = &keys.drawings;
+                keys.pictures.retain(|key, _| old.get(key) == new.get(key));
+            }
+            None => {
+                self.keys = Some(Keys {
+                    drawings,
+                    pictures: BTreeMap::new(),
+                    fade: Fade::new(now),
+                    is_seen: false,
+                });
+            }
         }
     }
 
@@ -74,6 +121,13 @@ impl Panel {
 impl Daemon {
     fn open_panel(&self) -> Option<&Panel> {
         self.desk.panel.as_ref().filter(|panel| panel.is_open())
+    }
+
+    /// None: nobody can see one.
+    pub(super) fn item_of_panel(&self) -> Option<String> {
+        let panel = self.open_panel()?;
+        panel.drawing.as_ref()?;
+        Some(panel.item.clone())
     }
 
     pub(super) fn is_panel_open(&self) -> bool {
@@ -128,10 +182,22 @@ impl Daemon {
                 if let Some(panel) = &mut self.desk.panel
                     && panel.drawing.as_ref() != Some(&drawing)
                 {
+                    let is_first = panel.drawing.is_none();
                     panel.draw(drawing, Instant::now());
                     self.desk.is_strip_outdated = true;
+                    if is_first {
+                        self.tell_here(&Told::Panel { item: Some(id) });
+                    }
                 }
             }
+            PanelChange::Keys { keys: Some(keys) } if is_open => {
+                if let Some(panel) = &mut self.desk.panel {
+                    let new = keys.into_iter().map(|key| (key.key, key.drawing));
+                    panel.take_keys(new.collect(), Instant::now());
+                    self.redraw_keys();
+                }
+            }
+            PanelChange::Keys { keys: None } if is_open => self.give_keys_back(false),
             // It went away a moment ago, or is there already.
             _ => {}
         }
@@ -139,7 +205,9 @@ impl Daemon {
 
     fn try_to_open(&mut self, id: &str) -> Result<(), String> {
         let deck = self.layout_deck();
-        let size = deck.strip.ok_or("this deck has no touch strip")?;
+        // The one of the Neo only shows something.
+        let strip = deck.strip.filter(|_| deck.dials > 0);
+        let size = strip.ok_or("this deck has no touch strip")?;
         if !self.was_pressed(id) {
             return Err("only a press of the item can open its panel".into());
         }
@@ -150,15 +218,15 @@ impl Daemon {
         self.desk.panel = Some(Panel::new(id.to_owned(), size, Instant::now()));
         self.desk.is_strip_outdated = true;
         let (width, height) = size;
-        let dials = deck.dials;
-        self.tell_panel(
-            id,
-            PanelEvent::Opened {
-                width,
-                height,
-                dials,
-            },
-        );
+        let opened = PanelEvent::Opened {
+            width,
+            height,
+            dials: deck.dials,
+            columns: deck.columns,
+            rows: deck.rows,
+            key_size: deck.key_size,
+        };
+        self.tell_panel(id, opened);
         // The slideshows wait.
         self.arrange();
         Ok(())
@@ -171,24 +239,59 @@ impl Daemon {
 
     /// `arrange` has to follow.
     pub(super) fn close_panel(&mut self) {
+        self.shut_panel(false);
+    }
+
+    fn shut_panel(&mut self, is_slow: bool) {
         if let Some(item) = self.open_panel().map(|panel| panel.item.clone()) {
-            self.fade_panel_out();
+            self.fade_panel_out(is_slow);
             self.tell_panel(&item, PanelEvent::Closed);
         }
     }
 
+    /// Because its provider wants it, or after a while.
     fn end_panel(&mut self) {
-        self.close_panel();
+        let now = Instant::now();
+        let touched = self.open_panel().and_then(|panel| panel.touched);
+        self.shut_panel(touched.is_none_or(|at| now >= at + CALM));
         self.arrange();
     }
 
-    fn fade_panel_out(&mut self) {
+    /// To the panel that has the keys now.
+    pub(super) fn tell_open_panel(&mut self, event: PanelEvent) {
+        if let Some(panel) = self.desk.panel.as_mut().filter(|panel| panel.is_open()) {
+            panel.touched(Instant::now());
+            let item = panel.item.clone();
+            self.tell_panel(&item, event);
+        }
+    }
+
+    fn redraw_keys(&mut self) {
+        let deck = self.layout_deck();
+        self.desk.dirty_keys.extend(0..deck.keys());
+    }
+
+    fn give_keys_back(&mut self, is_slow: bool) {
+        // Whoever comes next does not know about them.
+        for held in self.desk.keys.values_mut() {
+            held.is_for_panel = false;
+        }
+        let panel = self.desk.panel.as_mut();
+        if let Some(keys) = panel.and_then(|panel| panel.keys.as_mut()) {
+            keys.fade.end(Instant::now(), is_slow);
+            self.redraw_keys();
+        }
+    }
+
+    fn fade_panel_out(&mut self, is_slow: bool) {
+        self.give_keys_back(is_slow);
         if let Some(panel) = &mut self.desk.panel {
-            panel.fade.close(Instant::now());
+            panel.fade.end(Instant::now(), is_slow);
             if panel.picture.is_none() {
                 self.desk.panel = None;
             }
             self.desk.is_strip_outdated = true;
+            self.tell_here(&Told::Panel { item: None });
         }
     }
 
@@ -207,7 +310,7 @@ impl Daemon {
         };
         let shown = self.desk.shown.get(&panel.item);
         if hidden.contains(&panel.item) || !shown.is_some_and(|shown| shown.is_told) {
-            self.fade_panel_out();
+            self.fade_panel_out(false);
             // For the slideshows.
             self.arrange();
         }
@@ -219,7 +322,21 @@ impl Daemon {
             return false;
         };
         let (width, height) = panel.size;
+        let has_keys = panel.has_keys();
         let event = match input {
+            Input::KeyDown { key } if has_keys => {
+                let deck = self.layout_deck();
+                let has_picture = key < deck.columns.saturating_mul(deck.rows);
+                if self.desk.keys.contains_key(&key) || !has_picture {
+                    return true;
+                }
+                let held = Held {
+                    is_for_panel: true,
+                    ..Held::new(Vec::new(), connection)
+                };
+                self.desk.keys.insert(key, held);
+                PanelEvent::KeyDown { key }
+            }
             // The release goes to whoever got the press.
             Input::KeyDown { .. } | Input::KeyUp { .. } | Input::DialUp { .. } => return false,
             Input::DialDown { dial } => {
@@ -251,23 +368,74 @@ impl Daemon {
                 ),
             },
         };
-        if let Some(panel) = &mut self.desk.panel {
-            panel.touched(Instant::now());
-            let item = panel.item.clone();
-            self.tell_panel(&item, event);
-        }
+        self.tell_open_panel(event);
         true
     }
 
     pub(super) fn do_what_is_due_for_panel(&mut self, now: Instant) {
-        let Some(panel) = &self.desk.panel else {
+        let Some(panel) = &mut self.desk.panel else {
             return;
         };
         if panel.fade.is_over(now) {
             self.desk.panel = None;
             self.desk.is_strip_outdated = true;
-        } else if panel.due().is_some_and(|until| until <= now) {
-            self.end_panel();
+            return self.redraw_keys();
+        }
+        if panel.due().is_some_and(|until| until <= now) {
+            // Somebody holds a key, for example to count faster.
+            if self.desk.keys.values().any(|held| held.is_for_panel) {
+                panel.touched(now);
+            } else {
+                return self.end_panel();
+            }
+        }
+        let keys = panel.keys.as_ref();
+        if keys.is_some_and(|keys| keys.fade.is_over(now)) {
+            panel.keys = None;
+            self.redraw_keys();
+        }
+    }
+
+    /// How much of the keys of the panel to show in this picture. None: they are the usual ones.
+    pub(super) fn paint_panel_keys(&mut self, now: Instant) -> Option<f32> {
+        let panel = self.desk.panel.as_ref()?;
+        panel.keys.as_ref()?;
+        let look = self.desk.shown.get(&panel.item);
+        let look = look.map(|shown| shown.slot.item.look.clone());
+        let (accent, font) = self.accent_and_font(&look.unwrap_or_default());
+        let deck = self.layout_deck();
+        let keys = self.desk.panel.as_mut()?.keys.as_mut()?;
+        for key in 0..deck.keys() {
+            keys.pictures.entry(key).or_insert_with(|| {
+                let (width, height) = size(Part::Key(key), &deck);
+                let Some(mut drawing) = keys.drawings.get(&key).cloned() else {
+                    return blank((width, height));
+                };
+                drawing.set_accent(&accent);
+                drawing.font = drawing.font.or_else(|| font.clone());
+                self.painter.paint(&drawing, width, height)
+            });
+        }
+        if !std::mem::replace(&mut keys.is_seen, true) && !keys.fade.is_closing {
+            keys.fade = Fade::new(now);
+        }
+        if keys.fade.is_moving() {
+            self.desk.dirty_keys.extend(0..deck.keys());
+        }
+        Some(keys.fade.part(now))
+    }
+
+    /// `part` is from `paint_panel_keys`.
+    pub(super) fn lay_panel_over_key(&self, key: u8, picture: &mut RgbaImage, part: f32) {
+        let keys = self
+            .desk
+            .panel
+            .as_ref()
+            .and_then(|panel| panel.keys.as_ref());
+        if let Some(above) = keys.and_then(|keys| keys.pictures.get(&key))
+            && above.dimensions() == picture.dimensions()
+        {
+            blend(picture, above, part);
         }
     }
 

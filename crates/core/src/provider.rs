@@ -261,7 +261,20 @@ pub enum PanelChange {
     Draw {
         drawing: Drawing,
     },
+    /// Borrows the keys: those in the list show their drawing, and all others are black. It
+    /// replaces the list from before. None gives them back. Closing does that too.
+    Keys {
+        #[serde(default)]
+        keys: Option<Vec<PanelKey>>,
+    },
     Close,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PanelKey {
+    /// From the top left, counted from 0.
+    pub key: u8,
+    pub drawing: Drawing,
 }
 
 /// While a panel is open, it gets all touches and all dials. Keys go to their items as always.
@@ -273,6 +286,10 @@ pub enum PanelEvent {
         height: u32,
         /// How many dials the deck has.
         dials: u8,
+        /// For `PanelChange::Keys`.
+        columns: u8,
+        rows: u8,
+        key_size: u32,
     },
     /// There is no touch strip, or nobody has pressed the item.
     Refused {
@@ -297,6 +314,14 @@ pub enum PanelEvent {
     },
     Press {
         dial: u8,
+    },
+    /// Only for keys that are borrowed. It counts from 0.
+    KeyDown {
+        key: u8,
+    },
+    /// Does not come when the keys went back before.
+    KeyUp {
+        key: u8,
     },
     /// Once for each `Opened`, whoever closed it. After `ToProvider::Hide` it is closed too, and
     /// this does not come.

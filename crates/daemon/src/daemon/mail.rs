@@ -98,6 +98,9 @@ impl Daemon {
         for ((name, item), drawing) in mail.panels {
             self.panel_from(&name, &item, PanelChange::Draw { drawing });
         }
+        for ((name, item), keys) in mail.panel_keys {
+            self.panel_from(&name, &item, PanelChange::Keys { keys });
+        }
     }
 
     pub(super) fn settings_from(&mut self, provider: &str, name: &str, settings: Value) {

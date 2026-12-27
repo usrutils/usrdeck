@@ -188,6 +188,7 @@ impl Daemon {
         self.desk.shows.turns.retain(|_, turn| !turn.is_over(now));
         self.plan_glides(&painted);
 
+        let keys_of_panel = self.paint_panel_keys(now);
         let mut strip = None;
         if self.can_paint_strip() {
             self.desk.is_strip_outdated = false;
@@ -209,15 +210,23 @@ impl Daemon {
         let mut new: Vec<(Part, RgbaImage)> = Vec::new();
         for key in &self.desk.dirty_keys {
             let part = Part::Key(*key);
-            if let Some((_, frame)) = frames.iter().find(|(piece, _)| piece.part == part) {
-                new.push((part, frame.clone()));
-            } else if self
-                .on_key(*key)
-                .is_none_or(|shown| shown.picture.is_some())
-            {
-                new.push((part, self.key(*key)));
+            let frame = frames.iter().find(|(piece, _)| piece.part == part);
+            let is_painted = || {
+                let shown = self.on_key(*key);
+                shown.is_none_or(|shown| shown.picture.is_some())
+            };
+            let mut picture = if let Some((_, frame)) = frame {
+                frame.clone()
+            } else if keys_of_panel.is_some() || is_painted() {
+                self.key(*key)
+            } else {
+                // The old picture stays until the new item is painted.
+                continue;
+            };
+            if let Some(shown) = keys_of_panel {
+                self.lay_panel_over_key(*key, &mut picture, shown);
             }
-            // Else the old picture stays until the new item is painted.
+            new.push((part, picture));
         }
         if let Some(mut strip) = strip {
             for (piece, frame) in &frames {

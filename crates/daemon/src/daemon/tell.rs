@@ -131,6 +131,8 @@ impl Daemon {
             }
         }
         self.tell_slides(output);
+        let item = self.item_of_panel();
+        output.send(&Message::Event(Told::Panel { item }));
     }
 
     /// The icon compares, so calling this too often is fine.

@@ -72,7 +72,7 @@ impl Daemon {
             }
             Input::KeyUp { key } => {
                 if let Some(held) = self.desk.keys.remove(&key) {
-                    self.send_key_up(&held);
+                    self.send_key_up(key, &held);
                 }
             }
             Input::DialDown { dial } => {
@@ -213,7 +213,10 @@ impl Daemon {
         }
     }
 
-    fn send_key_up(&mut self, held: &Held) {
+    fn send_key_up(&mut self, key: u8, held: &Held) {
+        if held.is_for_panel {
+            self.tell_open_panel(PanelEvent::KeyUp { key });
+        }
         for item in &held.items {
             self.send(item, held.key_up(item));
         }
@@ -258,7 +261,7 @@ impl Daemon {
         let keys: Vec<u8> = keys_of(&self.desk.keys, &which);
         for key in keys {
             if let Some(held) = self.desk.keys.remove(&key) {
-                self.send_key_up(&held);
+                self.send_key_up(key, &held);
             }
         }
         let dials: Vec<u8> = keys_of(&self.desk.dials, &which);

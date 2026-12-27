@@ -3,7 +3,7 @@
 
 //! A large control over the strip.
 
-use usrdeck_core::provider::{PanelChange, PanelEvent};
+use usrdeck_core::provider::{PanelChange, PanelEvent, PanelKey};
 
 use super::*;
 
@@ -53,11 +53,14 @@ impl Running {
         self.hears(ToProvider::KeyUp { item: item() });
         self.panel(id, PanelChange::Open);
         let (width, height) = deck.deck_info().strip.unwrap();
-        let dials = deck.deck_info().dials;
+        let info = deck.deck_info();
         let opened = PanelEvent::Opened {
             width,
             height,
-            dials,
+            dials: info.dials,
+            columns: info.columns,
+            rows: info.rows,
+            key_size: info.key_size,
         };
         self.hears_event(id, opened);
         self.draw_panel(id);
@@ -190,18 +193,13 @@ fn it_goes_away_without_a_drawing_and_with_its_page() {
     let item = "timer".to_owned();
     running.hears(ToProvider::KeyDown { item });
     running.panel("timer", PanelChange::Open);
-    let (width, height, dials) = (800, 100, 4);
-    let opened = PanelEvent::Opened {
-        width,
-        height,
-        dials,
-    };
-    running.hears_event("timer", opened);
+    let opened = running.hear();
+    assert!(matches!(opened, ToProvider::Panel { .. }), "{opened:?}");
     let start = Instant::now();
     running.hears_event("timer", PanelEvent::Closed);
     assert!(start.elapsed() > Duration::from_millis(700));
 
-    // While the key is down, it may open another one.
+    // The one that nobody saw is no news for the editor, but this one is.
     running.deck.input(Input::KeyUp { key: 0 });
     let item = "timer".to_owned();
     running.hears(ToProvider::KeyUp { item });
@@ -298,4 +296,158 @@ fn slideshows_wait_and_the_menu_for_holding_closes() {
         hidden,
         ToProvider::Hide { .. } | ToProvider::Show { .. }
     ));
+}
+
+/// The panel has the keys and shows something blue on the third.
+fn with_keys(profile: &Profile) -> Running {
+    let running = Running::start(profile);
+    running.key_becomes(0, RED);
+    running.open(&running.deck, "timer");
+    running.take_keys(&[2]);
+    running.key_becomes(2, BLUE);
+    running.key_becomes(0, BLACK);
+    running
+}
+
+impl Running {
+    fn take_keys(&self, keys: &[u8]) {
+        let key = |key: &u8| PanelKey {
+            key: *key,
+            drawing: drawing("blue"),
+        };
+        let keys = Some(keys.iter().map(key).collect());
+        self.panel("timer", PanelChange::Keys { keys });
+    }
+
+    /// The item has its key again, and gets the next press.
+    #[track_caller]
+    fn has_keys_back(&self) {
+        self.key_becomes(0, RED);
+        self.key_becomes(2, BLACK);
+        self.deck.input(Input::KeyDown { key: 0 });
+        self.hears(ToProvider::KeyDown {
+            item: "timer".into(),
+        });
+        self.deck.input(Input::KeyUp { key: 0 });
+        self.hears(ToProvider::KeyUp {
+            item: "timer".into(),
+        });
+    }
+}
+
+#[test]
+fn it_borrows_the_keys_and_gives_them_back() {
+    let running = with_keys(&pages());
+    let input = |input| running.deck.input(input);
+    let event = |event| running.hears_event("timer", event);
+    // Also the key of the item, and one that is black.
+    for key in [0, 2, 7] {
+        input(Input::KeyDown { key });
+        event(PanelEvent::KeyDown { key });
+        input(Input::KeyUp { key });
+        event(PanelEvent::KeyUp { key });
+    }
+    // The next list replaces this one.
+    running.take_keys(&[3]);
+    running.key_becomes(3, BLUE);
+    running.key_becomes(2, BLACK);
+
+    // One that is held belongs to nobody any more.
+    input(Input::KeyDown { key: 1 });
+    event(PanelEvent::KeyDown { key: 1 });
+    running.panel("timer", PanelChange::Keys { keys: None });
+    running.key_becomes(1, RED);
+    input(Input::KeyUp { key: 1 });
+    running.has_keys_back();
+    // The strip stays.
+    input(tap(5));
+    let (x, y, long) = (5, 50, false);
+    event(PanelEvent::Tap { x, y, long });
+
+    running.take_keys(&[2]);
+    running.key_becomes(2, BLUE);
+    running.panel("timer", PanelChange::Close);
+    event(PanelEvent::Closed);
+    running.has_keys_back();
+}
+
+#[test]
+fn a_press_from_before_ends_at_its_item() {
+    let running = Running::start(&pages());
+    running.key_becomes(0, RED);
+    running.deck.input(Input::KeyDown { key: 0 });
+    let item = || "timer".to_owned();
+    running.hears(ToProvider::KeyDown { item: item() });
+    running.panel("timer", PanelChange::Open);
+    let opened = running.hear();
+    assert!(matches!(opened, ToProvider::Panel { .. }), "{opened:?}");
+    running.draw_panel("timer");
+    running.take_keys(&[0]);
+    running.key_becomes(0, BLUE);
+    running.deck.input(Input::KeyUp { key: 0 });
+    running.hears(ToProvider::KeyUp { item: item() });
+    running.deck.input(Input::KeyDown { key: 0 });
+    running.hears_event("timer", PanelEvent::KeyDown { key: 0 });
+}
+
+#[test]
+fn the_keys_come_back_with_the_page_and_the_profile() {
+    let running = with_keys(&pages());
+    running.deck.input(Input::KeyDown { key: 2 });
+    running.hears_event("timer", PanelEvent::KeyDown { key: 2 });
+    running.command(Command::NextPage);
+    running.hears_event("timer", PanelEvent::Closed);
+    running.key_becomes(2, RED);
+    running.key_becomes(0, BLACK);
+    // This press was for the panel, so the item on the new page does not hear about it.
+    running.deck.input(Input::KeyUp { key: 2 });
+    running.command(Command::PreviousPage);
+    running.has_keys_back();
+
+    let running = with_keys(&pages());
+    running.call(Call::SaveProfile(Profile {
+        id: "second".into(),
+        ..profile(vec![on_keys(&[(5, "late")])])
+    }));
+    running.command(Command::Profile {
+        id: "second".into(),
+    });
+    running.key_becomes(5, RED);
+    running.key_becomes(2, BLACK);
+}
+
+#[test]
+fn the_keys_come_back_when_the_provider_or_the_deck_goes() {
+    let running = with_keys(&pages());
+    running.deck.input(Input::KeyDown { key: 1 });
+    running.hears_event("timer", PanelEvent::KeyDown { key: 1 });
+    let mut crash = pages();
+    crash.pages[0].keys.insert(5, item("bad", "fake/crash"));
+    running.call(Call::SaveProfile(crash));
+    // The items show that their action is gone.
+    running.key_becomes(0, SHAPES);
+    running.key_becomes(2, BLACK);
+
+    let decks = Simulated::several("plus,plus").unwrap();
+    let running = Running::start_with(&pages(), decks.clone(), "{}");
+    let is = |deck: &Simulated, key, color| {
+        wait(|| {
+            deck.key(key)
+                .is_some_and(|key| *key.get_pixel(30, 30) == color)
+        });
+    };
+    is(&decks[0], 0, RED);
+    is(&decks[1], 0, RED);
+    running.open(&decks[1], "timer~2");
+    let keys = Some(vec![]);
+    running.panel("timer~2", PanelChange::Keys { keys });
+    is(&decks[1], 0, BLACK);
+    decks[1].unplug();
+    // Hide says it all.
+    while !matches!(running.hear(), ToProvider::Hide { item } if item == "timer~2") {}
+    // The other deck never lost its keys.
+    is(&decks[0], 0, RED);
+    decks[0].input(Input::KeyDown { key: 0 });
+    let item = "timer".to_owned();
+    running.hears(ToProvider::KeyDown { item });
 }

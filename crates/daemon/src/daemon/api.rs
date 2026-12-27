@@ -156,6 +156,7 @@ impl Api {
             | Told::Decks(_)
             | Told::Actions(_)
             | Told::Plugins(_)
+            | Told::Panel { .. }
             | Told::Failed { .. } => return,
         };
         self.hear(desk, topic, || json!(event));

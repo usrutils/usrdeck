@@ -48,8 +48,11 @@ impl Running {
     #[track_caller]
     fn gets_nothing(&self) {
         while let Ok(message) = self.heard.recv_timeout(Duration::from_millis(60)) {
-            let is_showing = matches!(message, ToProvider::Show { .. } | ToProvider::Hide { .. });
-            assert!(is_showing, "{message:?}");
+            let is_input = matches!(
+                message,
+                ToProvider::KeyDown { .. } | ToProvider::DialDown { .. }
+            );
+            assert!(!is_input, "{message:?}");
         }
     }
 
@@ -222,4 +225,23 @@ fn each_deck_uses_what_it_has() {
     // The widget has no place here, so the key does nothing.
     decks[2].input(Input::KeyDown { key: 5 });
     running.gets_nothing();
+}
+
+#[test]
+fn only_the_open_slide_uses_its_links() {
+    let mut profile = slideshow(None, ChangeKind::None);
+    let slides = &mut profile.pages[0].shows[0].slides;
+    slides[0].keys.get_mut(&1).unwrap().links = vec![Link::Dial(1)];
+    slides[1].strip[0].item.links = vec![Link::Key(6)];
+    let running = Running::start(&profile);
+    running.key_becomes(1, RED);
+    running.deck.input(Input::DialDown { dial: 1 });
+    assert_eq!(running.gets(), down("a", 1));
+    // The next slide does not have it.
+    running.command(Command::NextSlide { show: None });
+    assert_eq!(running.gets(), up("a", 1));
+    running.deck.input(Input::DialUp { dial: 1 });
+    running.deck.input(Input::DialDown { dial: 1 });
+    running.deck.input(Input::KeyDown { key: 6 });
+    assert_eq!(running.gets(), down("d", 2));
 }

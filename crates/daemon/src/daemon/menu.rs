@@ -14,6 +14,7 @@ use crate::slides::blend;
 
 /// How long it takes to come and to go.
 const FADE: Duration = Duration::from_millis(150);
+const SLOW_FADE: Duration = Duration::from_millis(500);
 /// It closes after this time without a touch.
 const PATIENCE: Duration = Duration::from_secs(5);
 /// How long a chosen button is lit up.
@@ -36,6 +37,8 @@ pub(super) struct Fade {
     pub(super) is_closing: bool,
     /// A picture showed it as it stays. Without this, a busy computer could leave it half open.
     is_whole: bool,
+    /// It goes slowly, with a soft start and end.
+    is_slow: bool,
 }
 
 impl Fade {
@@ -44,7 +47,31 @@ impl Fade {
             since: now,
             is_closing: false,
             is_whole: false,
+            is_slow: false,
         }
+    }
+
+    /// As `close`, for something that goes away by itself. Somebody who touched it does not want
+    /// to wait.
+    pub(super) fn close_slowly(&mut self, now: Instant) {
+        // When it is still coming, it only goes back.
+        let is_there = !self.is_closing && self.part_at(now) >= 1.;
+        self.close(now);
+        if is_there {
+            (self.is_slow, self.since) = (true, now);
+        }
+    }
+
+    pub(super) fn end(&mut self, now: Instant, is_slow: bool) {
+        if is_slow {
+            self.close_slowly(now);
+        } else {
+            self.close(now);
+        }
+    }
+
+    fn length(&self) -> Duration {
+        if self.is_slow { SLOW_FADE } else { FADE }
     }
 
     /// Goes back from where it is now.
@@ -61,7 +88,7 @@ impl Fade {
     }
 
     pub(super) fn is_over(&self, now: Instant) -> bool {
-        self.is_closing && now.saturating_duration_since(self.since) >= FADE
+        self.is_closing && now.saturating_duration_since(self.since) >= self.length()
     }
 
     /// How much of it to show in the next picture.
@@ -72,8 +99,11 @@ impl Fade {
     }
 
     fn part_at(&self, now: Instant) -> f32 {
-        let passed = now.saturating_duration_since(self.since).as_secs_f32() / FADE.as_secs_f32();
-        let passed = passed.min(1.);
+        let passed = now.saturating_duration_since(self.since).as_secs_f32();
+        let mut passed = (passed / self.length().as_secs_f32()).min(1.);
+        if self.is_slow {
+            passed = passed * passed * (3. - 2. * passed);
+        }
         if self.is_closing { 1. - passed } else { passed }
     }
 }
@@ -270,5 +300,28 @@ impl Daemon {
         let above = imageops::crop_imm(&menu.picture, 0, 0, width, height).to_image();
         blend(&mut below, &above, part);
         imageops::replace(strip, &below, menu.x.into(), 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_goes_quickly_or_softly() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut fade = Fade::new(start);
+        // Back from where it is.
+        fade.close_slowly(at(75));
+        assert!((fade.part_at(at(75)) - 0.5).abs() < 0.02);
+        assert!(!fade.is_over(at(140)) && fade.is_over(at(151)));
+
+        let mut fade = Fade::new(start);
+        fade.close_slowly(at(1000));
+        let part = |ms: u64| fade.part_at(at(1000 + ms));
+        assert!(part(50) > 0.96 && part(450) < 0.04);
+        assert!((part(250) - 0.5).abs() < 0.01);
+        assert!(!fade.is_over(at(1490)) && fade.is_over(at(1500)));
     }
 }

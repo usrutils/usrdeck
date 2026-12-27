@@ -289,6 +289,11 @@ pub enum Event {
         /// Counted from 0.
         index: u32,
     },
+    /// The item whose panel covers the touch strip, see `FromProvider::Panel`. None: there is
+    /// none any more. Also comes after `Subscribe` and `UseDeck`.
+    Panel {
+        item: Option<String>,
+    },
     Failed {
         item: String,
         message: String,
