@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-NC-4.0
 
 # Touch strip and dials
 
-The touch strip of the Stream Deck + is one screen of 800 × 100 pixels. In usrdeck a widget can be anywhere on it and have any width from 40 pixels up. It does not have to stay above one dial.
+The touch strip is one screen, for example of 800 × 100 pixels. In usrdeck a widget can be anywhere on it and have any width from 40 pixels up. It does not have to stay above one dial.
 
 ## Place a widget
 

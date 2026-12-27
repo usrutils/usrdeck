@@ -1,7 +1,7 @@
 ---
 template: home.html
 title: usrdeck
-description: An editor and daemon for the Stream Deck + on Linux, written in Rust, open source under the EUPL-1.2.
+description: An editor and daemon for stream controllers on Linux, written in Rust, open source under the EUPL-1.2.
 hide:
   - navigation
   - toc

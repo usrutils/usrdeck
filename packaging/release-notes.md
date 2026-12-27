@@ -22,4 +22,4 @@ usrdeck needs glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40). [What to
 
 `SHA256SUMS` has the checksum of every file. [What the letters in the version mean](https://github.com/usrutils/usrdeck/blob/main/docs/versions.md).
 
-usrdeck is an independent project. It is not made, approved or supported by Elgato or Corsair.
+usrdeck is an independent project. It is not made, approved or supported by the makers of the devices it works with.

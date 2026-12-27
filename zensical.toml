@@ -3,7 +3,7 @@
 
 [project]
 site_name = "usrdeck"
-site_description = "An editor and daemon for the Elgato Stream Deck + on Linux"
+site_description = "An editor and daemon for stream controllers on Linux"
 site_author = "Arne K."
 site_url = "https://deck.usrutils.org/"
 repo_url = "https://github.com/usrutils/usrdeck"
@@ -43,7 +43,7 @@ nav = [
     { "Keys" = "customize/keys.md" },
     { "Icon packs" = "customize/icon-packs.md" },
     { "Native plugins" = "customize/plugins.md" },
-    { "Elgato-format plugins" = "customize/elgato-plugins.md" },
+    { "Plugins for other apps" = "customize/elgato-plugins.md" },
     { "HTML widgets" = "customize/html-widgets.md" },
     { "Calls and permissions" = "customize/permissions.md" },
   ] },
