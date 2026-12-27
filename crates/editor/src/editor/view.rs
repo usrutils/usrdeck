@@ -180,7 +180,11 @@ impl Editor {
                 format!("{reason} Changes are kept until it runs again."),
                 true,
             ),
-            (_, Some(status)) => (status.problem.clone()?, false),
+            (_, Some(status)) => {
+                let problem = status.problem.as_ref()?;
+                let text = format!("{problem} You can build your pages here in the meantime.");
+                (text, false)
+            }
             _ => return None,
         };
         let line = div()
@@ -551,7 +555,9 @@ impl Editor {
             (_, Some(deck)) if status.is_some_and(|status| status.problem.is_none()) => {
                 (deck.name.clone().into(), theme.accent)
             }
-            (_, Some(_)) => ("Deck in use".into(), theme.danger),
+            _ if status.is_some_and(|status| status.problem.is_some()) => {
+                ("Deck not available".into(), theme.danger)
+            }
             _ => ("No deck".into(), theme.muted),
         };
         div()

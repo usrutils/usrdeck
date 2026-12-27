@@ -26,7 +26,8 @@ const FOREVER: Duration = Duration::from_millis(i32::MAX as u64);
 /// Finds decks that are plugged in.
 #[derive(Default)]
 pub struct Usb {
-    holder: Option<Holder>,
+    /// With the name of the deck.
+    holder: Option<(Holder, &'static str)>,
 }
 
 struct Found {
@@ -38,10 +39,10 @@ struct Found {
 impl Source for Usb {
     fn open(&mut self, listener: Listener) -> Result<Option<Box<dyn Deck>>, String> {
         // Asked again and again while another program has the deck, so this is the short way.
-        if let Some(holder) = self.holder.take_if(|holder| holder.is_still_there()) {
-            let problem = Err(held("deck", &holder.name));
-            self.holder = Some(holder);
-            return problem;
+        if let Some((holder, deck)) = &self.holder
+            && holder.is_still_there()
+        {
+            return Err(held(deck, &holder.name));
         }
         self.holder = None;
 
@@ -59,7 +60,7 @@ impl Source for Usb {
             }
             if let Some(holder) = Holder::find(&found.path) {
                 problem = Some(held(name, &holder.name));
-                self.holder = Some(holder);
+                self.holder = Some((holder, name));
                 continue;
             }
             match UsbDeck::open(&api, &found, listener.clone()) {
