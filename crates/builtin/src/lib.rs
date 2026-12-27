@@ -17,6 +17,7 @@ mod listen;
 mod openxlr;
 pub mod pen;
 mod player;
+pub mod services;
 mod spectrum;
 mod widths;
 pub mod worker;

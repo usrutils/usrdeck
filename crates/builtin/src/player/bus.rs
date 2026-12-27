@@ -68,6 +68,8 @@ pub enum News {
     Changed(String, Change),
     Position(String, i64),
     Gone(String),
+    /// All players that were there in the beginning have been told.
+    Ready,
     /// The bus is gone, and all players with it.
     Lost,
 }
@@ -154,6 +156,10 @@ async fn talk(
             players.insert(owner, name.to_string());
             greet(&bus, name, tell).await;
         }
+    }
+
+    if !tell(News::Ready) {
+        return Ok(());
     }
 
     enum Next {

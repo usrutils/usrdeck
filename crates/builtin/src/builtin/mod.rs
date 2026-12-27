@@ -10,7 +10,7 @@ mod deck;
 mod equalizer;
 mod keyboard;
 mod layout;
-mod monitor;
+pub mod monitor;
 mod multi;
 pub mod run;
 mod timer;

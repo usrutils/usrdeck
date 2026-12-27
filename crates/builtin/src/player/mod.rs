@@ -3,10 +3,10 @@
 
 //! The provider `spotify`. It works with every player that knows MPRIS, and starts with Spotify.
 
-mod bus;
-mod cover;
+pub mod bus;
+pub mod cover;
 mod scene;
-mod state;
+pub mod state;
 mod view;
 
 use std::collections::HashMap;
@@ -722,7 +722,7 @@ fn behind<W: Fn() + Send + 'static>(
         }
         return;
     };
-    let source = Source::App(player.name.clone());
+    let source = Source::App(state::base(&player.name).into());
     if player.plays() && item.ear.as_ref().is_none_or(|ear| ear.source != source) {
         item.ear = Some(Hearing {
             ear: listen::start(&source, wake()),

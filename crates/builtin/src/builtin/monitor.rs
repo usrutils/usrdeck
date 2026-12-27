@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
 use usrdeck_core::action::ActionInfo;
@@ -395,6 +395,54 @@ fn traffic(table: &str, counts: impl Fn(&str) -> bool) -> (u64, u64) {
         Some((down, up))
     });
     devices.fold((0, 0), |all, one| (all.0 + one.0, all.1 + one.1))
+}
+
+/// All values for others, see `services`.
+pub struct Readings {
+    monitor: Monitor,
+    start: Instant,
+    count: u32,
+}
+
+impl Readings {
+    pub fn new() -> Self {
+        let mut monitor = Monitor::new();
+        monitor.what = ALL.into();
+        monitor.sensor = find_sensor(Path::new("/sys/class/hwmon"));
+        Self {
+            monitor,
+            start: Instant::now(),
+            count: 0,
+        }
+    }
+
+    pub fn read(&mut self) {
+        self.monitor.read(self.start.elapsed());
+        self.count += 1;
+    }
+
+    /// Load and traffic are the difference between two readings.
+    pub fn is_complete(&self) -> bool {
+        self.count > 1
+    }
+
+    /// Percent, bytes, degrees Celsius and bytes for each second.
+    pub fn values(&self) -> Value {
+        let value = |what, factor: f64| {
+            let value = self.monitor.now.get(&what).copied().map(f64::from);
+            value.map(|value| (value * factor * 10.0).round() / 10.0)
+        };
+        let memory = value(What::Used, 1.0).map(|_| f64::from(self.monitor.memory));
+        serde_json::json!({
+            "cpu": value(What::Cpu, 100.0),
+            "memory": value(What::Memory, 100.0),
+            "memory_used": value(What::Used, 1.0),
+            "memory_all": memory,
+            "temperature": value(What::Heat, 1.0),
+            "download": value(What::Download, 1.0),
+            "upload": value(What::Upload, 1.0),
+        })
+    }
 }
 
 /// The sensor of the processor among all of the computer.

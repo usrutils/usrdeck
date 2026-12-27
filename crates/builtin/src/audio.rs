@@ -52,6 +52,17 @@ pub struct Sound {
     pub input: Option<Volumed>,
     /// By name, those that play first.
     pub apps: Vec<Volumed>,
+    pub outputs: Vec<Device>,
+    /// Without the copies of outputs.
+    pub inputs: Vec<Device>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Device {
+    /// Stays the same after a restart.
+    pub id: String,
+    pub is_default: bool,
+    pub what: Volumed,
 }
 
 impl Volumed {
@@ -102,6 +113,14 @@ impl Drop for Link {
 }
 
 impl Link {
+    /// Without a server.
+    #[cfg(test)]
+    pub fn fake() -> Self {
+        Self {
+            shared: Arc::default(),
+        }
+    }
+
     fn send(&self, commands: impl Iterator<Item = Command>) -> Result<(), String> {
         let mut shared = lock(&self.shared);
         let missing = || "The sound server is not running".to_string();
@@ -332,26 +351,41 @@ fn words(text: &CStr) -> String {
 
 impl Server {
     fn sound(&self) -> Sound {
-        let sinks = self.sinks.iter();
-        let output = self.info.default_sink_name.as_ref().and_then(|name| {
-            let sink = sinks.into_iter().find(|sink| sink.name == *name)?;
-            Some(Volumed {
+        let sinks = self.sinks.iter().map(|sink| Device {
+            id: format!("output:{}", sink.name.to_string_lossy()),
+            is_default: self.info.default_sink_name.as_ref() == Some(&sink.name),
+            what: Volumed {
                 kind: Kind::Output,
                 name: words(sink.description.as_ref().unwrap_or(&sink.name)),
                 parts: vec![(sink.index, sink.cvolume)],
                 muted: sink.muted,
-            })
+            },
         });
-        let sources = self.sources.iter();
-        let input = self.info.default_source_name.as_ref().and_then(|name| {
-            let source = sources.into_iter().find(|source| source.name == *name)?;
-            Some(Volumed {
+        let sources = self.sources.iter().map(|source| Device {
+            id: format!("input:{}", source.name.to_string_lossy()),
+            is_default: self.info.default_source_name.as_ref() == Some(&source.name),
+            what: Volumed {
                 kind: Kind::Input,
                 name: words(source.description.as_ref().unwrap_or(&source.name)),
                 parts: vec![(source.index, source.cvolume)],
                 muted: source.muted,
-            })
+            },
         });
+        let (outputs, inputs): (Vec<Device>, Vec<Device>) = (sinks.collect(), sources.collect());
+        let default = |devices: &[Device]| {
+            let found = devices.iter().find(|device| device.is_default);
+            found.map(|device| device.what.clone())
+        };
+        let (output, input) = (default(&outputs), default(&inputs));
+        // An output has a copy of its sound that is listed as an input.
+        let copies = self.sources.iter().map(|source| {
+            source.monitor_of_sink_index.is_some() || source.name.to_bytes().ends_with(b".monitor")
+        });
+        let inputs = inputs.into_iter().zip(copies);
+        let inputs = inputs
+            .filter(|(_, is_copy)| !is_copy)
+            .map(|(input, _)| input);
+        let inputs = inputs.collect();
         // Those that play come first, for the setting "the app that plays".
         let mut streams: Vec<&SinkInputInfo> = self.streams.iter().collect();
         streams.sort_by_key(|stream| stream.corked);
@@ -377,6 +411,8 @@ impl Server {
             output,
             input,
             apps,
+            outputs,
+            inputs,
         }
     }
 }

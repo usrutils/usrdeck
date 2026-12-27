@@ -156,6 +156,7 @@ impl Players {
             }
             News::Gone(name) => self.list.retain(|player| player.name != name),
             News::Lost => self.list.clear(),
+            News::Ready => {}
         }
     }
 
@@ -217,7 +218,7 @@ impl Players {
     }
 }
 
-fn base(name: &str) -> &str {
+pub fn base(name: &str) -> &str {
     name.split_once(".instance").map_or(name, |(base, _)| base)
 }
 
