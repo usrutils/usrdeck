@@ -148,7 +148,7 @@ The place is a key, a dial, a position on the strip, or the name or id from the 
 $ usrdeckctl condition show key1
 key1 (4c1d3f8e): shows 2 of 2
   1  If firefox is open: no
-     key1        sound/mute
+     key1        builtin/text
 * 2  Otherwise
      key1        builtin/clock
 ```
