@@ -182,3 +182,72 @@ fn a_daemon_saves_and_follows() {
     test.act(|this, _, cx| this.step_page(-1, cx));
     assert_eq!(look(&mut test), (home, count));
 }
+
+/// Lines from dials to widgets that end a little or far beside them.
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn link_shots() {
+    for (theme, width, height) in [
+        ("dark", 1180., 820.),
+        ("light", 1180., 820.),
+        ("dark", 760., 560.),
+    ] {
+        let mut shots = Shots::new(theme, width, height);
+        shots.act(|this, _, cx| {
+            this.document.change_page(None, |page| {
+                page.dials.clear();
+                let item = page.strip[0].item.clone();
+                let widget = |x, width, dials: &[u8]| usrdeck_core::model::Widget {
+                    x,
+                    width,
+                    dials: dials.into(),
+                    item: spot::copy_of(&item),
+                };
+                page.strip = vec![
+                    widget(0, 98, &[0]),
+                    widget(110, 180, &[1]),
+                    widget(525, 40, &[2, 3]),
+                ];
+            });
+            this.select(vec![Spot::Key(3)], cx);
+        });
+        shots.take("links");
+        shots.act(|this, window, cx| this.undo(&Undo, window, cx));
+    }
+}
+
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn gesture_shots() {
+    use usrdeck_core::model::Gesture;
+    for (theme, width, height) in [
+        ("dark", 1180., 980.),
+        ("light", 1180., 980.),
+        ("dark", 760., 700.),
+    ] {
+        let mut shots = Shots::new(theme, width, height);
+        shots.act(|this, _, cx| this.select(vec![Spot::Widget("w1".into())], cx));
+        shots.take("gestures-none");
+        shots.act(|this, _, cx| {
+            let find = |id: &str| this.actions.iter().find(|info| info.id == id).cloned();
+            let (volume, brightness) = (find("builtin/volume"), find("builtin/brightness"));
+            this.add_extra(Gesture::Turn, &brightness.unwrap(), cx);
+            this.add_extra(Gesture::Turn, &volume.unwrap(), cx);
+        });
+        shots.take("gestures");
+        shots.act(|this, _, cx| {
+            this.open_extra = None;
+            this.advanced_open = true;
+            this.inspector_scroll.scroll_to_bottom();
+            cx.notify();
+        });
+        shots.take("advanced");
+        shots.act(|this, window, cx| {
+            this.undo(&Undo, window, cx);
+            this.undo(&Undo, window, cx);
+            this.advanced_open = false;
+            this.select(Vec::new(), cx);
+        });
+        shots.take("nothing");
+    }
+}

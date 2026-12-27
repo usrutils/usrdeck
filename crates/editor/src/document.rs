@@ -57,37 +57,66 @@ pub fn new_profile(name: String) -> Profile {
         id: new_id(),
         name,
         pages: vec![new_page("Page 1".into())],
+        pinned: Page::default(),
     }
 }
 
-/// With new ids for everything inside, since those must be unique.
-fn fresh_page(page: &Page) -> Page {
-    let mut page = page.clone();
-    page.id = new_id();
-    let widgets = page.strip.iter_mut().map(|widget| &mut widget.item);
-    for item in page
-        .keys
-        .values_mut()
-        .chain(page.dials.values_mut())
-        .chain(widgets)
-    {
+/// Copies with new ids for everything inside, since those must be unique. What leads from one of
+/// these pages to another leads to the copy.
+pub fn fresh_pages(pages: &[Page]) -> Vec<Page> {
+    let ids: HashMap<&str, String> = pages
+        .iter()
+        .map(|page| (page.id.as_str(), new_id()))
+        .collect();
+    let copy = |page: &Page| {
+        let mut page = page.clone();
+        page.id = ids[page.id.as_str()].clone();
+        if let Some(parent) = page.parent.as_deref().and_then(|parent| ids.get(parent)) {
+            page.parent = Some(parent.clone());
+        }
+        for show in &mut page.shows {
+            show.id = new_id();
+        }
+        for item in page.items_mut() {
+            *item = copy_of(item);
+            with_parts(item, &|item| {
+                let goal = item.settings.get("page").and_then(|page| page.as_str());
+                if let Some(goal) = goal.and_then(|goal| ids.get(goal)) {
+                    item.settings["page"] = goal.as_str().into();
+                }
+            });
+        }
+        page
+    };
+    pages.iter().map(copy).collect()
+}
+
+fn make_fresh(profile: &mut Profile) {
+    profile.pages = fresh_pages(&profile.pages);
+    for item in profile.pinned.items_mut() {
         *item = copy_of(item);
     }
-    page
+    for show in &mut profile.pinned.shows {
+        show.id = new_id();
+    }
 }
 
-fn items_mut(profile: &mut Profile) -> impl Iterator<Item = &mut Item> {
-    profile.pages.iter_mut().flat_map(|page| {
-        let widgets = page.strip.iter_mut().map(|widget| &mut widget.item);
-        page.keys
-            .values_mut()
-            .chain(page.dials.values_mut())
-            .chain(widgets)
-    })
+/// Also for extras and the buttons of menus, like `items`.
+fn with_parts(item: &mut Item, change: &impl Fn(&mut Item)) {
+    change(item);
+    item.parts_mut().for_each(change);
+}
+
+fn for_all_items(profile: &mut Profile, change: impl Fn(&mut Item)) {
+    let pages = profile.pages.iter_mut().chain([&mut profile.pinned]);
+    for item in pages.flat_map(Page::items_mut) {
+        with_parts(item, &change);
+    }
 }
 
 fn items(profile: &Profile) -> impl Iterator<Item = &Item> {
-    profile.pages.iter().flat_map(Page::items)
+    let pages = profile.pages.iter().chain([&profile.pinned]);
+    pages.flat_map(Page::items).flat_map(Item::with_extras)
 }
 
 impl Document {
@@ -250,7 +279,8 @@ impl Document {
     pub fn duplicate_page(&mut self, id: &str) {
         let new = self.change_profile(None, |profile| {
             let ix = profile.pages.iter().position(|page| page.id == id)?;
-            let mut page = fresh_page(&profile.pages[ix]);
+            let page = std::slice::from_ref(&profile.pages[ix]);
+            let mut page = fresh_pages(page).remove(0);
             page.name = format!("{} copy", page.name);
             let id = page.id.clone();
             profile.pages.insert(ix + 1, page);
@@ -294,7 +324,7 @@ impl Document {
         }
         if self.now.profiles.iter().any(|other| other.id == profile.id) || profile.id.is_empty() {
             profile.id = new_id();
-            profile.pages = profile.pages.iter().map(fresh_page).collect();
+            make_fresh(&mut profile);
         }
         let id = profile.id.clone();
         self.step(None, |state| state.profiles.push(Arc::new(profile)));
@@ -303,15 +333,13 @@ impl Document {
     }
 
     pub fn duplicate_profile(&mut self) {
-        let Some(profile) = self.profile().cloned() else {
+        let Some(mut profile) = self.profile().map(|profile| profile.as_ref().clone()) else {
             return;
         };
-        self.add_profile(Profile {
-            id: new_id(),
-            name: format!("{} copy", profile.name),
-            pages: profile.pages.iter().map(fresh_page).collect(),
-            ..(*profile).clone()
-        });
+        profile.id = new_id();
+        profile.name = format!("{} copy", profile.name);
+        make_fresh(&mut profile);
+        self.add_profile(profile);
     }
 
     /// The last profile stays.
@@ -408,14 +436,14 @@ impl Document {
                 if profile.id != theirs.id || changed.is_empty() {
                     continue;
                 }
-                for item in items_mut(Arc::make_mut(profile)) {
+                for_all_items(Arc::make_mut(profile), |item| {
                     // Only where the old value still is. A newer one from here wins.
                     if let Some(new) = changed.get(item.id.as_str())
                         && own[item.id.as_str()].settings == item.settings
                     {
                         item.settings = new.settings.clone();
                     }
-                }
+                });
             }
         }
         if was_saved {

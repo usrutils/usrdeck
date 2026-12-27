@@ -9,7 +9,7 @@ use super::drag::{Dragged, Ghost};
 use super::*;
 use crate::icon::Icon;
 use crate::theme::Theme;
-use crate::widgets::{chevron, keyboard, tip};
+use crate::widgets::{chevron, keyboard, place_icons, places_in_words, tip};
 
 pub(super) const WIDTH: f32 = 272.;
 /// The tile that hangs on the mouse.
@@ -123,7 +123,7 @@ impl Editor {
             .get(self.list_cursor)
             .map(|(line, _)| *line)
             .filter(|_| is_searching);
-        let place = self.cursor().place();
+        let place = (!self.selected.is_empty()).then(|| self.cursor().place());
         let lines = self.lines();
         let is_empty = lines.is_empty() && self.connection == Connection::Online;
         let rows: Vec<_> = lines
@@ -237,32 +237,26 @@ impl Editor {
         &self,
         info: Rc<ActionInfo>,
         chosen: bool,
-        place: Place,
+        place: Option<Place>,
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let fits = info.places.contains(&place);
+        let fits = place.is_none_or(|place| info.places.contains(&place));
         let icon = self.icons.get(&info.icon);
         let color = if fits { theme.text } else { theme.muted };
         let ghost_icon = icon.clone();
         let this = cx.weak_entity();
         let added = Rc::clone(&info);
-        let (key, dial, strip) = (Place::Key, Place::Dial, Place::Strip);
-        let places: Vec<_> = [(key, "keys"), (dial, "dials"), (strip, "the touch strip")]
-            .into_iter()
-            .filter(|(place, _)| info.places.contains(place))
-            .map(|(_, name)| name)
-            .collect();
-        let places = match places.as_slice() {
-            [] => String::new(),
-            [one] => format!("For {one}"),
-            [rest @ .., last] => format!("For {} and {last}", rest.join(", ")),
-        };
+        let places = places_in_words(&info.places);
         let note = if info.note.is_empty() {
-            places
+            places.to_string()
         } else {
             format!("{}. {places}", info.note.trim_end_matches('.'))
         };
+        let marks = place_icons(
+            &info.places,
+            theme.muted.alpha(if fits { 0.8 } else { 0.45 }),
+        );
         let row = div()
             .id(SharedString::from(format!("action {}", info.id)))
             .debug_selector(|| format!("action {}", info.id))
@@ -285,6 +279,7 @@ impl Editor {
                     .truncate()
                     .child(SharedString::from(info.name.clone())),
             )
+            .child(marks)
             .tooltip(tip(note))
             .on_mouse_down(MouseButton::Left, |_, window, cx| {
                 // The deck keeps the focus, so the selected place stays visible.

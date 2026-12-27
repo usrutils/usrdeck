@@ -11,10 +11,10 @@ use super::*;
 use crate::color_picker::Picked;
 use crate::icon::Icon;
 use crate::theme::{MONO, Theme};
-use crate::widgets::{button, heading, keyboard, segment, segments, switch, tip};
+use crate::widgets::{button, chevron, heading, keyboard, segment, segments, switch, tip};
 
-const LABEL: f32 = 116.;
-const ROW: f32 = 32.;
+pub(super) const LABEL: f32 = 116.;
+pub(super) const ROW: f32 = 32.;
 /// Look and settings are beside each other from this width on.
 const TWO_COLUMNS: f32 = 620.;
 
@@ -22,11 +22,30 @@ const TWO_COLUMNS: f32 = 620.;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Key {
     Title,
+    Accent,
     Color,
     Background,
     X,
     Width,
-    Setting(String),
+    Setting(SettingKey),
+}
+
+/// A setting of the selected item, or of one of its extras.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SettingKey {
+    /// The id of the extra.
+    pub extra: Option<String>,
+    pub key: String,
+}
+
+impl SettingKey {
+    /// For the names of controls. Several extras can have the same action.
+    fn name(&self) -> String {
+        match &self.extra {
+            Some(extra) => format!("{extra} {}", self.key),
+            None => self.key.clone(),
+        }
+    }
 }
 
 impl Key {
@@ -34,11 +53,12 @@ impl Key {
     fn name(&self) -> String {
         match self {
             Self::Title => "title".into(),
+            Self::Accent => "accent".into(),
             Self::Color => "color".into(),
             Self::Background => "background".into(),
             Self::X => "x".into(),
             Self::Width => "width".into(),
-            Self::Setting(key) => format!("setting {key}"),
+            Self::Setting(key) => format!("setting {}", key.name()),
         }
     }
 }
@@ -56,7 +76,7 @@ pub(super) struct Fields {
     of: String,
     text: Vec<TextField>,
     /// The setting that waits for a key combination.
-    pub(super) recording: Option<String>,
+    pub(super) recording: Option<SettingKey>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -144,12 +164,40 @@ impl Editor {
         self.selected.iter().filter_map(|spot| self.item(spot))
     }
 
-    fn field_of(&self, key: &str) -> Option<&Field> {
-        let info = self.info(&self.only_item()?.action)?;
-        info.fields.iter().find(|field| field.key == key)
+    /// The item that has the setting.
+    fn owner(&self, extra: Option<&str>) -> Option<&Item> {
+        let item = self.only_item()?;
+        match extra {
+            Some(id) => item.with_extras().find(|item| item.id == id),
+            None => Some(item),
+        }
     }
 
-    fn chosen_widget(&self) -> Option<&usrdeck_core::model::Widget> {
+    fn field_of(&self, key: &SettingKey) -> Option<&Field> {
+        let info = self.info(&self.owner(key.extra.as_deref())?.action)?;
+        info.fields.iter().find(|field| field.key == key.key)
+    }
+
+    fn set(&mut self, key: &SettingKey, value: Value, cx: &mut Context<Self>) {
+        let Some(id) = self.owner(key.extra.as_deref()).map(|item| item.id.clone()) else {
+            return;
+        };
+        let name = Key::Setting(key.clone()).name();
+        self.document.change_page(Some(&name), |page| {
+            if let Some(item) = page.find_mut(&id) {
+                set_setting(item, &key.key, value);
+            }
+        });
+        self.changed(cx);
+    }
+
+    /// Like `set`, as a step of its own for undo.
+    fn set_once(&mut self, key: &SettingKey, value: Value, cx: &mut Context<Self>) {
+        self.document.end_field();
+        self.set(key, value, cx);
+    }
+
+    pub(super) fn chosen_widget(&self) -> Option<&usrdeck_core::model::Widget> {
         let [Spot::Widget(id)] = self.selected.as_slice() else {
             return None;
         };
@@ -168,6 +216,7 @@ impl Editor {
         };
         match key {
             Key::Title => look(|look| &look.title),
+            Key::Accent => look(|look| &look.accent),
             Key::Color => look(|look| &look.color),
             Key::Background => look(|look| &look.background),
             Key::X => self
@@ -177,7 +226,7 @@ impl Editor {
                 let widget = self.chosen_widget();
                 widget.map_or_else(String::new, |widget| widget.width.to_string())
             }
-            Key::Setting(key) => match (self.only_item(), self.field_of(key)) {
+            Key::Setting(key) => match (self.owner(key.extra.as_deref()), self.field_of(key)) {
                 (Some(item), Some(field)) => value_text(&value_of(item, field)),
                 _ => String::new(),
             },
@@ -187,7 +236,9 @@ impl Editor {
     fn means_the_same(&self, key: &Key, one: &str, other: &str) -> bool {
         let is_number = match key {
             Key::X | Key::Width => true,
-            Key::Color | Key::Background => return read_color(one) == read_color(other),
+            Key::Accent | Key::Color | Key::Background => {
+                return read_color(one) == read_color(other);
+            }
             Key::Title => false,
             Key::Setting(key) => match self.field_of(key).map(|field| &field.kind) {
                 Some(FieldKind::Color) => return read_color(one) == read_color(other),
@@ -206,22 +257,27 @@ impl Editor {
     pub(super) fn refresh_fields(&mut self, cx: &mut Context<Self>) {
         let mut keys = Vec::new();
         if self.items().next().is_some() {
-            keys.extend([Key::Color, Key::Background]);
+            keys.extend([Key::Accent, Key::Color, Key::Background]);
         }
         if let Some(item) = self.only_item() {
             keys.push(Key::Title);
             if self.chosen_widget().is_some() {
                 keys.extend([Key::X, Key::Width]);
             }
-            let fields = self.info(&item.action).map(|info| info.fields.as_slice());
-            for field in fields.unwrap_or_default() {
-                let has_text = !matches!(
-                    field.kind,
-                    FieldKind::Switch | FieldKind::Choice { .. } | FieldKind::Shortcut
-                );
-                if has_text {
-                    keys.push(Key::Setting(field.key.clone()));
-                }
+            for owner in item.with_extras() {
+                let fields = self.info(&owner.action).map(|info| info.fields.as_slice());
+                let fields = fields.unwrap_or_default().iter().filter(|field| {
+                    !matches!(
+                        field.kind,
+                        FieldKind::Switch | FieldKind::Choice { .. } | FieldKind::Shortcut
+                    )
+                });
+                keys.extend(fields.map(|field| {
+                    Key::Setting(SettingKey {
+                        extra: (owner.id != item.id).then(|| owner.id.clone()),
+                        key: field.key.clone(),
+                    })
+                }));
             }
         }
         let ids: Vec<&str> = self.items().map(|item| item.id.as_str()).collect();
@@ -254,12 +310,18 @@ impl Editor {
 
     fn add_field(&mut self, key: Key, text: String, cx: &mut Context<Self>) {
         let placeholder: SharedString = match &key {
-            Key::Title => "From the action".into(),
-            Key::Color | Key::Background => "Automatic".into(),
-            Key::Setting(key) => match self.field_of(key).map(|field| &field.kind) {
-                Some(FieldKind::Text { placeholder }) => placeholder.clone().into(),
-                Some(FieldKind::Color) => "#rrggbb".into(),
-                _ => "".into(),
+            Key::Title => self.own_name().into(),
+            Key::Accent | Key::Color | Key::Background => "Automatic".into(),
+            Key::Setting(key) => match self.field_of(key) {
+                Some(field) => match &field.kind {
+                    FieldKind::Text { placeholder } => placeholder.clone().into(),
+                    FieldKind::Color if value_text(&field.default).is_empty() => {
+                        self.empty_color(key).into()
+                    }
+                    FieldKind::Color => "#rrggbb".into(),
+                    _ => "".into(),
+                },
+                None => "".into(),
             },
             _ => "".into(),
         };
@@ -291,6 +353,22 @@ impl Editor {
         });
     }
 
+    /// What the deck shows as long as there is no title.
+    fn own_name(&self) -> String {
+        let name = self.only_item().map(|item| self.name_of(item));
+        name.unwrap_or_default()
+    }
+
+    /// What a color without a value means. Our own actions take the accent color then.
+    fn empty_color(&self, key: &SettingKey) -> &'static str {
+        let owner = self.owner(key.extra.as_deref());
+        if owner.is_some_and(|item| item.action.starts_with("builtin/")) {
+            "Accent color"
+        } else {
+            "Automatic"
+        }
+    }
+
     fn typed(&mut self, key: &Key, cx: &mut Context<Self>) {
         let mut fields = self.fields.text.iter_mut();
         let Some(field) = fields.find(|field| field.key == *key) else {
@@ -315,18 +393,17 @@ impl Editor {
                 let title = (!text.is_empty()).then(|| text.to_string());
                 self.change_item(&name, |item| item.look.title.clone_from(&title), cx);
             }
-            Key::Color | Key::Background => {
+            Key::Accent | Key::Color | Key::Background => {
                 let Some(color) = read_color(text) else {
                     return false;
                 };
-                let is_color = *key == Key::Color;
                 self.change_item(
                     &name,
                     |item| {
-                        let part = if is_color {
-                            &mut item.look.color
-                        } else {
-                            &mut item.look.background
+                        let part = match key {
+                            Key::Accent => &mut item.look.accent,
+                            Key::Color => &mut item.look.color,
+                            _ => &mut item.look.background,
                         };
                         part.clone_from(&color);
                     },
@@ -353,7 +430,7 @@ impl Editor {
                     },
                     _ => Value::String(text.into()),
                 };
-                self.change_item(&name, |item| set_setting(item, setting, value.clone()), cx);
+                self.set(setting, value, cx);
             }
         }
         true
@@ -418,9 +495,7 @@ impl Editor {
         cx.stop_propagation();
         if let Some(keys) = shortcut(&event.keystroke) {
             self.fields.recording = None;
-            let name = format!("setting {key}");
-            self.document.end_field();
-            self.change_item(&name, |item| set_setting(item, &key, json!(keys)), cx);
+            self.set_once(&key, json!(keys), cx);
         }
     }
 
@@ -475,7 +550,7 @@ impl Editor {
         cx.notify();
     }
 
-    fn choose_path(&mut self, key: String, is_folder: bool, cx: &mut Context<Self>) {
+    fn choose_path(&mut self, key: SettingKey, is_folder: bool, cx: &mut Context<Self>) {
         let asked = cx.prompt_for_paths(PathPromptOptions {
             files: !is_folder,
             directories: is_folder,
@@ -525,12 +600,17 @@ impl Editor {
         let count = self.items().count();
         if count == 0 {
             let text = match self.selected.as_slice() {
+                [] => "Nothing is selected.",
                 [Spot::Key(_)] => "This key is empty.",
                 [Spot::Dial(_)] => "This dial does nothing yet.",
                 [Spot::Gap(_)] => "This part of the touch strip is empty.",
                 _ => "These places are empty.",
             };
-            let hint = "Drag an action here from the list, or press Enter to search for one.";
+            let hint = if self.selected.is_empty() {
+                "Click a key, a dial or the touch strip to change what it does."
+            } else {
+                "Drag an action here from the list, or press Enter to search for one."
+            };
             return body
                 .child(heading(text))
                 .child(div().text_color(theme.muted).child(hint))
@@ -542,6 +622,7 @@ impl Editor {
             return body
                 .child(heading(format!("{count} selected")))
                 .child(look.max_w(px(360.)))
+                .child(self.advanced(two, theme, window, cx))
                 .into_any_element();
         };
         let info = self.info(&item.action);
@@ -553,11 +634,42 @@ impl Editor {
                 item.action
             ),
         };
+        let help = info.and_then(|info| info.help.clone());
+        let help = help.filter(|address| is_web(address)).map(|address| {
+            div()
+                .id("help")
+                .debug_selector(|| "help".into())
+                .px(px(6.))
+                .py(px(2.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(6.))
+                .rounded(px(5.))
+                .bg(theme.panel)
+                .text_size(px(12.))
+                .text_color(theme.muted)
+                .cursor_pointer()
+                .hover(|help| help.text_color(theme.text))
+                .child("Help")
+                .child(Icon::ArrowSquareOut.draw(13., theme.muted))
+                .tooltip(tip(address.clone()))
+                .on_click(move |_, _, cx| cx.open_url(&address))
+                .map(|help| keyboard(help, theme))
+        });
         let title = div()
             .flex()
             .flex_col()
             .gap(px(4.))
-            .child(heading(name.to_string()))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(16.))
+                    .child(heading(name.to_string()))
+                    .children(help),
+            )
             .when(!note.is_empty(), |title| {
                 title.child(
                     div()
@@ -570,7 +682,7 @@ impl Editor {
                         .child(note),
                 )
             });
-        let settings = self.own_fields(item, info, theme, window, cx);
+        let settings = self.own_fields(item, None, false, theme, window, cx);
         let columns = div()
             .flex()
             .gap(px(if two { 40. } else { 10. }))
@@ -581,7 +693,11 @@ impl Editor {
             } else {
                 settings
             });
-        body.child(title).child(columns).into_any_element()
+        body.child(title)
+            .child(columns)
+            .children(self.gestures(item, theme, window, cx))
+            .child(self.advanced(two, theme, window, cx))
+            .into_any_element()
     }
 
     fn look_fields(
@@ -635,21 +751,113 @@ impl Editor {
             .gap(px(8.))
             .children(title)
             .child(icon)
-            .child(row("Color", "", theme).child(self.color_box(Key::Color, theme, window, cx)))
-            .child(row("Background", "", theme).child(self.color_box(
-                Key::Background,
-                theme,
-                window,
-                cx,
-            )))
-            .children(self.place_fields(theme, window, cx))
+            .children(self.dial_links(theme, cx))
+    }
+
+    /// What is rarely needed. Closed at first.
+    fn advanced(&self, two: bool, theme: Theme, window: &Window, cx: &mut Context<Self>) -> Div {
+        let is_open = self.advanced_open;
+        let head = div()
+            .id("advanced")
+            .debug_selector(|| "advanced".into())
+            .h(px(ROW))
+            .mx(px(-8.))
+            .px(px(8.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .rounded(px(8.))
+            .bg(theme.panel)
+            .cursor_pointer()
+            .hover(|head| head.bg(theme.raised))
+            .child(heading("Advanced").text_size(px(13.)))
+            .child(chevron("open", is_open, 11., theme.muted))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.advanced_open = !this.advanced_open;
+                if this.advanced_open {
+                    // It is the last part, and what opens should be seen.
+                    this.inspector_scroll.scroll_to_bottom();
+                }
+                cx.notify();
+            }));
+        let section = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(div().flex().child(keyboard(head, theme)));
+        if !is_open {
+            return section;
+        }
+        let colors = [
+            (
+                Key::Accent,
+                "Accent color",
+                "Automatic: the one of the settings page",
+            ),
+            (Key::Color, "Color", "Of the title and the icon"),
+            (Key::Background, "Background", ""),
+        ];
+        let colors = colors.map(|(key, name, note)| {
+            row(name, note, theme).child(self.color_box(key, theme, window, cx))
+        });
+        let colors = div().flex().flex_col().gap(px(8.)).children(colors);
+        let place =
+            self.chosen_widget().map(|_| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(
+                        row("Left edge", "In pixels of the touch strip", theme)
+                            .child(self.number_box(Key::X, theme, window, cx)),
+                    )
+                    .child(
+                        row("Width", "In pixels of the touch strip", theme).child(self.number_box(
+                            Key::Width,
+                            theme,
+                            window,
+                            cx,
+                        )),
+                    )
+            });
+        let own = self.only_item();
+        let own = own.map(|item| self.own_fields(item, None, true, theme, window, cx));
+        let own = own.filter(|_| {
+            let info = self.only_item().and_then(|item| self.info(&item.action));
+            info.is_some_and(|info| info.fields.iter().any(|field| field.advanced))
+        });
+        // The settings of the action are on the right, like above.
+        let right = match (own, place) {
+            (None, None) => None,
+            (own, place) => Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .children(own)
+                    .children(place),
+            ),
+        };
+        let is_alone = right.is_none();
+        section.child(
+            div()
+                .flex()
+                .gap(px(if two { 40. } else { 10. }))
+                .when(!two, |parts| parts.flex_col())
+                .child(if two {
+                    colors.flex_1().min_w_0()
+                } else {
+                    colors
+                })
+                .children(right.map(|right| if two { right.flex_1().min_w_0() } else { right }))
+                .when(two && is_alone, |parts| parts.child(div().flex_1())),
+        )
     }
 
     /// Only widgets have these.
-    fn place_fields(&self, theme: Theme, window: &Window, cx: &mut Context<Self>) -> Vec<Div> {
-        let Some(widget) = self.chosen_widget() else {
-            return Vec::new();
-        };
+    fn dial_links(&self, theme: Theme, cx: &mut Context<Self>) -> Option<Div> {
+        let widget = self.chosen_widget().filter(|_| self.shape.dials > 0)?;
         let id = widget.item.id.clone();
         let dials = (0..self.shape.dials).map(|dial| {
             let id = id.clone();
@@ -662,37 +870,37 @@ impl Editor {
             )
         });
         let dials: Vec<_> = dials.collect();
-        let place = row("Left edge", "", theme)
-            .child(self.number_box(Key::X, theme, window, cx))
-            .child(div().pl(px(8.)).text_color(theme.muted).child("Width"))
-            .child(self.number_box(Key::Width, theme, window, cx));
-        let mut rows = vec![place];
-        if !dials.is_empty() {
-            rows.push(row("Dials", "", theme).child(segments(theme).children(dials)));
-        }
-        rows
+        Some(row("Dials", "", theme).child(segments("dials", theme).children(dials)))
     }
 
-    fn own_fields(
+    pub(super) fn own_fields(
         &self,
         item: &Item,
-        info: Option<&ActionInfo>,
+        extra: Option<&str>,
+        advanced: bool,
         theme: Theme,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let list = div().flex().flex_col().gap(px(8.));
-        let Some(info) = info else { return list };
+        let Some(info) = self.info(&item.action) else {
+            return list;
+        };
         let rows: Vec<_> = info
             .fields
             .iter()
+            .filter(|field| field.advanced == advanced)
             .map(|field| {
                 let value = value_of(item, field);
+                let key = SettingKey {
+                    extra: extra.map(str::to_string),
+                    key: field.key.clone(),
+                };
                 row(field.label.clone(), field.note.clone(), theme)
-                    .child(self.control(field, value, theme, window, cx))
+                    .child(self.control(key, field, value, theme, window, cx))
             })
             .collect();
-        let page = info.settings_page.as_ref().map(|_| {
+        let page = info.settings_page.as_ref().filter(|_| !advanced).map(|_| {
             let item = item.id.clone();
             let open = keyboard(button("Open settings…", theme), theme);
             row("More", "", theme).child(open.on_click(cx.listener(move |this, _, _, _| {
@@ -706,13 +914,13 @@ impl Editor {
 
     fn control(
         &self,
+        key: SettingKey,
         field: &Field,
         value: Value,
         theme: Theme,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let key = field.key.clone();
         let text_key = Key::Setting(key.clone());
         match &field.kind {
             FieldKind::Text { .. } => self
@@ -724,12 +932,10 @@ impl Editor {
                 .into_any_element(),
             FieldKind::Switch => {
                 let on = value.as_bool().unwrap_or_default();
-                let id = format!("switch {key}");
+                let id = format!("switch {}", key.name());
                 keyboard(switch(id, on, theme), theme)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.document.end_field();
-                        let name = format!("setting {key}");
-                        this.change_item(&name, |item| set_setting(item, &key, json!(!on)), cx);
+                        this.set_once(&key, json!(!on), cx);
                     }))
                     .into_any_element()
             }
@@ -747,7 +953,7 @@ impl Editor {
                     .gap(px(6.))
                     .child(self.text_box(&text_key, theme, window, cx).flex_1())
                     .child(
-                        tool(format!("choose {key}"), Icon::FolderOpen, theme)
+                        tool(format!("choose {}", key.name()), Icon::FolderOpen, theme)
                             .tooltip(tip(if is_folder {
                                 "Choose a folder"
                             } else {
@@ -765,37 +971,34 @@ impl Editor {
 
     fn choice(
         &self,
-        key: String,
+        key: SettingKey,
         options: &[Choice],
         value: &Value,
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let name = key.name();
         let letters: usize = options
             .iter()
             .map(|option| option.label.chars().count())
             .sum();
-        let set = move |this: &mut Self, key: &str, value: &Value, cx: &mut Context<Self>| {
-            this.document.end_field();
-            let name = format!("setting {key}");
-            this.change_item(&name, |item| set_setting(item, key, value.clone()), cx);
-        };
         if options.len() <= 3 && letters <= 22 {
             let segments_of = options.iter().map(|option| {
                 let (key, new) = (key.clone(), option.value.clone());
-                segment(option.label.clone(), option.value == *value, theme)
-                    .on_click(cx.listener(move |this, _, _, cx| set(this, &key, &new, cx)))
+                segment(option.label.clone(), option.value == *value, theme).on_click(
+                    cx.listener(move |this, _, _, cx| this.set_once(&key, new.clone(), cx)),
+                )
             });
             let all: Vec<_> = segments_of.collect();
-            return segments(theme).children(all).into_any_element();
+            return segments(name, theme).children(all).into_any_element();
         }
         let current = options.iter().find(|option| option.value == *value);
         let label = current.map_or_else(|| value_text(value), |option| option.label.clone());
         let options = options.to_vec();
         let current = value.clone();
         let select = div()
-            .id(SharedString::from(format!("choice {key}")))
-            .debug_selector(|| format!("select {key}"))
+            .id(SharedString::from(format!("choice {name}")))
+            .debug_selector(|| format!("select {name}"))
             .h(px(ROW))
             .min_w(px(150.))
             .max_w_full()
@@ -823,7 +1026,7 @@ impl Editor {
                         let (editor, key) = (editor.clone(), key.clone());
                         let new = option.value.clone();
                         menu::Item::action(option.label.clone(), move |_, cx| {
-                            editor.update(cx, |this, cx| set(this, &key, &new, cx));
+                            editor.update(cx, |this, cx| this.set_once(&key, new.clone(), cx));
                         })
                         .checked(option.value == current)
                     });
@@ -836,12 +1039,13 @@ impl Editor {
 
     fn shortcut_box(
         &self,
-        key: String,
+        key: SettingKey,
         value: &Value,
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let is_recording = self.fields.recording.as_deref() == Some(&key);
+        let is_recording = self.fields.recording.as_ref() == Some(&key);
+        let name = key.name();
         let keys = value.as_str().unwrap_or_default();
         let (text, color) = match (is_recording, keys) {
             (true, _) => ("Press the keys…".to_string(), theme.accent),
@@ -850,16 +1054,15 @@ impl Editor {
         };
         let clear = (!keys.is_empty() && !is_recording).then(|| {
             let key = key.clone();
-            tool(format!("clear {key}"), Icon::X, theme)
+            tool(format!("clear {name}"), Icon::X, theme)
                 .tooltip(tip("Remove the shortcut"))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.document.end_field();
-                    this.change_item("clear", |item| set_setting(item, &key, json!("")), cx);
+                    this.set_once(&key, json!(""), cx);
                 }))
         });
         let field = div()
-            .id(SharedString::from(format!("shortcut {key}")))
-            .debug_selector(|| format!("shortcut {key}"))
+            .id(SharedString::from(format!("shortcut {name}")))
+            .debug_selector(|| format!("shortcut {name}"))
             .h(px(ROW))
             .min_w(px(170.))
             .px(px(10.))
@@ -914,7 +1117,7 @@ impl Editor {
         let input = field.map(|field| field.input.clone());
         let focus = input.as_ref().map(|input| input.focus_handle(cx));
         let is_focused = focus.is_some_and(|focus| focus.is_focused(window));
-        boxed(SharedString::from(name.clone()), is_focused, theme)
+        self.boxed(SharedString::from(name.clone()), is_focused, theme, cx)
             .debug_selector(|| format!("field {name}"))
             .min_w_0()
             .children(input)
@@ -991,7 +1194,7 @@ impl Editor {
         let input = field.map(|field| field.input.clone());
         let focus = input.as_ref().map(|input| input.focus_handle(cx));
         let is_focused = focus.is_some_and(|focus| focus.is_focused(window));
-        boxed(SharedString::from(name.clone()), is_focused, theme)
+        self.boxed(SharedString::from(name.clone()), is_focused, theme, cx)
             .debug_selector(|| format!("field {name}"))
             .w(px(138.))
             .flex_none()
@@ -1001,6 +1204,44 @@ impl Editor {
             .child(swatch)
             .children(input)
     }
+
+    /// The frame of a text field.
+    fn boxed(
+        &self,
+        id: SharedString,
+        is_focused: bool,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        div()
+            .id(id)
+            .h(px(ROW))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded(px(8.))
+            .bg(theme.panel)
+            .border_1()
+            .border_color(if is_focused {
+                theme.accent
+            } else {
+                theme.track
+            })
+            .cursor_text()
+            // Most of the window does not take the focus away.
+            .when(is_focused, |field| {
+                field.on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                    window.focus(&this.deck_focus, cx);
+                    this.document.end_field();
+                }))
+            })
+    }
+}
+
+/// Plugins name the address, so nothing else is opened.
+fn is_web(address: &str) -> bool {
+    address.starts_with("https://") || address.starts_with("http://")
 }
 
 fn number_value(number: f64) -> Value {
@@ -1010,26 +1251,6 @@ fn number_value(number: f64) -> Value {
     } else {
         json!(number)
     }
-}
-
-/// The frame of a text field.
-fn boxed(id: SharedString, is_focused: bool, theme: Theme) -> Stateful<Div> {
-    div()
-        .id(id)
-        .h(px(ROW))
-        .px(px(10.))
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .rounded(px(8.))
-        .bg(theme.panel)
-        .border_1()
-        .border_color(if is_focused {
-            theme.accent
-        } else {
-            theme.track
-        })
-        .cursor_text()
 }
 
 /// A small button with only an icon.
@@ -1051,7 +1272,11 @@ pub(super) fn tool(id: impl Into<SharedString>, icon: Icon, theme: Theme) -> Sta
     keyboard(button, theme)
 }
 
-fn row(label: impl Into<SharedString>, note: impl Into<SharedString>, theme: Theme) -> Div {
+pub(super) fn row(
+    label: impl Into<SharedString>,
+    note: impl Into<SharedString>,
+    theme: Theme,
+) -> Div {
     let (label, note): (SharedString, SharedString) = (label.into(), note.into());
     let label = div()
         .id(label.clone())

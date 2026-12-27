@@ -72,6 +72,12 @@ icons! {
     ArrowRight = "arrow-right",
     Browsers = "browsers",
     Stack = "stack",
+    ArrowUp = "arrow-up",
+    ArrowDown = "arrow-down",
+    ArrowSquareOut = "arrow-square-out",
+    Square = "square",
+    Rectangle = "rectangle",
+    Circle = "circle",
 }
 
 impl Icon {

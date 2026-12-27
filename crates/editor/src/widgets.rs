@@ -9,6 +9,9 @@ use gpui::{
     px, relative,
 };
 
+use usrdeck_core::action::Place;
+
+use crate::icon::Icon;
 use crate::motion::{fade_in, mix, spring};
 use crate::theme::{MONO, SANS, Theme};
 
@@ -118,6 +121,40 @@ pub fn window_glyph(path: &str, color: Rgba) -> gpui::Svg {
         .data(svg.as_bytes())
         .size(px(12.))
         .text_color(color)
+}
+
+/// Where an action fits, as the shapes of the deck. What is missing leaves its place free, so
+/// the columns line up.
+pub fn place_icons(places: &[Place], color: Rgba) -> Div {
+    let all = [
+        (Place::Key, Icon::Square),
+        (Place::Strip, Icon::Rectangle),
+        (Place::Dial, Icon::Circle),
+    ];
+    div()
+        .flex()
+        .flex_none()
+        .gap(px(5.))
+        .children(all.map(|(place, icon)| {
+            let fits = places.contains(&place);
+            div()
+                .size(px(12.))
+                .children(fits.then(|| icon.draw(12., color)))
+        }))
+}
+
+pub fn places_in_words(places: &[Place]) -> &'static str {
+    let has = |place| places.contains(&place);
+    match (has(Place::Key), has(Place::Strip), has(Place::Dial)) {
+        (true, true, true) => "Keys and touch strip, works with dials",
+        (true, true, false) => "Keys and touch strip",
+        (true, false, true) => "Keys and dials",
+        (true, false, false) => "Keys",
+        (false, true, true) => "Touch strip, works with dials",
+        (false, true, false) => "Touch strip",
+        (false, false, true) => "Dials",
+        (false, false, false) => "",
+    }
 }
 
 /// A button that can be the main one of its page, and can be off.
@@ -231,8 +268,11 @@ pub fn wide_setting(
 }
 
 /// Holds the `segment`s of one choice.
-pub fn segments(theme: Theme) -> Div {
+/// The name keeps choices with the same text in other rows apart. Sharing their state would lose
+/// clicks.
+pub fn segments(name: impl Into<SharedString>, theme: Theme) -> Stateful<Div> {
     div()
+        .id(name.into())
         .flex()
         .flex_none()
         .p(px(3.))

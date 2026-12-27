@@ -313,7 +313,7 @@ impl Render for IconPicker {
             packs.filter(|pack| pack.family == open.family).collect()
         });
         let styles = (styles.len() > 1).then(|| {
-            segments(theme).children(styles.into_iter().map(|pack| {
+            segments("styles", theme).children(styles.into_iter().map(|pack| {
                 let id = pack.id.clone();
                 segment(pack.style.clone(), pack.id == self.pack, theme)
                     .on_click(cx.listener(move |this, _, _, cx| this.open_pack(&id, cx)))

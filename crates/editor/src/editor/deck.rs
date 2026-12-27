@@ -19,7 +19,11 @@ use crate::widgets::tip;
 const PITCH: f32 = 200.;
 const KEY: f32 = 136.;
 const ROW: f32 = 164.;
-const LANE: f32 = 40.;
+const LANE: f32 = 48.;
+/// The icon at the bottom of the lane.
+const LINK: f32 = 20.;
+/// From the strip to the bend of a line that goes sideways.
+const BEND: f32 = 6.;
 const DIAL: f32 = 96.;
 const EDGE: f32 = 30.;
 
@@ -35,7 +39,14 @@ impl Scale {
     pub(super) fn fitting(shape: Shape, width: f32, height: f32) -> Self {
         let wide = width_of(shape) + 2. * EDGE;
         let high = height_of(shape) + 2. * EDGE;
-        Self((width / wide).min(height / high).clamp(0.3, 0.95))
+        let scale = (width / wide).min(height / high).clamp(0.3, 0.95);
+        // So that columns have whole pixels too, and lie below each other everywhere.
+        Self((scale * 100.).floor() / 100.)
+    }
+
+    pub(super) fn width(self, shape: Shape) -> f32 {
+        // With the border.
+        f32::from(self.of(width_of(shape)) + self.of(EDGE) * 2.) + 2.
     }
 
     fn of(self, length: f32) -> Pixels {
@@ -345,6 +356,7 @@ impl Editor {
             }))
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
                     if let Some(x) = this.on_strip(event.position().x) {
                         this.click(Spot::Gap(x.max(0.) as u32), event.modifiers(), window, cx);
                     }
@@ -491,8 +503,8 @@ impl Editor {
             [Spot::Widget(id)] => Some(id.clone()),
             _ => None,
         };
-        // The icon needs its room in small windows too.
-        let lane = scale.of(LANE).max(px(28.));
+        // The line has to be seen above the icon in small windows too.
+        let lane = scale.of(LANE).max(px(LINK + BEND + 10.));
         let column = width_of(self.shape) / f32::from(self.shape.dials.max(1));
         let links = (0..self.shape.dials).map(|dial| {
             let middle = (f32::from(dial) + 0.5) * column;
@@ -526,12 +538,14 @@ impl Editor {
                 .w(px(40.))
                 .h(lane)
                 .flex()
-                .items_center()
+                .items_end()
                 .justify_center()
                 .child(
                     div()
-                        .px(px(3.))
-                        .py(px(2.))
+                        .size(px(LINK))
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .rounded(px(5.))
                         .bg(theme.raised)
                         .when(!is_shown, |icon| {
@@ -545,42 +559,28 @@ impl Editor {
                         ),
                 );
             let line = linked.map(|widget| {
-                // To the nearest place of the widget, straight up if it is right above.
-                let (from, to) = (widget.x as f32 + 8., (widget.x + widget.width) as f32 - 8.);
-                let end = middle.clamp(from, to);
-                let line = div().absolute().bg(color);
-                let up = line
-                    .top_0()
-                    .h(lane)
-                    .w(px(2.))
-                    .left(scale.of(middle) - px(1.));
-                let is_beside = (end - middle).abs() > 1.;
-                let bow = div()
-                    .absolute()
-                    .bg(color)
-                    .top(px(4.))
-                    .h(px(2.))
-                    .left(scale.of(end.min(middle)) - px(1.))
-                    .w(scale.of((end - middle).abs()) + px(2.));
-                let end = div()
-                    .absolute()
-                    .bg(color)
-                    .top_0()
-                    .h(px(6.))
-                    .w(px(2.))
-                    .left(scale.of(end) - px(1.));
+                // Straight up below the widget, else to its nearest place.
+                let (from, to) = (widget.x as f32, (widget.x + widget.width) as f32);
+                let is_below = (from + 2. ..=to - 2.).contains(&middle);
+                let end = middle.clamp(from + 8., (to - 8.).max(from + 8.));
+                let (start, end) = (scale.of(middle) - px(1.), scale.of(end) - px(1.));
+                let part = |left: Pixels, top: f32, width: Pixels, height: Pixels| {
+                    let part = div().absolute().bg(color);
+                    part.left(left).top(px(top)).w(width).h(height)
+                };
+                let up = lane - px(LINK);
+                if is_below {
+                    return div().child(part(start, 0., px(2.), up));
+                }
                 div()
-                    .when(!is_beside, |line| line.child(up))
-                    .when(is_beside, |line| {
-                        let up = div().absolute().bg(color).w(px(2.));
-                        line.child(
-                            up.top(px(4.))
-                                .h(lane - px(4.))
-                                .left(scale.of(middle) - px(1.)),
-                        )
-                        .child(bow)
-                        .child(end)
-                    })
+                    .child(part(start, BEND, px(2.), up - px(BEND)))
+                    .child(part(
+                        start.min(end),
+                        BEND,
+                        (end - start).abs() + px(2.),
+                        px(2.),
+                    ))
+                    .child(part(end, 0., px(2.), px(BEND)))
             });
             let button = match (goal, name) {
                 (Some(goal), Some(name)) => {

@@ -15,7 +15,7 @@ use usrdeck_core::version::version;
 use super::view::panel;
 use super::*;
 use crate::icon::Icon;
-use crate::settings::ThemeChoice;
+use crate::settings::{Logo, ThemeChoice};
 use crate::theme::{MONO, Theme};
 use crate::widgets::{
     action_button, button, keyboard, mono, segment, segments, setting, setting_label, setting_row,
@@ -79,6 +79,14 @@ pub(super) enum Category {
     Plugins,
     Shortcuts,
     About,
+}
+
+pub(super) fn usrdeck_logo(theme: Theme) -> &'static Arc<Image> {
+    if theme.dark {
+        &LOGO_ON_DARK
+    } else {
+        &LOGO_ON_LIGHT
+    }
 }
 
 impl Category {
@@ -156,6 +164,47 @@ impl Editor {
         cx.refresh_windows();
     }
 
+    /// Settings that the daemon keeps.
+    fn change_daemon(&mut self, change: impl FnOnce(&mut DaemonSettings), cx: &mut Context<Self>) {
+        let Some(settings) = &mut self.daemon else {
+            return;
+        };
+        let before = settings.clone();
+        change(settings);
+        if *settings != before {
+            self.link.send(Call::SaveSettings(settings.clone()));
+            cx.notify();
+        }
+    }
+
+    pub(super) fn hear_settings(&mut self, settings: DaemonSettings, cx: &mut Context<Self>) {
+        let accent = settings.accent.clone();
+        self.daemon = Some(settings);
+        if !self.settings.accent_shared && self.settings.accent.is_some() {
+            // Chosen before the daemon could know it.
+            self.share_accent(cx);
+        } else if accent != self.settings.accent {
+            let text = accent.clone().unwrap_or_default();
+            self.accent_seen.clone_from(&text);
+            self.accent.update(cx, |input, cx| input.set_text(text, cx));
+            self.change_settings(
+                |settings| {
+                    settings.accent = accent;
+                    settings.accent_shared = true;
+                },
+                cx,
+            );
+        }
+    }
+
+    /// The deck draws with the accent color too.
+    fn share_accent(&mut self, cx: &mut Context<Self>) {
+        let accent = self.settings.accent.clone();
+        let is_known = self.daemon.is_some() && self.connection == Connection::Online;
+        self.change_settings(|settings| settings.accent_shared = is_known, cx);
+        self.change_daemon(|settings| settings.accent = accent, cx);
+    }
+
     pub(super) fn accent_typed(&mut self, cx: &mut Context<Self>) {
         let text = self.accent.read(cx).text().to_string();
         if text == self.accent_seen {
@@ -165,6 +214,7 @@ impl Editor {
         match read_accent(&text) {
             Some(accent) if accent != self.settings.accent => {
                 self.change_settings(|settings| settings.accent = accent, cx);
+                self.share_accent(cx);
             }
             Some(_) => {}
             None => {
@@ -180,6 +230,7 @@ impl Editor {
         self.accent.update(cx, |input, cx| input.set_text(text, cx));
         let accent = accent.map(String::from);
         self.change_settings(|settings| settings.accent = accent, cx);
+        self.share_accent(cx);
     }
 
     fn set_autostart(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -350,9 +401,19 @@ impl Editor {
             ("Light", ThemeChoice::Light),
             ("Dark", ThemeChoice::Dark),
         ];
-        let choice = segments(theme).children(themes.map(|(name, value)| {
+        let choice = segments("themes", theme).children(themes.map(|(name, value)| {
             segment(name, value == self.settings.theme, theme).on_click(cx.listener(
                 move |this, _, _, cx| this.change_settings(|settings| settings.theme = value, cx),
+            ))
+        }));
+        let logos = [
+            ("#usrdeck", Logo::Full),
+            ("#u", Logo::Short),
+            ("None", Logo::None),
+        ];
+        let logo = segments("logos", theme).children(logos.map(|(name, value)| {
+            segment(name, value == self.settings.logo, theme).on_click(cx.listener(
+                move |this, _, _, cx| this.change_settings(|settings| settings.logo = value, cx),
             ))
         }));
         let rows = vec![
@@ -364,6 +425,8 @@ impl Editor {
                 theme,
             )
             .into_any_element(),
+            wide_setting("Logo", "At the top left of the window", logo, narrow, theme)
+                .into_any_element(),
             wide_setting(
                 "Accent color",
                 "For what is selected or active",
@@ -696,11 +759,7 @@ fn shortcuts(theme: Theme) -> AnyElement {
 }
 
 fn about(theme: Theme) -> Vec<AnyElement> {
-    let logo = if theme.dark {
-        &LOGO_ON_DARK
-    } else {
-        &LOGO_ON_LIGHT
-    };
+    let logo = usrdeck_logo(theme);
     let head = div()
         .p(px(24.))
         .flex()

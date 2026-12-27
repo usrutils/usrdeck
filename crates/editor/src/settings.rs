@@ -17,12 +17,25 @@ pub enum ThemeChoice {
     Dark,
 }
 
+/// What stands at the top left of the window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Logo {
+    #[default]
+    Full,
+    Short,
+    None,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Settings {
     pub theme: ThemeChoice,
     /// `#rrggbb`. Without it the green of usrdeck.
     pub accent: Option<String>,
+    /// The daemon knows the accent color. It has the last word from then on.
+    pub accent_shared: bool,
+    pub logo: Logo,
     /// A press on the real deck selects what was pressed.
     pub select_on_press: bool,
 }
@@ -63,6 +76,8 @@ mod tests {
         let settings = Settings {
             theme: ThemeChoice::Dark,
             accent: Some("#8b61e3".into()),
+            logo: Logo::Short,
+            accent_shared: true,
             select_on_press: true,
         };
         save(&file, &settings).unwrap();

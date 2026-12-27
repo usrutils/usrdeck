@@ -16,7 +16,7 @@ use crate::input::{Input, InputEvent};
 use crate::motion::drop_in;
 use crate::pack::Drawn;
 use crate::theme::Theme;
-use crate::widgets::mono;
+use crate::widgets::{mono, place_icons, places_in_words, tip};
 
 const SHOWN: usize = 50;
 
@@ -95,8 +95,13 @@ pub struct Quick {
 impl EventEmitter<Option<Goal>> for Quick {}
 
 impl Quick {
-    pub fn new(goals: Vec<Goal>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| Input::new("", "Actions, pages and profiles", cx));
+    pub fn new(
+        goals: Vec<Goal>,
+        placeholder: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let input = cx.new(|cx| Input::new("", placeholder, cx));
         window.focus(&input.focus_handle(cx), cx);
         let subscriptions = [
             cx.observe(&input, |this, input, cx| {
@@ -180,6 +185,16 @@ impl Render for Quick {
                         .text_color(theme.muted)
                         .child(more),
                 )
+                .children(if let Goal::Action { info, .. } = goal {
+                    Some(
+                        div()
+                            .id("places")
+                            .child(place_icons(&info.places, theme.muted))
+                            .tooltip(tip(places_in_words(&info.places))),
+                    )
+                } else {
+                    None
+                })
                 .on_mouse_move(cx.listener(move |this, _, _, cx| {
                     if this.chosen != row {
                         this.chosen = row;

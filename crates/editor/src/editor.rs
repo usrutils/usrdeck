@@ -17,7 +17,9 @@ use gpui::{
 };
 use image::{Frame, RgbaImage};
 use usrdeck_core::action::{ActionInfo, Place};
-use usrdeck_core::ipc::{Call, Input as Press, Part, PluginInfo, Status};
+use usrdeck_core::ipc::{
+    Call, Input as Press, Part, PluginInfo, Settings as DaemonSettings, Status,
+};
 use usrdeck_core::model::{Item, Look, Page, Profile};
 use usrdeck_core::provider::Command;
 
@@ -38,6 +40,7 @@ use crate::theme;
 mod actions_list;
 mod deck;
 mod drag;
+mod gestures;
 mod inspector;
 mod menus;
 mod settings_page;
@@ -84,6 +87,15 @@ enum Renaming {
     Profile,
 }
 
+/// A name that is being edited in its place. It hears its own field, so nothing else that opens
+/// can cut that off.
+struct Rename {
+    what: Renaming,
+    input: Entity<Input>,
+    is_left: bool,
+    _heard: Subscription,
+}
+
 pub struct Editor {
     document: Document,
     link: Link,
@@ -91,6 +103,10 @@ pub struct Editor {
     status: Option<Status>,
     actions: Rc<Vec<ActionInfo>>,
     plugins: Vec<PluginInfo>,
+    /// The settings of the daemon. None: not known.
+    daemon: Option<DaemonSettings>,
+    /// Which slide each slideshow is at.
+    slides: HashMap<String, usize>,
     shape: Shape,
     /// The profile and page that the deck shows. Pictures belong to them.
     on_deck: Option<(String, String)>,
@@ -113,6 +129,9 @@ pub struct Editor {
     strip_bounds: Rc<Cell<Bounds<Pixels>>>,
 
     fields: Fields,
+    /// The extra whose settings are shown.
+    open_extra: Option<String>,
+    advanced_open: bool,
     inspector_scroll: ScrollHandle,
     search: Entity<Input>,
     query: String,
@@ -135,12 +154,15 @@ pub struct Editor {
     icon_picker: Option<Entity<IconPicker>>,
     color_picker: Option<Entity<ColorPicker>>,
     quick: Option<Entity<Quick>>,
-    renaming: Option<(Renaming, Entity<Input>)>,
+    renaming: Option<Rename>,
     popup: Vec<Subscription>,
     notice: Option<Notice>,
     notice_ends: Option<Task<()>>,
     /// The mouse went down on the title bar.
     moving: bool,
+    mouse_held: bool,
+    /// Something was open when the mouse went down, and this click only closes it.
+    closes_popup: bool,
 
     focus: FocusHandle,
     deck_focus: FocusHandle,
@@ -188,6 +210,12 @@ impl Editor {
             cx.subscribe_in(&search, window, Self::search_event),
             cx.observe(&accent, |this, _, cx| this.accent_typed(cx)),
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
+            cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.mouse_held = false;
+                    this.end_rename(true, window, cx);
+                }
+            }),
             cx.intercept_keystrokes(move |event, _, cx| {
                 this.update(cx, |this, cx| this.record_shortcut(event, cx))
                     .ok();
@@ -207,6 +235,8 @@ impl Editor {
             status: None,
             actions: Rc::default(),
             plugins: Vec::new(),
+            daemon: None,
+            slides: HashMap::new(),
             shape: Shape::default(),
             on_deck: None,
             asked: None,
@@ -221,6 +251,8 @@ impl Editor {
             resizing: None,
             strip_bounds: Rc::default(),
             fields: Fields::default(),
+            open_extra: None,
+            advanced_open: false,
             inspector_scroll: ScrollHandle::new(),
             search,
             query: String::new(),
@@ -245,6 +277,8 @@ impl Editor {
             notice: None,
             notice_ends: None,
             moving: false,
+            mouse_held: false,
+            closes_popup: false,
             focus: cx.focus_handle(),
             deck_focus,
             _listen: listen,
@@ -289,9 +323,14 @@ impl Editor {
                 self.refresh_fields(cx);
             }
             News::Plugins(plugins) => self.plugins = plugins,
+            News::Settings(settings) => self.hear_settings(settings, cx),
+            News::Statistics(_) => {}
+            News::Slide { show, index } => {
+                self.slides.insert(show, index as usize);
+            }
             News::Profile(profile) => {
                 self.sent.remove(&profile.id);
-                self.document.daemon_has(profile);
+                self.document.daemon_has(*profile);
                 self.cut_strip(cx);
                 self.changed(cx);
             }
@@ -313,7 +352,7 @@ impl Editor {
             News::Input(press) => self.pressed_on_deck(press, cx),
             News::ActionFailed { item, message } => {
                 let name = self.document.page().and_then(|page| {
-                    let item = page.items().find(|other| other.id == item)?;
+                    let item = page.find(&item)?;
                     Some(self.name_of(item))
                 });
                 let text = match name {
@@ -641,7 +680,7 @@ impl Editor {
         keys.into_iter().map(Spot::Key).collect()
     }
 
-    /// Drops what is not there any more. Something always stays selected.
+    /// Drops what is not there any more.
     fn keep_selection(&mut self) {
         let shape = self.shape;
         if let Some(page) = self.document.page() {
@@ -650,13 +689,27 @@ impl Editor {
                 Spot::Dial(dial) => *dial < shape.dials,
                 Spot::Widget(_) => spot::item(page, spot).is_some(),
                 Spot::Gap(x) => shape.strip.is_some_and(|strip| {
-                    strip::fit(page, strip, i64::from(*x), 1, None, false).is_some()
+                    let mut gaps = strip::gaps(page, strip, None).into_iter();
+                    gaps.any(|(from, to)| to - from >= strip::MIN_WIDTH && (from..=to).contains(x))
                 }),
             });
         }
-        if self.selected.is_empty() {
-            self.selected.push(Spot::Key(0));
+    }
+
+    /// A click on empty space around the keys.
+    fn click_nothing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.closes_popup {
+            window.focus(&self.deck_focus, cx);
+            self.select(Vec::new(), cx);
         }
+    }
+
+    fn mouse_down(&mut self) {
+        self.mouse_held = true;
+        self.closes_popup = self.menu.is_some()
+            || self.icon_picker.is_some()
+            || self.color_picker.is_some()
+            || self.quick.is_some();
     }
 
     fn cursor(&self) -> Spot {
@@ -665,6 +718,10 @@ impl Editor {
 
     /// Puts an action on a place. None: on the selected one.
     fn add(&mut self, action: &ActionInfo, spot: Option<Spot>, cx: &mut Context<Self>) {
+        if spot.is_none() && self.selected.is_empty() {
+            let text = "Select a key, a dial or a part of the touch strip first.";
+            return self.tell_problem(text, cx);
+        }
         let spot = spot.unwrap_or_else(|| self.cursor());
         if !action.places.contains(&spot.place()) {
             let place = match spot.place() {
@@ -817,12 +874,16 @@ impl Editor {
     fn select_none(&mut self, _: &SelectNone, window: &mut Window, cx: &mut Context<Self>) {
         if cx.stop_active_drag(window) {
             self.hint = None;
+        } else if self.renaming.is_some() {
+            self.end_rename(false, window, cx);
         } else if self.resizing.take().is_some() || self.close_popups(window, cx) {
         } else if self.settings_open.take().is_some() || !self.deck_focus.is_focused(window) {
             window.focus(&self.deck_focus, cx);
         } else {
-            let cursor = self.cursor();
-            self.select(vec![cursor], cx);
+            // First only the one with the keyboard stays, then none.
+            let last = self.selected.split_off(self.selected.len().max(1) - 1);
+            let keep = !self.selected.is_empty();
+            self.select(if keep { last } else { Vec::new() }, cx);
         }
         cx.notify();
     }
@@ -833,17 +894,21 @@ impl Editor {
             || self.color_picker.is_some()
             || self.quick.is_some()
             || self.renaming.is_some();
-        self.menu = None;
-        self.icon_picker = None;
-        self.color_picker = None;
-        self.quick = None;
-        self.renaming = None;
-        self.popup.clear();
+        self.end_rename(true, window, cx);
+        self.drop_popups();
         if any {
             window.focus(&self.deck_focus, cx);
             cx.notify();
         }
         any
+    }
+
+    fn drop_popups(&mut self) {
+        self.menu = None;
+        self.icon_picker = None;
+        self.color_picker = None;
+        self.quick = None;
+        self.popup.clear();
     }
 
     /// The place beside the cursor, over the keys, the strip and the dials.
@@ -918,6 +983,9 @@ impl Editor {
     }
 
     fn go(&mut self, columns: i32, rows: i32, cx: &mut Context<Self>) {
+        if self.selected.is_empty() {
+            return self.select(vec![Spot::Key(0)], cx);
+        }
         if let Some(spot) = self.beside(columns, rows) {
             self.select(vec![spot], cx);
         }
@@ -1087,7 +1155,9 @@ impl Editor {
 
     // Renaming
 
+    /// Only one name at a time, and nothing else is open meanwhile.
     fn rename(&mut self, what: Renaming, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_popups(window, cx);
         let name = match &what {
             Renaming::Page(id) => {
                 let profile = self.document.profile();
@@ -1102,22 +1172,32 @@ impl Editor {
             input
         });
         window.focus(&input.focus_handle(cx), cx);
-        self.popup = vec![
-            cx.subscribe_in(&input, window, |this, _, event, window, cx| {
-                // Leaving the field keeps the name, only Escape does not.
-                match event {
-                    InputEvent::Submit | InputEvent::Leave => this.end_rename(true, window, cx),
-                    InputEvent::Cancel => this.end_rename(false, window, cx),
-                    _ => {}
-                }
-            }),
-        ];
-        self.renaming = Some((what, input));
+        let heard = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+            InputEvent::Submit => this.end_rename(true, window, cx),
+            InputEvent::Cancel => this.end_rename(false, window, cx),
+            // Until the button is up, or the tabs would move away below the mouse.
+            InputEvent::Leave if this.mouse_held => this.leave_rename(),
+            InputEvent::Leave => this.end_rename(true, window, cx),
+            _ => {}
+        });
+        self.renaming = Some(Rename {
+            what,
+            input,
+            is_left: false,
+            _heard: heard,
+        });
         cx.notify();
     }
 
+    /// The mouse went down somewhere else. The name is kept when it comes up.
+    fn leave_rename(&mut self) {
+        if let Some(rename) = &mut self.renaming {
+            rename.is_left = true;
+        }
+    }
+
     fn end_rename(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((what, input)) = self.renaming.take() else {
+        let Some(Rename { what, input, .. }) = self.renaming.take() else {
             return;
         };
         let name = input.read(cx).text().trim().to_string();
@@ -1145,6 +1225,9 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // They share the subscription, so only one of them can be open.
+        self.end_rename(true, window, cx);
+        self.drop_popups();
         let menu = cx.new(|cx| Menu::new(menu::tidy(items), at, window, cx));
         self.popup = vec![cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
             this.menu = None;
@@ -1171,6 +1254,18 @@ impl Editor {
             } else {
                 self.brightness_held = false;
             }
+        }
+    }
+
+    /// Before anybody else hears of it, so a click finds the name already saved.
+    fn mouse_released(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mouse_held = false;
+        if self.renaming.as_ref().is_some_and(|rename| rename.is_left) {
+            self.end_rename(true, window, cx);
+        }
+        // A press on something without focus gives it to the window, where the arrows do nothing.
+        if self.focus.is_focused(window) {
+            window.focus(&self.deck_focus, cx);
         }
     }
 
@@ -1202,6 +1297,7 @@ fn new_item(action: &ActionInfo) -> Item {
         settings: serde_json::Value::Object(settings),
         look: Look::default(),
         extras: Vec::new(),
+        menu: None,
     }
 }
 

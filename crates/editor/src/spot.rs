@@ -187,11 +187,14 @@ pub fn add_widget(page: &mut Page, strip: Strip, item: Item, (x, width): (u32, u
     spot
 }
 
+/// With new ids, also for its extras and the buttons of its menu.
 pub fn copy_of(item: &Item) -> Item {
-    Item {
-        id: new_id(),
-        ..item.clone()
+    let mut item = item.clone();
+    item.id = new_id();
+    for part in item.parts_mut() {
+        part.id = new_id();
     }
+    item
 }
 
 /// Moves or copies one item. Two items change places when both fit there.
@@ -441,6 +444,7 @@ pub mod tests {
             settings: Value::Null,
             look: Look::default(),
             extras: Vec::new(),
+            menu: None,
         }
     }
 

@@ -3,17 +3,26 @@
 
 //! The title bar with profile and pages, and how the parts of the window are arranged.
 
-use gpui::{AnyElement, Div, FontWeight, MouseButton, MouseDownEvent, Stateful, div};
+use gpui::{
+    AnimationExt, AnyElement, Div, FontWeight, MouseButton, MouseDownEvent, Stateful, div, img,
+};
 
 use super::deck::Scale;
 use super::inspector::tool;
+use super::settings_page::usrdeck_logo;
 use super::*;
 use crate::frame::{frame, rounding, window_buttons};
 use crate::icon::Icon;
+use crate::motion::spring;
+use crate::settings::Logo;
 use crate::theme::{MONO, SANS, Theme};
 use crate::widgets::{action_button, button, heading, keyboard, no_drag, tip, window_glyph};
 
 const TITLE_BAR: f32 = 52.;
+const LOGO_HEIGHT: f32 = 26.;
+const LOGO_WIDTH: f32 = 132.6;
+/// Ends between the u and the s.
+const SHORT_LOGO_WIDTH: f32 = 42.9;
 const CROSS: &str = "M1.5 1.5L10.5 10.5M10.5 1.5L1.5 10.5";
 /// The settings of an item need at least this much below the deck.
 const INSPECTOR: f32 = 262.;
@@ -102,6 +111,10 @@ impl Render for Editor {
                 this.rename(Renaming::Page(page), window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleSettings, _, cx| this.toggle_settings(cx)))
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.mouse_down()))
+            .capture_any_mouse_up(
+                cx.listener(|this, _, window, cx| this.mouse_released(window, cx)),
+            )
             .on_mouse_move(cx.listener(Self::mouse_moved))
             .on_mouse_up(
                 MouseButton::Left,
@@ -160,13 +173,18 @@ impl Editor {
         let taken = if status.is_some() { 44. } else { 0. };
         let room = (height - INSPECTOR - 40. - taken).max(180.);
         let scale = Scale::fitting(self.shape, width - 48., room);
+        // In the middle, but on whole pixels, or thin lines would blur.
+        let left = ((width - scale.width(self.shape)) / 2.).floor();
         page.children(status)
             .child(
                 div()
+                    .id("around the deck")
+                    .debug_selector(|| "around the deck".into())
+                    .on_click(cx.listener(|this, _, window, cx| this.click_nothing(window, cx)))
                     .flex_none()
                     .py(px(20.))
+                    .pl(px(left.max(0.)))
                     .flex()
-                    .justify_center()
                     .child(self.deck(scale, theme, cx)),
             )
             .child(div().h(px(1.)).flex_none().bg(theme.border))
@@ -266,6 +284,7 @@ impl Editor {
                     window.zoom_window();
                 }
             })
+            .child(self.logo(narrow, theme))
             .children(self.profile_button(theme, cx))
             .child(self.page_tabs(theme, cx))
             .child(self.deck_state(narrow, theme))
@@ -307,6 +326,34 @@ impl Editor {
             .children(window_buttons(theme, window).map(|buttons| div().ml(px(14.)).child(buttons)))
     }
 
+    fn logo(&self, narrow: bool, theme: Theme) -> impl IntoElement + use<> {
+        let shown = match self.settings.logo {
+            Logo::Full if !narrow => LOGO_WIDTH,
+            Logo::None => 0.,
+            _ => SHORT_LOGO_WIDTH,
+        };
+        let logo = img(Arc::clone(usrdeck_logo(theme)))
+            .h(px(LOGO_HEIGHT))
+            .w(px(LOGO_WIDTH))
+            .flex_none();
+        div()
+            .debug_selector(|| "logo".into())
+            .flex_none()
+            .h(px(LOGO_HEIGHT))
+            .overflow_hidden()
+            .child(logo)
+            .with_spring("logo", spring(shown), |corner, width| {
+                let width = width.clamp(0., LOGO_WIDTH);
+                let part = (width / SHORT_LOGO_WIDTH).min(1.);
+                // The gaps around it go away with it.
+                corner
+                    .w(px(width))
+                    .ml(px(part * 6.))
+                    .mr(px(part * 12.))
+                    .opacity(part)
+            })
+    }
+
     fn bar_tool(&self, id: &'static str, icon: Icon, enabled: bool, theme: Theme) -> Stateful<Div> {
         let color = if enabled { theme.text } else { theme.track };
         no_drag(
@@ -328,7 +375,12 @@ impl Editor {
         )
     }
 
-    fn name_field(input: &Entity<Input>, width: f32, theme: Theme) -> Stateful<Div> {
+    fn name_field(
+        input: &Entity<Input>,
+        width: f32,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         no_drag(div().id("name field"))
             .debug_selector(|| "name field".into())
             .h(px(34.))
@@ -342,12 +394,19 @@ impl Editor {
             .border_1()
             .border_color(theme.accent)
             .child(input.clone())
+            // Most of the window does not take the focus away.
+            .on_mouse_down_out(cx.listener(|this, _, _, _| this.leave_rename()))
     }
 
     fn profile_button(&self, theme: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let profile = self.document.profile()?;
-        if let Some((Renaming::Profile, input)) = &self.renaming {
-            return Some(Self::name_field(input, 180., theme).into_any_element());
+        if let Some(Rename {
+            what: Renaming::Profile,
+            input,
+            ..
+        }) = &self.renaming
+        {
+            return Some(Self::name_field(input, 180., theme, cx).into_any_element());
         }
         let name = SharedString::from(profile.name.clone());
         let button = no_drag(div().id("profile"))
@@ -397,10 +456,14 @@ impl Editor {
         let pages = profile.pages.iter().enumerate();
         let tabs: Vec<_> = pages
             .map(|(ix, page)| {
-                if let Some((Renaming::Page(id), input)) = &self.renaming
+                if let Some(Rename {
+                    what: Renaming::Page(id),
+                    input,
+                    ..
+                }) = &self.renaming
                     && *id == page.id
                 {
-                    return Self::name_field(input, 140., theme).into_any_element();
+                    return Self::name_field(input, 140., theme, cx).into_any_element();
                 }
                 self.page_tab(ix, page, page.id == open, count > 1, theme, cx)
                     .into_any_element()
@@ -674,7 +737,7 @@ impl Editor {
             info: Rc::new(info.clone()),
         });
         goals.extend(actions);
-        let quick = cx.new(|cx| Quick::new(goals, window, cx));
+        let quick = cx.new(|cx| Quick::new(goals, "Actions, pages and profiles", window, cx));
         self.popup = vec![cx.subscribe_in(
             &quick,
             window,

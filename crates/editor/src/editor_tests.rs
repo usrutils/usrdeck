@@ -7,7 +7,7 @@ use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, siz
 use serde_json::json;
 use usrdeck_core::action::{Choice, Field, FieldKind};
 use usrdeck_core::ipc::Input as Press;
-use usrdeck_core::model::DeckInfo;
+use usrdeck_core::model::{DeckInfo, Gesture};
 
 use super::*;
 
@@ -17,6 +17,8 @@ fn field(key: &str, default: serde_json::Value, kind: FieldKind) -> Field {
         label: key.into(),
         note: String::new(),
         default,
+        advanced: false,
+        help: None,
         kind,
     }
 }
@@ -33,6 +35,7 @@ pub fn actions() -> Vec<ActionInfo> {
         fields: Vec::new(),
         settings_page: None,
         help: None,
+        menu: None,
     };
     let all = [Place::Key, Place::Dial, Place::Strip];
     let choice = |name: &str| Choice {
@@ -94,6 +97,7 @@ fn item(id: &str, action: &str) -> Item {
         settings: json!({}),
         look: Look::default(),
         extras: Vec::new(),
+        menu: None,
     }
 }
 
@@ -116,6 +120,7 @@ fn profile() -> Profile {
         id: "one".into(),
         name: "One".into(),
         pages: vec![page, second],
+        pinned: Page::default(),
     }
 }
 
@@ -131,6 +136,7 @@ fn status(page: &str) -> Status {
             dials: 4,
             strip: Some((800, 100)),
             simulated: true,
+            touch_keys: 0,
         }),
         problem: None,
         profile: "one".into(),
@@ -521,6 +527,7 @@ fn settings_change_the_item(cx: &mut TestAppContext) {
     assert_eq!(title(&mut test).as_deref(), Some("Now"));
     test.keys("ctrl-z");
     assert_eq!(title(&mut test), None, "typing is one step");
+    test.click("advanced");
     test.click("swatch color");
     test.click("preset ff7a6e");
     assert_eq!(test.page().keys[&0].look.color.as_deref(), Some("#ff7a6e"));
@@ -560,7 +567,7 @@ fn saves_after_a_pause_and_follows_the_deck(cx: &mut TestAppContext) {
         panic!("{calls:?}");
     };
     assert_eq!(saved.pages[0].keys.len(), 1);
-    test.tell(News::Profile(saved.clone()));
+    test.tell(News::Profile(Box::new(saved.clone())));
     assert!(test.calls().is_empty());
 
     // From here to the deck.
@@ -683,4 +690,408 @@ fn the_window_can_be_narrow(cx: &mut TestAppContext) {
     assert!(deck.right() < list.left(), "{deck:?} {list:?}");
     let inspector = test.cx.debug_bounds("inspector").unwrap();
     assert!(inspector.size.height > px(120.), "{inspector:?}");
+}
+
+fn extras(test: &Test<'_>) -> Vec<(Gesture, String)> {
+    let page = test
+        .editor
+        .read_with(&*test.cx, |this, _| this.document.page().cloned());
+    let extras = page.unwrap().strip[0].item.extras.clone();
+    let extras = extras.into_iter();
+    extras
+        .map(|extra| (extra.when, extra.item.action.replace("builtin/", "")))
+        .collect()
+}
+
+#[gpui::test]
+fn dials_get_their_own_actions(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(1500.)));
+    test.click("widget 200");
+    let (press, turn) = (Gesture::Press, Gesture::Turn);
+    // From the search.
+    test.click("add Press");
+    test.cx.simulate_input("vol");
+    test.keys("enter");
+    assert_eq!(extras(&test), [(press, "volume".into())]);
+    // From the list on the right. The clock does not fit on a dial.
+    test.drag_to("action builtin/volume", "gesture Turn", NONE);
+    test.drag_to("action builtin/clock", "gesture Turn", NONE);
+    let volume = || "volume".to_string();
+    assert_eq!(extras(&test), [(press, volume()), (turn, volume())]);
+    test.keys("ctrl-z");
+    assert_eq!(extras(&test), [(press, volume())]);
+    test.keys("ctrl-shift-z");
+    assert_eq!(extras(&test).len(), 2);
+    let id = test.page().strip[0].item.extras[0].item.id.clone();
+    test.click(&format!("remove {id}"));
+    assert_eq!(extras(&test), [(turn, volume())]);
+}
+
+#[gpui::test]
+fn extras_have_their_own_settings_and_order(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(1500.)));
+    let mut all = actions();
+    all[3].fields = vec![
+        field("mute", json!(false), FieldKind::Switch),
+        field(
+            "step",
+            json!(5),
+            FieldKind::Number {
+                min: 1.,
+                max: 20.,
+                step: 1.,
+            },
+        ),
+    ];
+    test.tell(News::Actions(all));
+    test.click("widget 200");
+    test.drag_to("action builtin/volume", "gesture Press", NONE);
+    test.drag_to("action builtin/volume", "gesture Press", NONE);
+    let ids = |test: &mut Test<'_>| -> Vec<String> {
+        let page = test.page();
+        let extras = page.strip[0].item.extras.iter();
+        extras.map(|extra| extra.item.id.clone()).collect()
+    };
+    let first = ids(&mut test);
+    // The new one is open. The widget has the same settings.
+    test.click(&format!("switch {} mute", first[1]));
+    test.click(&format!("setting {} step 1", first[1]));
+    let item = test.page().strip[0].item.clone();
+    assert_eq!(item.settings, json!({}));
+    assert_eq!(
+        item.extras[0].item.settings,
+        json!({"mute": false, "step": 5})
+    );
+    assert_eq!(
+        item.extras[1].item.settings,
+        json!({"mute": true, "step": 6})
+    );
+    test.click(&format!("Move up {}", first[1]));
+    assert_eq!(ids(&mut test), [first[1].clone(), first[0].clone()]);
+    // A copy is not the same item.
+    test.click("widget 200");
+    test.keys("ctrl-d");
+    let page = test.page();
+    let copy = page
+        .strip
+        .iter()
+        .find(|widget| widget.item.id != "w")
+        .unwrap();
+    assert_eq!(copy.item.extras.len(), 2);
+    assert!(
+        copy.item
+            .extras
+            .iter()
+            .all(|extra| !first.contains(&extra.item.id))
+    );
+}
+
+#[gpui::test]
+fn a_widget_without_a_dial_can_get_one(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.click("widget 200");
+    test.click("link 1");
+    assert!(test.page().strip[0].dials.is_empty());
+    assert!(!test.is_drawn("gesture Press"));
+    assert!(test.is_drawn("gesture Tap"));
+    // The row of the gestures is the last with this name.
+    test.click("choice 3");
+    assert_eq!(test.page().strip[0].dials, [2]);
+    assert!(test.is_drawn("gesture Press"));
+}
+
+#[gpui::test]
+fn advanced_stays_open(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    assert!(!test.is_drawn("field accent"));
+    test.click("advanced");
+    test.click("field accent");
+    test.cx.simulate_input("ff8800");
+    test.click("key 1");
+    assert!(test.is_drawn("field accent"));
+    let page = test.page();
+    assert_eq!(page.keys[&0].look.accent.as_deref(), Some("#ff8800"));
+    assert_eq!(page.keys[&1].look.accent, None);
+}
+
+#[gpui::test]
+fn help_opens_in_the_browser(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    assert!(!test.is_drawn("help"));
+    let mut all = actions();
+    all[0].help = Some("https://deck.usrutils.org/guide/clock/".into());
+    all[1].help = Some("file:///etc/passwd".into());
+    test.tell(News::Actions(all));
+    test.click("help");
+    let opened = test.cx.opened_url();
+    assert_eq!(
+        opened.as_deref(),
+        Some("https://deck.usrutils.org/guide/clock/")
+    );
+    test.click("key 1");
+    assert!(!test.is_drawn("help"));
+}
+
+#[gpui::test]
+fn the_logo_can_be_chosen(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.click("settings");
+    test.click("choice #u");
+    let logo = |test: &Test<'_>| {
+        test.editor
+            .read_with(&*test.cx, |this, _| this.settings.logo)
+    };
+    assert_eq!(logo(&test), crate::settings::Logo::Short);
+    let saved = settings::load(&test.file).unwrap();
+    assert_eq!(saved.logo, crate::settings::Logo::Short);
+}
+
+#[gpui::test]
+fn the_deck_gets_the_accent_color(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.click("settings");
+    test.click("accent Violet");
+    (test.calls)();
+    let sent = |test: &mut Test<'_>| -> Vec<Option<String>> {
+        let calls = (test.calls)().into_iter();
+        let settings = calls.filter_map(|call| match call {
+            Call::SaveSettings(settings) => Some(settings.accent),
+            _ => None,
+        });
+        settings.collect()
+    };
+    // It was chosen before the daemon said what it has.
+    test.tell(News::Settings(DaemonSettings::default()));
+    assert_eq!(sent(&mut test), [Some("#8b61e3".to_string())]);
+    test.click("accent Teal");
+    assert_eq!(sent(&mut test), [Some("#068888".to_string())]);
+    // Somebody else changed it.
+    test.tell(News::Settings(DaemonSettings::default()));
+    assert!(sent(&mut test).is_empty());
+    let accent = |test: &Test<'_>| {
+        let settings = |this: &Editor, _: &gpui::App| this.settings.accent.clone();
+        test.editor.read_with(&*test.cx, settings)
+    };
+    assert_eq!(accent(&test), None);
+}
+
+#[gpui::test]
+fn a_click_on_nothing_clears_the_selection(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    let deck = test.cx.debug_bounds("deck").unwrap();
+    let around = test.cx.debug_bounds("around the deck").unwrap();
+    let (one, other) = (test.at("key 0"), test.at("key 5"));
+    let between = point((one.x + other.x) / 2., (one.y + other.y) / 2.);
+    let places = [
+        around.origin + point(px(5.), px(5.)),
+        deck.origin + point(px(3.), px(40.)),
+        between,
+    ];
+    for at in places {
+        test.click("key 1");
+        test.cx.simulate_click(at, NONE);
+        assert_eq!(test.selected(), [], "{at:?}");
+    }
+    // The keyboard starts at the first key again, and nothing lands there by accident.
+    let before = test.page();
+    test.click("action builtin/volume");
+    test.keys("ctrl-f enter");
+    assert_eq!(test.page(), before);
+    test.click("key 1");
+    test.cx.simulate_click(between, NONE);
+    test.keys("right");
+    assert_eq!(test.selected(), [Spot::Key(0)]);
+    // What is empty can be selected, also below the settings of something else.
+    test.click("key 6");
+    assert_eq!(test.selected(), [Spot::Key(6)]);
+    test.click("dial 3");
+    assert_eq!(test.selected(), [Spot::Dial(3)]);
+    let at = test.cx.debug_bounds("inspector").unwrap();
+    test.cx
+        .simulate_click(at.bottom_right() - point(px(20.), px(8.)), NONE);
+    assert_eq!(test.selected(), [Spot::Dial(3)]);
+}
+
+#[gpui::test]
+fn closing_and_dragging_keep_the_selection(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    let around = test.cx.debug_bounds("around the deck").unwrap();
+    let empty = around.origin + point(px(5.), px(5.));
+    test.click("key 1");
+    let at = test.at("key 1");
+    test.cx.simulate_mouse_down(at, MouseButton::Right, NONE);
+    test.cx.simulate_mouse_up(at, MouseButton::Right, NONE);
+    test.cx.run_until_parked();
+    let is_open = |test: &Test<'_>| {
+        test.editor
+            .read_with(&*test.cx, |this, _| this.menu.is_some())
+    };
+    assert!(is_open(&test));
+    test.cx.simulate_click(empty, NONE);
+    test.cx.run_until_parked();
+    assert!(!is_open(&test));
+    assert_eq!(test.selected(), [Spot::Key(1)]);
+    test.drag(at, empty, NONE);
+    assert_eq!(test.selected(), [Spot::Key(1)]);
+    let edge = test.at("right edge 200");
+    test.drag(edge, point(edge.x + px(60.), empty.y), NONE);
+    assert_eq!(test.selected(), [Spot::Widget("w".into())]);
+}
+
+#[gpui::test]
+fn a_gap_without_room_is_nothing(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.editor.update(&mut *test.cx, |this, cx| {
+        this.document.change_page(None, |page| {
+            let mut other = page.strip[0].clone();
+            other.item.id = "x".into();
+            other.dials.clear();
+            other.x = 410;
+            page.strip.push(other);
+        });
+        this.changed(cx);
+    });
+    test.cx.run_until_parked();
+    test.click("key 1");
+    let at = test.strip(405.);
+    test.cx.simulate_click(at, NONE);
+    assert_eq!(test.selected(), []);
+}
+
+impl Test<'_> {
+    fn right_click(&mut self, name: &str) {
+        let at = self.at(name);
+        self.cx.simulate_mouse_down(at, MouseButton::Right, NONE);
+        self.cx.simulate_mouse_up(at, MouseButton::Right, NONE);
+        self.cx.run_until_parked();
+    }
+
+    fn is_renaming(&mut self) -> bool {
+        self.cx.debug_bounds("name field").is_some()
+    }
+
+    fn start_rename(&mut self, way: &str) {
+        match way {
+            "menu" => {
+                self.right_click("page 0");
+                self.keys("down enter");
+            }
+            "double click" => {
+                let at = self.at("page 0");
+                for click_count in [1, 2] {
+                    let button = MouseButton::Left;
+                    self.cx.simulate_event(gpui::MouseDownEvent {
+                        position: at,
+                        modifiers: NONE,
+                        button,
+                        click_count,
+                        first_mouse: false,
+                    });
+                    self.cx.simulate_event(gpui::MouseUpEvent {
+                        position: at,
+                        modifiers: NONE,
+                        button,
+                        click_count,
+                    });
+                }
+                self.cx.run_until_parked();
+            }
+            _ => self.keys("f2"),
+        }
+        assert!(self.is_renaming(), "{way}");
+        self.cx.simulate_input("New");
+    }
+}
+
+#[gpui::test]
+fn renaming_always_ends(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    for way in ["menu", "double click", "f2"] {
+        for end in [
+            "enter",
+            "escape",
+            "nothing",
+            "key 1",
+            "page 1",
+            "actions",
+            "menu",
+            "menu enter",
+            "menu escape",
+        ] {
+            test.start_rename(way);
+            match end {
+                "enter" | "escape" => test.keys(end),
+                "nothing" => {
+                    let around = test.cx.debug_bounds("around the deck").unwrap();
+                    test.cx
+                        .simulate_click(around.origin + point(px(5.), px(5.)), NONE);
+                }
+                "menu" => test.right_click("key 1"),
+                "menu enter" | "menu escape" => {
+                    test.right_click("key 1");
+                    test.keys("escape");
+                    if test.is_renaming() {
+                        test.keys(&end[5..]);
+                    }
+                }
+                place => test.click(place),
+            }
+            test.cx.run_until_parked();
+            assert!(!test.is_renaming(), "{way}, then {end}");
+            let kept = end != "escape";
+            let name = test.editor.read_with(test.cx, |this, _| {
+                this.document.profile().unwrap().pages[0].name.clone()
+            });
+            assert_eq!(name, if kept { "New" } else { "Main" }, "{way}, then {end}");
+            match end {
+                "key 1" => assert_eq!(test.selected(), [Spot::Key(1)]),
+                "page 1" => assert_eq!(test.page().name, "Second"),
+                _ => {}
+            }
+            test.keys("escape");
+            test.editor.update(&mut *test.cx, |this, cx| {
+                this.open_page("main", cx);
+                this.document
+                    .change_page(None, |page| page.name = "Main".into());
+                this.changed(cx);
+            });
+            test.cx.run_until_parked();
+        }
+    }
+}
+
+#[gpui::test]
+fn an_empty_name_is_not_kept(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.keys("f2");
+    test.keys("backspace enter");
+    assert_eq!(test.page().name, "Main");
+    // Another window is in front now.
+    test.keys("f2");
+    test.cx.simulate_input("New");
+    test.cx.update(|window, _| window.activate_window());
+    test.cx.run_until_parked();
+    test.cx.deactivate_window();
+    test.cx.run_until_parked();
+    assert_eq!(test.page().name, "New");
+    assert!(!test.is_renaming());
+}
+
+#[gpui::test]
+fn a_click_leaves_a_field(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.click("key 0");
+    test.click("field title");
+    test.cx.simulate_input("Now");
+    let inspector = test.cx.debug_bounds("inspector").unwrap();
+    test.cx
+        .simulate_click(inspector.bottom_right() - point(px(20.), px(8.)), NONE);
+    test.cx.run_until_parked();
+    // The arrow keys belong to the deck again.
+    test.keys("right");
+    assert_eq!(test.selected(), [Spot::Key(1)]);
+    let title = test.page().keys[&0].look.title.clone();
+    assert_eq!(title.as_deref(), Some("Now"));
 }

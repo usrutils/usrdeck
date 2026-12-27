@@ -20,8 +20,11 @@ use image::{ImageFormat, ImageReader, RgbaImage};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use usrdeck_core::action::ActionInfo;
-use usrdeck_core::ipc::{Call, Event, Input, Message, Outcome, Part, PluginInfo, Request, Status};
+use usrdeck_core::ipc::{
+    Call, Event, Input, Message, Outcome, Part, PluginInfo, Request, Settings, Status,
+};
 use usrdeck_core::model::Profile;
+use usrdeck_core::stats::Statistics;
 
 const PROGRAM: &str = "usrdeckd";
 /// Between two tries to connect.
@@ -39,8 +42,17 @@ pub enum News {
     Profiles(Vec<Profile>),
     Actions(Vec<ActionInfo>),
     Plugins(Vec<PluginInfo>),
+    /// Those of the daemon.
+    Settings(Settings),
+    #[expect(dead_code)]
+    Statistics(Box<Statistics>),
+    /// A slideshow is at this slide now.
+    Slide {
+        show: String,
+        index: u32,
+    },
     /// The daemon has this version now.
-    Profile(Profile),
+    Profile(Box<Profile>),
     ProfileDeleted(String),
     Picture(Part, RgbaImage),
     Input(Input),
@@ -59,13 +71,15 @@ enum Asked {
     Profiles,
     Actions,
     Plugins,
+    Settings,
+    Statistics,
     Save(Box<Profile>),
     Delete(String),
     Other,
 }
 
 enum Task {
-    Call(Call),
+    Call(Box<Call>),
     /// The reader of this connection is at the end.
     Lost(u64),
     TryNow,
@@ -94,7 +108,7 @@ impl Link {
         let (tasks, todo) = channel();
         let calls = move || {
             let calls = todo.try_iter().filter_map(|task| match task {
-                Task::Call(call) => Some(call),
+                Task::Call(call) => Some(*call),
                 _ => None,
             });
             calls.collect()
@@ -104,7 +118,7 @@ impl Link {
 
     /// Never waits. Without a connection the call is dropped; profiles are compared again later.
     pub fn send(&self, call: Call) {
-        self.tasks.send(Task::Call(call)).ok();
+        self.tasks.send(Task::Call(Box::new(call))).ok();
     }
 
     pub fn try_now(&self) {
@@ -229,6 +243,8 @@ fn talk(
             Call::Profiles => Asked::Profiles,
             Call::Actions => Asked::Actions,
             Call::Plugins | Call::ReloadPlugins => Asked::Plugins,
+            Call::Settings => Asked::Settings,
+            Call::Statistics { .. } => Asked::Statistics,
             Call::SaveProfile(profile) => Asked::Save(Box::new(profile.clone())),
             Call::DeleteProfile { id } => Asked::Delete(id.clone()),
             _ => Asked::Other,
@@ -245,13 +261,14 @@ fn talk(
         Call::Actions,
         Call::Profiles,
         Call::Plugins,
+        Call::Settings,
         Call::Subscribe,
     ] {
         send(call)?;
     }
     while let Ok(task) = todo.recv() {
         match task {
-            Task::Call(call) => send(call)?,
+            Task::Call(call) => send(*call)?,
             Task::Lost(which) if which == number => break,
             Task::Lost(_) | Task::TryNow => {}
         }
@@ -294,10 +311,12 @@ fn read(
 fn from_event(event: Event) -> Option<News> {
     Some(match event {
         Event::Status(status) => News::Status(status),
-        Event::Profile(profile) => News::Profile(profile),
+        Event::Profile(profile) => News::Profile(Box::new(profile)),
         Event::ProfileDeleted { id } => News::ProfileDeleted(id),
         Event::Actions(actions) => News::Actions(actions),
         Event::Picture { part, png } => News::Picture(part, decode(&png)?),
+        Event::Settings(settings) => News::Settings(settings),
+        Event::Slide { show, index } => News::Slide { show, index },
         Event::Input(input) => News::Input(input),
         Event::Failed { item, message } => News::ActionFailed { item, message },
     })
@@ -314,6 +333,8 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
     }
     let value = match result {
         Outcome::Ok(value) => value,
+        // An older daemon does not know this call. The switches stay away then.
+        Outcome::Error(_) if matches!(asked, Asked::Settings) => return None,
         Outcome::Error(message) => return Some(News::Refused(message)),
     };
     match asked {
@@ -323,7 +344,9 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
         // A reload may answer with nothing.
         Asked::Plugins if value.is_null() => None,
         Asked::Plugins => parsed(value, News::Plugins),
-        Asked::Save(profile) => Some(News::Profile(*profile)),
+        Asked::Settings => parsed(value, News::Settings),
+        Asked::Statistics => parsed(value, |all| News::Statistics(Box::new(all))),
+        Asked::Save(profile) => Some(News::Profile(profile)),
         Asked::Delete(id) => Some(News::ProfileDeleted(id)),
         Asked::Other => None,
     }
@@ -375,8 +398,8 @@ mod tests {
                 || -> Request { serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap() };
             assert!(matches!(next(&news), News::Connected), "round {round}");
             assert_eq!(request().call, Call::Status);
-            let rest: Vec<_> = (0..4).map(|_| request().call).collect();
-            assert_eq!(rest[3], Call::Subscribe);
+            let rest: Vec<_> = (0..5).map(|_| request().call).collect();
+            assert_eq!(rest[4], Call::Subscribe);
 
             link.send(Call::Command(Command::NextPage));
             let id = request().id;
