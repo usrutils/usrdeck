@@ -61,6 +61,10 @@ pub struct Page {
     pub dials: BTreeMap<u8, Item>,
     /// Widgets on the touch strip. They do not overlap.
     pub strip: Vec<Widget>,
+    /// Lies behind the whole touch strip. Its provider gets it as a widget of the full size, but it
+    /// has no input. It shows through widgets without a `Look::background`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub strip_background: Option<Item>,
     /// Spaces that change by themselves or by hand.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub shows: Vec<Show>,
@@ -249,7 +253,7 @@ impl Page {
             })
     }
 
-    /// Everything on the page and in its slideshows, without the extras.
+    /// Everything on the page, behind its strip and in its slideshows, without the extras.
     pub fn items(&self) -> impl Iterator<Item = &Item> {
         let widgets = self.strip.iter().map(|widget| &widget.item);
         let slides = self.shows.iter().flat_map(|show| &show.slides);
@@ -257,6 +261,7 @@ impl Page {
             .values()
             .chain(self.dials.values())
             .chain(widgets)
+            .chain(&self.strip_background)
             .chain(slides.flat_map(Slide::items))
     }
 
@@ -267,6 +272,7 @@ impl Page {
             .values_mut()
             .chain(self.dials.values_mut())
             .chain(widgets)
+            .chain(&mut self.strip_background)
             .chain(slides.flat_map(Slide::items_mut))
     }
 

@@ -103,6 +103,9 @@ impl Page {
                 page.dials.insert(*dial, item.clone());
             }
         }
+        if page.strip_background.is_none() {
+            page.strip_background.clone_from(&pinned.strip_background);
+        }
         page
     }
 
@@ -200,11 +203,15 @@ mod tests {
                 widget("covered", 200, 200, &[]),
                 widget("free", 400, 200, &[2, 3]),
             ],
+            strip_background: Some(item("behind")),
             ..Page::default()
         };
         let shown = profile.as_shown(&profile.pages[0], |_| 0);
         let ids: Vec<_> = shown.items().map(|item| item.id.as_str()).collect();
-        assert_eq!(ids, ["own", "key-1", "dial-0", "own-widget", "free"]);
+        assert_eq!(
+            ids,
+            ["own", "key-1", "dial-0", "own-widget", "free", "behind"]
+        );
         assert_eq!(shown.dial(2).unwrap().id, "own-widget");
         assert_eq!(shown.dial(3).unwrap().id, "free");
         assert_eq!(profile.find("covered").unwrap().id, "covered");

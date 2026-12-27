@@ -40,7 +40,8 @@ pub struct Slide {
     pub keys: BTreeMap<u8, Item>,
     /// Only inside its part of the strip. `Widget::x` counts from the start of the whole strip.
     pub strip: Vec<Widget>,
-    /// The path of one picture for all spaces together. Items cover it.
+    /// The path of one picture for all spaces together, behind the items. It shows through items
+    /// without a `Look::background`.
     pub picture: Option<String>,
 }
 
