@@ -24,9 +24,12 @@ use std::time::{Duration, SystemTime};
 use rustix::time::{ClockId, clock_gettime};
 use serde_json::Value;
 use usrdeck_core::action::{ActionInfo, Place};
+use usrdeck_core::model::Look;
 use usrdeck_core::provider::{Outbox, Provider, ToProvider};
+use usrdeck_core::units::Units;
 
 use crate::audio::{self, Link, Sound};
+use crate::dress::Dress;
 use crate::known::Known;
 use crate::pen::Pen;
 use crate::worker::{Event, Out, Worker};
@@ -157,6 +160,20 @@ struct Item {
     width: u32,
     height: u32,
     action: Box<dyn Action>,
+    look: Look,
+    dress: Dress,
+    /// Shown, or changed by the user.
+    since: Duration,
+    /// When it has to be drawn or woken up again.
+    due: Option<SystemTime>,
+}
+
+impl Item {
+    fn dress(&mut self, settings: &Value, now: Now) {
+        self.action.settings(settings);
+        self.dress = Dress::new(settings, &self.look);
+        self.since = now.boot;
+    }
 }
 
 struct Engine {
@@ -170,6 +187,9 @@ struct Engine {
     sound: Option<Sound>,
     apps: Known,
     alarm: Alarm,
+    units: Units,
+    /// Changes when somebody sets the clock.
+    started: Option<SystemTime>,
 }
 
 pub fn start(outbox: Outbox) -> Box<dyn Provider> {
@@ -189,6 +209,8 @@ pub fn start(outbox: Outbox) -> Box<dyn Provider> {
             sound: None,
             apps: Known::load("apps"),
             alarm,
+            units: Units::default().resolve(),
+            started: None,
         };
         engine.run(inbox);
     }))
@@ -199,7 +221,7 @@ impl Engine {
         self.out.actions(infos(&self.apps));
         while let Ok(event) = inbox.recv() {
             match event {
-                Event::Host(message) => self.host(message),
+                Event::Host(message) => self.host(*message),
                 Event::Own(Own::Tick) => self.tick(),
                 Event::Own(Own::Sound(sound)) => self.heard(sound),
                 Event::Own(Own::Profiles) => self.out.actions(infos(&self.apps)),
@@ -220,6 +242,7 @@ impl Engine {
                 place,
                 width,
                 height,
+                look,
                 ..
             } => {
                 let before = self
@@ -228,19 +251,23 @@ impl Engine {
                     .or_else(|| self.resting.remove(&item));
                 let same = before.filter(|before| before.name == action);
                 let found = same.map(|before| before.action).or_else(|| create(&action));
-                let Some(mut found) = found else {
+                let Some(found) = found else {
                     self.out
                         .failed(&item, format!("There is no action {action}"));
                     return;
                 };
-                found.settings(&settings);
-                let shown = Item {
+                let mut shown = Item {
                     name: action,
                     place,
                     width,
                     height,
                     action: found,
+                    look,
+                    dress: Dress::default(),
+                    since: Duration::ZERO,
+                    due: None,
                 };
+                shown.dress(&settings, Now::get());
                 self.shown.insert(item.clone(), shown);
                 self.out.forget(&item);
                 self.supply();
@@ -250,18 +277,20 @@ impl Engine {
             ToProvider::Hide { item } => {
                 self.keyboard.release(&item);
                 self.out.forget(&item);
-                if let Some(hidden) = self.shown.remove(&item)
+                if let Some(mut hidden) = self.shown.remove(&item)
                     && hidden.action.stays()
                 {
+                    hidden.due = hidden.action.next(Now::get(), false);
                     self.resting.insert(item, hidden);
                 }
                 self.supply();
             }
             ToProvider::Settings { item, settings } => {
-                self.with(&item, |action, cx| {
-                    action.settings(&settings);
-                    action.sound(cx.sound);
-                });
+                let found = self.shown.get_mut(&item);
+                if let Some(found) = found.or_else(|| self.resting.get_mut(&item)) {
+                    found.dress(&settings, Now::get());
+                }
+                self.with(&item, |action, cx| action.sound(cx.sound));
                 self.supply();
                 self.draw(&item);
             }
@@ -280,7 +309,14 @@ impl Engine {
             ToProvider::Tap { item, long, .. } => {
                 self.act(&item, |action, cx| action.tap(long, cx));
             }
-            ToProvider::Swipe { .. } | ToProvider::Page { .. } | ToProvider::Units(_) => {}
+            ToProvider::Units(units) => {
+                self.units = units;
+                let items: Vec<String> = self.shown.keys().cloned().collect();
+                for item in items {
+                    self.draw(&item);
+                }
+            }
+            ToProvider::Swipe { .. } | ToProvider::Page { .. } => {}
         }
     }
 
@@ -303,6 +339,7 @@ impl Engine {
             sound: self.sound.as_ref(),
         };
         act(found.action.as_mut(), &cx);
+        found.due = found.action.next(cx.now, false);
     }
 
     fn draw(&mut self, item: &str) {
@@ -312,19 +349,32 @@ impl Engine {
         if shown.place == Place::Dial || shown.width == 0 || shown.height == 0 {
             return;
         }
-        let mut pen = Pen::new(shown.width, shown.height);
-        shown.action.draw(&mut pen, Now::get());
+        let now = Now::get();
+        let mut pen = Pen::new(shown.width, shown.height).dressed(shown.dress.clone());
+        pen.units = self.units;
+        pen.passed = now.boot.saturating_sub(shown.since);
+        shown.action.draw(&mut pen, now);
+        let next = pen.next.map(|after| now.wall + after);
+        let next = next.into_iter().chain(shown.action.next(now, true));
+        shown.due = next.min();
         self.out.draw(item, pen.finish());
     }
 
-    /// Unchanged pictures are not sent, so drawing all of them is fine.
+    /// Only what is due, so a long name that moves does not draw everything else again.
     fn tick(&mut self) {
-        let items: Vec<String> = self
-            .shown
-            .keys()
-            .chain(self.resting.keys())
-            .cloned()
-            .collect();
+        let now = Now::get();
+        let started = now.wall.checked_sub(now.boot);
+        let is_set = match (self.started, started) {
+            (Some(before), Some(started)) => {
+                let earlier = before.duration_since(started);
+                earlier.unwrap_or_else(|later| later.duration()) > Duration::from_millis(100)
+            }
+            _ => false,
+        };
+        self.started = started;
+        let items = self.shown.iter().chain(&self.resting);
+        let items = items.filter(|(_, item)| is_set || item.due.is_some_and(|due| due <= now.wall));
+        let items: Vec<String> = items.map(|(id, _)| id.clone()).collect();
         for item in items {
             self.act(&item, |action, cx| action.tick(cx));
         }
@@ -375,14 +425,8 @@ impl Engine {
     }
 
     fn set_alarm(&self) {
-        let now = Now::get();
-        let shown = self.shown.values().filter(|item| item.place != Place::Dial);
-        let shown = shown.filter_map(|item| item.action.next(now, true));
-        // A timer on a dial has no picture, but it still ends.
-        let hidden = self.shown.values().filter(|item| item.place == Place::Dial);
-        let hidden = hidden.chain(self.resting.values());
-        let hidden = hidden.filter_map(|item| item.action.next(now, false));
-        self.alarm.set(shown.chain(hidden).min());
+        let items = self.shown.values().chain(self.resting.values());
+        self.alarm.set(items.filter_map(|item| item.due).min());
     }
 }
 
@@ -392,7 +436,6 @@ mod tests {
     use serde_json::json;
     use std::sync::mpsc::channel;
     use std::time::Instant;
-    use usrdeck_core::model::Look;
     use usrdeck_core::provider::FromProvider;
 
     #[test]

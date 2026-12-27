@@ -11,11 +11,15 @@ use usrdeck_core::action::{ActionInfo, Field, Place};
 use super::Lists;
 use super::link::Levels;
 use super::state::{Gain, State};
-use crate::builtin::volume::stepped;
+use crate::builtin::volume::{PRESSES, level_fields, stepped};
+use crate::dress::{self, Level};
 use crate::fields;
 use crate::known::Known;
-use crate::pen::{ACCENT, FAINT, Level, MUTED, Pen, TEXT, area, measure, size};
+use crate::pen::{ACCENT, FAINT, MUTED, Pen, TEXT, area, measure, size};
 use crate::worker::{number, switch, text};
+
+/// The most that OpenXLR allows for its outputs.
+const LOUDEST: f32 = 1.5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Press {
@@ -69,15 +73,11 @@ pub fn infos(lists: &Lists) -> Vec<ActionInfo> {
     let choose = |key, label, known: &Known, first: &[(&str, &str)]| -> Field {
         fields::choice(key, label, &known.options(first))
     };
-    let presses = [("mute", "Mute"), ("up", "Louder"), ("down", "Quieter")];
+    // OpenXLR has volumes above 100 %.
     let level = || {
-        [
-            fields::choice("press", "A press", &presses),
-            fields::note(
-                fields::number("step", "Step", 5, (1, 25, 1)),
-                "In percent, for each press or step of the dial",
-            ),
-        ]
+        let mut fields = level_fields(&PRESSES);
+        fields.push(dress::warn_field());
+        fields
     };
     let meter = || fields::switch("meter", "Show how loud it is", true);
 
@@ -104,6 +104,11 @@ pub fn infos(lists: &Lists) -> Vec<ActionInfo> {
     let mut mix = vec![choose("mix", "Mix", &lists.mixes, &[])];
     mix.extend(level());
     mix.push(meter());
+    let mut gain = vec![choose("input", "Input", &lists.inputs, &[])];
+    gain.extend(level_fields(&PRESSES));
+    gain.retain(|field| field.key != "step");
+    let step = fields::number("step", "Step in dB", 1, (1, 10, 1));
+    gain.push(fields::advanced(step));
     vec![
         action(
             "channel",
@@ -127,11 +132,7 @@ pub fn infos(lists: &Lists) -> Vec<ActionInfo> {
             "microphone",
             fields::ALL,
             "Turn for the gain, press to mute the microphone",
-            vec![
-                choose("input", "Input", &lists.inputs, &[]),
-                fields::choice("press", "A press", &presses),
-                fields::number("step", "Step in dB", 1, (1, 10, 1)),
-            ],
+            gain,
         ),
         action(
             "output",
@@ -145,6 +146,7 @@ pub fn infos(lists: &Lists) -> Vec<ActionInfo> {
                     fields::switch("also", "Keep the others", false),
                     "Adds or removes this device and leaves the others on",
                 ),
+                dress::long_field(),
             ],
         ),
         action(
@@ -153,7 +155,7 @@ pub fn infos(lists: &Lists) -> Vec<ActionInfo> {
             "speaker-high",
             fields::ALL,
             "Volume and pause of the devices that play your mix",
-            level().into(),
+            level(),
         ),
         action(
             "clip",
@@ -161,12 +163,10 @@ pub fn infos(lists: &Lists) -> Vec<ActionInfo> {
             "speaker-high",
             fields::ALL,
             "Plays a clip, the way it is set in OpenXLR",
-            vec![choose(
-                "clip",
-                "Clip",
-                &lists.clips,
-                &[("", "Stop all clips")],
-            )],
+            vec![
+                choose("clip", "Clip", &lists.clips, &[("", "Stop all clips")]),
+                dress::long_field(),
+            ],
         ),
     ]
 }
@@ -390,9 +390,8 @@ impl Kind {
                 icon,
                 name: &name,
                 value: "-",
-                part: 0.0,
                 off: true,
-                meter: None,
+                ..Level::default()
             });
         };
         match self {
@@ -421,6 +420,8 @@ impl Kind {
                     part: volume,
                     off,
                     meter: meter(format!("ch:{}", channel.id)),
+                    volume: Some((volume, LOUDEST)),
+                    ..Level::default()
                 });
             }
             Self::Mix => {
@@ -438,6 +439,8 @@ impl Kind {
                     part: volume,
                     off: mix.muted,
                     meter: meter(format!("mix:{}", mix.id)),
+                    volume: Some((volume, LOUDEST)),
+                    ..Level::default()
                 });
             }
             Self::Gain => {
@@ -462,10 +465,11 @@ impl Kind {
                         "microphone"
                     },
                     name,
-                    value: &format!("{now:.0} dB"),
+                    value: &format!("{now:.0}"),
+                    unit: "dB",
                     part: (now - gain.least) / (gain.most - gain.least).max(1.0),
                     off: gain.muted,
-                    meter: None,
+                    ..Level::default()
                 });
             }
             Self::OutputVolume => {
@@ -480,7 +484,8 @@ impl Kind {
                     value: &percent(volume),
                     part: volume,
                     off: state.output_muted,
-                    meter: None,
+                    volume: Some((volume, LOUDEST)),
+                    ..Level::default()
                 });
             }
             Self::Output => {
@@ -591,10 +596,12 @@ fn wide_button(pen: &mut Pen, icon: &str, color: &str, name: &str, on: bool) {
     let gap = if pen.width < 300.0 { 10.0 } else { 16.0 };
     let largest = if pen.width < 300.0 { 17.0 } else { 24.0 };
     let room = pen.width - 28.0 - side - gap;
+    let own = pen.dress.title.clone();
+    let name = own.as_deref().unwrap_or(name);
     let letters = (room / measure(name, 1.0, true).max(0.1)).clamp(13.0, largest);
     let words = measure(name, letters, true).min(room);
     let left = (pen.width - side - gap - words) / 2.0;
-    pen.icon(area(left, (100.0 - side) / 2.0, side, side), icon, color);
+    pen.symbol(area(left, (100.0 - side) / 2.0, side, side), icon, color);
     let line = area(
         left + side + gap,
         32.0,
@@ -602,7 +609,7 @@ fn wide_button(pen: &mut Pen, icon: &str, color: &str, name: &str, on: bool) {
         36.0,
     );
     let style = size(letters).bold().color(if on { TEXT } else { MUTED });
-    pen.text(line, name, style);
+    pen.name(line, name, style);
 }
 
 #[cfg(test)]

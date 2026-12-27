@@ -31,9 +31,14 @@ While you turn the dial, the bar shows the volume, with the percent at its end. 
 | Setting | |
 |---|---|
 | Animate song changes | The next title slides in and the covers fade into each other. When you go back, it comes from the other side. Off unless you turn it on |
-| Move long titles | Titles that are too long move from right to left |
+| Long names | Scroll moves titles that are too long from right to left. Shorten cuts them, and Smaller makes the letters smaller |
+| Progress | A bar, the background, a pie or nothing |
 | Show time left | At the end of the bar, from 150 pixels on. In wide widgets it takes the place of the length |
-| Volume step | For each step of the dial |
+| Progress color | Under Advanced. Empty means the accent color |
+| Invert text over it | Under Advanced, for progress in the background. The color is brighter then, and the text over it turns black or white |
+| Volume step | Under Advanced, for each step of the dial |
+
+Only the bar can be tapped to go to a place in the track. With the background, a pie or nothing, a tap always plays or pauses.
 
 ## For keys and dials
 

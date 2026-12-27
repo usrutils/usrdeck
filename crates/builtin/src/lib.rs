@@ -6,6 +6,8 @@
 
 mod audio;
 mod builtin;
+mod change;
+mod dress;
 mod fields;
 mod known;
 mod openxlr;
@@ -16,10 +18,106 @@ mod worker;
 
 use usrdeck_core::provider::{Outbox, Provider};
 
+/// Comes with usrdeck like the others, but the user can remove it and add it again.
+pub struct Bundled {
+    /// The name of the provider.
+    pub id: &'static str,
+    pub name: &'static str,
+    pub start: fn(Outbox) -> Box<dyn Provider>,
+}
+
+pub const BUNDLED: &[Bundled] = &[
+    Bundled {
+        id: player::NAME,
+        name: "Spotify",
+        start: player::start,
+    },
+    Bundled {
+        id: openxlr::NAME,
+        name: "OpenXLR",
+        start: openxlr::start,
+    },
+];
+
+/// The actions that are always there.
+pub fn start_system(outbox: Outbox) -> Box<dyn Provider> {
+    builtin::start(outbox)
+}
+
+/// All of them.
 pub fn start(outbox: Outbox) -> Vec<Box<dyn Provider>> {
-    vec![
-        builtin::start(outbox.clone()),
-        player::start(outbox.clone()),
-        openxlr::start(outbox),
-    ]
+    let bundled = BUNDLED.iter().map(|one| (one.start)(outbox.clone()));
+    let mut all: Vec<_> = bundled.collect();
+    all.insert(0, start_system(outbox));
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+    use std::time::Duration;
+    use usrdeck_core::provider::FromProvider;
+
+    /// The anchor that MkDocs makes for a heading, or the one that the heading names itself.
+    fn anchor(heading: &str) -> String {
+        if let Some((_, own)) = heading.split_once("{ #") {
+            return own.trim_end_matches(['}', ' ']).into();
+        }
+        let words = heading.trim_start_matches('#').trim().to_lowercase();
+        let kept = words
+            .chars()
+            .filter(|letter| letter.is_alphanumeric() || " -_".contains(*letter));
+        kept.collect::<String>().replace(' ', "-")
+    }
+
+    #[test]
+    fn bundled_providers_start_again_after_a_stop() {
+        for one in BUNDLED {
+            for _ in 0..2 {
+                let (outbox, inbox) = channel();
+                let mut provider = (one.start)(outbox);
+                assert_eq!(provider.name(), one.id);
+                let (name, message) = inbox.recv_timeout(Duration::from_secs(10)).unwrap();
+                assert!(matches!(message, FromProvider::Actions { .. }));
+                assert_eq!(name, one.id);
+                provider.stop();
+                // Every thread that could still send something is gone.
+                let end = inbox.recv_timeout(Duration::from_secs(10));
+                assert_eq!(end, Err(RecvTimeoutError::Disconnected));
+            }
+        }
+    }
+
+    #[test]
+    fn help_leads_to_pages_that_exist() {
+        let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+        let (outbox, inbox) = channel();
+        let mut providers = start(outbox);
+        let mut pages = Vec::new();
+        for _ in 0..providers.len() {
+            let (_, message) = inbox.recv_timeout(Duration::from_secs(10)).unwrap();
+            let FromProvider::Actions { actions } = message else {
+                continue;
+            };
+            for action in actions {
+                pages.extend(action.help);
+                pages.extend(action.fields.into_iter().filter_map(|field| field.help));
+            }
+        }
+        providers.iter_mut().for_each(|provider| provider.stop());
+        assert!(pages.len() >= 3);
+        for page in pages {
+            let place = page.strip_prefix("https://deck.usrutils.org/").unwrap();
+            let (path, heading) = place.split_once('#').unwrap_or((place, ""));
+            let file = docs.join(format!("{}.md", path.trim_end_matches('/')));
+            let text = std::fs::read_to_string(&file).unwrap_or_else(|_| panic!("no page {page}"));
+            let mut headings = text.lines().filter(|line| line.starts_with('#'));
+            assert!(
+                heading.is_empty() || headings.any(|line| anchor(line) == heading),
+                "no heading {page}"
+            );
+        }
+    }
 }

@@ -9,15 +9,10 @@ use usrdeck_core::draw::Area;
 
 use super::scene::{LEAVES, Scene, between, progress, soft_end};
 use super::state::{Player, Repeat};
+use crate::dress::{Long, Progress};
 use crate::pen::{
-    ACCENT, FAINT, MUTED, Pen, RAISED, TEXT, Title, area, duration, faded, measure, size,
+    ACCENT, FAINT, MUTED, Pen, RAISED, TEXT, Title, area, duration, faded, measure, moved, size,
 };
-
-/// Before a long title moves, and again after each round.
-const REST: Duration = Duration::from_secs(3);
-/// Two pixels for each picture look smooth and leave time to draw.
-const FRAME: Duration = Duration::from_millis(40);
-const PIXELS: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Touch {
@@ -40,9 +35,48 @@ struct Plan {
     /// With the time to its left and right.
     bar: Area,
     times: Option<(Area, Area)>,
+    pie: Option<Area>,
 }
 
-fn plan(width: f32) -> Plan {
+/// Small widgets have no line for the time, so its room is made only while `foot` wants it, from
+/// 0 to 1.
+fn plan(width: f32, progress: Progress, foot: f32) -> Plan {
+    let mut plan = with_bar(width);
+    let (left, end) = (plan.title.x, width - 8.0);
+    match progress {
+        Progress::Bar => return plan,
+        Progress::Pie if width < 150.0 => {
+            plan.cover = Some(area((width - 64.0) / 2.0, 4.0, 64.0, 64.0));
+            plan.pie = Some(area((width - 26.0) / 2.0, 71.0, 26.0, 26.0));
+        }
+        _ if width < 150.0 => {
+            plan.cover = Some(area((width - 84.0) / 2.0, 8.0, 84.0, 84.0));
+        }
+        _ if width < 300.0 => {
+            let foot = if progress == Progress::Pie {
+                plan.pie = Some(area(end - 32.0, 62.0, 32.0, 32.0));
+                1.0
+            } else {
+                foot
+            };
+            plan.cover = Some(area(8.0, 18.0, 64.0, 64.0));
+            plan.title.y = 23.0 - 15.0 * foot;
+            plan.artist.y = 51.0 - 16.0 * foot;
+        }
+        Progress::Pie => {
+            plan.pie = Some(area(left, 67.0, 28.0, 28.0));
+            if let Some((start, _)) = &mut plan.times {
+                start.x += 36.0;
+            }
+        }
+        _ => {}
+    }
+    // Nothing to tap, and where the time stands.
+    plan.bar = area(left, 68.0, 0.0, 20.0);
+    plan
+}
+
+fn with_bar(width: f32) -> Plan {
     if width < 150.0 {
         return Plan {
             cover: Some(area((width - 76.0) / 2.0, 6.0, 76.0, 76.0)),
@@ -52,6 +86,7 @@ fn plan(width: f32) -> Plan {
             buttons: None,
             bar: area(8.0, 88.0, width - 16.0, 6.0),
             times: None,
+            pie: None,
         };
     }
     if width < 300.0 {
@@ -65,6 +100,7 @@ fn plan(width: f32) -> Plan {
             buttons: None,
             bar: area(8.0, 82.0, width - 16.0, 8.0),
             times: None,
+            pie: None,
         };
     }
     let wide = width >= 560.0;
@@ -89,6 +125,7 @@ fn plan(width: f32) -> Plan {
         buttons,
         bar: area(left + time, 78.0, width - edge - left - 2.0 * time, 8.0),
         times: Some((line(left), line(width - edge - time))),
+        pie: None,
     }
 }
 
@@ -106,7 +143,7 @@ fn time_left(position: i64, length: i64) -> String {
 impl Plan {
     /// Makes the bar shorter where the time left stands at its end.
     fn with_time_left(mut self, length: i64) -> Self {
-        if self.times.is_none() && self.title.width > 0.0 && length > 0 {
+        if self.times.is_none() && self.title.width > 0.0 && self.bar.width > 0.0 && length > 0 {
             // As wide as in the beginning, so the bar keeps its length.
             let room = measure(&time_left(0, length), 14.0, false) + 10.0;
             self.bar.width -= room;
@@ -116,14 +153,15 @@ impl Plan {
 }
 
 /// What a tap does. The bar is thin, so everything near it counts, too.
-pub fn touch(width: u32, (x, y): (u32, u32), left: bool, length: i64) -> Touch {
+pub fn touch(width: u32, (x, y): (u32, u32), progress: Progress, left: bool, length: i64) -> Touch {
     let (x, y) = (x as f32, y as f32);
-    let mut plan = plan(width as f32);
+    let mut plan = plan(width as f32, progress, 0.0);
     if left {
         plan = plan.with_time_left(length);
     }
     let bar = plan.bar;
-    if y >= bar.y - 12.0 && (bar.x - 8.0..=bar.x + bar.width + 8.0).contains(&x) {
+    if bar.width > 0.0 && y >= bar.y - 12.0 && (bar.x - 8.0..=bar.x + bar.width + 8.0).contains(&x)
+    {
         return Touch::Seek(((x - bar.x) / bar.width).clamp(0.0, 1.0));
     }
     let near = |button: &Area| x >= button.x - 10.0 && x < button.x + button.width + 10.0;
@@ -134,19 +172,6 @@ pub fn touch(width: u32, (x, y): (u32, u32), left: bool, length: i64) -> Touch {
     }
 }
 
-/// How far a title has moved after some time, and when it moves on.
-fn moved(round: f32, passed: Duration) -> (f32, Duration) {
-    let frames = (round / PIXELS as f32).ceil().max(1.0) as u32;
-    let whole = REST + FRAME * frames;
-    let passed = Duration::from_nanos((passed.as_nanos() % whole.as_nanos()) as u64);
-    let Some(moving) = passed.checked_sub(REST) else {
-        return (0.0, REST - passed);
-    };
-    let frame = (moving.as_nanos() / FRAME.as_nanos()) as u32;
-    let next = FRAME * (frame + 1) - moving;
-    (((frame + 1) * PIXELS) as f32, next)
-}
-
 /// Draws the widget. Returns when it looks different, if nothing else happens until then.
 pub fn draw(
     pen: &mut Pen,
@@ -155,7 +180,15 @@ pub fn draw(
     left: bool,
     now: Instant,
 ) -> Option<Duration> {
-    let mut plan = plan(pen.width);
+    let volume = match player.volume() {
+        Some(_) => scene.volume(now),
+        None => 0.0,
+    };
+    let has_left = left && player.track.length > 0;
+    let foot = if has_left { 1.0 } else { volume };
+    let mut plan = plan(pen.width, pen.dress.progress, foot);
+    // The icon of a user would have no place, because all icons here have a meaning.
+    pen.drawing.has_look = true;
     if left {
         plan = plan.with_time_left(player.track.length);
     }
@@ -187,11 +220,6 @@ pub fn draw(
         pen.icon(play, if player.plays() { "pause" } else { "play" }, TEXT);
         pen.icon(after, "skip-forward", TEXT);
     }
-    let volume = if player.volume().is_some() {
-        scene.volume(now)
-    } else {
-        0.0
-    };
     progress_line(pen, player, scene, &plan, (left, volume), now);
     let length = player.track.length;
     if player.plays() && volume < 0.999 {
@@ -232,7 +260,9 @@ fn titles(
         let x = place.x + by;
         area(x, place.y, f32::min(place.width, end - x), place.height)
     };
+    let own = pen.dress.title.clone();
     let title = |text: &str| match text {
+        _ if own.is_some() => own.clone().unwrap_or_default(),
         "" => "Nothing plays".to_string(),
         text => text.to_string(),
     };
@@ -260,6 +290,10 @@ fn titles(
             let style = size(letters).color(&color);
             let style = if bold { style.bold() } else { style };
             let title = Title { text, style };
+            if pen.dress.long == Long::Smaller && !title.fits(place.width) {
+                pen.small_text(place, text, style);
+                return;
+            }
             let step = if title.fits(place.width) {
                 0.0
             } else {
@@ -316,25 +350,43 @@ fn progress_line(
         part = between(before.progress, part, soft_end(change));
     }
     let level = player.volume().unwrap_or(0.0) as f32;
+    let part = between(part, level, volume);
     let mut bar = plan.bar;
     let end = plan.bar.x + plan.bar.width;
-    if plan.times.is_none() && plan.title.width > 0.0 {
-        let whole = pen.width - 2.0 * bar.x;
-        bar.width = between(bar.width, whole - PERCENT, volume);
-    }
+    let has_words = plan.title.width > 0.0;
     let color = if player.plays() { ACCENT } else { MUTED };
-    pen.bar(bar, between(part, level, volume), color);
+    if let Some(pie) = plan.pie {
+        pen.pie(pie, part, color);
+    } else if pen.dress.progress == Progress::Background {
+        pen.flood(part, color);
+    } else if bar.width > 0.0 {
+        if plan.times.is_none() && has_words {
+            let whole = pen.width - 2.0 * bar.x;
+            bar.width = between(bar.width, whole - PERCENT, volume);
+        }
+        let color = pen.dress.tone(color);
+        pen.bar(bar, part, &color);
+    }
 
     let (times, percent) = (1.0 - 2.0 * volume, 2.0 * volume - 1.0);
     let (start, right) = match plan.times {
         Some((start, right)) => (Some(start), right),
-        None if plan.title.width > 0.0 => {
+        // Without a bar the numbers stand below the artist.
+        None if has_words && plan.bar.width <= 0.0 => {
+            let end = plan.pie.map_or(pen.width - 8.0, |pie| pie.x - 8.0);
+            (None, area(plan.title.x, 68.0, end - plan.title.x, 20.0))
+        }
+        None if has_words => {
             let right = pen.width - plan.bar.x;
             let from = f32::min(end, right - PERCENT);
             (None, area(from, bar.y - 6.0, right - from, 20.0))
         }
         None => return,
     };
+    let is_foot = start.is_none() && plan.bar.width <= 0.0;
+    if is_foot && right.width < 40.0 {
+        return;
+    }
     if percent > 0.0 {
         if let Some(start) = start {
             let icon = area(start.x, start.y, 20.0, 20.0);
@@ -342,6 +394,7 @@ fn progress_line(
         }
         let color = faded(TEXT, percent);
         let style = size(14.0).digits().right().color(&color);
+        let style = if is_foot { style.left() } else { style };
         pen.text(right, format!("{:.0}%", level * 100.0), style);
     }
     if times > 0.0 {
@@ -351,7 +404,8 @@ fn progress_line(
             pen.text(start, duration((position / 1_000_000) as u64), style);
         }
         if length > 0 && left {
-            pen.text(right, time_left(position, length), style.right());
+            let style = if is_foot { style } else { style.right() };
+            pen.text(right, time_left(position, length), style);
         } else if length > 0 && start.is_some() {
             pen.text(right, duration((length / 1_000_000) as u64), style.right());
         }
@@ -373,17 +427,17 @@ pub fn cover(pen: &mut Pen, place: Area, source: Option<&str>, radius: f32, part
 /// When the player is not running.
 pub fn away(pen: &mut Pen, name: &str) {
     if pen.width < 150.0 {
-        pen.icon(
+        pen.symbol(
             area((pen.width - 40.0) / 2.0, 30.0, 40.0, 40.0),
             "music-notes",
             FAINT,
         );
         return;
     }
-    pen.icon(area(14.0, 32.0, 36.0, 36.0), "music-notes", FAINT);
+    pen.symbol(area(14.0, 32.0, 36.0, 36.0), "music-notes", FAINT);
     let line = |y| area(64.0, y, pen.width - 72.0, 24.0);
     let (first, second) = (line(26.0), line(50.0));
-    pen.text(first, name, size(17.0).bold());
+    pen.name(first, name, size(17.0).bold());
     pen.text(second, "Not running", size(14.0).color(MUTED));
 }
 
@@ -398,7 +452,9 @@ pub fn repeat_icon(repeat: Repeat) -> (&'static str, &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dress::Dress;
     use crate::pen::tests::{check, save};
+    use crate::pen::{FRAME, REST};
     use crate::player::bus::{self, News, Track};
     use crate::player::scene::{Art, Change};
     use crate::player::state::{Players, Status};
@@ -436,6 +492,42 @@ mod tests {
         let player = players.find("spotify").unwrap();
         draw(&mut pen, player, scene, left, at);
         pen.finish()
+    }
+
+    #[test]
+    fn progress_can_look_different() {
+        let start = Instant::now();
+        let players = playing(LONG);
+        let player = players.find("spotify").unwrap();
+        for progress in ["background", "pie", "none"] {
+            for long in ["scroll", "smaller"] {
+                let settings =
+                    serde_json::json!({"progress": progress, "long": long, "invert": true});
+                let dress = Dress::new(&settings, &usrdeck_core::model::Look::default());
+                for turned in [false, true] {
+                    let mut scene = Scene::default();
+                    scene.update(player, Art::Missing, &HOW, start);
+                    if turned {
+                        scene.turn(start);
+                    }
+                    for width in [100, 150, 200, 234, 300, 400, 560, 800] {
+                        for left in [false, true] {
+                            let mut pen = Pen::new(width, 100).dressed(dress.clone());
+                            let at = start + Duration::from_secs(1);
+                            draw(&mut pen, player, &scene, left, at);
+                            let drawing = pen.finish();
+                            check(&drawing, width, 100);
+                            let file = format!("now-{progress}-{long}-{turned}-{left}");
+                            save(&drawing, &file, width, 100);
+                            assert_eq!(drawing.fill.is_some(), progress == "background");
+                        }
+                        // There is no bar to tap, so a tap plays or pauses.
+                        let tap = touch(width, (width / 2, 86), dress.progress, false, 1);
+                        assert_eq!(tap, Touch::Toggle);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -570,14 +662,14 @@ mod tests {
 
     #[test]
     fn taps() {
-        let tap = |width, x, y| touch(width, (x, y), false, 200_000_000);
+        let tap = |width, x, y| touch(width, (x, y), Progress::Bar, false, 200_000_000);
         assert_eq!(tap(400, 50, 50), Touch::Toggle);
         let Touch::Seek(part) = tap(400, 246, 85) else {
             panic!("it is on the bar");
         };
         assert!((part - 0.5).abs() < 0.05, "{part}");
         // The time left makes the bar shorter.
-        let Touch::Seek(part) = touch(234, (180, 85), true, 200_000_000) else {
+        let Touch::Seek(part) = touch(234, (180, 85), Progress::Bar, true, 200_000_000) else {
             panic!("it is on the bar");
         };
         assert!(part > 0.95, "{part}");

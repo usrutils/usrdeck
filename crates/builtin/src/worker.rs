@@ -16,7 +16,7 @@ use usrdeck_core::provider::{Command, FromProvider, Outbox, Provider, ToProvider
 
 /// What wakes the thread of a provider. `E` is for its own events.
 pub enum Event<E> {
-    Host(ToProvider),
+    Host(Box<ToProvider>),
     Own(E),
     Stop,
 }
@@ -49,7 +49,7 @@ impl<E: Send + 'static> Provider for Worker<E> {
     }
 
     fn handle(&mut self, message: ToProvider) {
-        let _ = self.events.send(Event::Host(message));
+        let _ = self.events.send(Event::Host(Box::new(message)));
     }
 
     fn stop(&mut self) {

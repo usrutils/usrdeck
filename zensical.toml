@@ -29,6 +29,7 @@ nav = [
     { "Pages and profiles" = "guide/pages-and-profiles.md" },
     { "Touch strip and dials" = "guide/touch-strip.md" },
     { "Clock" = "guide/clock.md" },
+    { "Volume and system monitor" = "guide/levels.md" },
     { "Spotify" = "guide/spotify.md" },
     { "OpenXLR" = "guide/openxlr.md" },
     { "Import and export" = "guide/import-and-export.md" },

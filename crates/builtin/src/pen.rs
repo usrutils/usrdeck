@@ -3,9 +3,13 @@
 
 //! Draws what the actions show, with the colors of usrutils.
 
+use std::time::Duration;
+
 pub use usrdeck_core::draw::ACCENT;
 use usrdeck_core::draw::{Align, Area, Drawing, Shape};
+use usrdeck_core::units::Units;
 
+use crate::dress::Dress;
 use crate::widths;
 
 pub const TEXT: &str = "#e8e8e8";
@@ -31,11 +35,11 @@ pub fn area(x: f32, y: f32, width: f32, height: f32) -> Area {
 /// How a line of text looks.
 #[derive(Clone, Copy)]
 pub struct Style<'a> {
-    size: f32,
-    color: &'a str,
-    bold: bool,
-    mono: bool,
-    align: Align,
+    pub size: f32,
+    pub color: &'a str,
+    pub bold: bool,
+    pub mono: bool,
+    pub align: Align,
 }
 
 pub fn size<'a>(size: f32) -> Style<'a> {
@@ -68,6 +72,11 @@ impl<'a> Style<'a> {
 
     pub fn center(self) -> Self {
         let align = Align::Center;
+        Self { align, ..self }
+    }
+
+    pub fn left(self) -> Self {
+        let align = Align::Left;
         Self { align, ..self }
     }
 
@@ -104,7 +113,13 @@ pub fn measure(text: &str, size: f32, bold: bool) -> f32 {
 pub struct Pen {
     pub width: f32,
     pub height: f32,
-    drawing: Drawing,
+    pub drawing: Drawing,
+    pub dress: Dress,
+    pub units: Units,
+    /// How long the widget is there, for what moves.
+    pub passed: Duration,
+    /// When it looks different, if nothing else happens until then.
+    pub next: Option<Duration>,
 }
 
 impl Pen {
@@ -113,7 +128,20 @@ impl Pen {
             width: width as f32,
             height: height as f32,
             drawing: Drawing::default(),
+            dress: Dress::default(),
+            units: Units::default().resolve(),
+            passed: Duration::ZERO,
+            next: None,
         }
+    }
+
+    pub fn dressed(self, dress: Dress) -> Self {
+        Self { dress, ..self }
+    }
+
+    /// Asks for the next picture after a time.
+    pub fn wake(&mut self, after: Duration) {
+        self.next = Some(self.next.map_or(after, |next| next.min(after)));
     }
 
     pub fn finish(self) -> Drawing {
@@ -216,83 +244,9 @@ fn rounded(part: f32) -> f32 {
     }
 }
 
-/// A name with a value between nothing and full, such as a volume.
-pub struct Level<'a> {
-    pub icon: &'a str,
-    pub name: &'a str,
-    pub value: &'a str,
-    pub part: f32,
-    /// Grey, because it is off or muted.
-    pub off: bool,
-    /// How loud it is now, left and right.
-    pub meter: Option<(f32, f32)>,
-}
-
 impl Pen {
-    pub fn level(&mut self, level: &Level) {
-        let color = if level.off { FAINT } else { ACCENT };
-        let icon = if level.off { DANGER } else { TEXT };
-        if self.height >= 110.0 {
-            self.icon(area(38.0, 12.0, 44.0, 44.0), level.icon, icon);
-            self.text(
-                area(4.0, 58.0, 112.0, 20.0),
-                level.name,
-                size(14.0).color(MUTED).center(),
-            );
-            self.text(
-                area(4.0, 76.0, 112.0, 24.0),
-                level.value,
-                size(19.0).digits().center(),
-            );
-            self.bar(area(14.0, 104.0, 92.0, 6.0), level.part, color);
-            if let Some(meter) = level.meter {
-                self.meter(area(14.0, 112.0, 92.0, 5.0), meter);
-            }
-            return;
-        }
-        // From 100 pixels, where only the icon and the value fit next to each other, up to 800.
-        let wide = self.width >= 300.0;
-        let edge = if self.width < 150.0 { 8.0 } else { 14.0 };
-        let side = if wide { 48.0 } else { 28.0 };
-        let letters = if wide { 22.0 } else { 17.0 };
-        let inner = self.width - 2.0 * edge;
-        let value = measure("100%", letters, true) + 8.0;
-        // Without a meter everything is a little lower, so it is still in the middle.
-        let down = if level.meter.is_some() { 0.0 } else { 9.0 };
-        let (left, top) = if wide {
-            (edge + side + 16.0, 12.0 + down)
-        } else {
-            (edge, 12.0 + down)
-        };
-        self.icon(
-            area(edge, if wide { 26.0 } else { top }, side, side),
-            level.icon,
-            icon,
-        );
-        let line = area(left, top, self.width - left - edge, 28.0);
-        self.text(line, level.value, size(letters).digits().right());
-        let start = if wide { left } else { edge + side + 8.0 };
-        let room = self.width - edge - value - start;
-        if room >= 40.0 {
-            self.text(
-                area(start, top, room, 28.0),
-                level.name,
-                size(letters).bold(),
-            );
-        }
-        let (left, inner) = if wide {
-            (left, self.width - left - edge)
-        } else {
-            (edge, inner)
-        };
-        self.bar(area(left, 52.0 + down, inner, 10.0), level.part, color);
-        if let Some(meter) = level.meter {
-            self.meter(area(left, 74.0, inner, 11.0), meter);
-        }
-    }
-
     /// Two thin lines, green, then yellow and red near the top.
-    fn meter(&mut self, at: Area, (left, right): (f32, f32)) {
+    pub fn meter(&mut self, at: Area, (left, right): (f32, f32)) {
         let height = (at.height / 2.0 - 0.5).floor();
         for (line, part) in [left, right].into_iter().enumerate() {
             let y = at.y + line as f32 * (at.height - height);
@@ -337,6 +291,25 @@ impl Title<'_> {
     }
 }
 
+/// Before a long title moves, and again after each round.
+pub const REST: Duration = Duration::from_secs(3);
+/// Two pixels for each picture look smooth and leave time to draw.
+pub const FRAME: Duration = Duration::from_millis(40);
+const PIXELS: u32 = 2;
+
+/// How far a title has moved after some time, and when it moves on.
+pub fn moved(round: f32, passed: Duration) -> (f32, Duration) {
+    let frames = (round / PIXELS as f32).ceil().max(1.0) as u32;
+    let whole = REST + FRAME * frames;
+    let passed = Duration::from_nanos((passed.as_nanos() % whole.as_nanos()) as u64);
+    let Some(moving) = passed.checked_sub(REST) else {
+        return (0.0, REST - passed);
+    };
+    let frame = (moving.as_nanos() / FRAME.as_nanos()) as u32;
+    let next = FRAME * (frame + 1) - moving;
+    (((frame + 1) * PIXELS) as f32, next)
+}
+
 /// `4:05`, or `1:02:09` from an hour on.
 pub fn duration(seconds: u64) -> String {
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
@@ -363,6 +336,8 @@ pub mod tests {
             | Shape::Icon { area, .. }
             | Shape::Image { area, .. }
             | Shape::Bar { area, .. }
+            | Shape::Pie { area, .. }
+            | Shape::Group { area, .. }
             | Shape::Ring { area, .. }) = shape;
             assert!(
                 area.x >= 0.0
@@ -477,24 +452,6 @@ pub mod tests {
                 let ours = measure(&letter.to_string(), 1.0, bold);
                 assert!((real - ours).abs() < 0.004, "{letter}: {real} {ours}");
             }
-        }
-    }
-
-    #[test]
-    fn levels_fit_in_every_width() {
-        for (width, height) in [(120, 120), (100, 100), (200, 100), (400, 100), (800, 100)] {
-            let mut pen = Pen::new(width, height);
-            pen.level(&Level {
-                icon: "speaker-high",
-                name: "A name that is much too long for this place on the strip",
-                value: "100%",
-                part: 1.0,
-                off: false,
-                meter: Some((0.5, 0.95)),
-            });
-            let drawing = pen.finish();
-            check(&drawing, width, height);
-            save(&drawing, "level", width, height);
         }
     }
 

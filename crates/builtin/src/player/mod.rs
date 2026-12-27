@@ -15,20 +15,22 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use usrdeck_core::action::{ActionInfo, Field, MenuHint, Place, Suggestion};
+use usrdeck_core::model::Look;
 use usrdeck_core::provider::{Outbox, Provider, ToProvider};
 
 use crate::builtin::run;
-use crate::builtin::volume::stepped;
+use crate::builtin::volume::{level_fields, stepped};
+use crate::dress::{self, Dress, Level, Long};
 use crate::fields;
 use crate::known::Known;
-use crate::pen::{ACCENT, FAINT, Level, Pen, TEXT};
+use crate::pen::{ACCENT, FAINT, Pen, TEXT};
 use crate::worker::{Event, Out, Worker, number, spawn, switch, text};
 use bus::{Bus, News, Order};
 use scene::{Art, Change, Scene};
 use state::{Player, Players};
 use view::Touch;
 
-const NAME: &str = "spotify";
+pub const NAME: &str = "spotify";
 /// A new track belongs to an order to go back for this long.
 const BACK: Duration = Duration::from_secs(3);
 /// Until the next try when the bus is gone.
@@ -65,18 +67,20 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
             "In percent, for each step of the dial",
         )
     };
+    let mut settings = vec![
+        fields::switch("animate", "Animate song changes", false),
+        fields::switch("left", "Show time left", false),
+        dress::scrolling_field(),
+    ];
+    settings.extend(dress::progress_fields());
+    settings.push(fields::advanced(step()));
     let mut now = action(
         "now",
         "Now playing",
         "music-notes",
         &[Place::Strip, Place::Dial],
         "Tap to pause, swipe for another track, tap the bar to seek. A dial changes the volume.",
-        vec![
-            fields::switch("animate", "Animate song changes", false),
-            fields::switch("scroll", "Move long titles", true),
-            fields::switch("left", "Show time left", false),
-            step(),
-        ],
+        settings,
     );
     now.width = 400;
     let button = |id: &str, title: &str, icon: &str| Suggestion {
@@ -139,7 +143,7 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
             "speaker-high",
             fields::ALL,
             "The volume in the player, not the one of the system",
-            vec![fields::choice("press", "A press", &presses), step()],
+            level_fields(&presses),
         ),
         action(
             "cover",
@@ -161,6 +165,9 @@ struct Item {
     height: u32,
     /// What it showed before, and how it moves on from there.
     scene: Scene,
+    look: Look,
+    /// Shown, or changed by the user.
+    since: Instant,
     /// When it looks different without any news.
     due: Option<Instant>,
 }
@@ -168,6 +175,18 @@ struct Item {
 impl Item {
     fn player(&self) -> &str {
         text(&self.settings, "player", "spotify")
+    }
+
+    fn dress(&self) -> Dress {
+        let mut dress = Dress::new(&self.settings, &self.look);
+        if self.action == "now" && self.settings.get("long").is_none() {
+            // The switch from before, which was on.
+            dress.long = match switch(&self.settings, "scroll", true) {
+                true => Long::Scroll,
+                false => Long::Shorten,
+            };
+        }
+        dress
     }
 }
 
@@ -231,7 +250,7 @@ impl Engine {
                 None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match event {
-                Ok(Event::Host(message)) => self.host(message, Instant::now()),
+                Ok(Event::Host(message)) => self.host(*message, Instant::now()),
                 Ok(Event::Own(Own::News(news))) => self.hear(news, Instant::now()),
                 Ok(Event::Own(Own::Cover(address, path))) => {
                     let cover = path.map_or(Cover::Missing, Cover::Ready);
@@ -307,6 +326,7 @@ impl Engine {
                 place,
                 width,
                 height,
+                look,
                 ..
             } => {
                 let action = action.strip_prefix("spotify/").unwrap_or_default();
@@ -325,6 +345,8 @@ impl Engine {
                     width,
                     height,
                     scene: Scene::default(),
+                    look,
+                    since: now,
                     due: None,
                 };
                 self.items.insert(item.clone(), shown);
@@ -347,6 +369,7 @@ impl Engine {
             ToProvider::Settings { item, settings } => {
                 if let Some(shown) = self.items.get_mut(&item) {
                     shown.settings = settings;
+                    shown.since = now;
                     self.draw(&item, now);
                 }
             }
@@ -446,7 +469,7 @@ impl Engine {
         let left = switch(&item.settings, "left", false);
         let track = self.players.find(item.player()).map(|player| &player.track);
         let length = track.map_or(0, |track| track.length);
-        let order = match view::touch(item.width, (x, y), left, length) {
+        let order = match view::touch(item.width, (x, y), item.dress().progress, left, length) {
             Touch::Toggle => Order::PlayPause,
             Touch::Previous => Order::Previous,
             Touch::Next => Order::Next,
@@ -514,7 +537,9 @@ impl Engine {
         if item.place == Place::Dial || item.width == 0 || item.height == 0 {
             return;
         }
-        let mut pen = Pen::new(item.width, item.height);
+        let dress = item.dress();
+        let mut pen = Pen::new(item.width, item.height).dressed(dress);
+        pen.passed = now.saturating_duration_since(item.since);
         let player = self.players.find(item.player());
         if let Some(player) = player {
             let art = match (
@@ -531,7 +556,7 @@ impl Engine {
             let is_now = item.action == "now";
             let how = Change {
                 animate: is_now && switch(&item.settings, "animate", false),
-                scroll: is_now && switch(&item.settings, "scroll", true),
+                scroll: is_now && pen.dress.long == Long::Scroll,
                 back,
             };
             item.scene.update(player, art, &how, now);
@@ -588,7 +613,7 @@ impl Engine {
                     value: value.as_deref().unwrap_or("-"),
                     part: volume.unwrap_or(0.0) as f32,
                     off: volume.is_none(),
-                    meter: None,
+                    ..Level::default()
                 });
             }
             ("cover", _) => {
@@ -599,6 +624,8 @@ impl Engine {
             ("next", _) => pen.button("skip-forward", color, ""),
             _ => pen.button("skip-back", color, ""),
         }
+        let moves = pen.next.map(|after| now + after);
+        item.due = item.due.into_iter().chain(moves).min();
         self.out.draw(id, pen.finish());
     }
 
@@ -650,7 +677,6 @@ mod tests {
     use state::{Repeat, Status};
     use std::sync::mpsc::channel;
     use usrdeck_core::draw::{Drawing, Shape};
-    use usrdeck_core::model::Look;
     use usrdeck_core::provider::FromProvider;
 
     struct Stage {

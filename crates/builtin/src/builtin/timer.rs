@@ -11,6 +11,7 @@ use usrdeck_core::action::ActionInfo;
 use zbus::zvariant::Variant;
 
 use super::{Action, Context, Now};
+use crate::dress::{self, Progress};
 use crate::fields;
 use crate::pen::{ACCENT, DANGER, DIGIT, MUTED, Pen, TEXT, YELLOW, area, duration, size};
 use crate::worker::{Out, number, spawn, switch, text};
@@ -20,6 +21,14 @@ const LONG: Duration = Duration::from_millis(600);
 
 pub fn timer_info() -> ActionInfo {
     let steps = "Press to start and pause, hold to reset. A dial changes the time.";
+    let mut settings = vec![
+        fields::number("minutes", "Minutes", 5, (0, 1439, 1)),
+        fields::number("seconds", "Seconds", 0, (0, 59, 1)),
+        fields::text("name", "Name", "Tea"),
+        dress::long_field(),
+        fields::switch("notify", "Notification at the end", true),
+    ];
+    settings.extend(dress::progress_fields());
     fields::action(
         "builtin/timer",
         "Timer",
@@ -27,12 +36,7 @@ pub fn timer_info() -> ActionInfo {
         "timer",
         fields::ALL,
         steps,
-        vec![
-            fields::number("minutes", "Minutes", 5, (0, 1439, 1)),
-            fields::number("seconds", "Seconds", 0, (0, 59, 1)),
-            fields::text("name", "Name", "Tea"),
-            fields::switch("notify", "Notification at the end", true),
-        ],
+        settings,
     )
 }
 
@@ -44,7 +48,7 @@ pub fn stopwatch_info() -> ActionInfo {
         "clock-clockwise",
         fields::ALL,
         "Press to start and pause, hold to reset",
-        vec![fields::text("name", "Name", "Run")],
+        vec![fields::text("name", "Name", "Run"), dress::long_field()],
     )
 }
 
@@ -374,52 +378,90 @@ fn face(
     part: Option<(f32, &str)>,
 ) {
     let letters = digits.chars().count() as f32 * DIGIT;
+    let progress = part.map(|_| pen.dress.progress);
+    let (part, level) = part.unwrap_or((0.0, ACCENT));
+    if progress == Some(Progress::Background) {
+        pen.flood(part, level);
+    }
+    let has_bar = progress == Some(Progress::Bar);
+    let has_pie = progress == Some(Progress::Pie);
+    let muted = if progress == Some(Progress::Background) {
+        TEXT
+    } else {
+        MUTED
+    };
     if pen.height >= 110.0 {
-        if let Some((part, color)) = part {
-            pen.ring(area(8.0, 8.0, 104.0, 104.0), part, 7.0, color);
+        let room = if has_bar {
+            let color = pen.dress.tone(level);
+            pen.ring(area(8.0, 8.0, 104.0, 104.0), part, 7.0, &color);
+            80.0
+        } else {
+            108.0
+        };
+        if has_pie {
+            pen.pie(area(39.0, 6.0, 42.0, 42.0), part, level);
+        } else {
+            pen.symbol(area(48.0, 22.0, 24.0, 24.0), icon, muted);
         }
-        let large = f32::min(80.0 / letters, 32.0);
-        pen.icon(area(48.0, 24.0, 24.0, 24.0), icon, MUTED);
-        let line = area(10.0, 48.0, 100.0, 34.0);
+        let large = f32::min(room / letters, if has_bar { 32.0 } else { 36.0 });
+        let line = area(6.0, 49.0, 108.0, 34.0);
         pen.text(line, digits, size(large).digits().center().color(color));
-        pen.text(
-            area(26.0, 84.0, 68.0, 18.0),
-            name,
-            size(13.0).center().color(MUTED),
+        let width = if has_bar { 68.0 } else { 108.0 };
+        let line = area(
+            (120.0 - width) / 2.0,
+            84.0,
+            width,
+            if has_bar { 18.0 } else { 24.0 },
         );
+        pen.name(line, name, size(13.0).center().color(muted));
         return;
     }
     let edge = if pen.width < 160.0 { 6.0 } else { 14.0 };
-    let inner = pen.width - 2.0 * edge;
+    let mut inner = pen.width - 2.0 * edge;
     let wide = pen.width >= 340.0;
-    let bottom = if part.is_some() { 78.0 } else { 92.0 };
     let title = if name.is_empty() { kind } else { name };
+    // On the smallest widgets the digits need all the width.
+    if has_pie && pen.width >= 160.0 {
+        let side = if wide { 64.0 } else { 48.0 };
+        let y = if wide { 18.0 } else { 40.0 };
+        pen.pie(area(pen.width - edge - side, y, side, side), part, level);
+        inner -= side + 10.0;
+    }
+    let end = edge + inner;
+    let bottom = if has_bar { 78.0 } else { 92.0 };
     if wide {
         let line = area(edge, 8.0, inner * 0.5, bottom - 8.0);
         let large = f32::min(line.width / letters, 58.0);
         pen.text(line, digits, size(large).digits().color(color));
         let left = edge + inner * 0.5 + 16.0;
         let middle = 8.0 + (bottom - 8.0) / 2.0;
-        pen.icon(
-            area(pen.width - edge - 36.0, middle - 18.0, 36.0, 36.0),
-            icon,
-            MUTED,
-        );
-        let line = area(left, middle - 15.0, pen.width - edge - 48.0 - left, 30.0);
-        pen.text(line, title, size(20.0).bold().right());
+        pen.symbol(area(end - 36.0, middle - 18.0, 36.0, 36.0), icon, muted);
+        let line = area(left, middle - 15.0, end - 48.0 - left, 30.0);
+        pen.name(line, title, size(20.0).bold().right());
     } else {
-        pen.icon(area(edge, 10.0, 18.0, 18.0), icon, MUTED);
-        pen.text(
-            area(edge + 26.0, 9.0, inner - 26.0, 20.0),
-            title,
-            size(14.0).color(MUTED),
-        );
+        pen.symbol(area(edge, 10.0, 18.0, 18.0), icon, muted);
+        let line = area(edge + 26.0, 8.0, pen.width - 2.0 * edge - 26.0, 22.0);
+        pen.name(line, title, size(14.0).color(muted));
+        if has_pie && pen.width < 160.0 {
+            let side = 26.0;
+            pen.pie(
+                area((pen.width - side) / 2.0, 70.0, side, side),
+                part,
+                level,
+            );
+        }
+        let bottom = if has_pie && pen.width < 160.0 {
+            70.0
+        } else {
+            bottom
+        };
         let line = area(edge, 30.0, inner, bottom - 32.0);
         let large = f32::min(inner / letters, 46.0);
         pen.text(line, digits, size(large).digits().center().color(color));
     }
-    if let Some((part, color)) = part {
-        pen.bar(area(edge, 82.0, inner, 8.0), part, color);
+    if has_bar {
+        let color = pen.dress.tone(level);
+        pen.bar(area(edge, 82.0, inner, 8.0), part, &color);
     }
 }
 
@@ -458,8 +500,10 @@ fn notify(title: &str, body: &str, out: &Out) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dress::Dress;
     use crate::pen::tests::{check, save};
     use serde_json::json;
+    use usrdeck_core::model::Look;
 
     fn at(seconds: f64) -> Now {
         Now {
@@ -527,20 +571,18 @@ mod tests {
     #[test]
     fn faces_fit() {
         for (width, height) in [(120, 120), (100, 100), (200, 100), (400, 100), (800, 100)] {
-            for name in ["", "Something with a long name"] {
-                let mut pen = Pen::new(width, height);
-                face(
-                    &mut pen,
-                    name,
-                    "Timer",
-                    "play",
-                    "23:59:59",
-                    TEXT,
-                    Some((0.5, ACCENT)),
-                );
-                let drawing = pen.finish();
-                check(&drawing, width, height);
-                save(&drawing, "timer", width, height);
+            for (number, name) in ["", "Something with a long name"].into_iter().enumerate() {
+                for progress in ["bar", "background", "pie", "none"] {
+                    let settings = serde_json::json!({"progress": progress, "long": "smaller"});
+                    let dress = Dress::new(&settings, &Look::default());
+                    let mut pen = Pen::new(width, height).dressed(dress);
+                    let part = Some((0.6, ACCENT));
+                    face(&mut pen, name, "Timer", "play", "23:59:59", TEXT, part);
+                    let drawing = pen.finish();
+                    check(&drawing, width, height);
+                    let file = format!("timer-{progress}-{number}");
+                    save(&drawing, &file, width, height);
+                }
             }
         }
     }

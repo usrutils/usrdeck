@@ -13,15 +13,16 @@ The clock fits on a key and on the touch strip.
 | Digits and date | The time with the date |
 | Hands | A round clock |
 | Digits and week | The time with the days of this week |
-| Calendar page | The day like on a tear-off calendar |
+| Calendar page | The day like on a tear-off calendar. Beside it on the touch strip is the time, with the hours above the minutes where that makes it larger |
 
 | Setting | |
 |---|---|
-| 12 hours | 1 to 12 with AM and PM |
+| Hours | 12 hours with AM and PM, or 24 hours. At first it is the way of your system (`LC_TIME`) |
 | Seconds | |
 | Time zone | Automatic is the time zone of your computer. The other zones have the name of a city |
 | Time format, Date format | Your own way to write them, see [below](#formats) |
 | Color | Of the parts that stand out. Empty means the accent color |
+| First day of the week | Under Advanced. At first it is the one of your system |
 
 For several cities, put several clocks next to each other and give each its time zone.
 
@@ -37,7 +38,7 @@ For several cities, put several clocks next to each other and give each its time
 | `%H.%M h` | 08.05 h | `%F` | 2026-09-04 |
 | `%H:%M %Z` | 08:05 CEST | `Week %-V, day %-j` | Week 36, day 247 |
 
-These codes are for the time:
+### Codes for the time { #time-codes }
 
 | Code | | Example |
 |---|---|---|
@@ -52,7 +53,7 @@ These codes are for the time:
 | `%Q` | Time zone, name | Europe/Berlin |
 | `%:z` | Difference to UTC | +02:00 |
 
-And these for the date:
+### Codes for the date { #date-codes }
 
 | Code | | Example |
 |---|---|---|
@@ -66,7 +67,7 @@ And these for the date:
 | `%q` | Quarter | 3 |
 | `%F` | Short for `%Y-%m-%d` | 2026-09-04 |
 
-A few codes help with the rest:
+### For both
 
 | Code | |
 |---|---|
@@ -83,4 +84,4 @@ The calendar page itself always shows month, day and weekday, and hands have no 
 
 Both start and pause with a press. Hold the key for a moment to reset them.
 
-The timer has minutes, seconds and a name. Turn a linked dial to change the time. At the end you get a notification of your desktop, unless you turn that off. Both go on while another page is open.
+The timer has minutes, seconds and a name. Turn a linked dial to change the time. **Progress** chooses how the time left looks: a bar or ring, the background, a pie or nothing. At the end you get a notification of your desktop, unless you turn that off. Both go on while another page is open.

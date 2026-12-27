@@ -18,7 +18,7 @@ usrdeck uses the program `openxlr-control`, which comes with OpenXLR. It has to 
 | Output volume | Volume and pause of these devices |
 | Soundboard | Plays a clip, the way it is set in OpenXLR, or stops all clips |
 
-Channels and mixes show how loud they are at the moment. "Show how loud it is" turns that off.
+Channels and mixes show how loud they are at the moment. "Show how loud it is" turns that off. The settings for names, progress and colors above 100 % are the same as for [other levels](levels.md#look).
 
 ## Mute a channel
 

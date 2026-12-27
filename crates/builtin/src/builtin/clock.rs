@@ -17,6 +17,7 @@ use jiff::{Timestamp, ToSpan, ZonedDateTime};
 use serde_json::Value;
 use usrdeck_core::action::{ActionInfo, Field};
 use usrdeck_core::draw::Area;
+use usrdeck_core::units::TimeStyle;
 
 use super::{Action, Now};
 use crate::fields;
@@ -37,6 +38,8 @@ enum Look {
 pub struct Clock {
     look: Look,
     twelve: bool,
+    /// Counted from Monday.
+    first: u8,
     seconds: bool,
     color: String,
     /// None for the one of this computer.
@@ -62,23 +65,34 @@ pub fn info() -> ActionInfo {
     ];
     let mut zones = vec![("", "Automatic".to_string())];
     zones.extend(super::zones::options());
+    let hours = [
+        ("", "As in the system"),
+        ("12", "12 hours, AM and PM"),
+        ("24", "24 hours"),
+    ];
+    let first = [
+        ("", "As in the system"),
+        ("monday", "Monday"),
+        ("sunday", "Sunday"),
+        ("saturday", "Saturday"),
+    ];
+    let format = |key: &str, label, example, codes| {
+        let field = fields::text(key, label, example);
+        let field = fields::note(field, "Empty for the one of the style");
+        fields::help(field, &format!("clock/#{codes}"))
+    };
     let settings: Vec<Field> = vec![
         fields::choice("style", "Style", &options),
-        fields::switch("twelve", "12 hours", false),
+        fields::choice("hours", "Hours", &hours),
         fields::switch("seconds", "Seconds", false),
         fields::choice("zone", "Time zone", &zones),
-        fields::note(
-            fields::text("time_format", "Time format", "%H:%M"),
-            "Empty for the one of the style",
-        ),
-        fields::note(
-            fields::text("date_format", "Date format", "%A, %-d %B"),
-            "Empty for the one of the style",
-        ),
+        format("time_format", "Time format", "%H:%M", "time-codes"),
+        format("date_format", "Date format", "%A, %-d %B", "date-codes"),
         fields::note(
             fields::color("color", "Color", ""),
             "Empty for the accent color",
         ),
+        fields::advanced(fields::choice("first", "First day of the week", &first)),
     ];
     let info = fields::action(
         "builtin/clock",
@@ -90,7 +104,7 @@ pub fn info() -> ActionInfo {
         settings,
     );
     ActionInfo {
-        help: Some("https://deck.usrutils.org/guide/clock/#formats".into()),
+        help: Some("https://deck.usrutils.org/guide/clock/".into()),
         ..info
     }
 }
@@ -100,6 +114,7 @@ impl Clock {
         Self {
             look: Look::Digits,
             twelve: false,
+            first: 0,
             seconds: false,
             color: ACCENT.into(),
             zone: None,
@@ -151,7 +166,7 @@ impl Clock {
         let small = seconds || !half.is_empty();
         let letters = digits.chars().count().max(1) as f32 * DIGIT;
         // The small ones are two digits at 0.4 of the size, after a gap.
-        let extra = if small { 2.0 * DIGIT * 0.4 + 0.08 } else { 0.0 };
+        let extra = if small { SMALL } else { 0.0 };
         let large = f32::min(at.width / (letters + extra), at.height * 1.15).floor();
         let width = letters * large;
         let whole = (letters + extra) * large;
@@ -222,7 +237,7 @@ impl Clock {
                         area(6.0, 66.0, 108.0, 40.0),
                         time.date(),
                         7,
-                        &self.color,
+                        (self.first, &self.color),
                     );
                     return;
                 }
@@ -309,7 +324,7 @@ impl Clock {
             Look::Week if width < 340.0 => {
                 self.time(pen, area(edge, 4.0, inner, 48.0), time, true);
                 let row = area(edge, 54.0, inner, 42.0);
-                week_row(pen, row, time.date(), 7, &self.color);
+                week_row(pen, row, time.date(), 7, (self.first, &self.color));
             }
             Look::Week => {
                 let room = f32::min(inner * 0.42, 260.0);
@@ -340,43 +355,150 @@ impl Clock {
                     area(end, 40.0, rest, 48.0),
                     time.date(),
                     days,
-                    &self.color,
+                    (self.first, &self.color),
                 );
             }
             Look::Calendar => {
-                pen.fill(area(edge, 10.0, 80.0, 80.0), RAISED, 12.0);
-                let line = area(edge, 14.0, 80.0, 18.0);
-                let month = name(time, "%b");
-                pen.text(line, month, size(14.0).bold().center().color(&self.color));
-                let day = area(edge, 32.0, 80.0, 52.0);
-                pen.text(day, time.day().to_string(), size(46.0).digits().center());
-                let left = edge + 80.0 + 14.0;
+                let (edge, gap) = if (160.0..220.0).contains(&width) {
+                    (8.0, 10.0)
+                } else {
+                    (edge, 14.0)
+                };
+                let left = edge + 80.0 + gap;
                 let rest = width - left - edge;
+                let has_words = width >= 420.0;
+                self.page(pen, edge, time, has_words || width < 160.0);
                 if width < 160.0 {
                     return;
                 }
-                if width < 420.0 {
-                    if let Some(date) = self.date(time) {
-                        let place = area(left, 8.0, rest, 38.0);
-                        lines(pen, place, &date, 17.0, TEXT, false);
-                    } else {
-                        let days = [name(time, "%A"), name(time, "%a")];
-                        let day = first_that_fits(days, rest, 17.0, true);
-                        pen.text(area(left, 18.0, rest, 24.0), day, size(17.0).bold());
-                    }
-                    self.time(
-                        pen,
-                        area(left, 46.0, f32::min(rest, 130.0), 36.0),
-                        time,
-                        false,
-                    );
-                } else {
+                if has_words {
                     let room = f32::min(rest * 0.5, 300.0);
                     let block = rest - room - 20.0;
                     self.date_block(pen, left, block, time);
                     self.time(pen, area(left + block + 20.0, 14.0, room, 72.0), time, true);
+                    return;
                 }
+                let mut place = area(left, 4.0, rest, 92.0);
+                if let Some(date) = self.date(time) {
+                    let below = area(left, 24.0, rest, 72.0);
+                    // The time is what one looks at, so the date is only there if it leaves room.
+                    if self.stack(below, time).size >= 34.0 {
+                        let line = area(left, 6.0, rest, 18.0);
+                        let letters = fitting(&date, rest, 14.0);
+                        let date = date.replace('\n', " ");
+                        pen.text(line, date, size(letters).bold().center().color(&self.color));
+                        place = below;
+                    }
+                }
+                self.stacked(pen, place, time);
             }
+        }
+    }
+
+    /// A page of a calendar on the strip, with the weekday if nothing else shows it.
+    fn page(&self, pen: &mut Pen, x: f32, time: &ZonedDateTime, is_short: bool) {
+        pen.fill(area(x, 10.0, 80.0, 80.0), RAISED, 12.0);
+        let line = |y, height| area(x, y, 80.0, height);
+        let (month, day, letters) = if is_short {
+            (line(14.0, 18.0), line(32.0, 52.0), 46.0)
+        } else {
+            (line(13.0, 16.0), line(28.0, 40.0), 37.0)
+        };
+        let style = size(if is_short { 14.0 } else { 13.0 }).bold().center();
+        pen.text(month, name(time, "%b"), style.color(&self.color));
+        let number = time.day().to_string();
+        pen.text(day, number, size(letters).digits().center());
+        if !is_short {
+            let style = size(11.0).center().color(MUTED);
+            pen.text(line(69.0, 16.0), name(time, "%A"), style);
+        }
+    }
+
+    /// The time in as many lines as make it largest.
+    fn stack(&self, at: Area, time: &ZonedDateTime) -> Stack {
+        let (digits, half) = self.digits(time);
+        let text = match &self.time_format {
+            Some(format) => written(format, time),
+            None => digits,
+        };
+        let has_seconds = self.seconds && self.time_format.is_none();
+        if !has_seconds && half.is_empty() {
+            let (rows, size) = rows(&text, (0.0, 0.0), at, 92.0);
+            return Stack {
+                rows,
+                size,
+                is_below: false,
+            };
+        }
+        let (beside, size) = rows(&text, (SMALL, 0.0), at, 92.0);
+        let (below, other) = rows(&text, (0.0, 0.36), at, 92.0);
+        let is_below = other > size && below.len() > 1;
+        Stack {
+            rows: if is_below { below } else { beside },
+            size: if is_below { other } else { size },
+            is_below,
+        }
+    }
+
+    fn stacked(&self, pen: &mut Pen, at: Area, time: &ZonedDateTime) {
+        let Stack {
+            rows,
+            size: large,
+            is_below,
+        } = self.stack(at, time);
+        if rows.len() < 2 {
+            self.time(pen, at, time, true);
+            return;
+        }
+        let half = self.digits(time).1;
+        let has_seconds = self.seconds && self.time_format.is_none();
+        let longest = rows.iter().map(|row| row.chars().count()).max();
+        let width = longest.unwrap_or(1) as f32 * DIGIT * large;
+        let has_small = has_seconds || !half.is_empty();
+        let whole = match has_small && !is_below {
+            true => width + SMALL * large,
+            false => width,
+        };
+        let height = large * ROW;
+        let under = if is_below { 0.36 * large } else { 0.0 };
+        let x = at.x + (at.width - whole) / 2.0;
+        let top = at.y + (at.height - under - height * rows.len() as f32) / 2.0;
+        let last = rows.len() - 1;
+        for (number, row) in rows.into_iter().enumerate() {
+            let line = area(x, top + number as f32 * height, width + 1.0, height);
+            let color = if number == 0 { TEXT } else { &self.color };
+            pen.text(line, row, size(large).digits().center().color(color));
+        }
+        if is_below {
+            let seconds = if has_seconds {
+                format!("{:02} ", time.second())
+            } else {
+                String::new()
+            };
+            let text = format!("{seconds}{half}").trim().to_string();
+            let letters = f32::min(large * 0.4, at.width / 5.0 / DIGIT);
+            let line = area(at.x, top + height * (last + 1) as f32, at.width, under);
+            pen.text(line, text, size(letters).digits().center().color(MUTED));
+            return;
+        }
+        let letters = large * 0.4;
+        let away = (large - letters) * 0.365;
+        let mut small = |middle: f32, text: String| {
+            let x = x + width + 0.08 * large;
+            let line = area(
+                x,
+                middle - letters / 2.0,
+                2.0 * DIGIT * letters + 1.0,
+                letters,
+            );
+            pen.text(line, text, size(letters).digits().color(MUTED));
+        };
+        if !half.is_empty() {
+            small(top + height / 2.0 - away, half);
+        }
+        if has_seconds {
+            let middle = top + (last as f32 + 0.5) * height + away;
+            small(middle, format!("{:02}", time.second()));
         }
     }
 
@@ -416,27 +538,9 @@ impl Clock {
     /// The time in the format of the user on a key, in as many lines as make it largest.
     fn rows(&self, pen: &mut Pen, time: &ZonedDateTime) {
         let format = self.time_format.as_deref().unwrap_or_default();
-        let text = written(format, time);
-        let split = |marks: &[char]| -> Vec<String> {
-            let rows = text.split(|letter| marks.contains(&letter));
-            rows.map(|row| row.trim().to_string())
-                .filter(|row| !row.is_empty())
-                .collect()
-        };
-        let letters = |rows: &[String]| {
-            let longest = rows.iter().map(|row| row.chars().count()).max();
-            let wide = 112.0 / (longest.unwrap_or(1).max(1) as f32 * DIGIT);
-            f32::min(wide, 106.0 / rows.len().max(1) as f32 / 0.86).min(62.0)
-        };
-        let mut best = split(&['\n']);
-        for marks in [&['\n', ' '][..], &['\n', ' ', ':']] {
-            let rows = split(marks);
-            if letters(&rows) > letters(&best) {
-                best = rows;
-            }
-        }
-        let large = letters(&best).floor();
-        let height = large * 0.86;
+        let place = area(4.0, 7.0, 112.0, 106.0);
+        let (best, large) = rows(&written(format, time), (0.0, 0.0), place, 62.0);
+        let height = large * ROW;
         let top = (120.0 - height * best.len() as f32) / 2.0;
         for (number, row) in best.into_iter().enumerate() {
             let line = area(0.0, top + number as f32 * height, 120.0, height);
@@ -500,9 +604,9 @@ impl Clock {
     }
 }
 
-/// The days from Monday on, with a mark on today.
-fn week_row(pen: &mut Pen, at: Area, today: Date, days: i32, color: &str) {
-    let past = today.weekday().to_monday_zero_offset();
+/// The days from the first one of the week on, with a mark on today.
+fn week_row(pen: &mut Pen, at: Area, today: Date, days: i32, (first, color): (u8, &str)) {
+    let past = (today.weekday().to_monday_zero_offset() - first as i8).rem_euclid(7);
     let step = at.width / days as f32;
     let letters = f32::min(step * 0.62, 16.0);
     for number in 0..days {
@@ -516,7 +620,7 @@ fn week_row(pen: &mut Pen, at: Area, today: Date, days: i32, color: &str) {
             let mark = area(x + (step - width) / 2.0, at.y, width, at.height);
             pen.fill(mark, color, f32::min(8.0, width / 3.0));
         }
-        let weekend = number % 7 >= 5;
+        let weekend = (number + i32::from(first)) % 7 >= 5;
         let (above, below) = match (is_today, weekend) {
             (true, _) => ("#0c0c0c", "#0c0c0c"),
             (false, true) => (FAINT, MUTED),
@@ -530,6 +634,44 @@ fn week_row(pen: &mut Pen, at: Area, today: Date, days: i32, color: &str) {
         let style = size(letters).digits().center().color(below);
         pen.text(line, day.day().to_string(), style);
     }
+}
+
+struct Stack {
+    rows: Vec<String>,
+    /// Of the letters.
+    size: f32,
+    /// The seconds and AM or PM are in a line of their own, because that makes the rest larger.
+    is_below: bool,
+}
+
+/// Room for two small digits behind the large ones, for a text size of 1.
+const SMALL: f32 = 2.0 * DIGIT * 0.4 + 0.08;
+/// From one line of digits to the next.
+const ROW: f32 = 0.86;
+
+/// Breaks a time at spaces and colons if that makes it larger. `small` is what else needs room
+/// behind and below the lines, for a text size of 1.
+fn rows(text: &str, small: (f32, f32), at: Area, largest: f32) -> (Vec<String>, f32) {
+    let split = |marks: &[char]| -> Vec<String> {
+        let rows = text.split(|letter| marks.contains(&letter));
+        rows.map(|row| row.trim().to_string())
+            .filter(|row| !row.is_empty())
+            .collect()
+    };
+    let letters = |rows: &[String]| {
+        let longest = rows.iter().map(|row| row.chars().count()).max();
+        let wide = at.width / (longest.unwrap_or(1).max(1) as f32 * DIGIT + small.0);
+        f32::min(wide, at.height / (rows.len().max(1) as f32 * ROW + small.1)).min(largest)
+    };
+    let mut best = split(&['\n']);
+    for marks in [&['\n', ' '][..], &['\n', ' ', ':']] {
+        let rows = split(marks);
+        if letters(&rows) > letters(&best) {
+            best = rows;
+        }
+    }
+    let large = letters(&best).floor();
+    (best, large)
 }
 
 /// In a format of the user. It was tried before, so an error is not expected.
@@ -609,7 +751,19 @@ impl Action for Clock {
             "calendar" => Look::Calendar,
             _ => Look::Digits,
         };
-        self.twelve = switch(settings, "twelve", false);
+        let system = TimeStyle::system();
+        self.twelve = match text(settings, "hours", "") {
+            "12" => true,
+            "24" => false,
+            // The switch from before. Off was the default, so it says nothing.
+            _ => switch(settings, "twelve", false) || system.twelve,
+        };
+        self.first = match text(settings, "first", "") {
+            "monday" => 0,
+            "saturday" => 5,
+            "sunday" => 6,
+            _ => system.first_day,
+        };
         self.seconds = switch(settings, "seconds", false);
         self.color = match text(settings, "color", "").trim() {
             "" => ACCENT.into(),
@@ -686,6 +840,7 @@ mod tests {
     use super::*;
     use crate::pen::tests::{check, save};
     use serde_json::json;
+    use usrdeck_core::draw::Shape;
 
     fn at(text: &str) -> Now {
         let time: Timestamp = text.parse().unwrap();
@@ -702,15 +857,18 @@ mod tests {
                 for seconds in [false, true] {
                     let mut clock = Clock::new();
                     clock.settings(&json!({
-                        "style": style, "twelve": twelve, "seconds": seconds, "zone": "UTC",
+                        "style": style, "hours": if twelve { "12" } else { "24" }, "seconds": seconds, "zone": "UTC",
                     }));
                     // A long weekday and month, and two digits everywhere.
                     let now = at("2026-09-30T22:58:59Z");
                     for (width, height) in [
                         (120, 120),
                         (100, 100),
+                        (160, 100),
+                        (180, 100),
                         (200, 100),
-                        (290, 100),
+                        (234, 100),
+                        (300, 100),
                         (400, 100),
                         (600, 100),
                         (800, 100),
@@ -725,6 +883,52 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn hours_and_weeks_as_chosen() {
+        let clock = |settings| {
+            let mut clock = Clock::new();
+            clock.settings(&settings);
+            (clock.twelve, clock.first)
+        };
+        let system = TimeStyle::system();
+        assert_eq!(clock(json!({})), (system.twelve, system.first_day));
+        assert_eq!(clock(json!({"twelve": true, "first": "sunday"})), (true, 6));
+        assert!(!clock(json!({"twelve": true, "hours": "24"})).0);
+        // The 30th of September 2026 is a Wednesday.
+        for (first, expected) in [(0, "28"), (6, "27"), (5, "26")] {
+            let mut pen = Pen::new(200, 100);
+            let day = jiff::civil::date(2026, 9, 30);
+            week_row(&mut pen, area(0.0, 0.0, 200.0, 40.0), day, 7, (first, TEXT));
+            let shapes = pen.finish().shapes.into_iter();
+            let mut texts = shapes.filter_map(|shape| match shape {
+                Shape::Text { text, .. } => Some(text),
+                _ => None,
+            });
+            assert_eq!(texts.nth(1).as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn a_calendar_page_leaves_the_time_large() {
+        let mut clock = Clock::new();
+        clock.settings(&json!({"style": "calendar", "zone": "UTC", "hours": "24"}));
+        let mut letters = |width: u32| {
+            let mut pen = Pen::new(width, 100);
+            clock.draw(&mut pen, at("2026-09-30T22:58:59Z"));
+            let shapes = pen.finish().shapes.into_iter();
+            let mut digits = shapes.filter_map(|shape| match shape {
+                Shape::Text { text, size, .. } if text.starts_with("22") => Some((text, size)),
+                _ => None,
+            });
+            digits.next_back().unwrap()
+        };
+        // It was 25 in one line.
+        let (text, size) = letters(200);
+        assert!(text == "22" && size >= 50.0, "{text} {size}");
+        let (text, size) = letters(300);
+        assert!(text == "22:58" && size >= 50.0, "{text} {size}");
     }
 
     #[test]
@@ -750,9 +954,11 @@ mod tests {
                 for (width, height) in [
                     (120, 120),
                     (100, 100),
+                    (160, 100),
+                    (180, 100),
                     (200, 100),
                     (234, 100),
-                    (299, 100),
+                    (300, 100),
                     (400, 100),
                     (600, 100),
                     (800, 100),

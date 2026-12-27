@@ -14,8 +14,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use usrdeck_core::action::{ActionInfo, Place};
+use usrdeck_core::model::Look;
 use usrdeck_core::provider::{Outbox, Provider, ToProvider};
 
+use crate::dress::Dress;
 use crate::known::Known;
 use crate::pen::Pen;
 use crate::worker::{Event, Out, Worker};
@@ -23,7 +25,7 @@ use actions::{Kind, Press};
 use link::{Levels, Link, News};
 use state::State;
 
-const NAME: &str = "openxlr";
+pub const NAME: &str = "openxlr";
 /// The program stays this long after the last item went away, because the next page may need it.
 const LINGER: Duration = Duration::from_secs(10);
 /// Until the next try, from the first to all later ones.
@@ -45,6 +47,11 @@ struct Item {
     wanted: Option<(f32, Instant)>,
     /// Pressed and not let go.
     down: bool,
+    look: Look,
+    /// Shown, or changed by the user.
+    since: Instant,
+    /// When something in it has moved.
+    due: Option<Instant>,
 }
 
 /// The lists for the choices in the settings.
@@ -165,7 +172,7 @@ impl Engine {
             };
             let now = Instant::now();
             match event {
-                Ok(Event::Host(message)) => self.host(message, now),
+                Ok(Event::Host(message)) => self.host(*message, now),
                 Ok(Event::Own(news)) => self.hear(news, now),
                 Err(RecvTimeoutError::Timeout) => self.wake(now),
                 Ok(Event::Stop) | Err(RecvTimeoutError::Disconnected) => return,
@@ -175,6 +182,8 @@ impl Engine {
 
     fn next(&self) -> Option<Instant> {
         let wanted = self.items.values().filter_map(|item| Some(item.wanted?.1));
+        let moves = self.items.values().filter_map(|item| item.due);
+        let wanted = wanted.chain(moves);
         wanted.chain(self.retry).chain(self.linger).min()
     }
 
@@ -287,6 +296,7 @@ impl Engine {
                 place,
                 width,
                 height,
+                look,
                 ..
             } => {
                 let Some(kind) = Kind::from_id(&action) else {
@@ -301,6 +311,9 @@ impl Engine {
                     height,
                     wanted: None,
                     down: false,
+                    look,
+                    since: now,
+                    due: None,
                 };
                 self.items.insert(item.clone(), shown);
                 self.out.forget(&item);
@@ -330,6 +343,7 @@ impl Engine {
                 if let Some(shown) = self.items.get_mut(&item) {
                     shown.settings = settings;
                     shown.wanted = None;
+                    shown.since = now;
                     self.listen();
                     self.draw(&item);
                 }
@@ -399,14 +413,17 @@ impl Engine {
         }
     }
 
-    fn draw(&self, id: &str) {
-        let Some(item) = self.items.get(id) else {
+    fn draw(&mut self, id: &str) {
+        let Some(item) = self.items.get_mut(id) else {
             return;
         };
         if item.place == Place::Dial || item.width == 0 || item.height == 0 {
             return;
         }
-        let mut pen = Pen::new(item.width, item.height);
+        let now = Instant::now();
+        let dress = Dress::new(&item.settings, &item.look);
+        let mut pen = Pen::new(item.width, item.height).dressed(dress);
+        pen.passed = now.saturating_duration_since(item.since);
         let wanted = item.wanted.map(|(value, _)| value);
         let state = self.state.as_ref();
         item.kind.draw(
@@ -417,6 +434,7 @@ impl Engine {
             &self.levels,
             &self.lists,
         );
+        item.due = pen.next.map(|after| now + after);
         self.out.draw(id, pen.finish());
     }
 }
@@ -428,7 +446,6 @@ mod tests {
     use std::io::Write;
     use std::sync::mpsc::channel;
     use std::sync::{Arc, Mutex};
-    use usrdeck_core::model::Look;
     use usrdeck_core::provider::FromProvider;
 
     /// Keeps what would go to OpenXLR.

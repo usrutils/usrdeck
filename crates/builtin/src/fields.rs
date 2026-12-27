@@ -40,6 +40,7 @@ fn field(key: &str, label: &str, default: Value, kind: FieldKind) -> Field {
         note: String::new(),
         default,
         advanced: false,
+        help: None,
         kind,
     }
 }
@@ -98,6 +99,14 @@ pub fn note(mut field: Field, note: &str) -> Field {
 pub fn advanced(field: Field) -> Field {
     Field {
         advanced: true,
+        ..field
+    }
+}
+
+/// `page` is an address below the guide, such as `clock/#formats`.
+pub fn help(field: Field, page: &str) -> Field {
+    Field {
+        help: Some(format!("https://deck.usrutils.org/guide/{page}")),
         ..field
     }
 }

@@ -10,32 +10,43 @@ use usrdeck_core::action::{ActionInfo, Field};
 
 use super::{Action, Context, Now};
 use crate::audio::{Sound, Volumed};
+use crate::dress::{self, Level};
 use crate::fields;
 use crate::known::Known;
-use crate::pen::{Level, Pen};
+use crate::pen::Pen;
 use crate::worker::{number, text};
 
 const CATEGORY: &str = "Sound";
 /// The server may still tell the volume from before the last step for this long.
 const SETTLE: Duration = Duration::from_millis(600);
 
+pub const PRESSES: [(&str, &str); 3] = [("mute", "Mute"), ("up", "Louder"), ("down", "Quieter")];
+
 /// The settings that all volumes have.
-pub fn level_fields() -> Vec<Field> {
-    let presses = [("mute", "Mute"), ("up", "Louder"), ("down", "Quieter")];
-    vec![
-        fields::choice("press", "A press", &presses),
-        fields::note(
-            fields::number("step", "Step", 5, (1, 25, 1)),
-            "In percent, for each press or step of the dial",
-        ),
-    ]
+pub fn level_fields(presses: &[(&str, &str)]) -> Vec<Field> {
+    let mut all = vec![
+        fields::choice("press", "A press", presses),
+        dress::label_field(),
+        dress::long_field(),
+    ];
+    all.extend(dress::progress_fields());
+    all.push(fields::advanced(fields::note(
+        fields::number("step", "Step", 5, (1, 25, 1)),
+        "In percent, for each press or step of the dial",
+    )));
+    all
+}
+
+fn most_field() -> Field {
+    fields::advanced(fields::number("most", "Loudest", 100, (50, 150, 5)))
 }
 
 pub fn device_info() -> ActionInfo {
     let devices = [("output", "Speakers"), ("input", "Microphone")];
     let mut settings = vec![fields::choice("device", "Volume of", &devices)];
-    settings.extend(level_fields());
-    settings.push(fields::number("most", "Loudest", 100, (50, 150, 5)));
+    settings.extend(level_fields(&PRESSES));
+    settings.push(most_field());
+    settings.push(dress::warn_field());
     fields::action(
         "builtin/volume",
         "Volume",
@@ -50,8 +61,9 @@ pub fn device_info() -> ActionInfo {
 pub fn app_info(apps: &Known) -> ActionInfo {
     let options = apps.options(&[("", "The app that plays")]);
     let mut settings = vec![fields::choice("app", "App", &options)];
-    settings.extend(level_fields());
-    settings.push(fields::number("most", "Loudest", 100, (50, 150, 5)));
+    settings.extend(level_fields(&PRESSES));
+    settings.push(most_field());
+    settings.push(dress::warn_field());
     fields::action(
         "builtin/app-volume",
         "Volume of an app",
@@ -215,7 +227,9 @@ impl Action for Volume {
             value: &value,
             part: volume / self.most,
             off: muted,
-            meter: None,
+            // Without a higher limit something else made it louder, up to what is usual.
+            volume: Some((volume, if self.most > 1.0 { self.most } else { 1.5 })),
+            ..Level::default()
         });
     }
 
