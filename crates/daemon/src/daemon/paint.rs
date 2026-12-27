@@ -3,6 +3,8 @@
 
 //! When something is due, and the pictures.
 
+use image::{GrayImage, Luma};
+
 use super::*;
 use crate::slides::{Piece, lay_over};
 
@@ -344,7 +346,35 @@ fn clear(painter: &mut dyn Painter, mut drawing: Drawing, width: u32, height: u3
         // Rounding makes them differ by one.
         black[3] = 255 - red.max(green).max(blue);
     }
+    add_edge(&mut picture);
     picture
+}
+
+/// A soft dark edge around everything, so that it can be read on whatever lies behind it.
+fn add_edge(picture: &mut RgbaImage) {
+    /// How far the edge is as dark as in the middle, in pixels.
+    const WIDTH: u32 = 2;
+    const SOFTNESS: f32 = 3.;
+    const STRENGTH: f32 = 0.8;
+    let (width, height) = picture.dimensions();
+    let alpha = GrayImage::from_fn(width, height, |x, y| Luma([picture.get_pixel(x, y)[3]]));
+    let widen = |from: &GrayImage, (right, down): (u32, u32)| {
+        GrayImage::from_fn(width, height, |x, y| {
+            let near = (0..=2 * WIDTH).filter_map(|step| {
+                let x = (x + step * right).checked_sub(WIDTH * right)?;
+                let y = (y + step * down).checked_sub(WIDTH * down)?;
+                Some(from.get_pixel_checked(x, y)?[0])
+            });
+            Luma([near.max().unwrap_or_default()])
+        })
+    };
+    let wide = widen(&widen(&alpha, (1, 0)), (0, 1));
+    let edge = imageops::fast_blur(&wide, SOFTNESS);
+    for (pixel, edge) in picture.pixels_mut().zip(edge.pixels()) {
+        // The colors are multiplied already, and black below them changes only the alpha.
+        let left = f32::from(255 - pixel[3]) * STRENGTH * f32::from(edge[0]) / 255.;
+        pixel[3] = pixel[3].saturating_add(left as u8);
+    }
 }
 
 pub(super) fn line(part: Part, picture: &RgbaImage) -> Option<Arc<str>> {
@@ -362,5 +392,24 @@ pub(super) fn line(part: Part, picture: &RgbaImage) -> Option<Arc<str>> {
             eprintln!("usrdeckd: cannot make a PNG: {error}");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use image::Rgba;
+
+    use super::*;
+
+    #[test]
+    fn an_edge_darkens_only_what_is_near() {
+        let mut picture = RgbaImage::new(60, 40);
+        picture.put_pixel(30, 20, Rgba([90, 90, 90, 255]));
+        add_edge(&mut picture);
+        assert_eq!(*picture.get_pixel(30, 20), Rgba([90, 90, 90, 255]));
+        let alpha = |x| picture.get_pixel(x, 20)[3];
+        assert!(alpha(31) > alpha(34) && alpha(34) > 0);
+        assert_eq!((alpha(31), alpha(5)), (alpha(29), 0));
+        assert_eq!(picture.get_pixel(31, 20).0[..3], [0, 0, 0]);
     }
 }
