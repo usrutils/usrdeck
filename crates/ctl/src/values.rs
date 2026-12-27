@@ -286,7 +286,12 @@ fn icon(text: &str) -> Result<String, String> {
 
 /// With the defaults of all settings, as the window does it.
 fn fresh(info: &ActionInfo) -> Item {
-    let with_default = info.fields.iter().filter(|field| !field.default.is_null());
+    // Code in the settings needs permission. The example of a new widget is not in there, so it
+    // runs at once.
+    let with_default = info.fields.iter().filter(|field| {
+        let is_code = matches!(field.kind, FieldKind::Code { .. });
+        !is_code && !field.default.is_null()
+    });
     let settings = with_default.map(|field| (field.key.clone(), field.default.clone()));
     Item {
         id: new_id(),
