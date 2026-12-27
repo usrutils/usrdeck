@@ -44,7 +44,7 @@ nav = [
     { "Keys" = "customize/keys.md" },
     { "Icon packs" = "customize/icon-packs.md" },
     { "Native plugins" = "customize/plugins.md" },
-    { "Plugins for other apps" = "customize/elgato-plugins.md" },
+    { "Plugins for other apps" = "customize/other-plugins.md" },
     { "HTML widgets" = "customize/html-widgets.md" },
     { "Calls and permissions" = "customize/permissions.md" },
   ] },

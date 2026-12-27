@@ -15,7 +15,7 @@ Everything has a place in the window. The files are plain text, so you can also 
 | `daemon.json` | Settings of the daemon, such as the accent color, units and the tray icon | 1 | The settings are the usual ones again |
 | `editor.toml` | Settings of the window | 1 | The same |
 | `plugins.json` | Which plugins that come with usrdeck you removed, and their settings | 1 | Removed plugins come back, and you have to set the others up again |
-| `plugins/*.json` | What plugins for Stream Deck keep for themselves. Only you can read it, because there can be passwords in it | 1 | You have to set the plugin up again |
+| `plugins/*.json` | What plugins made for other apps keep for themselves. Only you can read it, because there can be passwords in it | 1 | You have to set the plugin up again |
 
 ### In `~/.local/share/usrutils/usrdeck/`
 

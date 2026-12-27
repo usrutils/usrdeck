@@ -115,7 +115,7 @@ With **A press** set to "Set the time on the touch strip", you choose the time e
 
 | On the strip | |
 |---|---|
-| Tap the bar, or swipe on it | Choose the nearest mark, from 1 minute to 4 hours. The wider strip of the Stream Deck + XL has more marks, up to 24 hours |
+| Tap the bar, or swipe on it | Choose the nearest mark, from 1 minute to 4 hours. A wider strip has more marks, up to 24 hours |
 | Turn the second dial | Change the time by a minute |
 | Turn another dial | Go to the next mark |
 | Tap "Edit" | Set each digit, see below |

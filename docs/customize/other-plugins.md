@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 Arne K.
 SPDX-License-Identifier: CC-BY-NC-4.0
 -->
 
-# Elgato-format plugins
+# Plugins made for other apps
 
 usrdeck can run plugins that were made for the Stream Deck app. They are folders with the ending `.sdPlugin`. Not every plugin works, because some need Windows, macOS or parts of Elgato's app.
 

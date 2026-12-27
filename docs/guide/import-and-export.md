@@ -47,7 +47,7 @@ Folders stay folders in both directions, with the keys that open and leave them.
 | Stream Deck: next and previous page | Page |
 | Stream Deck: Create Folder, Parent Folder | Folder, Back |
 
-All other actions keep their name and settings. They work when a plugin with that name is [installed](../customize/elgato-plugins.md), and go back unchanged in an export. The same is true for the steps of a multi action, which usrdeck keeps but does not run.
+All other actions keep their name and settings. They work when a plugin with that name is [installed](../customize/other-plugins.md), and go back unchanged in an export. The same is true for the steps of a multi action, which usrdeck keeps but does not run.
 
 Some things exist only in usrdeck. In an export for another program
 

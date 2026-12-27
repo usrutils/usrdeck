@@ -25,7 +25,7 @@ It does not save when you pressed something, only the day. It does not save titl
 
 ## How far you turned
 
-The distance is how far the edge of the dials moved. It is an estimate. Elgato does not publish the numbers, so usrdeck takes 30 steps for one turn, which is what users counted, and a dial 19 mm wide, which is a guess. That makes about 6 cm for each turn. The files have the steps, so a better number later also corrects old years.
+The distance is how far the edge of the dials moved. It is an estimate. The maker does not publish the numbers, so usrdeck takes 30 steps for one turn, which is what users counted, and a dial 19 mm wide, which is a guess. That makes about 6 cm for each turn. The files have the steps, so a better number later also corrects old years.
 
 ## Files
 

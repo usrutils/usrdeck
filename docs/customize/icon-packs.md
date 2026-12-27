@@ -107,4 +107,4 @@ Everywhere in usrdeck, an icon is written as `pack:name`, such as `ph-bold:play`
 
 A key has about 100 × 100 pixels, and you look at it from half a meter away. Bold and filled styles are easier to see than thin lines. SVG stays sharp at every size.
 
-Elgato's icon packs are not included and usrdeck does not download them. Their authors decide where they may be used.
+Icon packs that were made for other apps are not included, and usrdeck does not download them. Their authors decide where they may be used.

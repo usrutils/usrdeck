@@ -263,7 +263,7 @@ for line in sys.stdin:
 
 A function has one value and one answer, both any JSON. It has 10 seconds. Names have letters, digits, `-`, `_` and `.`, and cannot be `on` or `off`. Check what you get, because every page with the permission can send anything.
 
-The repository has [this plugin](https://github.com/usrutils/usrdeck/tree/main/examples/plugins/dice.usrdeck) and [a page that uses it](https://github.com/usrutils/usrdeck/tree/main/examples/plugins/dice-roll.usrdeckweb). [Elgato-format plugins](elgato-plugins.md) cannot offer an API, because their format has no place for it.
+The repository has [this plugin](https://github.com/usrutils/usrdeck/tree/main/examples/plugins/dice.usrdeck) and [a page that uses it](https://github.com/usrutils/usrdeck/tree/main/examples/plugins/dice-roll.usrdeckweb). [Plugins made for other apps](other-plugins.md) cannot offer an API, because their format has no place for it.
 
 ## Drawings
 

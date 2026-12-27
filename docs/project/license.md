@@ -19,7 +19,7 @@ usrdeck is free software under the [European Union Public Licence 1.2](https://e
 
 [REUSE.toml](https://github.com/usrutils/usrdeck/blob/main/REUSE.toml) names the license and the authors of every file that does not say it itself.
 
-A plugin or widget comes from its author, under the license that its author chose. usrdeck brings none of Elgato's plugins and has no store for them.
+A plugin or widget comes from its author, under the license that its author chose. usrdeck brings no plugins of other apps and has no store for them.
 
 ## Data from others
 

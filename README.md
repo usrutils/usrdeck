@@ -56,7 +56,7 @@ Your user needs the right to open the deck. The packages take care of that, and 
 | [Import and export](https://deck.usrutils.org/guide/import-and-export/) | Profiles from other programs |
 | [Icon packs](https://deck.usrutils.org/customize/icon-packs/) | What is included, and how to add your own |
 | [Native plugins](https://deck.usrutils.org/customize/plugins/) and [HTML widgets](https://deck.usrutils.org/customize/html-widgets/) | Write your own |
-| [Plugins for other apps](https://deck.usrutils.org/customize/elgato-plugins/) | What works and what does not |
+| [Plugins for other apps](https://deck.usrutils.org/customize/other-plugins/) | What works and what does not |
 | [usrdeckctl](https://deck.usrutils.org/reference/usrdeckctl/) | The command line |
 | [Settings and files](https://deck.usrutils.org/reference/settings/) | What usrdeck writes, and where |
 | [Versions](https://deck.usrutils.org/versions/) | Why it is called `1-r` |

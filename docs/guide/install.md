@@ -57,7 +57,7 @@ The programs need glibc 2.39 or newer: Ubuntu 24.04, Debian 13, Fedora 40 or lat
 | `usrdeck-web` | Shows [HTML widgets](../customize/html-widgets.md) and settings pages of plugins |
 
 !!! note "What the udev rule allows"
-    It lets the user at the screen use Elgato devices and create virtual keyboards. usrdeck needs the second part for shortcuts, text and media keys. It also means that any program of that user can type keys. If you do not want that, remove the line with `uinput` from `70-usrdeck.rules`, and only these three actions stop working.
+    It lets the user at the screen use stream controllers and create virtual keyboards. usrdeck needs the second part for shortcuts, text and media keys. It also means that any program of that user can type keys. If you do not want that, remove the line with `uinput` from `70-usrdeck.rules`, and only these three actions stop working.
 
 The script puts everything into `~/.local`: the programs into `~/.local/bin`, and the menu entry, the icon, the systemd unit and the completions of `usrdeckctl` for bash, fish and zsh into `~/.local/share`. zsh does not look there by itself, so the script shows the line for your `~/.zshrc`.
 
@@ -79,9 +79,9 @@ These are optional:
 
 | Program | For |
 |---|---|
-| WebKitGTK for GTK 4 (`webkitgtk-6.0`) | HTML widgets, and settings pages of Elgato-format plugins |
-| Node.js | Elgato-format plugins written in JavaScript |
-| Wine | Elgato-format plugins that only have a program for Windows |
+| WebKitGTK for GTK 4 (`webkitgtk-6.0`) | HTML widgets, and settings pages of [plugins made for other apps](../customize/other-plugins.md) |
+| Node.js | Plugins made for other apps that are written in JavaScript |
+| Wine | Plugins made for other apps that only have a program for Windows |
 
 ## Build it from source
 
