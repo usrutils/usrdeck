@@ -372,6 +372,33 @@ mod tests {
     }
 
     #[test]
+    fn a_file_is_replaced_as_a_whole() {
+        use std::os::unix::fs::MetadataExt;
+        let folder = Folder::new();
+        let mut store = Store::open(folder.0.clone()).unwrap();
+        let path = folder.0.join("default.json");
+        // Who opened the old file still reads all of it.
+        let mut old = File::open(&path).unwrap();
+        let mut renamed = store.get("default").unwrap().clone();
+        renamed.name = "Renamed".into();
+        store.save(renamed.clone()).unwrap();
+        let mut text = String::new();
+        io::Read::read_to_string(&mut old, &mut text).unwrap();
+        assert!(text.contains("\"Default\""));
+        assert_ne!(
+            old.metadata().unwrap().ino(),
+            path.metadata().unwrap().ino()
+        );
+
+        // A new file that cannot be written leaves the old one.
+        fs::create_dir(folder.0.join(".default.json.new")).unwrap();
+        renamed.name = "Lost".into();
+        assert!(store.save(renamed).is_err());
+        assert!(fs::read_to_string(&path).unwrap().contains("Renamed"));
+        assert_eq!(store.get("default").unwrap().name, "Renamed");
+    }
+
+    #[test]
     fn repairs_files_written_by_hand() {
         let folder = Folder::new();
         let mut twice = profile("old-name");

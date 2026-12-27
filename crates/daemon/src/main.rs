@@ -103,6 +103,7 @@ fn run(simulate: bool) -> Result<(), String> {
         Box::new(parts::Pixels::new()),
         Box::new(plugins),
     )?;
+    // After `Daemon::new`, which creates the folder of the profiles. An action watches it.
     daemon.add_providers(usrdeck_builtin::start(outbox), false);
     server::start(&socket, sender)?;
     daemon.run(events);

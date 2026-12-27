@@ -9,7 +9,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -29,16 +29,22 @@ struct Daemon {
 
 impl Daemon {
     fn start() -> Self {
+        Self::start_with(|_| {})
+    }
+
+    /// `prepare` gets the folder before the daemon does.
+    fn start_with(prepare: impl FnOnce(&Path)) -> Self {
         static NUMBER: AtomicU32 = AtomicU32::new(0);
         let number = NUMBER.fetch_add(1, Ordering::Relaxed);
         let home =
             std::env::temp_dir().join(format!("usrdeck-e2e-{}-{number}", std::process::id()));
         fs::create_dir_all(&home).unwrap();
+        prepare(&home);
         let child = Self::command(&home).spawn().unwrap();
         Self { child, home }
     }
 
-    fn command(home: &PathBuf) -> Command {
+    fn command(home: &Path) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_usrdeckd"));
         command
             .arg("--simulate")
@@ -289,4 +295,72 @@ fn only_one_runs_and_only_the_user_gets_in() {
     let killed = Command::new("kill").args(["-TERM", &id]).status().unwrap();
     assert!(killed.success());
     assert!(daemon.ends());
+}
+
+fn is_running(process: &str) -> bool {
+    // A process that ended but was not collected is a zombie, with the state Z.
+    let stat = fs::read_to_string(format!("/proc/{process}/stat")).unwrap_or_default();
+    let state = stat
+        .rsplit(") ")
+        .next()
+        .and_then(|rest| rest.chars().next());
+    state.is_some_and(|state| state != 'Z')
+}
+
+/// The unit leaves all of this to the daemon, see `KillMode` in usrdeckd.service.
+#[test]
+fn a_stop_ends_plugins_but_not_what_a_key_started() {
+    let mut daemon = Daemon::start_with(|home| {
+        let folder = home.join("data/plugins/counter.usrdeck");
+        fs::create_dir_all(&folder).unwrap();
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let source = source.join("../../examples/plugins/counter.usrdeck");
+        fs::copy(source.join("plugin.toml"), folder.join("plugin.toml")).unwrap();
+        // Tells its number, and then goes on as usual.
+        let program = fs::read_to_string(source.join("main.py")).unwrap();
+        let start = "import os\nopen('process', 'w').write(str(os.getpid()))\n";
+        fs::write(folder.join("main.py"), format!("{start}{program}")).unwrap();
+    });
+    let mut client = daemon.connect();
+    let read = |path: PathBuf| {
+        let start = Instant::now();
+        loop {
+            let text = fs::read_to_string(&path).unwrap_or_default();
+            if !text.trim().is_empty() {
+                return text.trim().to_owned();
+            }
+            assert!(
+                start.elapsed() < PATIENCE,
+                "{} is not there",
+                path.display()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+
+    let started = daemon.home.join("started");
+    let mut profile = profile();
+    let mut run = item("run", "builtin/run");
+    let line = format!("echo $$ > '{}'; exec sleep 60", started.display());
+    run.settings = json!({ "command": line });
+    let page = &mut profile.pages[0];
+    page.keys = [(0, run), (1, item("count", "counter/count"))].into();
+    page.strip.clear();
+    client.call(Call::Subscribe);
+    client.call(Call::SaveProfile(profile));
+    client.call(Call::Command(Order::Profile { id: "games".into() }));
+    client.picture(Part::Key(1));
+    let plugin = read(daemon.home.join("data/plugins/counter.usrdeck/process"));
+    client.call(Call::Input(Input::KeyDown { key: 0 }));
+    client.call(Call::Input(Input::KeyUp { key: 0 }));
+    let command = read(started);
+    assert!(is_running(&plugin) && is_running(&command));
+
+    let id = daemon.child.id().to_string();
+    Command::new("kill").args(["-TERM", &id]).status().unwrap();
+    assert!(daemon.ends());
+    let (plugin, command_runs) = (is_running(&plugin), is_running(&command));
+    Command::new("kill").arg(&command).status().unwrap();
+    assert!(!plugin, "the plugin still runs");
+    assert!(command_runs, "the command was ended too");
 }
