@@ -512,14 +512,15 @@ pub fn use_dial(
             let strength = 0.12 + 0.6 * (1. - high) * (1. - high);
             level * strength * inside(x) * line(away, 5.)
         }),
-        // One light that runs along the lower edge, with a tail.
+        // Lights that run along the lower edge, with a tail.
         Effect::Glow => {
-            let round = field.width() * 1.3;
+            // So close that one of them is always there.
+            let round = field.width() * 0.6;
             let head = (position * 2. * STEP).rem_euclid(round);
-            let high = 11. * scale;
+            let high = 20. * scale;
             shine(picture, field, color, |x, y| {
                 let behind = (way * (head - (x - middle)) + 2. * round) % round;
-                let tail = (-behind / 60.).exp().max(line(round - behind, 7.));
+                let tail = (-behind / 45.).exp().max(line(round - behind, 7.));
                 level * 0.95 * inside(x) * tail * (-(bottom - y) / high).exp()
             });
         }
