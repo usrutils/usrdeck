@@ -76,6 +76,7 @@ Load it with `usrdeckctl plugin reload`. The repository has [another example](ht
 | `version`, `author`, `description`, `homepage`, `icon` | Optional |
 | `places` | Any of `"key"`, `"dial"` and `"strip"`. The default is `["strip"]` |
 | `width` | Pixels on the strip when somebody adds it. The default is 200 |
+| `ignores_press` | `true` when it only shows something and a press of its key does nothing. A widget can then be linked to that key. The default is `false` |
 | `frames_per_second` | From 1 to 60. The default is 30 |
 | `wants` | [Permissions](permissions.md#permissions), such as `["system", "network:api.example.org"]`. The user is asked for them. The default is none |
 | `fields` | Settings, written as for [native plugins](plugins.md#settings) |
@@ -151,7 +152,7 @@ What comes back is described in [calls](permissions.md#calls).
 | `look` | The colors, font or units have changed |
 | `system`, `player`, `sound`, `deck`, `input`, `profiles` | See [events](permissions.md#events). They need the permission named there |
 
-`usrdeck.plugins.lights.on("changed", run)` listens to a plugin. [Spotify](../guide/spotify.md#in-your-own-widgets), [OpenXLR](../guide/openxlr.md#in-your-own-widgets) and [Discord](../guide/discord.md#in-your-own-widgets) come with usrdeck and can be used like this too.
+`usrdeck.plugins.lights.on("changed", run)` listens to a plugin. [Spotify](../guide/spotify.md#in-your-own-widgets), [OpenXLR](../guide/openxlr.md#in-your-own-widgets), [Discord](../guide/discord.md#in-your-own-widgets) and [Weather](../guide/weather.md#in-your-own-widgets) come with usrdeck and can be used like this too.
 
 These are events of usrdeck. Mouse events of the page do not happen on the deck.
 

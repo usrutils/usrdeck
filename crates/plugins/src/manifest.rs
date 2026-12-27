@@ -84,6 +84,8 @@ struct ActionFile {
     #[serde(default = "usual_width")]
     width: u32,
     #[serde(default)]
+    ignores_press: bool,
+    #[serde(default)]
     fields: Vec<Field>,
 }
 
@@ -104,6 +106,8 @@ struct WidgetFile {
     places: Vec<Place>,
     #[serde(default = "usual_width")]
     width: u32,
+    #[serde(default)]
+    ignores_press: bool,
     #[serde(default = "usual_rate")]
     frames_per_second: u32,
     #[serde(default)]
@@ -165,7 +169,7 @@ pub fn plugin(folder: &Path, id: &str) -> Result<Plugin, String> {
             settings_page: None,
             help: None,
             menu: None,
-            ignores_press: false,
+            ignores_press: action.ignores_press,
         });
     }
     let (program, arguments) = file.command.split_first().ok_or("The command is empty")?;
@@ -275,7 +279,7 @@ pub fn widget(folder: &Path, id: &str) -> Result<Plugin, String> {
         settings_page: None,
         help: None,
         menu: None,
-        ignores_press: false,
+        ignores_press: file.ignores_press,
     };
     let start = json!({
         "mode": "widget",
@@ -401,6 +405,16 @@ mod tests {
     fn unknown_wishes_are_a_typing_error() {
         let error = toml::from_str::<PluginFile>("name = 'A'\ncommand = ['a']\nwants = ['sytem']");
         assert!(error.err().unwrap().to_string().contains("sytem"));
+    }
+
+    #[test]
+    fn an_action_can_leave_its_key_free() {
+        let text = "id = 'a'\nname = 'A'\nplaces = ['key']";
+        let action = |text: &str| toml::from_str::<ActionFile>(text).ok().unwrap();
+        assert!(!action(text).ignores_press);
+        assert!(action(&format!("{text}\nignores_press = true")).ignores_press);
+        let widget: WidgetFile = toml::from_str("name = 'A'\nignores_press = true").unwrap();
+        assert!(widget.ignores_press);
     }
 
     #[test]
