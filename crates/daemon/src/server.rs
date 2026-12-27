@@ -116,6 +116,7 @@ fn read(number: u64, stream: UnixStream, events: &SyncSender<Event>, output: &Ou
             Ok(_) => {}
         }
         if line.len() as u64 == LONGEST_LINE && line.last() != Some(&b'\n') {
+            eprintln!("usrdeckd: closed a connection, because its message is too long");
             return;
         }
         if line.trim_ascii().is_empty() {
@@ -181,7 +182,11 @@ impl Output {
     fn send_text(&self, text: String) {
         let mut queue = self.queue();
         if queue.messages.len() >= LONGEST_QUEUE {
+            let is_new = !queue.is_closed;
             drop(queue);
+            if is_new {
+                eprintln!("usrdeckd: closed a connection, because the program does not read");
+            }
             return self.close();
         }
         queue.messages.push_back(text);
