@@ -30,6 +30,7 @@ nav = [
     { "Touch strip and dials" = "guide/touch-strip.md" },
     { "Decks" = "guide/decks.md" },
     { "Slideshows" = "guide/slideshows.md" },
+    { "Conditions" = "guide/conditions.md" },
     { "Clock" = "guide/clock.md" },
     { "Volume and system monitor" = "guide/levels.md" },
     { "Equalizer" = "guide/equalizer.md" },
