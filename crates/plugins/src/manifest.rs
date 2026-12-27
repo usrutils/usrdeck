@@ -86,6 +86,8 @@ struct ActionFile {
     #[serde(default)]
     ignores_press: bool,
     #[serde(default)]
+    turns_pressed: bool,
+    #[serde(default)]
     fields: Vec<Field>,
 }
 
@@ -170,6 +172,7 @@ pub fn plugin(folder: &Path, id: &str) -> Result<Plugin, String> {
             help: None,
             menu: None,
             ignores_press: action.ignores_press,
+            turns_pressed: action.turns_pressed,
         });
     }
     let (program, arguments) = file.command.split_first().ok_or("The command is empty")?;
@@ -280,6 +283,7 @@ pub fn widget(folder: &Path, id: &str) -> Result<Plugin, String> {
         help: None,
         menu: None,
         ignores_press: file.ignores_press,
+        turns_pressed: false,
     };
     let start = json!({
         "mode": "widget",

@@ -150,6 +150,8 @@ fn a_condition_opens_another_branch() {
     assert_eq!(running.watches(), (false, "block-test".into()));
     running.key_becomes(3, BLACK);
     running.state("block-test", Some(true));
+    // This has to be there before the page, or it would be an answer to the next question.
+    std::thread::sleep(Duration::from_millis(100));
     running.command(Command::PreviousPage);
     assert_eq!(running.watches(), (true, "block-test".into()));
     running.key_becomes(3, BLUE);
@@ -159,7 +161,8 @@ fn a_condition_opens_another_branch() {
 fn a_press_ends_before_the_branch_changes() {
     let running = start(&pages());
     running.key_becomes(3, BLUE);
-    running.state("block-test", Some(false));
+    assert_eq!(running.watches(), (true, "block-test".into()));
+    // There is no answer yet, and the first one must not take the key away either.
     let press = |is_down| {
         running.deck.input(match is_down {
             true => Input::KeyDown { key: 3 },

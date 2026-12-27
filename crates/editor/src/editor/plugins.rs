@@ -43,6 +43,7 @@ fn plugin_item(plugin: &PluginInfo) -> Option<(Item, ActionInfo)> {
         help: None,
         menu: None,
         ignores_press: false,
+        turns_pressed: false,
     };
     Some((item, info))
 }

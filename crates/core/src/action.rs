@@ -44,6 +44,11 @@ pub struct ActionInfo {
     /// `Item::links`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ignores_press: bool,
+    /// A turn of its dial does something else while the dial is held down. Such turns go to it
+    /// even if the item has other actions for turns, and its other actions for presses wait for
+    /// the release: after a turn, it was no press.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub turns_pressed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -971,6 +971,8 @@ impl CodePart {
 pub enum Gesture {
     Press,
     Turn,
+    /// Turning while the dial is held down
+    TurnPressed,
     Tap,
     Swipe,
 }
@@ -980,6 +982,7 @@ impl From<Gesture> for model::Gesture {
         match gesture {
             Gesture::Press => Self::Press,
             Gesture::Turn => Self::Turn,
+            Gesture::TurnPressed => Self::TurnPressed,
             Gesture::Tap => Self::Tap,
             Gesture::Swipe => Self::Swipe,
         }

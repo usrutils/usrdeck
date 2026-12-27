@@ -172,6 +172,8 @@ struct Held {
     as_dial: Option<u8>,
     /// The release goes to the panel that has borrowed the key.
     is_for_panel: bool,
+    /// The items get the press only with the release, because a turn may come first.
+    is_late: bool,
 }
 
 impl Held {
@@ -181,6 +183,7 @@ impl Held {
             connection,
             as_dial: None,
             is_for_panel: false,
+            is_late: false,
         }
     }
 

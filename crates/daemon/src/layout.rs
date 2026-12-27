@@ -126,7 +126,7 @@ pub fn of(page: &Page, deck: &DeckInfo) -> Vec<Slot> {
         let Some(item) = linked.find(on_keys) else {
             continue;
         };
-        let of_dial = [Gesture::Press, Gesture::Turn];
+        let of_dial = [Gesture::Press, Gesture::Turn, Gesture::TurnPressed];
         let own = of_dial.into_iter().flat_map(|when| item.extras_for(when));
         extras.extend(own.map(|item| Slot {
             spot: Spot::Extra(dial),

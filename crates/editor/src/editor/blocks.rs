@@ -146,6 +146,7 @@ impl Editor {
             help: info.help.clone(),
             menu: None,
             ignores_press: false,
+            turns_pressed: false,
         });
         self.condition_infos = infos.collect();
         self.conditions = all;

@@ -8,7 +8,14 @@
       "id": "one",
       "name": "One",
       "keys": {},
-      "dials": {},
+      "dials": {
+        "0": {
+          "id": "d1",
+          "action": "builtin/volume",
+          "settings": {},
+          "extras": [{ "when": "turn-pressed", "id": "d2", "action": "builtin/brightness", "settings": {} }]
+        }
+      },
       "strip": [],
       "blocks": [
         {

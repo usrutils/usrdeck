@@ -19,13 +19,17 @@ fn name_of_gesture(gesture: Gesture) -> &'static str {
     match gesture {
         Gesture::Press => "Press",
         Gesture::Turn => "Turn",
+        Gesture::TurnPressed => "Press and turn",
         Gesture::Tap => "Tap",
         Gesture::Swipe => "Swipe",
     }
 }
 
 fn needs_dial(gesture: Gesture) -> bool {
-    matches!(gesture, Gesture::Press | Gesture::Turn)
+    matches!(
+        gesture,
+        Gesture::Press | Gesture::Turn | Gesture::TurnPressed
+    )
 }
 
 /// It sends its turns and presses to the item on a key, which can have other actions for them.

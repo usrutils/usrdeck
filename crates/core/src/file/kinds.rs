@@ -102,6 +102,8 @@ mod tests {
         let block = &newest.pages[0].blocks[0];
         assert_eq!(block.choose(|test| Some(test.id == "t2")), Some(0));
         assert_eq!(block.otherwise(), Some(1));
+        let mut held = newest.pages[0].dials[&0].extras_for(model::Gesture::TurnPressed);
+        assert_eq!(held.next().unwrap().id, "d2");
         let text = PROFILE.to_text(&profile).unwrap();
         assert_eq!(text.matches("\"format\"").count(), 1);
         assert_eq!(PROFILE.parse(text.as_bytes()), Ok(profile));

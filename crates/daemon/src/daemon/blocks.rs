@@ -257,6 +257,15 @@ impl Daemon {
             || desk.panel.is_some()
     }
 
+    /// Not only a finger that opened this page a moment ago and still holds the old key.
+    fn is_page_touched(&self) -> bool {
+        let desk = &self.desk;
+        let mut held = desk.keys.values().chain(desk.dials.values());
+        desk.menu.is_some()
+            || desk.panel.is_some()
+            || held.any(|held| held.items.iter().any(|item| desk.shown.contains_key(item)))
+    }
+
     pub(super) fn due_for_blocks(&self) -> Option<Instant> {
         self.desk.blocks.due(self.is_touched())
     }
@@ -267,6 +276,7 @@ impl Daemon {
             return;
         }
         let is_touched = self.is_touched();
+        let is_page_touched = self.is_page_touched();
         let mut at_once = false;
         let mut slowly = Vec::new();
         let targets: Vec<_> = self
@@ -290,16 +300,17 @@ impl Daemon {
                 open.fresh_until.take_if(|until| *until <= now);
                 continue;
             }
-            // A finger that opened the page does not touch what is new on it.
             if let Some(until) = open.fresh_until {
                 // Without all answers, what was there the last time is the better guess.
                 if is_waiting && until > now {
                     continue;
                 }
                 open.fresh_until = None;
-                at_once = true;
-                self.desk.blocks.set(&id, target);
-                continue;
+                if !is_page_touched {
+                    at_once = true;
+                    self.desk.blocks.set(&id, target);
+                    continue;
+                }
             }
             match open.next {
                 Some((next, since)) if next == target => {

@@ -116,6 +116,7 @@ pub fn info() -> ActionInfo {
     ActionInfo {
         help: Some("https://deck.usrutils.org/guide/clock/".into()),
         ignores_press: true,
+        turns_pressed: false,
         ..info
     }
 }

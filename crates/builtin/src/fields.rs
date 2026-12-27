@@ -31,6 +31,7 @@ pub fn action(
         help: None,
         menu: None,
         ignores_press: false,
+        turns_pressed: false,
     }
 }
 

@@ -166,6 +166,7 @@ fn a_key_that_only_shows_something_is_free() {
         help: None,
         menu: None,
         ignores_press,
+        turns_pressed: false,
     };
     let actions = vec![
         action("fake/key", false),
@@ -244,4 +245,100 @@ fn only_the_open_slide_uses_its_links() {
     running.deck.input(Input::DialDown { dial: 1 });
     running.deck.input(Input::KeyDown { key: 6 });
     assert_eq!(running.gets(), down("d", 2));
+}
+
+#[test]
+fn a_dial_can_do_something_else_while_it_is_held_down() {
+    let mut pages = pages();
+    let extra = |when, id: &str| Extra {
+        when,
+        item: item(id, "fake/extra"),
+    };
+    let song = &mut pages.pages[0].strip[0].item;
+    song.extras = vec![
+        extra(Gesture::Press, "press"),
+        extra(Gesture::Turn, "volume"),
+    ];
+    let running = start(&pages);
+    let input = |input| running.deck.input(input);
+    // Without anything for it, it is a press and a turn as always.
+    input(Input::DialDown { dial: 1 });
+    assert_eq!(running.gets(), down("press", 1));
+    input(Input::DialTurn { dial: 1, steps: 1 });
+    assert_eq!(running.gets(), turn("volume", 1, true));
+    input(Input::DialUp { dial: 1 });
+    assert_eq!(running.gets(), up("press", 1));
+
+    running.change(|new| {
+        let song = &mut new.pages[0].strip[0].item;
+        song.extras = vec![
+            extra(Gesture::Press, "press"),
+            extra(Gesture::Turn, "volume"),
+            extra(Gesture::TurnPressed, "seek"),
+        ];
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    // A press waits for the release, and is none after a turn.
+    input(Input::DialDown { dial: 1 });
+    running.gets_nothing();
+    input(Input::DialUp { dial: 1 });
+    assert_eq!(running.gets(), down("press", 1));
+    assert_eq!(running.gets(), up("press", 1));
+    input(Input::DialDown { dial: 1 });
+    input(Input::DialTurn { dial: 1, steps: 1 });
+    assert_eq!(running.gets(), turn("seek", 1, true));
+    input(Input::DialUp { dial: 1 });
+    running.gets_nothing();
+    input(Input::DialTurn { dial: 1, steps: 1 });
+    assert_eq!(running.gets(), turn("volume", 1, false));
+
+    // A page that goes away is no release.
+    input(Input::DialDown { dial: 1 });
+    running.command(Command::NextPage);
+    running.gets_nothing();
+}
+
+#[test]
+fn an_action_can_keep_the_turns_of_a_pressed_dial() {
+    let mut pages = pages();
+    let song = &mut pages.pages[0].strip[0].item;
+    song.extras = vec![Extra {
+        when: Gesture::Turn,
+        item: item("volume", "fake/extra"),
+    }];
+    let song = song.action.clone();
+    let running = start(&pages);
+    let action = |id: &str, turns_pressed| ActionInfo {
+        id: id.into(),
+        name: id.into(),
+        category: String::new(),
+        note: String::new(),
+        icon: "ph-bold:play".into(),
+        places: vec![Place::Strip],
+        width: 200,
+        fields: vec![],
+        settings_page: None,
+        help: None,
+        menu: None,
+        ignores_press: false,
+        turns_pressed,
+    };
+    let actions = vec![action(&song, true), action("fake/extra", false)];
+    let message = FromProvider::Actions { actions };
+    running.outbox.send(("fake".into(), message)).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let input = |input| running.deck.input(input);
+    input(Input::DialDown { dial: 1 });
+    // It decides itself what a press is.
+    assert_eq!(running.gets(), down("song", 1));
+    input(Input::DialTurn { dial: 1, steps: 2 });
+    let mut wanted = turn("song", 1, true);
+    if let ToProvider::DialTurn { steps, .. } = &mut wanted {
+        *steps = 2;
+    }
+    assert_eq!(running.gets(), wanted);
+    input(Input::DialUp { dial: 1 });
+    assert_eq!(running.gets(), up("song", 1));
+    input(Input::DialTurn { dial: 1, steps: 1 });
+    assert_eq!(running.gets(), turn("volume", 1, false));
 }

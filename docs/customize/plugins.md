@@ -117,6 +117,7 @@ The folder name without `.usrdeck` is the id of the plugin. It can have letters,
 | `icon` | `pack:name`, or an SVG or PNG file in the plugin folder. Optional |
 | `width` | Pixels on the touch strip when somebody adds it. The default is 200 |
 | `ignores_press` | `true` when it only shows something and a press of its key does nothing. A widget can then be linked to that key. The default is `false` |
+| `turns_pressed` | `true` when a turn does something else while the dial is held down. It then gets those turns even if the user has set other actions for turning. The default is `false` |
 | `fields` | Its settings |
 
 ## Settings

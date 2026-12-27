@@ -165,6 +165,9 @@ pub enum Gesture {
     Press,
     /// The dial is turned.
     Turn,
+    /// The dial is turned while it is held down. Without actions for this, see
+    /// `ActionInfo::turns_pressed`, it is a `Turn`.
+    TurnPressed,
     /// A tap on the widget, short or long.
     Tap,
     Swipe,

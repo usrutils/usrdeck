@@ -305,6 +305,7 @@ pub fn item(heading: &str, item: &Item, widget: Option<&Widget>, actions: &[Acti
     let gesture = |when: Gesture| match when {
         Gesture::Press => "Press",
         Gesture::Turn => "Turn",
+        Gesture::TurnPressed => "Press and turn",
         Gesture::Tap => "Tap",
         Gesture::Swipe => "Swipe",
     };

@@ -1520,6 +1520,7 @@ fn only_a_look() -> ActionInfo {
         help: None,
         menu: None,
         ignores_press: true,
+        turns_pressed: false,
     }
 }
 

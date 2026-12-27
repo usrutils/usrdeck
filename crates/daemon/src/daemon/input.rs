@@ -80,22 +80,41 @@ impl Daemon {
                     return;
                 }
                 let item = self.dial_item(dial);
-                let items = item.map(|item| self.goals(&item, Gesture::Press).0);
+                let items = item.as_ref();
+                let items = items.map(|item| self.goals(item, Gesture::Press).0);
+                let is_late = item.is_some_and(|item| self.waits_for_turns(&item));
                 let items = items.unwrap_or_default();
-                self.desk
-                    .dials
-                    .insert(dial, Held::new(items.clone(), connection));
-                self.send_all(items, |item| ToProvider::DialDown { item, dial });
+                let held = Held {
+                    is_late,
+                    ..Held::new(items.clone(), connection)
+                };
+                self.desk.dials.insert(dial, held);
+                if !is_late {
+                    self.send_all(items, |item| ToProvider::DialDown { item, dial });
+                }
             }
             Input::DialUp { dial } => {
                 if let Some(held) = self.desk.dials.remove(&dial) {
+                    if held.is_late {
+                        let items = held.items.clone();
+                        self.send_all(items, |item| ToProvider::DialDown { item, dial });
+                    }
                     self.send_all(held.items, |item| ToProvider::DialUp { item, dial });
                 }
             }
             Input::DialTurn { dial, steps } => {
-                let pressed = self.desk.dials.contains_key(&dial);
+                let held = self.desk.dials.get_mut(&dial);
+                let pressed = held.is_some();
+                if let Some(held) = held.filter(|held| held.is_late) {
+                    // It is no press any more.
+                    held.items.clear();
+                }
                 if let Some(item) = self.dial_item(dial) {
-                    let (items, _) = self.goals(&item, Gesture::Turn);
+                    let items = if pressed {
+                        self.goals_of_pressed_turn(&item)
+                    } else {
+                        self.goals(&item, Gesture::Turn).0
+                    };
                     self.send_all(items, |item| ToProvider::DialTurn {
                         item,
                         dial,
@@ -188,6 +207,29 @@ impl Daemon {
         }
     }
 
+    fn goals_of_pressed_turn(&self, id: &str) -> Vec<String> {
+        let (items, has_extras) = self.goals(id, Gesture::TurnPressed);
+        if has_extras || self.turns_pressed(id) {
+            items
+        } else {
+            self.goals(id, Gesture::Turn).0
+        }
+    }
+
+    /// The action of the item does something with turns while the dial is held down.
+    fn turns_pressed(&self, id: &str) -> bool {
+        let item = self.desk.now.find(id);
+        let info = item.and_then(|item| self.info(&item.action));
+        info.is_some_and(|info| info.turns_pressed)
+    }
+
+    /// Whether the press of its dial has to wait for the release. An action that takes pressed
+    /// turns itself gets its own press at once, and sees by itself what comes after that.
+    fn waits_for_turns(&self, id: &str) -> bool {
+        self.goals(id, Gesture::TurnPressed).1
+            || (self.turns_pressed(id) && self.goals(id, Gesture::Press).1)
+    }
+
     /// The dial below an item.
     pub(super) fn position(&self, id: &str) -> u8 {
         let deck = self.layout_deck();
@@ -266,7 +308,8 @@ impl Daemon {
         }
         let dials: Vec<u8> = keys_of(&self.desk.dials, &which);
         for dial in dials {
-            if let Some(held) = self.desk.dials.remove(&dial) {
+            // Nobody heard of a late press, and it does not count when it ends like this.
+            if let Some(held) = self.desk.dials.remove(&dial).filter(|held| !held.is_late) {
                 self.send_all(held.items, |item| ToProvider::DialUp { item, dial });
             }
         }
