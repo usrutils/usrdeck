@@ -50,7 +50,7 @@ const MARK: Duration = Duration::from_millis(1200);
 const SAVE: Duration = Duration::from_millis(300);
 const STOP: Duration = Duration::from_secs(3);
 /// A shorter swipe on an empty part of the strip does nothing.
-const SWIPE: u32 = 80;
+const SWIPE: u32 = 30;
 
 pub enum Event {
     /// Providers sent something, see `Mailbox`.
