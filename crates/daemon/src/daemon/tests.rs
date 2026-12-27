@@ -59,6 +59,7 @@ impl Plugins for NoPlugins {
     fn open_settings_page(&mut self, _: &str, _: &str, _: &Value) -> Result<(), String> {
         Err("no plugins".into())
     }
+    fn set_deck(&mut self, _: Option<DeckInfo>) {}
     fn reload(&mut self) {}
     fn stop(&mut self) {}
 }
@@ -155,7 +156,7 @@ impl Running {
             )
             .unwrap();
             daemon.add_providers(vec![Box::new(provider)], false);
-            daemon.run(vec![], inbox);
+            daemon.run(inbox);
         });
         Self {
             folder,

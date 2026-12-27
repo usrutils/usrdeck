@@ -11,6 +11,11 @@ impl Daemon {
         let deck = self.layout_deck();
         // With nobody to see it, the actions can rest.
         let is_visible = self.deck.is_some() || self.is_watched();
+        let plugin_deck = is_visible.then(|| deck.clone());
+        if self.plugin_deck != plugin_deck {
+            self.plugins.set_deck(plugin_deck.clone());
+            self.plugin_deck = plugin_deck;
+        }
         let page = self.page().filter(|_| is_visible);
         let slots = page.map(|page| layout::of(page, &deck)).unwrap_or_default();
         let mut new: BTreeMap<String, Slot> = slots

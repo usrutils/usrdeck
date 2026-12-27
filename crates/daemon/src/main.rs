@@ -18,21 +18,16 @@ mod worker;
 use std::fs::{File, TryLockError};
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread;
-use std::time::{Duration, Instant};
 
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-use usrdeck_core::model::DeckInfo;
 use usrdeck_core::paths;
-use usrdeck_device::{Event as DeckEvent, Screen, Simulated, Usb};
+use usrdeck_device::{Screen, Simulated, Usb};
 
 use cli::Command;
 use daemon::{Daemon, Event};
 use mailbox::Mailbox;
-
-/// Finding a deck takes a few milliseconds. Plugins want to know it when they start.
-const FIRST_LOOK: Duration = Duration::from_secs(2);
 
 fn main() -> ExitCode {
     let command = cli::parse(std::env::args_os().skip(1)).unwrap_or_else(|problem| {
@@ -88,7 +83,6 @@ fn run(simulate: bool) -> Result<(), String> {
     } else {
         Screen::start(Usb::default(), report)
     };
-    let (early, deck) = first_look(&events);
 
     let mail = sender.clone();
     let (mailbox, outbox) = Mailbox::start(move || {
@@ -100,7 +94,7 @@ fn run(simulate: bool) -> Result<(), String> {
         profiles: paths::config().join("profiles"),
         state: paths::state().join("daemon.json"),
     };
-    let plugins = parts::Plugins::start(outbox.clone(), deck);
+    let plugins = parts::Plugins::start(outbox.clone());
     let mut daemon = Daemon::new(
         paths,
         sender.clone(),
@@ -109,9 +103,9 @@ fn run(simulate: bool) -> Result<(), String> {
         Box::new(parts::Pixels::new()),
         Box::new(plugins),
     )?;
-    daemon.add_providers(parts::builtin(outbox), false);
+    daemon.add_providers(usrdeck_builtin::start(outbox), false);
     server::start(&socket, sender)?;
-    daemon.run(early, events);
+    daemon.run(events);
     let _ = std::fs::remove_file(socket);
     Ok(())
 }
@@ -144,22 +138,4 @@ fn watch_signals(events: SyncSender<Event>) -> Result<(), String> {
         })
         .map_err(words)?;
     Ok(())
-}
-
-/// Everything up to the first message about the deck.
-fn first_look(events: &Receiver<Event>) -> (Vec<Event>, Option<DeckInfo>) {
-    let until = Instant::now() + FIRST_LOOK;
-    let mut early = Vec::new();
-    while let Ok(event) = events.recv_timeout(until.saturating_duration_since(Instant::now())) {
-        let deck = match &event {
-            Event::Deck(DeckEvent::Connected(info)) => Some(Some(info.clone())),
-            Event::Deck(DeckEvent::Disconnected(_)) => Some(None),
-            _ => None,
-        };
-        early.push(event);
-        if let Some(deck) = deck {
-            return (early, deck);
-        }
-    }
-    (early, None)
 }

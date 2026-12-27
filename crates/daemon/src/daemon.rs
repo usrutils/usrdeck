@@ -80,6 +80,7 @@ pub trait Plugins {
         action: &str,
         settings: &Value,
     ) -> Result<(), String>;
+    fn set_deck(&mut self, deck: Option<DeckInfo>);
     /// Stops the plugins and starts the ones that are there now.
     fn reload(&mut self);
     fn stop(&mut self);
@@ -138,6 +139,8 @@ pub struct Daemon {
 
     deck: Option<DeckInfo>,
     problem: Option<String>,
+    /// What the plugins know. Without a deck, but with the editor open, it is a simulated one.
+    plugin_deck: Option<DeckInfo>,
     shown: BTreeMap<String, Shown>,
     pictures: HashMap<Part, Arc<RgbaImage>>,
     /// Keys to paint black, because their item is gone.
@@ -178,6 +181,7 @@ impl Daemon {
             connections: HashMap::new(),
             deck: None,
             problem: None,
+            plugin_deck: None,
             shown: BTreeMap::new(),
             pictures: HashMap::new(),
             empty_keys: BTreeSet::new(),
@@ -211,16 +215,10 @@ impl Daemon {
         }
     }
 
-    /// `early` are events that somebody took out of the channel already.
-    pub fn run(mut self, early: Vec<Event>, events: Receiver<Event>) {
+    pub fn run(mut self, events: Receiver<Event>) {
         let new = self.plugins.take_providers();
         self.add_providers(new, true);
         self.arrange();
-        for event in early {
-            if self.handle(event) {
-                return self.stop(events);
-            }
-        }
         'run: loop {
             let event = match self.due() {
                 Some(due) => events.recv_timeout(due.saturating_duration_since(Instant::now())),

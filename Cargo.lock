@@ -6534,8 +6534,10 @@ dependencies = [
  "serde",
  "serde_json",
  "signal-hook",
+ "usrdeck-builtin",
  "usrdeck-core",
  "usrdeck-device",
+ "usrdeck-plugins",
  "usrdeck-render",
 ]
 

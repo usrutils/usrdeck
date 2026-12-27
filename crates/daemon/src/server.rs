@@ -59,7 +59,7 @@ pub fn start(path: &Path, events: SyncSender<Event>) -> Result<(), String> {
 
 fn accept(listener: &UnixListener, events: &SyncSender<Event>) {
     let open = Arc::new(());
-    for number in 0.. {
+    for number in 0..=u64::MAX {
         let stream = match listener.accept() {
             Ok((stream, _)) => stream,
             Err(error) => {

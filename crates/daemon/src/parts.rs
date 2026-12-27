@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! Joins the renderer, the plugin host and the built-in actions to the daemon.
+//! Joins the renderer and the plugin host to the daemon.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -11,6 +11,7 @@ use usrdeck_core::draw::Drawing;
 use usrdeck_core::ipc::PluginInfo;
 use usrdeck_core::model::{DeckInfo, Look};
 use usrdeck_core::provider::{Outbox, Provider};
+use usrdeck_plugins::Host;
 use usrdeck_render::Renderer;
 
 use crate::daemon::{self, Painter};
@@ -40,32 +41,43 @@ impl Painter for Pixels {
     }
 }
 
-pub fn builtin(_outbox: Outbox) -> Vec<Box<dyn Provider>> {
-    Vec::new()
-}
-
-pub struct Plugins;
+/// The plugin host, by the name that the daemon knows.
+pub struct Plugins(Host);
 
 impl Plugins {
-    pub fn start(_outbox: Outbox, _deck: Option<DeckInfo>) -> Self {
-        Self
+    pub fn start(outbox: Outbox) -> Self {
+        // The daemon tells it about the deck as soon as there is one.
+        Self(Host::start(outbox, None))
     }
 }
 
 impl daemon::Plugins for Plugins {
     fn list(&self) -> Vec<PluginInfo> {
-        Vec::new()
+        self.0.list()
     }
 
     fn take_providers(&mut self) -> Vec<Box<dyn Provider>> {
-        Vec::new()
+        self.0.take_providers()
     }
 
-    fn open_settings_page(&mut self, _: &str, _: &str, _: &Value) -> Result<(), String> {
-        Err("there are no plugins".into())
+    fn open_settings_page(
+        &mut self,
+        item: &str,
+        action: &str,
+        settings: &Value,
+    ) -> Result<(), String> {
+        self.0.open_settings_page(item, action, settings)
     }
 
-    fn reload(&mut self) {}
+    fn set_deck(&mut self, deck: Option<DeckInfo>) {
+        self.0.set_deck(deck);
+    }
 
-    fn stop(&mut self) {}
+    fn reload(&mut self) {
+        self.0.reload();
+    }
+
+    fn stop(&mut self) {
+        self.0.stop();
+    }
 }
