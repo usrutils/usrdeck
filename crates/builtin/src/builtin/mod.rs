@@ -11,10 +11,10 @@ mod keyboard;
 mod layout;
 mod monitor;
 mod multi;
-mod run;
+pub mod run;
 mod timer;
 mod typing;
-mod volume;
+pub mod volume;
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender};

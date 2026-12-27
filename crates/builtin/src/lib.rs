@@ -9,11 +9,12 @@ mod builtin;
 mod fields;
 mod known;
 mod pen;
+mod player;
 mod widths;
 mod worker;
 
 use usrdeck_core::provider::{Outbox, Provider};
 
 pub fn start(outbox: Outbox) -> Vec<Box<dyn Provider>> {
-    vec![builtin::start(outbox)]
+    vec![builtin::start(outbox.clone()), player::start(outbox)]
 }

@@ -115,9 +115,8 @@ pub fn open(target: &str, item: &str, out: &Out) {
         out.failed(item, "No file or address is set");
         return;
     }
-    let is_address = target.contains("://") || target.starts_with("mailto:");
     let mut command = Command::new("xdg-open");
-    if is_address {
+    if is_address(target) {
         command.arg(target);
     } else {
         let path = home(target);
@@ -128,6 +127,17 @@ pub fn open(target: &str, item: &str, out: &Out) {
         command.arg(path);
     }
     start(command, false, item, out);
+}
+
+/// Such as `https://usrutils.org`, `mailto:me` and `spotify:`.
+fn is_address(target: &str) -> bool {
+    target.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.starts_with(|first: char| first.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|letter| letter.is_ascii_alphanumeric() || "+-.".contains(letter))
+            && !home(target).exists()
+    })
 }
 
 /// `~/Music` and `Music` are in the home folder.
@@ -192,6 +202,12 @@ mod tests {
         };
         assert_eq!(message, "The program was not found");
         assert!(matches!(result(""), FromProvider::Failed { .. }));
+    }
+
+    #[test]
+    fn addresses_are_told_from_files() {
+        assert!(is_address("https://usrutils.org") && is_address("spotify:"));
+        assert!(!is_address("/tmp/a:b") && !is_address("notes.txt") && !is_address("a b: c"));
     }
 
     #[test]

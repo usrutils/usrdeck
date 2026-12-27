@@ -1,0 +1,797 @@
+// SPDX-FileCopyrightText: 2026 Arne K.
+// SPDX-License-Identifier: EUPL-1.2
+
+//! The provider `spotify`. It works with every player that knows MPRIS, and starts with Spotify.
+
+mod bus;
+mod cover;
+mod state;
+mod view;
+
+use std::collections::HashMap;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use usrdeck_core::action::{ActionInfo, Field, Place};
+use usrdeck_core::provider::{Outbox, Provider, ToProvider};
+
+use crate::builtin::run;
+use crate::builtin::volume::stepped;
+use crate::fields;
+use crate::known::Known;
+use crate::pen::{ACCENT, FAINT, Level, Pen, TEXT};
+use crate::worker::{Event, Out, Worker, number, spawn, switch, text};
+use bus::{Bus, News, Order};
+use state::{Player, Players};
+use view::Touch;
+
+const NAME: &str = "spotify";
+/// The volume stays on the widget for this long after a dial was turned.
+const VOLUME: Duration = Duration::from_millis(1500);
+/// Until the next try when the bus is gone.
+const AGAIN: Duration = Duration::from_secs(5);
+/// A shorter swipe was meant as a tap.
+const SWIPE: u32 = 30;
+
+pub enum Own {
+    News(News),
+    Cover(String, Option<String>),
+}
+
+fn infos(known: &Known) -> Vec<ActionInfo> {
+    let mut options = known.options(&[("spotify", "Spotify"), ("any", "The one that plays")]);
+    options.sort_by_key(|(value, _)| !matches!(value.as_str(), "spotify" | "any"));
+    options.dedup_by(|a, b| a.0 == b.0);
+    let player = || fields::choice("player", "Player", &options);
+    let action = |id: &str, name, icon, places: &[Place], note, more: Vec<Field>| {
+        let mut settings = vec![player()];
+        settings.extend(more);
+        fields::action(
+            &format!("{NAME}/{id}"),
+            name,
+            "Spotify",
+            icon,
+            places,
+            note,
+            settings,
+        )
+    };
+    let step = || {
+        fields::note(
+            fields::number("step", "Volume step", 5, (1, 25, 1)),
+            "In percent, for each step of the dial",
+        )
+    };
+    let mut now = action(
+        "now",
+        "Now playing",
+        "music-notes",
+        &[Place::Strip, Place::Dial],
+        "Tap to pause, swipe for another track, tap the bar to seek. A dial changes the volume.",
+        vec![fields::switch("scroll", "Move long titles", true), step()],
+    );
+    now.width = 400;
+    let presses = [("up", "Louder"), ("down", "Quieter")];
+    vec![
+        now,
+        action(
+            "play",
+            "Play or pause",
+            "play-pause",
+            fields::ALL,
+            "Starts Spotify when it is not running",
+            vec![fields::switch("cover", "Cover behind the icon", true)],
+        ),
+        action(
+            "next",
+            "Next track",
+            "skip-forward",
+            fields::ALL,
+            "Skips to the next track",
+            vec![],
+        ),
+        action(
+            "previous",
+            "Previous track",
+            "skip-back",
+            fields::ALL,
+            "Goes back to the start or the track before",
+            vec![],
+        ),
+        action(
+            "shuffle",
+            "Shuffle",
+            "shuffle",
+            fields::ALL,
+            "Green when it is on",
+            vec![],
+        ),
+        action(
+            "repeat",
+            "Repeat",
+            "repeat",
+            fields::ALL,
+            "Goes from off to all tracks to one track",
+            vec![],
+        ),
+        action(
+            "volume",
+            "Volume of the player",
+            "speaker-high",
+            fields::ALL,
+            "The volume in the player, not the one of the system",
+            vec![fields::choice("press", "A press", &presses), step()],
+        ),
+        action(
+            "cover",
+            "Cover",
+            "vinyl-record",
+            fields::PICTURES,
+            "Shows the cover. Press to play or pause.",
+            vec![],
+        ),
+    ]
+}
+
+struct Item {
+    /// The part after the slash.
+    action: String,
+    settings: Value,
+    place: Place,
+    width: u32,
+    height: u32,
+    /// The volume is on the widget until then.
+    volume_until: Option<Instant>,
+    /// The title that is shown, and since when, so it moves from its beginning.
+    title: (String, Instant),
+    /// When it looks different without any news.
+    due: Option<Instant>,
+}
+
+impl Item {
+    fn player(&self) -> &str {
+        text(&self.settings, "player", "spotify")
+    }
+}
+
+enum Cover {
+    Loading,
+    Ready(String),
+    Missing,
+}
+
+struct Engine {
+    out: Out,
+    own: Sender<Event<Own>>,
+    items: HashMap<String, Item>,
+    players: Players,
+    known: Known,
+    bus: Option<Bus>,
+    retry: Option<Instant>,
+    covers: HashMap<String, Cover>,
+}
+
+pub fn start(outbox: Outbox) -> Box<dyn Provider> {
+    Box::new(Worker::start(NAME, move |inbox, own| {
+        let known = Known::load("players");
+        Engine::new(Out::new(NAME, outbox), own, known).run(inbox);
+    }))
+}
+
+impl Engine {
+    fn new(out: Out, own: Sender<Event<Own>>, known: Known) -> Self {
+        Self {
+            out,
+            own,
+            items: HashMap::new(),
+            players: Players::default(),
+            known,
+            bus: None,
+            retry: None,
+            covers: HashMap::new(),
+        }
+    }
+
+    fn run(mut self, inbox: Receiver<Event<Own>>) {
+        self.out.actions(infos(&self.known));
+        loop {
+            let event = match self.next() {
+                Some(next) => inbox.recv_timeout(next.saturating_duration_since(Instant::now())),
+                None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            match event {
+                Ok(Event::Host(message)) => self.host(message, Instant::now()),
+                Ok(Event::Own(Own::News(news))) => self.hear(news, Instant::now()),
+                Ok(Event::Own(Own::Cover(address, path))) => {
+                    let cover = path.map_or(Cover::Missing, Cover::Ready);
+                    self.covers.insert(address, cover);
+                    self.draw_all(Instant::now());
+                }
+                Err(RecvTimeoutError::Timeout) => self.wake(Instant::now()),
+                Ok(Event::Stop) | Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+    }
+
+    fn next(&self) -> Option<Instant> {
+        let due = self.items.values().filter_map(|item| item.due);
+        due.chain(self.players.next()).chain(self.retry).min()
+    }
+
+    fn wake(&mut self, now: Instant) {
+        for name in self.players.due(now) {
+            if let Some(bus) = &self.bus {
+                bus.order(&name, Order::Position);
+            }
+        }
+        if self.retry.is_some_and(|retry| now >= retry) {
+            self.retry = None;
+            self.connect();
+        }
+        let due: Vec<String> = self
+            .items
+            .iter()
+            .filter(|(_, item)| item.due.is_some_and(|due| now >= due))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in due {
+            self.draw(&id, now);
+        }
+    }
+
+    fn connect(&mut self) {
+        let own = self.own.clone();
+        self.bus = Some(Bus::connect(move |news| {
+            own.send(Event::Own(Own::News(news))).is_ok()
+        }));
+    }
+
+    fn hear(&mut self, news: News, now: Instant) {
+        // The last words of a connection that was given up.
+        if self.bus.is_none() {
+            return;
+        }
+        if news == News::Lost {
+            self.bus = None;
+            self.retry = Some(now + AGAIN);
+        }
+        self.players.hear(news, now);
+        let names: Vec<String> = self.players.names().map(Into::into).collect();
+        let mut new = false;
+        for name in names.iter().filter(|name| *name != "spotify") {
+            new |= self.known.add(name, &label(name));
+        }
+        if new {
+            self.out.actions(infos(&self.known));
+        }
+        self.draw_all(now);
+    }
+
+    fn host(&mut self, message: ToProvider, now: Instant) {
+        match message {
+            ToProvider::Show {
+                item,
+                action,
+                settings,
+                place,
+                width,
+                height,
+            } => {
+                let action = action.strip_prefix("spotify/").unwrap_or_default();
+                let known = infos(&Known::default());
+                if !known
+                    .iter()
+                    .any(|info| info.id == format!("{NAME}/{action}"))
+                {
+                    self.out.failed(&item, "There is no such action");
+                    return;
+                }
+                let shown = Item {
+                    action: action.into(),
+                    settings,
+                    place,
+                    width,
+                    height,
+                    volume_until: None,
+                    title: (String::new(), now),
+                    due: None,
+                };
+                self.items.insert(item.clone(), shown);
+                self.out.forget(&item);
+                if self.bus.is_none() && self.retry.is_none() {
+                    self.connect();
+                }
+                self.draw(&item, now);
+            }
+            ToProvider::Hide { item } => {
+                self.items.remove(&item);
+                self.out.forget(&item);
+                if self.items.is_empty() {
+                    self.bus = None;
+                    self.retry = None;
+                    self.players = Players::default();
+                    self.covers.clear();
+                }
+            }
+            ToProvider::Settings { item, settings } => {
+                if let Some(shown) = self.items.get_mut(&item) {
+                    shown.settings = settings;
+                    self.draw(&item, now);
+                }
+            }
+            ToProvider::KeyDown { item } | ToProvider::DialDown { item, .. } => {
+                self.press(&item, now);
+            }
+            ToProvider::DialTurn { item, steps, .. } => self.turn(&item, steps, now),
+            ToProvider::Tap { item, x, y, .. } => self.tap(&item, x, y, now),
+            ToProvider::Swipe { item, from, to } => {
+                if from.0.abs_diff(to.0) < SWIPE {
+                    self.tap(&item, to.0, to.1, now);
+                } else if to.0 < from.0 {
+                    self.order(&item, Order::Next, now);
+                } else {
+                    self.order(&item, Order::Previous, now);
+                }
+            }
+            ToProvider::KeyUp { .. } | ToProvider::DialUp { .. } | ToProvider::Page { .. } => {}
+        }
+    }
+
+    fn find(&self, item: &str) -> Option<&Player> {
+        self.players.find(self.items.get(item)?.player())
+    }
+
+    fn press(&mut self, id: &str, now: Instant) {
+        let Some(item) = self.items.get(id) else {
+            return;
+        };
+        let player = self.players.find(item.player());
+        let order = match (item.action.as_str(), player) {
+            ("next", _) => Order::Next,
+            ("previous", _) => Order::Previous,
+            ("shuffle", Some(player)) => Order::Shuffle(!player.shuffle),
+            ("repeat", Some(player)) => Order::Repeat(player.repeat.next()),
+            ("volume", _) => {
+                let up = text(&item.settings, "press", "up") != "down";
+                self.turn(id, if up { 1 } else { -1 }, now);
+                return;
+            }
+            _ => Order::PlayPause,
+        };
+        self.order(id, order, now);
+    }
+
+    fn turn(&mut self, id: &str, steps: i32, now: Instant) {
+        let Some(item) = self.items.get(id) else {
+            return;
+        };
+        match item.action.as_str() {
+            "next" | "previous" | "play" => {
+                let order = if steps > 0 {
+                    Order::Next
+                } else {
+                    Order::Previous
+                };
+                self.order(id, order, now);
+                return;
+            }
+            "volume" | "now" => {}
+            _ => return,
+        }
+        let step = (number(&item.settings, "step", 5.0) / 100.0).clamp(0.01, 0.25);
+        let Some(player) = self.players.find(item.player()) else {
+            self.missing(id);
+            return;
+        };
+        let Some(volume) = player.volume() else {
+            self.out.failed(id, "This player has no volume");
+            return;
+        };
+        let to = stepped(volume as f32, steps, step as f32, 1.0);
+        // Not 0.45000002, which some players would show.
+        let to = (f64::from(to) * 1000.0).round() / 1000.0;
+        if let Some(item) = self.items.get_mut(id) {
+            item.volume_until = Some(now + VOLUME);
+        }
+        self.order(id, Order::Volume(to), now);
+    }
+
+    fn tap(&mut self, id: &str, x: u32, y: u32, now: Instant) {
+        let Some(item) = self.items.get(id) else {
+            return;
+        };
+        if item.action != "now" {
+            self.press(id, now);
+            return;
+        }
+        let order = match view::touch(item.width, x, y) {
+            Touch::Toggle => Order::PlayPause,
+            Touch::Previous => Order::Previous,
+            Touch::Next => Order::Next,
+            Touch::Seek(part) => {
+                let Some(player) = self.players.find(item.player()) else {
+                    self.missing(id);
+                    return;
+                };
+                if player.track.length <= 0 {
+                    self.out.failed(id, "The length of this track is unknown");
+                    return;
+                }
+                let track = player.track.id.clone();
+                let to = (player.track.length as f64 * f64::from(part)) as i64;
+                Order::Seek { track, to }
+            }
+        };
+        self.order(id, order, now);
+    }
+
+    fn order(&mut self, id: &str, order: Order, now: Instant) {
+        let Some(wanted) = self.items.get(id).map(|item| item.player().to_string()) else {
+            return;
+        };
+        let name = self.players.order(&wanted, &order, now);
+        let (Some(name), Some(bus)) = (name, &self.bus) else {
+            if order == Order::PlayPause && wanted == "spotify" {
+                run::open("spotify:", id, &self.out);
+            } else {
+                self.missing(id);
+            }
+            return;
+        };
+        bus.order(&name, order);
+        self.draw_all(now);
+    }
+
+    fn missing(&self, id: &str) {
+        let wanted = self.items.get(id).map_or("", Item::player);
+        let message = match wanted {
+            "any" => "No player is running".into(),
+            wanted => format!("{} is not running", label(wanted)),
+        };
+        self.out.failed(id, message);
+    }
+
+    fn draw_all(&mut self, now: Instant) {
+        let items: Vec<String> = self.items.keys().cloned().collect();
+        for item in items {
+            self.draw(&item, now);
+        }
+    }
+
+    fn draw(&mut self, id: &str, now: Instant) {
+        self.want_cover(id);
+        let Some(item) = self.items.get_mut(id) else {
+            return;
+        };
+        item.due = None;
+        if item.place == Place::Dial || item.width == 0 || item.height == 0 {
+            return;
+        }
+        if item.volume_until.is_some_and(|until| now >= until) {
+            item.volume_until = None;
+        }
+        let mut pen = Pen::new(item.width, item.height);
+        let player = self.players.find(item.player());
+        let art = player.and_then(|player| self.covers.get(&player.track.art));
+        let art = match art {
+            Some(Cover::Ready(path)) => Some(path.as_str()),
+            _ => None,
+        };
+        let color = if player.is_some() { TEXT } else { FAINT };
+        match (item.action.as_str(), player) {
+            ("now", Some(player)) => {
+                if item.title.0 != player.track.title {
+                    item.title = (player.track.title.clone(), now);
+                }
+                let moves = switch(&item.settings, "scroll", true);
+                let view = view::Now {
+                    player,
+                    cover: art,
+                    at: now,
+                    since: moves.then_some(item.title.1),
+                    volume: item.volume_until.is_some(),
+                };
+                let next = view::draw(&mut pen, &view).map(|after| now + after);
+                item.due = next.into_iter().chain(item.volume_until).min();
+            }
+            ("now", None) => view::away(&mut pen, &label(item.player())),
+            ("play", player) => {
+                let plays = player.is_some_and(Player::plays);
+                if let Some(art) = art.filter(|_| switch(&item.settings, "cover", true)) {
+                    // The cover is square, and a widget on the strip may be wider.
+                    let side = pen.height.min(pen.width);
+                    let place = crate::pen::area((pen.width - side) / 2.0, 0.0, side, side);
+                    pen.image(place, art.into(), 0.0);
+                    pen.fill(place, "#00000080", 0.0);
+                }
+                pen.button(if plays { "pause" } else { "play" }, color, "");
+            }
+            ("shuffle", player) => {
+                let on = player.is_some_and(|player| player.shuffle);
+                pen.button("shuffle", if on { ACCENT } else { color }, "");
+            }
+            ("repeat", Some(player)) => {
+                let (icon, color) = view::repeat_icon(player.repeat);
+                pen.button(icon, color, "");
+            }
+            ("repeat", None) => pen.button("repeat", color, ""),
+            ("volume", player) => {
+                let volume = player.and_then(Player::volume);
+                let value = volume.map(|volume| format!("{:.0}%", volume * 100.0));
+                let name = label(item.player());
+                pen.level(&Level {
+                    icon: if volume == Some(0.0) {
+                        "speaker-none"
+                    } else {
+                        "speaker-high"
+                    },
+                    name: player.map_or(&name, |player| &player.name).as_str(),
+                    value: value.as_deref().unwrap_or("-"),
+                    part: volume.unwrap_or(0.0) as f32,
+                    off: volume.is_none(),
+                    meter: None,
+                });
+            }
+            ("cover", _) => {
+                let side = pen.height.min(pen.width);
+                let place = crate::pen::area((pen.width - side) / 2.0, 0.0, side, side);
+                view::cover(&mut pen, place, art, 0.0);
+            }
+            ("next", _) => pen.button("skip-forward", color, ""),
+            _ => pen.button("skip-back", color, ""),
+        }
+        self.out.draw(id, pen.finish());
+    }
+
+    /// Loads the cover for an item that shows it, on a thread of its own.
+    fn want_cover(&mut self, id: &str) {
+        let Some(item) = self.items.get(id) else {
+            return;
+        };
+        let shows = match item.action.as_str() {
+            "now" | "cover" => item.place != Place::Dial,
+            "play" => item.place != Place::Dial && switch(&item.settings, "cover", true),
+            _ => false,
+        };
+        let Some(player) = self.find(id).filter(|_| shows) else {
+            return;
+        };
+        let art = player.track.art.clone();
+        if art.is_empty() || self.covers.contains_key(&art) {
+            return;
+        }
+        // Only what plays now is needed. The files stay in the cache.
+        if self.covers.len() > 20 {
+            self.covers.clear();
+        }
+        self.covers.insert(art.clone(), Cover::Loading);
+        let own = self.own.clone();
+        spawn("cover", move || {
+            let path = cover::load(&art).map(|path| path.to_string_lossy().into_owned());
+            let _ = own.send(Event::Own(Own::Cover(art, path)));
+        });
+    }
+}
+
+/// `spotify` becomes `Spotify`.
+fn label(name: &str) -> String {
+    let mut letters = name.chars();
+    match letters.next() {
+        _ if name == "any" => "Music".into(),
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pen::tests::check;
+    use bus::{Change, Track};
+    use serde_json::json;
+    use state::{Repeat, Status};
+    use std::sync::mpsc::channel;
+    use usrdeck_core::draw::Drawing;
+    use usrdeck_core::provider::FromProvider;
+
+    struct Stage {
+        engine: Engine,
+        orders: async_channel::Receiver<(String, Order)>,
+        inbox: Receiver<(String, FromProvider)>,
+        now: Instant,
+    }
+
+    impl Stage {
+        /// One item, and Spotify that plays a track of 200 seconds.
+        fn new(action: &str, place: Place, (width, height): (u32, u32)) -> Self {
+            let (outbox, inbox) = channel();
+            let (own, _) = channel();
+            let mut engine = Engine::new(Out::new(NAME, outbox), own, Known::default());
+            let (bus, orders) = Bus::fake();
+            engine.bus = Some(bus);
+            let now = Instant::now();
+            engine.host(
+                ToProvider::Show {
+                    item: "a".into(),
+                    action: format!("spotify/{action}"),
+                    settings: json!({}),
+                    place,
+                    width,
+                    height,
+                },
+                now,
+            );
+            let change = Change {
+                status: Some(Status::Plays),
+                volume: Some(0.4),
+                track: Some(Track {
+                    id: "/t".into(),
+                    title: "Song".into(),
+                    length: 200_000_000,
+                    ..Track::default()
+                }),
+                ..Change::default()
+            };
+            engine.hear(News::Changed("spotify".into(), change), now);
+            Self {
+                engine,
+                orders,
+                inbox,
+                now,
+            }
+        }
+
+        fn does(&mut self, message: ToProvider) -> Vec<Order> {
+            self.engine.host(message, self.now);
+            let orders = std::iter::from_fn(|| self.orders.try_recv().ok());
+            orders.map(|(_, order)| order).collect()
+        }
+
+        fn last_drawing(&self) -> Option<Drawing> {
+            let drawings = self
+                .inbox
+                .try_iter()
+                .filter_map(|(_, message)| match message {
+                    FromProvider::Draw { drawing, .. } => Some(drawing),
+                    _ => None,
+                });
+            drawings.last()
+        }
+    }
+
+    fn item() -> String {
+        "a".into()
+    }
+
+    #[test]
+    fn keys_give_orders() {
+        for (action, expected) in [
+            ("play", Order::PlayPause),
+            ("next", Order::Next),
+            ("previous", Order::Previous),
+            ("shuffle", Order::Shuffle(true)),
+            ("repeat", Order::Repeat(Repeat::All)),
+            ("volume", Order::Volume(0.45)),
+            ("cover", Order::PlayPause),
+        ] {
+            let mut stage = Stage::new(action, Place::Key, (120, 120));
+            check(&stage.last_drawing().unwrap(), 120, 120);
+            assert_eq!(stage.does(ToProvider::KeyDown { item: item() }), [expected]);
+        }
+    }
+
+    #[test]
+    fn the_widget_understands_fingers_and_dials() {
+        let mut stage = Stage::new("now", Place::Strip, (800, 100));
+        let tap = |x, y| ToProvider::Tap {
+            item: item(),
+            x,
+            y,
+            long: false,
+        };
+        let swipe = |from, to| ToProvider::Swipe {
+            item: item(),
+            from: (from, 50),
+            to: (to, 50),
+        };
+        assert_eq!(stage.does(tap(50, 50)), [Order::PlayPause]);
+        assert_eq!(stage.does(swipe(500, 300)), [Order::Next]);
+        assert_eq!(stage.does(swipe(300, 500)), [Order::Previous]);
+        assert_eq!(stage.does(swipe(300, 310)), [Order::PlayPause]);
+        let [Order::Seek { track, to }] = &stage.does(tap(451, 85))[..] else {
+            panic!("it did not seek");
+        };
+        assert_eq!(track, "/t");
+        assert!((to - 100_000_000).abs() < 2_000_000, "{to}");
+        let turn = ToProvider::DialTurn {
+            item: item(),
+            dial: 0,
+            steps: 2,
+            pressed: false,
+        };
+        assert_eq!(stage.does(turn), [Order::Volume(0.5)]);
+        // The volume goes away again.
+        let until = stage.engine.items["a"].volume_until.unwrap();
+        stage.last_drawing();
+        stage.engine.wake(until);
+        // It also asks for the position, once, because the track is new.
+        assert_eq!(stage.orders.try_recv().unwrap().1, Order::Position);
+        assert!(stage.last_drawing().is_some());
+        assert_eq!(stage.engine.items["a"].volume_until, None);
+        let down = ToProvider::DialDown {
+            item: item(),
+            dial: 0,
+        };
+        assert_eq!(stage.does(down), [Order::PlayPause]);
+    }
+
+    #[test]
+    fn nothing_runs_when_nothing_is_shown() {
+        let mut stage = Stage::new("now", Place::Strip, (400, 100));
+        assert!(stage.engine.next().is_some());
+        stage
+            .engine
+            .host(ToProvider::Hide { item: item() }, stage.now);
+        assert!(stage.engine.next().is_none());
+        assert!(stage.engine.bus.is_none());
+        assert!(stage.orders.is_closed());
+    }
+
+    #[test]
+    fn a_missing_player_is_reported() {
+        let mut stage = Stage::new("next", Place::Key, (120, 120));
+        stage.engine.hear(News::Gone("spotify".into()), stage.now);
+        assert!(stage.does(ToProvider::KeyDown { item: item() }).is_empty());
+        let failed = FromProvider::Failed {
+            item: item(),
+            message: "Spotify is not running".into(),
+        };
+        assert!(stage.inbox.try_iter().any(|(_, message)| message == failed));
+    }
+
+    #[test]
+    fn icons_exist() {
+        for info in infos(&Known::default()) {
+            assert!(
+                usrdeck_render::icon_svg(&info.icon).is_some(),
+                "{}",
+                info.icon
+            );
+        }
+    }
+
+    /// Only reads. Shows what plays on this computer and how often it is drawn.
+    #[test]
+    #[ignore = "needs a session bus with a player"]
+    fn the_widget_on_this_computer() {
+        let (outbox, inbox) = channel();
+        let mut provider = start(outbox);
+        for width in [200, 400, 800] {
+            provider.handle(ToProvider::Show {
+                item: width.to_string(),
+                action: "spotify/now".into(),
+                settings: json!({"player": "any"}),
+                place: Place::Strip,
+                width,
+                height: 100,
+            });
+        }
+        let end = Instant::now() + Duration::from_secs(5);
+        let mut last = HashMap::new();
+        let mut count = 0;
+        while let Ok((_, message)) =
+            inbox.recv_timeout(end.saturating_duration_since(Instant::now()))
+        {
+            if let FromProvider::Draw { item, drawing } = message {
+                last.insert(item, drawing);
+                count += 1;
+            }
+        }
+        println!("{count} pictures in 5 seconds");
+        for (item, drawing) in last {
+            crate::pen::tests::save(&drawing, "live", item.parse().unwrap(), 100);
+        }
+        provider.stop();
+    }
+}
