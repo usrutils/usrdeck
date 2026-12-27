@@ -134,6 +134,29 @@ usrdeckctl item add strip0 builtin/clock --slideshow Home --slide 1
 usrdeckctl item add strip0 spotify/now --slideshow Home --slide 2
 ```
 
+## Conditions
+
+| Command | |
+|---|---|
+| `condition list` | The places of the page that show something else [under a condition](../guide/conditions.md), and which branch they show |
+| `condition show PLACE` | Every branch with its condition, the answers and the reason if one is not known |
+| `condition kinds [SEARCH]` | All kinds of conditions, also those of plugins |
+
+The place is a key, a dial, a position on the strip, or the name or id from the list. A star marks what is on the deck now. Answers are there only for the open page.
+
+```text
+$ usrdeckctl condition show key1
+key1 (4c1d3f8e): shows 2 of 2
+  1  If firefox is open: no
+     key1        sound/mute
+* 2  Otherwise
+     key1        builtin/clock
+```
+
+Conditions and the items under them are changed in the window. `item` commands say so when a place belongs to one. They do not work on the slides of a slideshow.
+
+`code allow ID` and `code set ID --js FILE` also take the id of a condition in JavaScript. `code list` shows it.
+
 ## Pictures, icons and fonts
 
 | Command | |
