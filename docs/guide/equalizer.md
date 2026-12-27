@@ -34,4 +34,4 @@ This works with PipeWire, and with PulseAudio 15 and newer. Mixers of the deskto
 
 ## Pictures and processor
 
-There are at most 25 pictures a second while something plays, and none when it is quiet. The strip is one picture for the deck, so an equalizer behind the whole strip sends all of it each time. If the computer is busy, use a narrow widget.
+There are at most 25 pictures a second while something plays, and none when it is quiet. The setting for pictures per second can lower that. An equalizer behind the whole strip changes nearly all of the strip each time, so it sends much more to the deck than a narrow widget.
