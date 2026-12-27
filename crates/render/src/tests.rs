@@ -662,3 +662,83 @@ fn an_svg_becomes_a_picture_without_a_border() {
     assert!(draw_svg(svg, 0, 5).is_none());
     assert!(draw_svg("<svg", 5, 5).is_none());
 }
+
+/// All installed families, because every computer has others.
+#[test]
+fn no_font_is_wider_than_ours() {
+    let mut writer = Writer::new();
+    let style = |font, bold, mono| Style {
+        size: 20.,
+        color: Color::WHITE,
+        bold,
+        mono,
+        font,
+    };
+    let families = font_families();
+    assert!(families.is_sorted_by_key(|name| name.to_lowercase()));
+    for family in families.iter().step_by(families.len() / 40 + 1) {
+        for bold in [false, true] {
+            let font = Some(family.as_str());
+            let own = writer.width("0123456789", style(font, bold, true));
+            let ours = writer.width("0123456789", style(None, bold, true));
+            assert!(own <= ours + 0.1, "{family}: {own} and {ours}");
+            let [ones, zeros] =
+                ["1111", "0000"].map(|text| writer.width(text, style(font, bold, true)));
+            assert!((ones - zeros).abs() < 0.1, "{family}: {ones} and {zeros}");
+        }
+    }
+}
+
+/// Where a text ends in each font, in an area that is just wide enough for ours.
+#[test]
+fn a_text_that_fits_in_our_font_fits_in_all() {
+    let words = "WWW Milliwatt mmm";
+    let width = text_width(words, 20., true, false).ceil();
+    let families = font_families();
+    let mut renderer = Renderer::new();
+    for family in families.iter().step_by(families.len() / 40 + 1) {
+        let mut drawing = Drawing {
+            font: Some(family.clone()),
+            ..Drawing::default()
+        };
+        let mut last = None;
+        // Without room for an ellipsis, a text that is cut ends somewhere else.
+        for room in [0., 300.] {
+            let mut shape = text(words, area(0., 0., width + room, 40.), 20.);
+            if let Shape::Text { bold, .. } = &mut shape {
+                *bold = true;
+            }
+            drawing.shapes = vec![shape];
+            let image = renderer.draw(&drawing, width as u32 + 300, 40);
+            let (_, right, ..) = ink(&image).unwrap_or_else(|| panic!("{family}"));
+            assert!(right as f32 <= width + 1. || room > 0., "{family}");
+            // Smaller by a few percent at most.
+            let last = last.get_or_insert(right);
+            assert!(last.abs_diff(right) < 30, "{family}: {last} and {right}");
+        }
+    }
+}
+
+#[test]
+fn unknown_fonts_become_ours() {
+    let shapes = || vec![text("Text 123", area(0., 0., 100., 30.), 20.)];
+    let with = |font: &str| {
+        let drawing = Drawing {
+            font: Some(font.into()),
+            shapes: shapes(),
+            ..Drawing::default()
+        };
+        Renderer::new().draw(&drawing, 100, 30)
+    };
+    let ours = draw(shapes(), 100, 30);
+    for font in [
+        "",
+        "No Such Font",
+        "\0",
+        "DejaVu Sans",
+        "dejavu sans",
+        &"x".repeat(9999),
+    ] {
+        assert!(with(font) == ours, "{font:.20}");
+    }
+}

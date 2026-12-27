@@ -26,6 +26,9 @@ pub fn apply_look(mut drawing: Drawing, look: &Look, width: u32, height: u32) ->
     if let Some(background) = &look.background {
         drawing.background = Some(background.clone());
     }
+    if look.font.is_some() {
+        drawing.font.clone_from(&look.font);
+    }
     if look.hide_title && !drawing.has_look {
         drawing.shapes.retain(|shape| !is_text(shape));
         for shape in &mut drawing.shapes {
@@ -621,10 +624,12 @@ mod tests {
             background: Some("#001122".into()),
             color: Some("#ff0000".into()),
             hide_title: true,
+            font: Some("Cantarell".into()),
             ..look("Title", "ph:heart")
         };
         let new = apply_look(old, &look, 120, 120);
         assert_eq!(texts(&new), ["Own"]);
+        assert_eq!(new.font.as_deref(), Some("Cantarell"));
         assert_eq!(new.background.as_deref(), Some("#001122"));
         let Shape::Icon { name, color, .. } = &new.shapes[1] else {
             panic!("no icon");

@@ -216,6 +216,27 @@ fn main() {
         println!("{} on 200x100: {:?}", levels(0.)[at].0, times[1000]);
     }
 
+    // Other families than ours, as far as they are installed.
+    let families = [
+        "Adwaita Sans",
+        "Cantarell",
+        "C059",
+        "Noto Sans Condensed",
+        "Adwaita Mono",
+    ];
+    let mut fonts = Vec::new();
+    for family in families {
+        let mut drawing = strip(&source, 1234);
+        drawing.font = Some(family.into());
+        let start = Instant::now();
+        let picture = renderer.draw(&drawing, 800, 100);
+        let first = start.elapsed();
+        let start = Instant::now();
+        std::hint::black_box(renderer.draw(&drawing, 800, 100));
+        println!("strip in {family}: {first:?}, then {:?}", start.elapsed());
+        fonts.push(picture);
+    }
+
     let start = Instant::now();
     let keys: Vec<RgbaImage> = keys()
         .iter()
@@ -233,6 +254,13 @@ fn main() {
         for (at, key) in keys.iter().enumerate() {
             image::imageops::replace(&mut all, key, at as i64 * 130, 0);
         }
+        let mut strips = RgbaImage::new(800, 110 * fonts.len() as u32);
+        for (at, picture) in fonts.iter().enumerate() {
+            image::imageops::replace(&mut strips, picture, 0, at as i64 * 110);
+        }
+        strips
+            .save(folder.join("fonts.png"))
+            .expect("the folder is writable");
         let mut different = RgbaImage::new(5 * 210, 4 * 110);
         for (row, part) in [0.04, 0.33, 0.62, 0.97].into_iter().enumerate() {
             for (at, (_, drawing)) in levels(part).iter().enumerate() {

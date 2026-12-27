@@ -20,6 +20,10 @@ pub struct Drawing {
     /// Progress in the background, behind all shapes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<Fill>,
+    /// The family of the font for all texts. None, or one that is not installed: the one that comes
+    /// with usrdeck. No text gets wider than with that one, so nobody has to measure again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
     pub shapes: Vec<Shape>,
     /// The action has already placed the title and the icon of the user, so nobody adds them.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -197,6 +201,7 @@ mod tests {
                 color: "accent40".into(),
                 ..Fill::default()
             }),
+            font: None,
             shapes: vec![
                 Shape::Pie {
                     area,

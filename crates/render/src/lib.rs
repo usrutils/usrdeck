@@ -23,6 +23,7 @@ use canvas::{Canvas, Color, Rounded};
 pub use icons::{PackInfo, icon_names, icon_packs, icon_svg, reload_icon_packs};
 pub use look::apply_look;
 use picture::Pictures;
+pub use text::families as font_families;
 use text::{Style, Writer};
 
 const MAX_SIDE: u32 = 4096;
@@ -76,6 +77,8 @@ impl Renderer {
         {
             canvas.fill_background(level(fill.part), color, fill.invert);
         }
+        // Longer than any real name.
+        let font = drawing.font.as_deref().filter(|font| font.len() < 200);
         let mut left = MAX_SHAPES;
         for shape in &drawing.shapes {
             if left == 0 {
@@ -91,9 +94,9 @@ impl Renderer {
             {
                 let shapes = &shapes[..shapes.len().min(left)];
                 left -= shapes.len();
-                self.group(&mut canvas, area, shapes, level(*stretch), *middle);
+                self.group(&mut canvas, area, shapes, (level(*stretch), *middle), font);
             } else {
-                self.shape(&mut canvas, shape);
+                self.shape(&mut canvas, shape, font);
             }
         }
         canvas.finish()
@@ -104,15 +107,17 @@ impl Renderer {
         canvas: &mut Canvas,
         area: &Area,
         shapes: &[Shape],
-        stretch: f32,
-        middle: f32,
+        (stretch, middle): (f32, f32),
+        font: Option<&str>,
     ) {
         if !is_drawable(area) || shapes.is_empty() {
             return;
         }
         if stretch == 1. {
             canvas.clip(Some(area));
-            shapes.iter().for_each(|shape| self.shape(canvas, shape));
+            shapes
+                .iter()
+                .for_each(|shape| self.shape(canvas, shape, font));
             canvas.clip(None);
             return;
         }
@@ -124,7 +129,7 @@ impl Renderer {
         let [black, white] = [Color::BLACK, Color::WHITE].map(|color| {
             let mut layer = canvas.layer(color);
             for shape in shapes {
-                self.shape(&mut layer, shape);
+                self.shape(&mut layer, shape, font);
             }
             layer
         });
@@ -133,7 +138,7 @@ impl Renderer {
         canvas.clip(None);
     }
 
-    fn shape(&mut self, canvas: &mut Canvas, shape: &Shape) {
+    fn shape(&mut self, canvas: &mut Canvas, shape: &Shape, font: Option<&str>) {
         let (Shape::Box { area, .. }
         | Shape::Text { area, .. }
         | Shape::MovingText { area, .. }
@@ -168,6 +173,7 @@ impl Renderer {
                     color: readable(color),
                     bold: *bold,
                     mono: *mono,
+                    font,
                 };
                 self.writer.write(canvas, area, text, style, *align);
             }
@@ -184,6 +190,7 @@ impl Renderer {
                     color: readable(color),
                     bold: *bold,
                     mono: false,
+                    font,
                 };
                 self.writer.write_moving(canvas, area, text, style, *offset);
             }
@@ -279,6 +286,7 @@ pub fn draw_svg(text: &str, width: u32, height: u32) -> Option<RgbaImage> {
 }
 
 /// How wide a text is in pixels, for titles that move only when they are too long.
+/// This is for our font. In others, texts are drawn at most as wide.
 pub fn text_width(text: &str, size: f32, bold: bool, mono: bool) -> f32 {
     static WRITER: LazyLock<Mutex<Writer>> = LazyLock::new(|| Mutex::new(Writer::new()));
     let style = Style {
@@ -286,6 +294,7 @@ pub fn text_width(text: &str, size: f32, bold: bool, mono: bool) -> f32 {
         color: Color::WHITE,
         bold,
         mono,
+        font: None,
     };
     let mut writer = WRITER.lock().unwrap_or_else(PoisonError::into_inner);
     writer.width(text, style)
