@@ -3,6 +3,7 @@
 
 //! Draws what the actions show, with the colors of usrutils.
 
+pub use usrdeck_core::draw::ACCENT;
 use usrdeck_core::draw::{Align, Area, Drawing, Shape};
 
 use crate::widths;
@@ -12,7 +13,6 @@ pub const MUTED: &str = "#a3a3a3";
 pub const FAINT: &str = "#5c5c5c";
 pub const TRACK: &str = "#343434";
 pub const RAISED: &str = "#1e1e1e";
-pub const ACCENT: &str = "#3fd15f";
 pub const YELLOW: &str = "#dcc363";
 pub const DANGER: &str = "#ff7a6e";
 
@@ -75,6 +75,14 @@ impl<'a> Style<'a> {
         let align = Align::Right;
         Self { align, ..self }
     }
+}
+
+/// `#rrggbb` or the accent color, only partly there.
+pub fn faded(color: &str, part: f32) -> String {
+    format!(
+        "{color}{:02x}",
+        (part.clamp(0.0, 1.0) * 255.0).round() as u8
+    )
 }
 
 /// How wide a line will be. It is close, not exact, for letters outside of the Latin ones.
@@ -156,11 +164,15 @@ impl Pen {
     }
 
     pub fn image(&mut self, area: Area, source: String, radius: f32) {
+        self.fading_image(area, source, radius, 1.0);
+    }
+
+    pub fn fading_image(&mut self, area: Area, source: String, radius: f32, opacity: f32) {
         self.drawing.shapes.push(Shape::Image {
             area,
             source,
             radius,
-            opacity: 1.0,
+            opacity,
         });
     }
 
@@ -338,6 +350,8 @@ pub fn duration(seconds: u64) -> String {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
 
     /// Everything stays inside, and there is something to see.
     pub fn check(drawing: &Drawing, width: u32, height: u32) {
@@ -366,6 +380,22 @@ pub mod tests {
             }
         }
         assert_eq!(overlaps(drawing), Vec::<String>::new(), "at {width}");
+        assert_eq!(fixed_green(drawing), None);
+    }
+
+    /// The accent color can be changed, so its usual green must not be in a drawing, also not in
+    /// a picture that was made for it.
+    fn fixed_green(drawing: &Drawing) -> Option<String> {
+        let pictures = drawing.shapes.iter().filter_map(|shape| match shape {
+            Shape::Image { source, .. } => source.strip_prefix("data:image/svg+xml;base64,"),
+            _ => None,
+        });
+        let pictures = pictures.map(|picture| {
+            let picture = STANDARD.decode(picture).unwrap();
+            String::from_utf8(picture).unwrap()
+        });
+        let mut all = pictures.chain([format!("{drawing:?}")]);
+        all.find(|text| text.to_lowercase().contains("3fd15f"))
     }
 
     /// Lines of text that are drawn over each other. Their real width counts, not their area.
@@ -418,7 +448,9 @@ pub mod tests {
         let Some(folder) = std::env::var_os("USRDECK_PREVIEW") else {
             return;
         };
-        let picture = usrdeck_render::Renderer::new().draw(drawing, width, height);
+        let mut drawing = drawing.clone();
+        drawing.set_accent("#3fd15f");
+        let picture = usrdeck_render::Renderer::new().draw(&drawing, width, height);
         let file = format!("{name}-{width}x{height}.png");
         picture
             .save(std::path::Path::new(&folder).join(file))
@@ -482,6 +514,12 @@ pub mod tests {
             panic!("it does not move");
         };
         assert!((offset - 3.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn colors_fade() {
+        assert_eq!(faded("#102030", 0.5), "#10203080");
+        assert_eq!(faded(ACCENT, 0.0), "accent00");
     }
 
     #[test]

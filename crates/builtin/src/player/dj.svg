@@ -1,0 +1,34 @@
+<!--
+SPDX-FileCopyrightText: 2026 Arne K.
+SPDX-License-Identifier: EUPL-1.2
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="night" cx="60" cy="60" r="84" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0d3340"/>
+      <stop offset=".6" stop-color="#081820"/>
+      <stop offset="1" stop-color="#04090e"/>
+    </radialGradient>
+    <linearGradient id="orb" x1="32" y1="26" x2="90" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8bf5a0"/>
+      <stop offset=".45" stop-color="#22c08a"/>
+      <stop offset="1" stop-color="#1246c4"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="24" y1="70" x2="96" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0c2f9c"/>
+      <stop offset="1" stop-color="#2fd8e8"/>
+    </linearGradient>
+    <filter id="far" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="9"/></filter>
+    <filter id="near" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3.2"/></filter>
+    <clipPath id="round"><circle cx="60" cy="60" r="35"/></clipPath>
+  </defs>
+  <path fill="url(#night)" d="M0 0h120v120H0z"/>
+  <circle cx="54" cy="52" r="37" fill="#2ce08a" opacity=".5" filter="url(#far)"/>
+  <circle cx="68" cy="70" r="37" fill="#1f6dff" opacity=".6" filter="url(#far)"/>
+  <circle cx="60" cy="60" r="35" fill="url(#orb)"/>
+  <g clip-path="url(#round)">
+    <path fill="url(#wave)" opacity=".85" filter="url(#near)" d="M18 66C34 50 46 84 62 68S88 46 104 58v44H18z"/>
+    <path fill="#07184f" opacity=".6" filter="url(#near)" d="M18 88c18-12 28 6 46-4s26-16 40-10v30H18z"/>
+    <ellipse cx="47" cy="41" rx="16" ry="9" fill="#f0fff2" opacity=".6" filter="url(#near)" transform="rotate(-35 47 41)"/>
+  </g>
+</svg>

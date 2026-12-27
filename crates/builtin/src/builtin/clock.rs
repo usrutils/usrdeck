@@ -75,7 +75,10 @@ pub fn info() -> ActionInfo {
             fields::text("date_format", "Date format", "%A, %-d %B"),
             "Empty for the one of the style",
         ),
-        fields::color("color", "Color", ACCENT),
+        fields::note(
+            fields::color("color", "Color", ""),
+            "Empty for the accent color",
+        ),
     ];
     let info = fields::action(
         "builtin/clock",
@@ -471,13 +474,29 @@ impl Clock {
         };
         hand(hour * 30.0, 0, 26, 6.0, TEXT);
         hand(minute * 6.0, 0, 41, 4.0, TEXT);
-        if self.seconds {
-            let second = f32::from(time.second());
-            hand(second * 6.0, 10, 44, 1.8, &self.color);
-        }
-        let _ = write!(svg, r#"<circle r="4.5" fill="{}"/></svg>"#, self.color);
+        svg.push_str("</svg>");
         let source = format!("data:image/svg+xml;base64,{}", STANDARD.encode(svg));
         pen.image(area(x, 0.0, side, side), source, 0.0);
+        // The accent color is not known here, so what has it cannot be in the picture.
+        let scale = side / 120.0;
+        let mut dot = |along: f32, angle: f32, width: f32| {
+            let (right, up) = angle.to_radians().sin_cos();
+            let width = width * scale;
+            let place = |middle: f32| middle - width / 2.0;
+            let (x, y) = (
+                place(x + side / 2.0 + along * scale * right),
+                place(side / 2.0 - along * scale * up),
+            );
+            pen.fill(area(x, y, width, width), &self.color, width / 2.0);
+        };
+        if self.seconds {
+            // A slanted line of dots that are close enough to look like one.
+            let angle = f32::from(time.second()) * 6.0;
+            for along in -10..=44 {
+                dot(along as f32, angle, 2.0);
+            }
+        }
+        dot(0.0, 0.0, 9.0);
     }
 }
 
@@ -592,7 +611,12 @@ impl Action for Clock {
         };
         self.twelve = switch(settings, "twelve", false);
         self.seconds = switch(settings, "seconds", false);
-        self.color = text(settings, "color", ACCENT).into();
+        self.color = match text(settings, "color", "").trim() {
+            "" => ACCENT.into(),
+            // The default before the accent color could be changed. It was saved with the item.
+            color if color.eq_ignore_ascii_case("#3fd15f") => ACCENT.into(),
+            color => color.into(),
+        };
         self.problem = None;
         self.zone = match text(settings, "zone", "").trim() {
             "" => None,
@@ -742,6 +766,21 @@ mod tests {
                     save(&drawing, &format!("format-{style}-{name}"), width, height);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_old_green_is_the_accent_color() {
+        let mut clock = Clock::new();
+        for (saved, expected) in [
+            (json!({}), ACCENT),
+            (json!({"color": ""}), ACCENT),
+            (json!({"color": "#3fd15f"}), ACCENT),
+            (json!({"color": "#3FD15F"}), ACCENT),
+            (json!({"color": "#ff0000"}), "#ff0000"),
+        ] {
+            clock.settings(&saved);
+            assert_eq!(clock.color, expected);
         }
     }
 

@@ -5,6 +5,7 @@
 
 mod bus;
 mod cover;
+mod scene;
 mod state;
 mod view;
 
@@ -23,12 +24,13 @@ use crate::known::Known;
 use crate::pen::{ACCENT, FAINT, Level, Pen, TEXT};
 use crate::worker::{Event, Out, Worker, number, spawn, switch, text};
 use bus::{Bus, News, Order};
+use scene::{Art, Change, Scene};
 use state::{Player, Players};
 use view::Touch;
 
 const NAME: &str = "spotify";
-/// The volume stays on the widget for this long after a dial was turned.
-const VOLUME: Duration = Duration::from_millis(1500);
+/// A new track belongs to an order to go back for this long.
+const BACK: Duration = Duration::from_secs(3);
 /// Until the next try when the bus is gone.
 const AGAIN: Duration = Duration::from_secs(5);
 /// A shorter swipe was meant as a tap.
@@ -69,7 +71,12 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
         "music-notes",
         &[Place::Strip, Place::Dial],
         "Tap to pause, swipe for another track, tap the bar to seek. A dial changes the volume.",
-        vec![fields::switch("scroll", "Move long titles", true), step()],
+        vec![
+            fields::switch("animate", "Animate song changes", false),
+            fields::switch("scroll", "Move long titles", true),
+            fields::switch("left", "Show time left", false),
+            step(),
+        ],
     );
     now.width = 400;
     let presses = [("up", "Louder"), ("down", "Quieter")];
@@ -141,10 +148,8 @@ struct Item {
     place: Place,
     width: u32,
     height: u32,
-    /// The volume is on the widget until then.
-    volume_until: Option<Instant>,
-    /// The title that is shown, and since when, so it moves from its beginning.
-    title: (String, Instant),
+    /// What it showed before, and how it moves on from there.
+    scene: Scene,
     /// When it looks different without any news.
     due: Option<Instant>,
 }
@@ -152,6 +157,17 @@ struct Item {
 impl Item {
     fn player(&self) -> &str {
         text(&self.settings, "player", "spotify")
+    }
+}
+
+impl Item {
+    fn shows_cover(&self) -> bool {
+        self.place != Place::Dial
+            && match self.action.as_str() {
+                "now" | "cover" => true,
+                "play" => switch(&self.settings, "cover", true),
+                _ => false,
+            }
     }
 }
 
@@ -170,6 +186,8 @@ struct Engine {
     bus: Option<Bus>,
     retry: Option<Instant>,
     covers: HashMap<String, Cover>,
+    /// The player that was asked for the track before, and when.
+    back: Option<(String, Instant)>,
 }
 
 pub fn start(outbox: Outbox) -> Box<dyn Provider> {
@@ -190,6 +208,7 @@ impl Engine {
             bus: None,
             retry: None,
             covers: HashMap::new(),
+            back: None,
         }
     }
 
@@ -294,8 +313,7 @@ impl Engine {
                     place,
                     width,
                     height,
-                    volume_until: None,
-                    title: (String::new(), now),
+                    scene: Scene::default(),
                     due: None,
                 };
                 self.items.insert(item.clone(), shown);
@@ -392,8 +410,13 @@ impl Engine {
         let to = stepped(volume as f32, steps, step as f32, 1.0);
         // Not 0.45000002, which some players would show.
         let to = (f64::from(to) * 1000.0).round() / 1000.0;
-        if let Some(item) = self.items.get_mut(id) {
-            item.volume_until = Some(now + VOLUME);
+        // Every widget of this player shows it, whichever dial was turned.
+        let name = player.name.clone();
+        for item in self.items.values_mut() {
+            let player = self.players.find(item.player());
+            if player.is_some_and(|player| player.name == name) {
+                item.scene.turn(now);
+            }
         }
         self.order(id, Order::Volume(to), now);
     }
@@ -406,7 +429,10 @@ impl Engine {
             self.press(id, now);
             return;
         }
-        let order = match view::touch(item.width, x, y) {
+        let left = switch(&item.settings, "left", false);
+        let track = self.players.find(item.player()).map(|player| &player.track);
+        let length = track.map_or(0, |track| track.length);
+        let order = match view::touch(item.width, (x, y), left, length) {
             Touch::Toggle => Order::PlayPause,
             Touch::Previous => Order::Previous,
             Touch::Next => Order::Next,
@@ -440,6 +466,11 @@ impl Engine {
             }
             return;
         };
+        match order {
+            Order::Previous => self.back = Some((name.clone(), now)),
+            Order::Next => self.back = None,
+            _ => {}
+        }
         bus.order(&name, order);
         self.draw_all(now);
     }
@@ -469,32 +500,44 @@ impl Engine {
         if item.place == Place::Dial || item.width == 0 || item.height == 0 {
             return;
         }
-        if item.volume_until.is_some_and(|until| now >= until) {
-            item.volume_until = None;
-        }
         let mut pen = Pen::new(item.width, item.height);
         let player = self.players.find(item.player());
-        let art = player.and_then(|player| self.covers.get(&player.track.art));
-        let art = match art {
-            Some(Cover::Ready(path)) => Some(path.as_str()),
-            _ => None,
-        };
+        if let Some(player) = player {
+            let art = match (
+                cover::own(&player.track),
+                self.covers.get(&player.track.art),
+            ) {
+                (Some(own), _) => Art::Ready(own),
+                (None, Some(Cover::Ready(path))) => Art::Ready(path),
+                (None, Some(Cover::Missing)) => Art::Missing,
+                (None, Some(Cover::Loading) | None) => Art::Waiting,
+            };
+            let back = self.back.as_ref();
+            let back = back.is_some_and(|(name, at)| *name == player.name && now < *at + BACK);
+            let is_now = item.action == "now";
+            let how = Change {
+                animate: is_now && switch(&item.settings, "animate", false),
+                scroll: is_now && switch(&item.settings, "scroll", true),
+                back,
+            };
+            item.scene.update(player, art, &how, now);
+            if item.shows_cover() {
+                item.due = item.scene.waits(now);
+            }
+        } else {
+            item.scene = Scene::default();
+        }
+        let art = item.scene.cover.now.as_deref();
         let color = if player.is_some() { TEXT } else { FAINT };
         match (item.action.as_str(), player) {
             ("now", Some(player)) => {
-                if item.title.0 != player.track.title {
-                    item.title = (player.track.title.clone(), now);
-                }
-                let moves = switch(&item.settings, "scroll", true);
-                let view = view::Now {
-                    player,
-                    cover: art,
-                    at: now,
-                    since: moves.then_some(item.title.1),
-                    volume: item.volume_until.is_some(),
-                };
-                let next = view::draw(&mut pen, &view).map(|after| now + after);
-                item.due = next.into_iter().chain(item.volume_until).min();
+                let left = switch(&item.settings, "left", false);
+                let next = view::draw(&mut pen, player, &item.scene, left, now);
+                item.due = next
+                    .map(|after| now + after)
+                    .into_iter()
+                    .chain(item.due)
+                    .min();
             }
             ("now", None) => view::away(&mut pen, &label(item.player())),
             ("play", player) => {
@@ -537,7 +580,7 @@ impl Engine {
             ("cover", _) => {
                 let side = pen.height.min(pen.width);
                 let place = crate::pen::area((pen.width - side) / 2.0, 0.0, side, side);
-                view::cover(&mut pen, place, art, 0.0);
+                view::cover(&mut pen, place, art, 0.0, 1.0);
             }
             ("next", _) => pen.button("skip-forward", color, ""),
             _ => pen.button("skip-back", color, ""),
@@ -550,14 +593,12 @@ impl Engine {
         let Some(item) = self.items.get(id) else {
             return;
         };
-        let shows = match item.action.as_str() {
-            "now" | "cover" => item.place != Place::Dial,
-            "play" => item.place != Place::Dial && switch(&item.settings, "cover", true),
-            _ => false,
-        };
-        let Some(player) = self.find(id).filter(|_| shows) else {
+        let Some(player) = self.find(id).filter(|_| item.shows_cover()) else {
             return;
         };
+        if cover::own(&player.track).is_some() {
+            return;
+        }
         let art = player.track.art.clone();
         if art.is_empty() || self.covers.contains_key(&art) {
             return;
@@ -590,10 +631,11 @@ mod tests {
     use super::*;
     use crate::pen::tests::check;
     use bus::{Change, Track};
+    use scene::{ANIMATION, FADE, STAY};
     use serde_json::json;
     use state::{Repeat, Status};
     use std::sync::mpsc::channel;
-    use usrdeck_core::draw::Drawing;
+    use usrdeck_core::draw::{Drawing, Shape};
     use usrdeck_core::provider::FromProvider;
 
     struct Stage {
@@ -648,6 +690,13 @@ mod tests {
             self.engine.host(message, self.now);
             let orders = std::iter::from_fn(|| self.orders.try_recv().ok());
             orders.map(|(_, order)| order).collect()
+        }
+
+        fn animate(&mut self) {
+            self.does(ToProvider::Settings {
+                item: item(),
+                settings: json!({"animate": true}),
+            });
         }
 
         fn last_drawing(&self) -> Option<Drawing> {
@@ -713,19 +762,179 @@ mod tests {
             pressed: false,
         };
         assert_eq!(stage.does(turn), [Order::Volume(0.5)]);
-        // The volume goes away again.
-        let until = stage.engine.items["a"].volume_until.unwrap();
-        stage.last_drawing();
-        stage.engine.wake(until);
-        // It also asks for the position, once, because the track is new.
-        assert_eq!(stage.orders.try_recv().unwrap().1, Order::Position);
-        assert!(stage.last_drawing().is_some());
-        assert_eq!(stage.engine.items["a"].volume_until, None);
         let down = ToProvider::DialDown {
             item: item(),
             dial: 0,
         };
         assert_eq!(stage.does(down), [Order::PlayPause]);
+    }
+
+    fn track(name: &str) -> News {
+        let track = Track {
+            id: format!("/{name}"),
+            title: name.into(),
+            artist: "Somebody".into(),
+            length: 200_000_000,
+            art: format!("https://example.com/{name}"),
+            ..Track::default()
+        };
+        let change = Change {
+            track: Some(track),
+            ..Change::default()
+        };
+        News::Changed("spotify".into(), change)
+    }
+
+    fn turn(steps: i32) -> ToProvider {
+        ToProvider::DialTurn {
+            item: item(),
+            dial: 0,
+            steps,
+            pressed: false,
+        }
+    }
+
+    fn contains(drawing: &Option<Drawing>, text: &str) -> bool {
+        format!("{drawing:?}").contains(text)
+    }
+
+    #[test]
+    fn the_volume_stays_after_the_last_turn() {
+        let mut stage = Stage::new("now", Place::Strip, (234, 100));
+        let start = stage.now;
+        stage.does(turn(2));
+        let look = |stage: &mut Stage, at| {
+            stage.last_drawing();
+            // The same picture is not sent again.
+            stage.engine.out.forget("a");
+            stage.engine.draw_all(at);
+            stage.last_drawing()
+        };
+        assert!(contains(&look(&mut stage, start + FADE), "50%"));
+        // Another turn starts the time again.
+        stage.now = start + STAY;
+        stage.does(turn(1));
+        let end = stage.now + STAY;
+        assert!(contains(&look(&mut stage, start + STAY + FADE), "55%"));
+        assert!(contains(&look(&mut stage, end), "55%"));
+        assert!(stage.engine.items["a"].due.unwrap() <= end + FADE);
+        assert!(!contains(&look(&mut stage, end + FADE), "55%"));
+        // And then it draws only for the bar again.
+        let due = stage.engine.items["a"].due.unwrap();
+        assert!(due > end + FADE + Duration::from_millis(200));
+    }
+
+    #[test]
+    fn a_new_track_waits_for_its_cover() {
+        let mut stage = Stage::new("now", Place::Strip, (400, 100));
+        stage.animate();
+        let ready = |name: &str| Cover::Ready(format!("/{name}.png"));
+        let covers = &mut stage.engine.covers;
+        covers.insert("https://example.com/one".into(), ready("one"));
+        covers.insert("https://example.com/two".into(), Cover::Loading);
+        let start = stage.now;
+        stage.engine.hear(track("one"), start);
+        let later = start + Duration::from_secs(5);
+        stage.engine.draw_all(later);
+        stage.last_drawing();
+        stage.engine.hear(track("two"), later);
+        let at = later + ANIMATION;
+        stage.engine.draw_all(at);
+        let drawing = stage.last_drawing();
+        assert!(contains(&drawing, "/one.png") && contains(&drawing, "two"));
+        assert!(!contains(&drawing, "music-notes"), "no placeholder");
+        stage
+            .engine
+            .covers
+            .insert("https://example.com/two".into(), ready("two"));
+        stage.engine.draw_all(at);
+        stage.engine.draw_all(at + ANIMATION / 2);
+        let drawing = stage.last_drawing();
+        assert!(contains(&drawing, "/one.png") && contains(&drawing, "/two.png"));
+        stage.engine.draw_all(at + ANIMATION);
+        let drawing = stage.last_drawing();
+        assert!(!contains(&drawing, "/one.png") && contains(&drawing, "/two.png"));
+        // Nothing moves now, so only the second is waited for.
+        let due = stage.engine.items["a"].due.unwrap();
+        assert!(due > at + ANIMATION + Duration::from_millis(40));
+    }
+
+    #[test]
+    fn a_cover_that_never_comes() {
+        let mut stage = Stage::new("cover", Place::Key, (120, 120));
+        let covers = &mut stage.engine.covers;
+        covers.insert(
+            "https://example.com/one".into(),
+            Cover::Ready("/one.png".into()),
+        );
+        covers.insert("https://example.com/two".into(), Cover::Loading);
+        stage.engine.hear(track("one"), stage.now);
+        stage.last_drawing();
+        stage.engine.hear(track("two"), stage.now);
+        assert!(stage.last_drawing().is_none(), "it looks the same");
+        let due = stage.engine.items["a"].due.unwrap();
+        stage.engine.draw_all(due);
+        assert!(contains(&stage.last_drawing(), "music-notes"));
+        assert_eq!(stage.engine.items["a"].due, None);
+    }
+
+    #[test]
+    fn the_animation_is_opt_in() {
+        for (settings, moves) in [
+            (json!({"animate": true}), true),
+            (json!({"animate": false}), false),
+            (json!({}), false),
+        ] {
+            let mut stage = Stage::new("now", Place::Strip, (400, 100));
+            stage.does(ToProvider::Settings {
+                item: item(),
+                settings,
+            });
+            let later = stage.now + Duration::from_secs(5);
+            stage.engine.draw_all(later);
+            stage.last_drawing();
+            stage.engine.hear(track("two"), later);
+            assert_eq!(contains(&stage.last_drawing(), "Song"), moves);
+            let due = stage.engine.items["a"].due.unwrap();
+            assert_eq!(due <= later + Duration::from_millis(40), moves);
+        }
+    }
+
+    #[test]
+    fn going_back_moves_the_other_way() {
+        // The title comes in, so it stands to the right or to the left of its place.
+        let title_after = |order: Order| {
+            let mut stage = Stage::new("now", Place::Strip, (400, 100));
+            let now = stage.now;
+            stage.animate();
+            stage.engine.order("a", order, now);
+            stage.engine.hear(track("two"), now);
+            stage.last_drawing();
+            stage.engine.draw_all(now + ANIMATION / 2);
+            let shapes = stage.last_drawing().unwrap().shapes;
+            let title = shapes.iter().find_map(|shape| match shape {
+                Shape::Text { area, text, .. } if text == "two" => Some(area.x),
+                _ => None,
+            });
+            title.unwrap()
+        };
+        let next = title_after(Order::Next);
+        let back = title_after(Order::Previous);
+        assert!(next > back + 5.0, "{next} {back}");
+    }
+
+    #[test]
+    fn nothing_is_loaded_for_the_dj() {
+        for action in ["now", "play", "cover"] {
+            let mut stage = Stage::new(action, Place::Strip, (400, 100));
+            stage.engine.hear(track("Up Next"), stage.now);
+            assert!(stage.engine.covers.is_empty());
+            stage.engine.draw_all(stage.now + ANIMATION);
+            assert!(
+                contains(&stage.last_drawing(), "data:image/svg"),
+                "{action}"
+            );
+        }
     }
 
     #[test]

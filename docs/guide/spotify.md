@@ -26,7 +26,14 @@ This is a widget for the touch strip. It shows more when it is wider:
 | Turn the linked dial | Volume of the player |
 | Press the linked dial | Play or pause |
 
-Long titles move. You can turn that off in the settings of the widget.
+While you turn the dial, the bar shows the volume, with the percent at its end. Three seconds after the last turn it goes back to the track.
+
+| Setting | |
+|---|---|
+| Animate song changes | The next title slides in and the covers fade into each other. When you go back, it comes from the other side. Off unless you turn it on |
+| Move long titles | Titles that are too long move from right to left |
+| Show time left | At the end of the bar, from 150 pixels on. In wide widgets it takes the place of the length |
+| Volume step | For each step of the dial |
 
 ## For keys and dials
 
@@ -46,5 +53,7 @@ Every action has the setting **Player**. Choose "The one that plays" or another 
 ## Covers
 
 Players often give a web address for the cover. usrdeck loads that picture from the internet over HTTPS and keeps the last 200 in `~/.local/state/usrutils/usrdeck/covers/`. This happens only while an action from this page is on the deck.
+
+When Spotify's DJ speaks between the songs ("Up Next" or DJ Ben), usrdeck shows a cover of its own and loads nothing.
 
 usrdeck is not made, approved or supported by Spotify.

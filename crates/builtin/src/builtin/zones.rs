@@ -24,31 +24,6 @@ fn label(zone: &str) -> String {
     label.replace('_', " ")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use jiff::tz::TimeZone;
-
-    #[test]
-    fn labels() {
-        assert_eq!(label("Asia/Tokyo"), "Tokyo (Asia)");
-        assert_eq!(label("America/New_York"), "New York (America)");
-        let long = "America/Argentina/Buenos_Aires";
-        assert_eq!(label(long), "Buenos Aires (Argentina, America)");
-        assert_eq!(label("UTC"), "UTC");
-    }
-
-    #[test]
-    fn the_list_is_sorted_and_real() {
-        let options = options();
-        assert!(options.len() > 400);
-        assert!(options.windows(2).all(|pair| pair[0].1 < pair[1].1));
-        for (zone, _) in options {
-            assert!(TimeZone::get(zone).is_ok(), "{zone}");
-        }
-    }
-}
-
 #[rustfmt::skip]
 const ZONES: &[&str] = &[
     "Africa/Abidjan", "Africa/Accra", "Africa/Addis_Ababa", "Africa/Algiers", "Africa/Asmara",
@@ -146,3 +121,28 @@ const ZONES: &[&str] = &[
     "Pacific/Saipan", "Pacific/Tahiti", "Pacific/Tarawa", "Pacific/Tongatapu", "Pacific/Wake",
     "Pacific/Wallis", "UTC",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jiff::tz::TimeZone;
+
+    #[test]
+    fn labels() {
+        assert_eq!(label("Asia/Tokyo"), "Tokyo (Asia)");
+        assert_eq!(label("America/New_York"), "New York (America)");
+        let long = "America/Argentina/Buenos_Aires";
+        assert_eq!(label(long), "Buenos Aires (Argentina, America)");
+        assert_eq!(label("UTC"), "UTC");
+    }
+
+    #[test]
+    fn the_list_is_sorted_and_real() {
+        let options = options();
+        assert!(options.len() > 400);
+        assert!(options.windows(2).all(|pair| pair[0].1 < pair[1].1));
+        for (zone, _) in options {
+            assert!(TimeZone::get(zone).is_ok(), "{zone}");
+        }
+    }
+}

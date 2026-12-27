@@ -11,9 +11,27 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use ureq::Agent;
 use ureq::tls::TlsConfig;
 use usrdeck_core::paths;
+
+use super::bus::Track;
+
+/// Spotify's DJ speaks between the songs and has no cover that says so. This one is our own.
+static DJ: LazyLock<String> = LazyLock::new(|| {
+    let picture = STANDARD.encode(include_str!("dj.svg"));
+    format!("data:image/svg+xml;base64,{picture}")
+});
+
+/// The cover of a track that needs none from its player.
+pub fn own(track: &Track) -> Option<&'static str> {
+    let is = |text: &str, name: &str| text.trim().eq_ignore_ascii_case(name);
+    let is_dj =
+        is(&track.title, "Up Next") || track.artist.split(',').any(|artist| is(artist, "DJ Ben"));
+    is_dj.then_some(DJ.as_str())
+}
 
 const LARGEST: u64 = 5 * 1024 * 1024;
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -137,6 +155,32 @@ fn clean(folder: &Path, keep: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pen::{Pen, area, tests::save};
+
+    #[test]
+    fn the_dj_has_an_own_cover() {
+        let own = |title: &str, artist: &str| {
+            let track = Track {
+                title: title.into(),
+                artist: artist.into(),
+                ..Track::default()
+            };
+            own(&track).is_some()
+        };
+        assert!(own("Up Next", "") && own(" up next ", "Anybody"));
+        assert!(own("Song", "DJ Ben") && own("Song", "Somebody, dj ben , Another"));
+        assert!(!own("Up Next Week", "DJ Benny") && !own("DJ Ben", "Up Next") && !own("", ""));
+        for side in [64, 84, 100, 120] {
+            let mut pen = Pen::new(side, side);
+            pen.image(area(0.0, 0.0, pen.width, pen.height), DJ.clone(), 6.0);
+            let drawing = pen.finish();
+            save(&drawing, "dj", side, side);
+            let picture = usrdeck_render::Renderer::new().draw(&drawing, side, side);
+            // The middle is bright and the edge is dark.
+            let light = |x: u32| picture.get_pixel(x, side / 2).0[1];
+            assert!(light(side / 2) > 90 && light(1) < 60);
+        }
+    }
 
     #[test]
     fn only_https_and_files() {

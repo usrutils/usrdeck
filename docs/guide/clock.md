@@ -21,7 +21,7 @@ The clock fits on a key and on the touch strip.
 | Seconds | |
 | Time zone | Automatic is the time zone of your computer. The other zones have the name of a city |
 | Time format, Date format | Your own way to write them, see [below](#formats) |
-| Color | Of the parts that stand out |
+| Color | Of the parts that stand out. Empty means the accent color |
 
 For several cities, put several clocks next to each other and give each its time zone.
 

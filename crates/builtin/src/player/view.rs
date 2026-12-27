@@ -7,8 +7,11 @@ use std::time::{Duration, Instant};
 
 use usrdeck_core::draw::Area;
 
+use super::scene::{LEAVES, Scene, between, progress, soft_end};
 use super::state::{Player, Repeat};
-use crate::pen::{ACCENT, FAINT, MUTED, Pen, RAISED, TEXT, Title, area, duration, size};
+use crate::pen::{
+    ACCENT, FAINT, MUTED, Pen, RAISED, TEXT, Title, area, duration, faded, measure, size,
+};
 
 /// Before a long title moves, and again after each round.
 const REST: Duration = Duration::from_secs(3);
@@ -72,7 +75,7 @@ fn plan(width: f32) -> Plan {
         [button(2.0), button(1.0), button(0.0)]
     });
     let end = buttons.map_or(width - edge, |[first, ..]| first.x - 20.0);
-    let time = 62.0;
+    let time = 66.0;
     let line = |x| area(x, 72.0, time, 20.0);
     Plan {
         cover: Some(if wide {
@@ -89,10 +92,36 @@ fn plan(width: f32) -> Plan {
     }
 }
 
+/// How far titles move when the track changes.
+const WAY: f32 = 28.0;
+/// Room for a percent at the end of the bar, where there is none for times.
+const PERCENT: f32 = 44.0;
+
+/// `-3:05`. Counts whole seconds, so it changes together with the time on the left.
+fn time_left(position: i64, length: i64) -> String {
+    let left = length / 1_000_000 - position / 1_000_000;
+    format!("-{}", duration(left.max(0) as u64))
+}
+
+impl Plan {
+    /// Makes the bar shorter where the time left stands at its end.
+    fn with_time_left(mut self, length: i64) -> Self {
+        if self.times.is_none() && self.title.width > 0.0 && length > 0 {
+            // As wide as in the beginning, so the bar keeps its length.
+            let room = measure(&time_left(0, length), 14.0, false) + 10.0;
+            self.bar.width -= room;
+        }
+        self
+    }
+}
+
 /// What a tap does. The bar is thin, so everything near it counts, too.
-pub fn touch(width: u32, x: u32, y: u32) -> Touch {
+pub fn touch(width: u32, (x, y): (u32, u32), left: bool, length: i64) -> Touch {
     let (x, y) = (x as f32, y as f32);
-    let plan = plan(width as f32);
+    let mut plan = plan(width as f32);
+    if left {
+        plan = plan.with_time_left(length);
+    }
     let bar = plan.bar;
     if y >= bar.y - 12.0 && (bar.x - 8.0..=bar.x + bar.width + 8.0).contains(&x) {
         return Touch::Seek(((x - bar.x) / bar.width).clamp(0.0, 1.0));
@@ -118,52 +147,33 @@ fn moved(round: f32, passed: Duration) -> (f32, Duration) {
     (((frame + 1) * PIXELS) as f32, next)
 }
 
-pub struct Now<'a> {
-    pub player: &'a Player,
-    pub cover: Option<&'a str>,
-    pub at: Instant,
-    /// When this title started to be shown. None if titles stand still.
-    pub since: Option<Instant>,
-    /// Shows the volume instead of the time while a dial turns.
-    pub volume: bool,
-}
-
 /// Draws the widget. Returns when it looks different, if nothing else happens until then.
-pub fn draw(pen: &mut Pen, now: &Now) -> Option<Duration> {
-    let plan = plan(pen.width);
-    let player = now.player;
-    let mut next: Option<Duration> = None;
+pub fn draw(
+    pen: &mut Pen,
+    player: &Player,
+    scene: &Scene,
+    left: bool,
+    now: Instant,
+) -> Option<Duration> {
+    let mut plan = plan(pen.width);
+    if left {
+        plan = plan.with_time_left(player.track.length);
+    }
+    let mut next = scene.next(now);
     let mut wake = |after: Duration| next = Some(next.map_or(after, |next| next.min(after)));
-    let title = Title {
-        text: if player.track.title.is_empty() {
-            "Nothing plays"
-        } else {
-            &player.track.title
-        },
-        style: size(plan.letters.0).bold(),
-    };
-    let artist = Title {
-        text: &player.track.artist,
-        style: size(plan.letters.1).color(MUTED),
-    };
-    for (line, place) in [(&title, plan.title), (&artist, plan.artist)] {
-        if place.width <= 0.0 {
-            continue;
-        }
-        let mut step = 0.0;
-        if let Some(since) = now.since
-            && !line.fits(place.width)
-            && player.plays()
-        {
-            let (offset, after) = moved(line.round(), now.at.saturating_duration_since(since));
-            step = offset;
-            wake(after);
-        }
-        line.draw(pen, place, step);
+    if plan.title.width > 0.0
+        && let Some(after) = titles(pen, player, scene, &plan, now)
+    {
+        wake(after);
     }
     if let Some(place) = plan.cover {
         let radius = if place.x > 0.0 { 6.0 } else { 0.0 };
-        cover(pen, place, now.cover, radius);
+        let mut part = 1.0;
+        if let Some((old, new)) = scene.old_cover(now) {
+            cover(pen, place, old, radius, 1.0);
+            part = new;
+        }
+        cover(pen, place, scene.cover.now.as_deref(), radius, part);
         if !player.plays() {
             pen.fill(place, "#00000099", radius);
             let side = place.width * 0.45;
@@ -177,42 +187,22 @@ pub fn draw(pen: &mut Pen, now: &Now) -> Option<Duration> {
         pen.icon(play, if player.plays() { "pause" } else { "play" }, TEXT);
         pen.icon(after, "skip-forward", TEXT);
     }
-
-    if now.volume
-        && let Some(volume) = player.volume()
-    {
-        let color = if player.plays() { ACCENT } else { FAINT };
-        if let Some((left, right)) = plan.times {
-            pen.icon(area(left.x, left.y, 20.0, 20.0), "speaker-high", MUTED);
-            let text = format!("{:.0}%", volume * 100.0);
-            pen.text(right, text, size(15.0).digits().right());
-        }
-        pen.bar(plan.bar, volume as f32, color);
-        return next;
-    }
-    let (position, length) = (player.position(now.at), player.track.length);
-    let known = length > 0;
-    let part = if known {
-        position as f32 / length as f32
+    let volume = if player.volume().is_some() {
+        scene.volume(now)
     } else {
         0.0
     };
-    pen.bar(plan.bar, part, if player.plays() { ACCENT } else { MUTED });
-    if let Some((left, right)) = plan.times {
-        let time = |micros: i64| duration((micros / 1_000_000) as u64);
-        pen.text(left, time(position), size(14.0).color(MUTED));
-        if known {
-            pen.text(right, time(length), size(14.0).right().color(MUTED));
-        }
-    }
-    if player.plays() {
-        // The time shows seconds. Without it a pixel of the bar may take longer.
-        let second = 1_000_000 - position.rem_euclid(1_000_000) as u64;
+    progress_line(pen, player, scene, &plan, (left, volume), now);
+    let length = player.track.length;
+    if player.plays() && volume < 0.999 {
+        // Times show seconds. Without them a pixel of the bar may take longer.
+        let has_time = plan.times.is_some() || left && length > 0 && plan.title.width > 0.0;
+        let second = 1_000_000 - player.position(now).rem_euclid(1_000_000) as u64;
         let pixel = (length as f32 / plan.bar.width.max(1.0)) as u64;
-        let wait = match plan.times {
-            None if known => pixel.max(250_000),
-            None => return next,
-            Some(_) => second,
+        let wait = match has_time {
+            true => second,
+            false if length > 0 => pixel.max(250_000),
+            false => return next,
         };
         // A little later, so the second is over for sure.
         wake(Duration::from_micros(wait) + Duration::from_millis(5));
@@ -220,16 +210,164 @@ pub fn draw(pen: &mut Pen, now: &Now) -> Option<Duration> {
     next
 }
 
-pub fn cover(pen: &mut Pen, place: Area, source: Option<&str>, radius: f32) {
+/// Title and artist. Those of the track before leave to one side, then the new ones come from
+/// the other. The cover is drawn after them, so they can go under it.
+fn titles(
+    pen: &mut Pen,
+    player: &Player,
+    scene: &Scene,
+    plan: &Plan,
+    now: Instant,
+) -> Option<Duration> {
+    let mut next: Option<Duration> = None;
+    let (leaving, change) = scene.leaving(now).unzip();
+    let change = change.unwrap_or(1.0);
+    let back = if leaving.is_some_and(|before| before.back) {
+        -1.0
+    } else {
+        1.0
+    };
+    let end = pen.width;
+    let moved_by = |place: Area, by: f32| {
+        let x = place.x + by;
+        area(x, place.y, f32::min(place.width, end - x), place.height)
+    };
+    let title = |text: &str| match text {
+        "" => "Nothing plays".to_string(),
+        text => text.to_string(),
+    };
+    let track = &player.track;
+    let old = leaving.map(|before| (title(&before.title), before.artist.clone()));
+    let new = (title(&track.title), track.artist.clone());
+    for (number, place) in [plan.title, plan.artist].into_iter().enumerate() {
+        let of = |both: &(String, String)| {
+            if number == 0 {
+                both.0.clone()
+            } else {
+                both.1.clone()
+            }
+        };
+        let (letters, bold, color) = match number {
+            0 => (plan.letters.0, true, TEXT),
+            _ => (plan.letters.1, false, MUTED),
+        };
+        let mut line = |text: &str, place: Area, seen: f32, step: &mut dyn FnMut(&Title) -> f32| {
+            let color = if seen < 1.0 {
+                faded(color, seen)
+            } else {
+                color.into()
+            };
+            let style = size(letters).color(&color);
+            let style = if bold { style.bold() } else { style };
+            let title = Title { text, style };
+            let step = if title.fits(place.width) {
+                0.0
+            } else {
+                step(&title)
+            };
+            title.draw(pen, place, step);
+        };
+        if change < LEAVES
+            && let Some((before, texts)) = leaving.zip(old.as_ref())
+        {
+            let gone = change / LEAVES;
+            let place = moved_by(place, -back * WAY * gone * gone);
+            line(&of(texts), place, 1.0 - gone, &mut |title| {
+                before
+                    .moved
+                    .map_or(0.0, |passed| moved(title.round(), passed).0)
+            });
+            continue;
+        }
+        // The artist comes a little after the title.
+        let start = LEAVES + 0.12 * number as f32;
+        let here = soft_end((change - start) / (1.0 - start));
+        if here <= 0.0 {
+            continue;
+        }
+        let place = moved_by(place, back * WAY * (1.0 - here));
+        line(&of(&new), place, here, &mut |title| {
+            let since = scene.title_since().filter(|_| player.plays());
+            let Some(since) = since else {
+                return 0.0;
+            };
+            let passed = now.saturating_duration_since(since);
+            let (offset, after) = moved(title.round(), passed);
+            next = Some(next.map_or(after, |next| next.min(after)));
+            offset
+        });
+    }
+    next
+}
+
+/// The bar with what stands around it. `volume` is how much of the volume is visible instead of
+/// the position. The numbers change places halfway, and the bar runs from one to the other.
+fn progress_line(
+    pen: &mut Pen,
+    player: &Player,
+    scene: &Scene,
+    plan: &Plan,
+    (left, volume): (bool, f32),
+    now: Instant,
+) {
+    let (position, length) = (player.position(now), player.track.length);
+    let mut part = progress(player, now);
+    if let Some((before, change)) = scene.leaving(now) {
+        part = between(before.progress, part, soft_end(change));
+    }
+    let level = player.volume().unwrap_or(0.0) as f32;
+    let mut bar = plan.bar;
+    let end = plan.bar.x + plan.bar.width;
+    if plan.times.is_none() && plan.title.width > 0.0 {
+        let whole = pen.width - 2.0 * bar.x;
+        bar.width = between(bar.width, whole - PERCENT, volume);
+    }
+    let color = if player.plays() { ACCENT } else { MUTED };
+    pen.bar(bar, between(part, level, volume), color);
+
+    let (times, percent) = (1.0 - 2.0 * volume, 2.0 * volume - 1.0);
+    let (start, right) = match plan.times {
+        Some((start, right)) => (Some(start), right),
+        None if plan.title.width > 0.0 => {
+            let right = pen.width - plan.bar.x;
+            let from = f32::min(end, right - PERCENT);
+            (None, area(from, bar.y - 6.0, right - from, 20.0))
+        }
+        None => return,
+    };
+    if percent > 0.0 {
+        if let Some(start) = start {
+            let icon = area(start.x, start.y, 20.0, 20.0);
+            pen.icon(icon, "speaker-high", &faded(MUTED, percent));
+        }
+        let color = faded(TEXT, percent);
+        let style = size(14.0).digits().right().color(&color);
+        pen.text(right, format!("{:.0}%", level * 100.0), style);
+    }
+    if times > 0.0 {
+        let color = faded(MUTED, times);
+        let style = size(14.0).color(&color);
+        if let Some(start) = start {
+            pen.text(start, duration((position / 1_000_000) as u64), style);
+        }
+        if length > 0 && left {
+            pen.text(right, time_left(position, length), style.right());
+        } else if length > 0 && start.is_some() {
+            pen.text(right, duration((length / 1_000_000) as u64), style.right());
+        }
+    }
+}
+
+pub fn cover(pen: &mut Pen, place: Area, source: Option<&str>, radius: f32, part: f32) {
     if let Some(source) = source {
-        pen.image(place, source.into(), radius);
+        pen.fading_image(place, source.into(), radius, part);
         return;
     }
-    pen.fill(place, RAISED, radius);
+    pen.fill(place, &faded(RAISED, part), radius);
     let side = place.width * 0.4;
     let away = (place.width - side) / 2.0;
     let icon = area(place.x + away, place.y + away, side, side);
-    pen.icon(icon, "music-notes", FAINT);
+    pen.icon(icon, "music-notes", &faded(FAINT, part));
 }
 
 /// When the player is not running.
@@ -261,12 +399,14 @@ pub fn repeat_icon(repeat: Repeat) -> (&'static str, &'static str) {
 mod tests {
     use super::*;
     use crate::pen::tests::{check, save};
-    use crate::player::bus::{Change, News, Track};
+    use crate::player::bus::{self, News, Track};
+    use crate::player::scene::{Art, Change};
     use crate::player::state::{Players, Status};
+    use usrdeck_core::draw::Drawing;
 
     fn playing(title: &str) -> Players {
         let mut players = Players::default();
-        let change = Change {
+        let change = bus::Change {
             status: Some(Status::Plays),
             volume: Some(0.65),
             track: Some(Track {
@@ -276,37 +416,44 @@ mod tests {
                 length: 3_725_000_000,
                 ..Track::default()
             }),
-            ..Change::default()
+            ..bus::Change::default()
         };
         players.hear(News::Changed("spotify".into(), change), Instant::now());
         players
     }
 
+    const LONG: &str =
+        "A title that is much longer than any widget on the strip can be, even the widest";
+    const HOW: Change = Change {
+        animate: true,
+        scroll: true,
+        back: false,
+    };
+
+    /// A picture `after` the last change of the scene.
+    fn picture(players: &Players, scene: &Scene, width: u32, left: bool, at: Instant) -> Drawing {
+        let mut pen = Pen::new(width, 100);
+        let player = players.find("spotify").unwrap();
+        draw(&mut pen, player, scene, left, at);
+        pen.finish()
+    }
+
     #[test]
     fn it_fits_in_every_width() {
-        for title in [
-            "Short",
-            "A title that is much longer than any widget on the strip can be, even the widest",
-        ] {
+        for title in ["Short", LONG] {
+            let start = Instant::now();
             let players = playing(title);
-            for width in [100, 150, 200, 299, 300, 400, 559, 560, 800] {
-                for (volume, after) in [(false, 1), (true, 5)] {
-                    let mut pen = Pen::new(width, 100);
-                    let since = Instant::now();
-                    draw(
-                        &mut pen,
-                        &Now {
-                            player: players.find("spotify").unwrap(),
-                            cover: None,
-                            at: since + Duration::from_secs(after),
-                            since: Some(since),
-                            volume,
-                        },
-                    );
-                    let drawing = pen.finish();
-                    check(&drawing, width, 100);
-                    let name = format!("now-{}-{volume}", title.len());
-                    save(&drawing, &name, width, 100);
+            let mut scene = Scene::default();
+            scene.update(players.find("spotify").unwrap(), Art::Missing, &HOW, start);
+            for width in [100, 150, 200, 234, 299, 300, 400, 559, 560, 800] {
+                for left in [false, true] {
+                    for after in [1, 5] {
+                        let at = start + Duration::from_secs(after);
+                        let drawing = picture(&players, &scene, width, left, at);
+                        check(&drawing, width, 100);
+                        let name = format!("now-{}-{left}-{after}", title.len());
+                        save(&drawing, &name, width, 100);
+                    }
                 }
                 let mut pen = Pen::new(width, 100);
                 away(&mut pen, "Spotify");
@@ -316,24 +463,100 @@ mod tests {
     }
 
     #[test]
-    fn short_titles_wake_once_a_second() {
-        let wait = |title: &str, after| {
-            let players = playing(title);
-            let since = Instant::now();
-            let mut pen = Pen::new(400, 100);
-            let now = Now {
-                player: players.find("spotify").unwrap(),
-                cover: None,
-                at: since + after,
-                since: Some(since),
-                volume: false,
-            };
-            draw(&mut pen, &now).unwrap()
+    fn the_volume_comes_and_goes_in_every_width() {
+        let start = Instant::now();
+        let players = playing("A song with a long name");
+        let percent = |drawing: &Drawing| format!("{drawing:?}").contains("65%");
+        for left in [false, true] {
+            let mut scene = Scene::default();
+            scene.update(players.find("spotify").unwrap(), Art::Missing, &HOW, start);
+            scene.turn(start);
+            for width in [150, 200, 234, 299, 300, 400, 560, 800] {
+                for after in [0, 33, 66, 99, 500, 2990, 3066, 3133, 3200, 3266, 3300] {
+                    let at = start + Duration::from_millis(after);
+                    let drawing = picture(&players, &scene, width, left, at);
+                    check(&drawing, width, 100);
+                    let is_there = percent(&drawing);
+                    match after {
+                        0 | 3266.. => assert!(!is_there, "{width} {after}"),
+                        99..=3066 => assert!(is_there, "{width} {after}"),
+                        _ => {}
+                    }
+                    save(&drawing, &format!("volume-{left}-{after:04}"), width, 100);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tracks_change_smoothly() {
+        let cover = |back: &str, front: &str| {
+            format!(
+                "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'>\
+                 <path fill='%23{back}' d='M0 0h9v9H0z'/><circle cx='4' cy='5' r='3' fill='%23{front}'/></svg>"
+            )
         };
-        assert!(wait("Short", Duration::from_millis(100)) > Duration::from_millis(700));
-        let long = "A title that is much longer than this widget can be";
-        assert!(wait(long, Duration::from_millis(100)) > Duration::from_millis(700));
-        assert!(wait(long, Duration::from_millis(4100)) <= FRAME);
+        let (one, two) = (cover("b03a2e", "f5d76e"), cover("1f3a93", "a2ded0"));
+        let start = Instant::now();
+        for back in [false, true] {
+            let mut scene = Scene::default();
+            let how = Change { back, ..HOW };
+            let first = playing("The song before with a long name");
+            scene.update(
+                first.find("spotify").unwrap(),
+                Art::Ready(&one),
+                &how,
+                start,
+            );
+            let at = start + Duration::from_secs(2);
+            let second = playing("The next one, it has a long name, too");
+            scene.update(second.find("spotify").unwrap(), Art::Ready(&two), &how, at);
+            for width in [234, 400, 800] {
+                for after in [0, 66, 132, 165, 198, 264, 330, 396, 462] {
+                    let at = at + Duration::from_millis(after);
+                    let drawing = picture(&second, &scene, width, false, at);
+                    // Titles that come may stand out a little, but never over each other.
+                    check(&drawing, width, 100);
+                    save(&drawing, &format!("change-{back}-{after:03}"), width, 100);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn short_titles_wake_once_a_second() {
+        let wait = |title: &str, after, width, left| {
+            let players = playing(title);
+            let player = players.find("spotify").unwrap();
+            let start = Instant::now();
+            let mut scene = Scene::default();
+            scene.update(player, Art::Missing, &HOW, start);
+            let mut pen = Pen::new(width, 100);
+            draw(&mut pen, player, &scene, left, start + after).unwrap()
+        };
+        let soon = Duration::from_millis(100);
+        let long = Duration::from_millis(700);
+        assert!(wait("Short", soon, 400, false) > long);
+        assert!(wait("Short", soon, 234, true) > long);
+        assert!(wait("Short", soon, 234, false) > long);
+        assert!(wait(LONG, soon, 400, false) > long);
+        assert!(wait(LONG, Duration::from_millis(4100), 400, false) <= FRAME);
+    }
+
+    #[test]
+    fn the_time_left() {
+        assert_eq!(time_left(1_900_000, 221_185_000), "-3:40");
+        assert_eq!(time_left(221_185_000, 221_185_000), "-0:00");
+        let players = playing("Song");
+        let mut scene = Scene::default();
+        let now = Instant::now();
+        scene.update(players.find("spotify").unwrap(), Art::Missing, &HOW, now);
+        for width in [150, 234, 400, 800] {
+            let has = |left| {
+                format!("{:?}", picture(&players, &scene, width, left, now)).contains("-1:02:0")
+            };
+            assert!(has(true) && !has(false), "{width}");
+        }
     }
 
     #[test]
@@ -347,14 +570,20 @@ mod tests {
 
     #[test]
     fn taps() {
-        assert_eq!(touch(400, 50, 50), Touch::Toggle);
-        let Touch::Seek(part) = touch(400, 246, 85) else {
+        let tap = |width, x, y| touch(width, (x, y), false, 200_000_000);
+        assert_eq!(tap(400, 50, 50), Touch::Toggle);
+        let Touch::Seek(part) = tap(400, 246, 85) else {
             panic!("it is on the bar");
         };
         assert!((part - 0.5).abs() < 0.05, "{part}");
-        assert_eq!(touch(800, 780, 30), Touch::Next);
-        assert_eq!(touch(800, 650, 30), Touch::Previous);
-        assert_eq!(touch(800, 710, 30), Touch::Toggle);
-        assert_eq!(touch(800, 300, 30), Touch::Toggle);
+        // The time left makes the bar shorter.
+        let Touch::Seek(part) = touch(234, (180, 85), true, 200_000_000) else {
+            panic!("it is on the bar");
+        };
+        assert!(part > 0.95, "{part}");
+        assert_eq!(tap(800, 780, 30), Touch::Next);
+        assert_eq!(tap(800, 650, 30), Touch::Previous);
+        assert_eq!(tap(800, 710, 30), Touch::Toggle);
+        assert_eq!(tap(800, 300, 30), Touch::Toggle);
     }
 }
