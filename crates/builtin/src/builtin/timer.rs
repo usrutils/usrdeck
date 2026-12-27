@@ -276,13 +276,17 @@ impl Timer {
         }
     }
 
-    /// True when it was calling for somebody. Then a press has done enough.
+    /// True when it was calling for somebody. Then a press has done enough, and the timer is ready
+    /// again.
     fn silence(&mut self, cx: &Context) -> bool {
         let rang = self.ring.take().is_some_and(|ring| !ring.is_over());
         let since = self.flashes.take();
         let flashed = since.is_some_and(|since| cx.now.boot < since + FLASH);
         if flashed {
             flash(cx, false);
+        }
+        if rang || flashed {
+            self.reset();
         }
         rang || flashed
     }
@@ -550,6 +554,7 @@ impl Action for Timer {
         // After a minute nobody was there, so the sound goes on.
         if since.is_some_and(|since| cx.now.boot < since + FLASH) {
             self.ring = None;
+            self.reset();
         }
     }
 
@@ -1072,25 +1077,24 @@ mod tests {
     }
 
     #[test]
-    fn a_press_ends_the_sound_and_nothing_else() {
+    fn a_press_ends_the_sound_and_does_not_start_it_again() {
         let mut stage = Stage::over();
         assert_eq!(stage.press(302.0), ["flash false"]);
         assert!(stage.timer.ring.is_none());
-        assert_eq!(stage.timer.state, State::Over);
-        assert!(stage.press(303.0).is_empty());
         assert_eq!(stage.timer.state, State::Ready);
+        assert_eq!(stage.timer.whole.as_secs(), 300);
         // Held, tapped or turned, it is the same.
         let mut stage = Stage::over();
         stage.act(302.0, |timer, cx| timer.press(cx));
         stage.tick(304.0);
-        assert_eq!(stage.timer.state, State::Over);
+        assert_eq!(stage.timer.state, State::Ready);
         for act in [
             (|timer, cx| timer.tap(true, cx)) as fn(&mut Timer, &Context),
             |timer, cx| timer.turn(1, false, cx),
         ] {
             let mut stage = Stage::over();
             assert_eq!(stage.act(302.0, act), ["flash false"]);
-            assert_eq!(stage.timer.state, State::Over);
+            assert_eq!(stage.timer.state, State::Ready);
             assert!(stage.timer.ring.is_none());
         }
     }
@@ -1104,9 +1108,11 @@ mod tests {
                 .is_empty()
         );
         assert!(stage.timer.ring.is_none());
+        assert_eq!(stage.timer.state, State::Ready);
         let mut stage = Stage::over();
         stage.act(360.0, |timer, cx| timer.flash_ended(cx));
         assert!(stage.timer.ring.is_some());
+        assert_eq!(stage.timer.state, State::Over);
         assert!(stage.press(361.0).is_empty());
         assert!(stage.timer.ring.is_none());
     }

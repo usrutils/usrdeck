@@ -105,7 +105,7 @@ The timer has minutes, seconds and a name. Turn a linked dial to change the time
 
 **Flash the whole deck when time is up** lets the deck pulse in red until you touch it, for at most a minute.
 
-While a timer calls, a press on it ends the sound and the flash, and does nothing else. While the deck flashes, any touch does that. Another page changes nothing, because the time is still up. Another profile ends both, and so does deleting the timer.
+While a timer calls, a press on it ends the sound and the flash and resets the timer, but does not start it. While the deck flashes, any touch does that. Another page changes nothing, because the time is still up. Another profile ends both, and so does deleting the timer.
 
 Several timers call on their own: a press ends only that timer, but a touch of the flashing deck ends all that flash. A timer does not wake up the computer. If its time runs out while the computer sleeps, it calls as soon as the computer is awake.
 
