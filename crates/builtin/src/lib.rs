@@ -18,6 +18,7 @@ mod openxlr;
 pub mod pen;
 mod player;
 pub mod services;
+pub mod slider;
 mod spectrum;
 mod widths;
 pub mod worker;

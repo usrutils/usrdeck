@@ -8,23 +8,40 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 use usrdeck_core::action::ActionInfo;
+use usrdeck_core::model::Look;
+use usrdeck_core::provider::{FromProvider, PanelChange, PanelEvent};
 use zbus::zvariant::Variant;
 
+use super::set_time::{Choice, MOST, Outcome};
 use super::{Action, Context, Now};
-use crate::dress::{self, Progress};
+use crate::dress::{self, Dress, Progress};
 use crate::fields;
 use crate::flip::{self, Kinds};
 use crate::pen::{ACCENT, DANGER, DIGIT, MUTED, Pen, TEXT, YELLOW, area, duration, size};
+use crate::slider;
 use crate::worker::{Out, number, spawn, switch, text};
 
 /// Held at least this long, a key resets.
 const LONG: Duration = Duration::from_millis(600);
+/// How long the strip says that the timer has started.
+const SUCCESS: Duration = Duration::from_millis(700);
 
 pub fn timer_info() -> ActionInfo {
     let steps = "Press to start and pause, hold to reset. A dial changes the time.";
     let mut settings = vec![
         fields::number("minutes", "Minutes", 5, (0, 1439, 1)),
         fields::number("seconds", "Seconds", 0, (0, 59, 1)),
+        fields::note(
+            fields::choice(
+                "press",
+                "A press",
+                &[
+                    ("toggle", "Start and pause"),
+                    ("set", "Set the time on the touch strip"),
+                ],
+            ),
+            "While the timer runs, a press always pauses it. Hold it to reset, then press to set a new time.",
+        ),
         fields::text("name", "Name", "Tea"),
         dress::long_field(),
         fields::switch("notify", "Notification at the end", true),
@@ -96,6 +113,16 @@ enum State {
     Over,
 }
 
+/// The large control over the strip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Panel {
+    choice: Choice,
+    /// None until it is open.
+    size: Option<(u32, u32)>,
+    /// The timer has started, and the strip shows it until then.
+    ends: Option<Duration>,
+}
+
 pub struct Timer {
     /// From the settings.
     set: Duration,
@@ -106,6 +133,10 @@ pub struct Timer {
     notify: bool,
     press: Press,
     kinds: Kinds,
+    /// A press opens the panel.
+    sets: bool,
+    panel: Option<Panel>,
+    dress: Dress,
 }
 
 impl Timer {
@@ -119,6 +150,9 @@ impl Timer {
             notify: true,
             press: Press::default(),
             kinds: Kinds::default(),
+            sets: false,
+            panel: None,
+            dress: Dress::default(),
         }
     }
 
@@ -159,7 +193,7 @@ impl Timer {
         } else {
             60
         };
-        let left = (left + i64::from(steps) * step).clamp(0, 86_400) as u64;
+        let left = (left + i64::from(steps) * step).clamp(0, MOST as i64) as u64;
         let left = Duration::from_secs(left);
         match &mut self.state {
             State::Runs { end } => *end = now.boot + left,
@@ -174,6 +208,62 @@ impl Timer {
 }
 
 impl Timer {
+    fn pressed(&mut self, cx: &Context) {
+        if self.panel.is_some() {
+            // The same key again: away with it, and nothing has changed.
+            self.close(cx);
+        } else if self.sets && self.state == State::Ready {
+            self.panel = Some(Panel {
+                choice: Choice::new(self.whole.as_secs()),
+                size: None,
+                ends: None,
+            });
+            tell(cx, PanelChange::Open);
+        } else {
+            self.toggle(cx.now);
+        }
+    }
+
+    fn close(&mut self, cx: &Context) {
+        self.panel = None;
+        tell(cx, PanelChange::Close);
+    }
+
+    fn draw_panel(&self, cx: &Context) {
+        let Some(panel) = self.panel else {
+            return;
+        };
+        let Some((width, height)) = panel.size else {
+            return;
+        };
+        let mut pen = Pen::new(width, height).dressed(self.dress.clone());
+        if panel.ends.is_some() {
+            let time = duration(self.whole.as_secs());
+            slider::success(&mut pen, &format!("Started: {time}"));
+        } else {
+            panel.choice.draw(&mut pen, &self.name);
+        }
+        let drawing = pen.finish();
+        tell(cx, PanelChange::Draw { drawing });
+    }
+
+    fn chosen(&mut self, outcome: Outcome, cx: &Context) {
+        match outcome {
+            Outcome::Open => {}
+            Outcome::Cancel => self.close(cx),
+            Outcome::Done(seconds) => {
+                self.whole = Duration::from_secs(seconds);
+                self.state = State::Runs {
+                    end: cx.now.boot + self.whole,
+                };
+                if let Some(panel) = &mut self.panel {
+                    panel.ends = Some(cx.now.boot + SUCCESS);
+                }
+            }
+        }
+        self.draw_panel(cx);
+    }
+
     fn paint(&self, pen: &mut Pen, now: Now) {
         // Rounded up, so 5:00 stays for a whole second and 0:00 means that it is over.
         let left = self.left(now);
@@ -219,6 +309,8 @@ impl Action for Timer {
         self.name = text(settings, "name", "").into();
         self.kinds = Kinds::new(settings);
         self.notify = switch(settings, "notify", true);
+        self.sets = text(settings, "press", "toggle") == "set";
+        self.dress = Dress::new(settings, &Look::default());
     }
 
     fn press(&mut self, cx: &Context) {
@@ -227,7 +319,7 @@ impl Action for Timer {
 
     fn release(&mut self, cx: &Context) {
         if self.press.up() {
-            self.toggle(cx.now);
+            self.pressed(cx);
         }
     }
 
@@ -239,11 +331,55 @@ impl Action for Timer {
         if long {
             self.reset();
         } else {
-            self.toggle(cx.now);
+            self.pressed(cx);
         }
     }
 
+    fn panel(&mut self, event: PanelEvent, cx: &Context) {
+        if let PanelEvent::Refused { .. } = event {
+            // Without a strip the press does what it always did.
+            if self.panel.take().is_some() {
+                self.toggle(cx.now);
+            }
+            return;
+        }
+        if event == PanelEvent::Closed {
+            self.panel = None;
+            return;
+        }
+        let Some(panel) = &mut self.panel else {
+            return;
+        };
+        if let PanelEvent::Opened { width, height, .. } = event {
+            panel.size = Some((width, height));
+            self.draw_panel(cx);
+            return;
+        }
+        let Some(size) = panel.size.filter(|_| panel.ends.is_none()) else {
+            return;
+        };
+        let choice = &mut panel.choice;
+        let outcome = match event {
+            PanelEvent::Tap { x, .. } => choice.tap(size, x),
+            PanelEvent::Swipe { from, to } => choice.swipe(size, from.0, to.0),
+            PanelEvent::Turn { dial, steps, .. } => {
+                choice.turn(dial, steps);
+                Outcome::Open
+            }
+            PanelEvent::Press { .. } => choice.done(),
+            _ => Outcome::Open,
+        };
+        self.chosen(outcome, cx);
+    }
+
     fn tick(&mut self, cx: &Context) {
+        if self
+            .panel
+            .and_then(|panel| panel.ends)
+            .is_some_and(|ends| ends <= cx.now.boot)
+        {
+            self.close(cx);
+        }
         if self.press.long(cx.now) {
             self.reset();
         }
@@ -287,7 +423,8 @@ impl Action for Timer {
             State::Runs { end } => Some(end),
             _ => None,
         };
-        earliest(now, [change, self.press.next()])
+        let ends = self.panel.and_then(|panel| panel.ends);
+        earliest(now, [change, self.press.next(), ends])
     }
 
     fn stays(&self) -> bool {
@@ -398,8 +535,13 @@ impl Action for Stopwatch {
     }
 }
 
+fn tell(cx: &Context, change: PanelChange) {
+    let item = cx.item.to_string();
+    cx.out.send(FromProvider::Panel { item, change });
+}
+
 /// The alarm uses the wall clock. It rings early when somebody sets the clock, and that is fine.
-fn earliest(now: Now, times: [Option<Duration>; 2]) -> Option<SystemTime> {
+fn earliest<const N: usize>(now: Now, times: [Option<Duration>; N]) -> Option<SystemTime> {
     let next = times.into_iter().flatten().min()?;
     Some(now.wall + next.saturating_sub(now.boot))
 }
@@ -570,10 +712,10 @@ fn notify(title: &str, body: &str, out: &Out) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dress::Dress;
+    use crate::builtin::keyboard::Keyboard;
     use crate::pen::tests::{check, save};
     use serde_json::json;
-    use usrdeck_core::model::Look;
+    use std::sync::mpsc::{Receiver, channel};
 
     fn at(seconds: f64) -> Now {
         Now {
@@ -598,6 +740,147 @@ mod tests {
         timer.toggle(at(500.0));
         assert_eq!(timer.left(at(510.0)).as_secs(), 30);
         assert!(timer.stays());
+    }
+
+    /// A timer in the way that the engine uses it, and what it sent.
+    struct Stage {
+        timer: Timer,
+        out: Out,
+        keyboard: Keyboard,
+        inbox: Receiver<(String, FromProvider)>,
+    }
+
+    impl Stage {
+        fn new(press: &str) -> Self {
+            let (outbox, inbox) = channel();
+            let out = Out::new("builtin", outbox);
+            let mut timer = Timer::new();
+            timer.settings(&json!({"minutes": 5, "press": press, "notify": false}));
+            Self {
+                timer,
+                keyboard: Keyboard::start(out.clone()),
+                out,
+                inbox,
+            }
+        }
+
+        fn act(&mut self, seconds: f64, act: impl FnOnce(&mut Timer, &Context)) -> Vec<String> {
+            let cx = Context {
+                item: "a",
+                now: at(seconds),
+                out: &self.out,
+                keyboard: &self.keyboard,
+                link: None,
+                sound: None,
+            };
+            act(&mut self.timer, &cx);
+            let sent = self.inbox.try_iter().map(|(_, message)| match message {
+                FromProvider::Panel { change, .. } => match change {
+                    PanelChange::Open => "open".into(),
+                    PanelChange::Close => "close".into(),
+                    PanelChange::Draw { drawing } => {
+                        check(&drawing, 800, 100);
+                        let is_end = format!("{drawing:?}").contains("Started");
+                        if is_end { "started" } else { "draw" }.into()
+                    }
+                },
+                other => panic!("{other:?}"),
+            });
+            sent.collect()
+        }
+
+        fn press(&mut self, seconds: f64) -> Vec<String> {
+            self.act(seconds, |timer, cx| {
+                timer.press(cx);
+                timer.release(cx);
+            })
+        }
+
+        fn panel(&mut self, seconds: f64, event: PanelEvent) -> Vec<String> {
+            self.act(seconds, |timer, cx| timer.panel(event, cx))
+        }
+
+        fn open(&mut self) {
+            assert_eq!(self.press(0.0), ["open"]);
+            let opened = PanelEvent::Opened {
+                width: 800,
+                height: 100,
+                dials: 4,
+            };
+            assert_eq!(self.panel(0.0, opened), ["draw"]);
+        }
+    }
+
+    fn tap(x: u32) -> PanelEvent {
+        PanelEvent::Tap {
+            x,
+            y: 50,
+            long: false,
+        }
+    }
+
+    #[test]
+    fn done_on_the_strip_starts_the_timer() {
+        let mut stage = Stage::new("set");
+        stage.open();
+        let turn = PanelEvent::Turn {
+            dial: 0,
+            steps: 2,
+            pressed: false,
+        };
+        assert_eq!(stage.panel(1.0, turn), ["draw"]);
+        // Nothing has changed before "Done".
+        assert_eq!(stage.timer.whole.as_secs(), 300);
+        assert_eq!(stage.timer.state, State::Ready);
+        assert_eq!(stage.panel(2.0, tap(780)), ["started"]);
+        assert_eq!(stage.timer.left(at(12.0)).as_secs(), 410);
+        // A second tap does not start it again.
+        assert!(stage.panel(2.1, tap(780)).is_empty());
+        assert_eq!(stage.timer.next(at(2.0), false), Some(at(2.7).wall));
+        assert_eq!(stage.act(2.71, |timer, cx| timer.tick(cx)), ["close"]);
+        assert!(stage.panel(2.8, PanelEvent::Closed).is_empty());
+        // Now a press pauses and continues.
+        assert!(stage.press(3.0).is_empty());
+        assert!(matches!(stage.timer.state, State::Paused { .. }));
+        assert!(stage.press(4.0).is_empty());
+        assert!(matches!(stage.timer.state, State::Runs { .. }));
+    }
+
+    #[test]
+    fn every_other_end_changes_nothing() {
+        for end in ["cross", "key", "closed"] {
+            let mut stage = Stage::new("set");
+            stage.open();
+            assert_eq!(stage.panel(1.0, tap(600)), ["draw"]);
+            match end {
+                "cross" => assert_eq!(stage.panel(1.0, tap(20)), ["close"]),
+                "key" => assert_eq!(stage.press(2.0), ["close"]),
+                _ => assert!(stage.panel(2.0, PanelEvent::Closed).is_empty()),
+            }
+            assert_eq!(stage.timer.state, State::Ready);
+            assert_eq!(stage.timer.whole.as_secs(), 300);
+            assert_eq!(stage.timer.panel, None);
+            stage.open();
+        }
+        // A dial starts it too.
+        let mut stage = Stage::new("set");
+        stage.open();
+        assert_eq!(stage.panel(1.0, PanelEvent::Press { dial: 3 }), ["started"]);
+        assert!(matches!(stage.timer.state, State::Runs { .. }));
+    }
+
+    #[test]
+    fn a_press_starts_without_a_strip_and_by_default() {
+        let mut stage = Stage::new("set");
+        assert_eq!(stage.press(0.0), ["open"]);
+        let refused = PanelEvent::Refused {
+            message: "no strip".into(),
+        };
+        assert!(stage.panel(0.0, refused).is_empty());
+        assert_eq!(stage.timer.left(at(10.0)).as_secs(), 290);
+        let mut stage = Stage::new("toggle");
+        assert!(stage.press(0.0).is_empty());
+        assert_eq!(stage.timer.left(at(10.0)).as_secs(), 290);
     }
 
     #[test]

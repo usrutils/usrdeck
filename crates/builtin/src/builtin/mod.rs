@@ -13,6 +13,7 @@ mod layout;
 pub mod monitor;
 mod multi;
 pub mod run;
+mod set_time;
 mod timer;
 mod typing;
 pub mod volume;
@@ -26,7 +27,7 @@ use rustix::time::{ClockId, clock_gettime};
 use serde_json::Value;
 use usrdeck_core::action::{ActionInfo, Place};
 use usrdeck_core::model::Look;
-use usrdeck_core::provider::{Outbox, Provider, ToProvider};
+use usrdeck_core::provider::{Outbox, PanelEvent, Provider, ToProvider};
 use usrdeck_core::units::Units;
 
 use crate::audio::{self, Link, Sound};
@@ -89,6 +90,8 @@ trait Action {
         self.press(cx);
         self.release(cx);
     }
+    /// About the large control over the strip that this action opened.
+    fn panel(&mut self, _event: PanelEvent, _cx: &Context) {}
     /// Nothing is drawn for a dial without a widget.
     fn draw(&mut self, pen: &mut Pen, now: Now);
     /// When it has to be drawn again. Only called with `shown == false` if `stays` is true.
@@ -322,6 +325,9 @@ impl Engine {
             } => self.act(&item, |action, cx| action.turn(steps, pressed, cx)),
             ToProvider::Tap { item, long, .. } => {
                 self.act(&item, |action, cx| action.tap(long, cx));
+            }
+            ToProvider::Panel { item, event } => {
+                self.act(&item, |action, cx| action.panel(event, cx));
             }
             ToProvider::Units(units) => {
                 self.units = units;

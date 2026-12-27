@@ -98,3 +98,19 @@ A title in the inspector takes the place of the date, for example the name of a 
 Both start and pause with a press. Hold the key for a moment to reset them.
 
 The timer has minutes, seconds and a name. Turn a linked dial to change the time. **Progress** chooses how the time left looks: a bar or ring, the background, a pie or nothing. At the end you get a notification of your desktop, unless you turn that off. Both go on while another page is open.
+
+### Set the time on the touch strip { #set-time }
+
+With **A press** set to "Set the time on the touch strip", a press on the timer opens a large bar over the whole strip.
+
+| On the strip | |
+|---|---|
+| Tap the bar, or swipe on it | Choose the time at that place |
+| Turn the second dial | Change the seconds |
+| Turn another dial | Change the minutes |
+| Tap "Done", or press a dial | Start the timer with this time |
+| Tap the cross, or press the timer again | Close without a change |
+
+Short times have as much room on the bar as long ones, and finer steps. After 15 seconds without a touch the bar closes and nothing changes.
+
+While the timer runs, a press pauses it as usual. To set a new time, hold the timer to reset it and press again. On a deck without a touch strip, a press starts and pauses.
