@@ -31,6 +31,7 @@ use daemon::{Daemon, Event};
 use mailbox::Mailbox;
 
 fn main() -> ExitCode {
+    usrdeck_core::crash::catch("usrdeckd", env!("CARGO_PKG_VERSION"));
     let command = cli::parse(std::env::args_os().skip(1)).unwrap_or_else(|problem| {
         eprintln!("usrdeckd: {problem}. Try usrdeckd --help");
         std::process::exit(2);

@@ -16,6 +16,7 @@ Everything has a place in the window. The files are plain text, so you can also 
 | `~/.local/share/usrutils/usrdeck/pictures/` | Pictures from imported profiles |
 | `~/.local/state/usrutils/usrdeck/daemon.json` | The open profile and pages, and the brightness |
 | `~/.local/state/usrutils/usrdeck/logs/` | One log for each plugin |
+| `~/.local/state/usrutils/usrdeck/crashes/` | [Crash reports](crash-reports.md) |
 | `~/.local/state/usrutils/usrdeck/covers/` | The last covers |
 
 The state folder also has small lists with names of apps, players and OpenXLR channels, for the choices in the settings. You can delete the whole state folder at any time.

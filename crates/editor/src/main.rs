@@ -36,6 +36,7 @@ Usage: usrdeck [--help | --version]";
 const LAST_WORDS: Duration = Duration::from_millis(150);
 
 fn main() {
+    usrdeck_core::crash::catch("usrdeck", env!("CARGO_PKG_VERSION"));
     match std::env::args().nth(1).as_deref() {
         None => {}
         Some("--help" | "-h") => return println!("{HELP}"),

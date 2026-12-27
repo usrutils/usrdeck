@@ -60,6 +60,7 @@ fn say(message: &Value) {
 }
 
 fn main() -> ExitCode {
+    usrdeck_core::crash::catch("usrdeck-web", env!("CARGO_PKG_VERSION"));
     if std::env::args().nth(1).as_deref() == Some("--version") {
         let version = usrdeck_core::version::version(env!("CARGO_PKG_VERSION"));
         println!("usrdeck-web {version}");

@@ -42,6 +42,7 @@ nav = [
   { "Reference" = [
     { "usrdeckctl" = "reference/usrdeckctl.md" },
     { "Settings and files" = "reference/settings.md" },
+    { "Crash reports" = "reference/crash-reports.md" },
     { "Versions" = "versions.md" },
   ] },
   { "Project" = [

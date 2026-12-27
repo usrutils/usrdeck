@@ -33,6 +33,7 @@ pub enum Problem {
 }
 
 fn main() -> ExitCode {
+    usrdeck_core::crash::catch("usrdeckctl", env!("CARGO_PKG_VERSION"));
     let cli = Cli::parse();
     let problem = match run(&cli) {
         Ok(()) | Err(Problem::Closed) => return ExitCode::SUCCESS,

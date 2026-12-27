@@ -4,6 +4,7 @@
 //! What all parts of usrdeck share: profiles, the plugin messages, drawings and the socket.
 
 pub mod action;
+pub mod crash;
 pub mod draw;
 pub mod ipc;
 pub mod model;
