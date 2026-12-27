@@ -9,6 +9,7 @@ use gpui::{
 };
 
 use crate::editor::Editor;
+use crate::instance::First;
 use crate::link::Link;
 
 fn options(cx: &App) -> WindowOptions {
@@ -27,15 +28,32 @@ fn options(cx: &App) -> WindowOptions {
     }
 }
 
-pub fn open(cx: &mut App) {
+pub fn open(first: Option<First>, cx: &mut App) {
     let link = Link::open(usrdeck_core::paths::socket());
     let window = cx.open_window(options(cx), |window, cx| {
         cx.new(|cx| Editor::new(link, crate::settings::file(), window, cx))
     });
     cx.spawn(async move |cx| {
-        if let Err(error) = window.await {
-            eprintln!("usrdeck: cannot open a window: {error:#}");
-            cx.update(|cx| cx.quit());
+        let window = match window.await {
+            Ok(window) => window,
+            Err(error) => {
+                eprintln!("usrdeck: cannot open a window: {error:#}");
+                return cx.update(|cx| cx.quit());
+            }
+        };
+        let Some(first) = first else { return };
+        let asks = first.opened();
+        while let Ok(ask) = asks.recv().await {
+            let raised = window.update(cx, |_, window, _| {
+                if let Some(token) = &ask.token {
+                    gpui_platform_linux::raise_with(token.clone());
+                }
+                window.activate_window();
+            });
+            if raised.is_err() {
+                return;
+            }
+            ask.done();
         }
     })
     .detach();

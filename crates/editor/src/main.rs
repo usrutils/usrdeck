@@ -12,6 +12,7 @@ mod frame;
 mod icon;
 mod icon_picker;
 mod input;
+mod instance;
 mod keys;
 mod link;
 mod menu;
@@ -64,7 +65,11 @@ fn main() {
             std::process::exit(2);
         }
     }
-    gpui_platform::application().run(|cx: &mut App| {
+    let first = match instance::start() {
+        instance::Start::First(first) => first,
+        instance::Start::HandedOver => return,
+    };
+    gpui_platform::application().run(move |cx: &mut App| {
         if let Err(error) = theme::load_fonts(cx) {
             eprintln!("usrdeck: cannot load the fonts: {error:#}");
         }
@@ -78,7 +83,7 @@ fn main() {
             .detach();
         })
         .detach();
-        window::open(cx);
+        window::open(first, cx);
         cx.activate(true);
     });
 }

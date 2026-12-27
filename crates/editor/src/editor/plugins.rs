@@ -202,7 +202,11 @@ impl Editor {
         let status = status.filter(|status| !status.is_empty());
         let (state, color): (SharedString, _) = match (&plugin.problem, plugin.running) {
             (Some(_), _) => ("Problem".into(), theme.danger),
-            (None, true) => (status.unwrap_or("Running".into()).into(), theme.accent),
+            (None, true) => match status {
+                // It says itself how it is, good or bad.
+                Some(status) => (status.into(), theme.track),
+                None => ("Running".into(), theme.accent),
+            },
             (None, false) => ("Not running".into(), theme.track),
         };
         let small = |text: String, color| {

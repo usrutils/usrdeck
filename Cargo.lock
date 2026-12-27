@@ -6482,6 +6482,7 @@ dependencies = [
  "dirs 7.0.0",
  "gpui",
  "gpui_platform",
+ "gpui_platform_linux",
  "gpui_renderer_wgpu",
  "image",
  "jiff 1.1.1",

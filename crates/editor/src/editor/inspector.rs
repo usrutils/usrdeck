@@ -1029,8 +1029,8 @@ impl Editor {
                 settings
             });
         body.child(title)
-            .child(columns)
             .children(self.item_grants(item, theme, cx))
+            .child(columns)
             .children(self.gestures(item, theme, window, cx))
             .children(self.hold_menu(item, theme, window, cx))
             .child(self.advanced(two, theme, window, cx))
@@ -1307,7 +1307,9 @@ impl Editor {
                 let help = field.help.clone().filter(|address| is_web(address));
                 let help = help.map(|address| {
                     // Below the control, not below the name.
-                    let link = web_link(name, text, address, theme);
+                    let on_card = extra.is_some_and(|id| id.starts_with(PLUGIN));
+                    let link = web_link(name, text, address, theme)
+                        .when(on_card, |link| link.bg(theme.raised));
                     div().flex().pl(px(LABEL + 2.)).child(link)
                 });
                 let reset = self.reset_slot(Key::Setting(key.clone()), theme, cx);
