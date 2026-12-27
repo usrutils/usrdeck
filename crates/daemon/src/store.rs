@@ -9,6 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use usrdeck_core::block::{Block, DEEPEST, MOST_BRANCHES, MOST_TESTS};
 use usrdeck_core::file::Problem;
 use usrdeck_core::file::kinds::PROFILE;
 use usrdeck_core::model::{FORMAT, Item, Page, Profile};
@@ -221,10 +222,20 @@ fn check(profile: &Profile) -> Result<(), String> {
         {
             return Err(format!("{} {place} has no id of its own", item.action));
         }
+        let mut tests = page.blocks.iter().flat_map(Block::tests);
+        if let Some(test) = tests.find(|test| test.id.is_empty() || !items.insert(&test.id)) {
+            return Err(format!("{} {place} has no id of its own", test.kind));
+        }
         for widget in &page.strip {
             let own = Some(widget.item.id.as_str());
             if let Some(show) = shows_at(page, widget.x, widget.width).next() {
                 return Err(format!("a widget {place} is in the way of {}", name(show)));
+            }
+            if let Some(block) = blocks_at(page, widget.x, widget.width).next() {
+                return Err(format!(
+                    "a widget {place} is in the way of {}",
+                    block_name(block)
+                ));
             }
             if !page.is_free(widget.x, widget.width, own) {
                 return Err(format!("widgets overlap {place}"));
@@ -236,6 +247,16 @@ fn check(profile: &Profile) -> Result<(), String> {
             }
             check_show(show, page, &page.shows[..at])
                 .map_err(|problem| format!("{} {place} {problem}", name(show)))?;
+        }
+        for (at, block) in page.blocks.iter().enumerate() {
+            if block.id.is_empty() || !shows.insert(&block.id) {
+                return Err(format!(
+                    "{} {place} has no id of its own",
+                    block_name(block)
+                ));
+            }
+            check_block(block, page, &page.blocks[..at])
+                .map_err(|problem| format!("{} {place} {problem}", block_name(block)))?;
         }
     }
     Ok(())
@@ -263,6 +284,77 @@ fn shows_at(page: &Page, x: u32, width: u32) -> impl Iterator<Item = &Show> {
     })
 }
 
+fn block_name(block: &Block) -> String {
+    if block.name.is_empty() {
+        "an if block".into()
+    } else {
+        format!("the if block {}", block.name)
+    }
+}
+
+fn blocks_at(page: &Page, x: u32, width: u32) -> impl Iterator<Item = &Block> {
+    let end = x.saturating_add(width);
+    page.blocks.iter().filter(move |block| {
+        let range = block.strip.map(Stretch::range).unwrap_or_default();
+        x < range.end && range.start < end
+    })
+}
+
+/// `before` are the blocks that were checked already.
+fn check_block(block: &Block, page: &Page, before: &[Block]) -> Result<(), String> {
+    // Its branches have to fit like slides. Slideshows and blocks may not share anything.
+    let as_shows = before.iter().map(|other| other.as_show(&Page::default()));
+    let others: Vec<Show> = page.shows.iter().cloned().chain(as_shows).collect();
+    check_show(&block.as_show(&Page::default()), page, &others)?;
+    let is_taken = |dial| before.iter().any(|other| other.dial == Some(dial));
+    if let Some(dial) = block.dial
+        && (page.dials.contains_key(&dial) || is_taken(dial))
+    {
+        let number = u32::from(dial) + 1;
+        return Err(format!("needs dial {number}, but something else is there"));
+    }
+    if block.background
+        && (page.strip_background.is_some() || before.iter().any(|other| other.background))
+    {
+        return Err("needs the place behind the strip, but something else is there".into());
+    }
+    if block.branches.len() > MOST_BRANCHES {
+        return Err(format!("has more than {MOST_BRANCHES} branches"));
+    }
+    let mut ids = HashSet::new();
+    for (at, branch) in block.branches.iter().enumerate() {
+        let number = at + 1;
+        if branch.id.is_empty() || !ids.insert(&branch.id) {
+            return Err(format!("has no id of its own for branch {number}"));
+        }
+        if branch.dial.is_some() && block.dial.is_none() {
+            return Err("has something on a dial, which is not a part of it".into());
+        }
+        if branch.background.is_some() && !block.background {
+            return Err("has something behind the strip, which is not a part of it".into());
+        }
+        match &branch.when {
+            None if number < block.branches.len() => {
+                return Err(format!(
+                    "never gets past branch {number}, because it has no condition"
+                ));
+            }
+            Some(when) if when.depth() > DEEPEST => {
+                return Err(format!(
+                    "has more than {DEEPEST} groups inside of each other in branch {number}"
+                ));
+            }
+            Some(when) if when.tests().len() > MOST_TESTS => {
+                return Err(format!(
+                    "has more than {MOST_TESTS} conditions in branch {number}"
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// `before` are the slideshows that were checked already.
 fn check_show(show: &Show, page: &Page, before: &[Show]) -> Result<(), String> {
     let mut keys = HashSet::new();
@@ -275,7 +367,9 @@ fn check_show(show: &Show, page: &Page, before: &[Show]) -> Result<(), String> {
             return Err(format!("needs key {number}, but something else is there"));
         }
         if before.iter().any(|other| other.keys.contains(key)) {
-            return Err(format!("shares key {number} with another slideshow"));
+            return Err(format!(
+                "shares key {number} with another slideshow or if block"
+            ));
         }
     }
     let range = show.strip.map(Stretch::range).unwrap_or_default();
@@ -283,7 +377,7 @@ fn check_show(show: &Show, page: &Page, before: &[Show]) -> Result<(), String> {
         let other = other.strip.map(Stretch::range).unwrap_or_default();
         range.start < other.end && other.start < range.end
     }) {
-        return Err("shares a part of the strip with another slideshow".into());
+        return Err("shares a part of the strip with another slideshow or if block".into());
     }
     for slide in &show.slides {
         if let Some(key) = slide.keys.keys().find(|key| !keys.contains(key)) {
@@ -337,6 +431,16 @@ fn repair(profile: &mut Profile) {
         }
         for show in &mut page.shows {
             make_unique(&mut show.id, &mut shows, "slideshow");
+        }
+        for block in &mut page.blocks {
+            make_unique(&mut block.id, &mut shows, "block");
+            for test in block.tests_mut() {
+                make_unique(&mut test.id, &mut items, &name);
+            }
+            let mut branches = HashSet::new();
+            for branch in &mut block.branches {
+                make_unique(&mut branch.id, &mut branches, "branch");
+            }
         }
     }
 }
@@ -612,5 +716,59 @@ mod tests {
         store.delete("other").unwrap();
         assert_eq!(store.all()[0].id, "default");
         assert!(store.delete("other").is_err());
+    }
+
+    #[test]
+    fn blocks_have_to_fit() {
+        use serde_json::{Value, json};
+        let one = |id: &str| json!({"id": id, "kind": "when/program"});
+        let problem = |change: &dyn Fn(&mut Value)| {
+            let key = |id: &str| json!({"3": {"id": id, "action": "builtin/clock"}});
+            let mut block = json!({
+                "id": "b", "name": "B", "keys": [3], "dial": 2,
+                "branches": [
+                    {"id": "1", "when": one("t1"), "keys": key("k1")},
+                    {"id": "2", "keys": key("k2")}
+                ]
+            });
+            change(&mut block);
+            let mut profile = profile("p");
+            let page = &mut profile.pages[0];
+            page.keys.remove(&3);
+            page.blocks = vec![serde_json::from_value(block).unwrap()];
+            check(&profile).err()
+        };
+        assert_eq!(problem(&|_| {}), None);
+        let has = |change: &dyn Fn(&mut Value), wanted: &str| {
+            let text = problem(change).unwrap_or_default();
+            assert!(text.contains(wanted), "{text}");
+        };
+        has(&|b| b["keys"] = json!([4]), "not a part of it");
+        has(
+            &|b| b["branches"][0]["when"] = Value::Null,
+            "never gets past",
+        );
+        has(
+            &|b| b["branches"][1]["when"] = one("t1"),
+            "no id of its own",
+        );
+        has(&|b| b["branches"][1]["id"] = "1".into(), "no id of its own");
+        let deep = json!({"not": {"not": {"not": {"not": one("t")}}}});
+        has(
+            &|b| b["branches"][0]["when"] = deep.clone(),
+            "groups inside",
+        );
+        let tests: Vec<Value> = (0..17).map(|at| one(&format!("x{at}"))).collect();
+        let many = json!({"any": tests});
+        has(
+            &|b| b["branches"][0]["when"] = many.clone(),
+            "conditions in branch 1",
+        );
+        let branch = |at: usize| json!({"id": at.to_string(), "when": one(&format!("y{at}"))});
+        let many: Vec<Value> = (0..9).map(branch).collect();
+        has(
+            &|b| b["branches"] = many.clone().into(),
+            "more than 8 branches",
+        );
     }
 }

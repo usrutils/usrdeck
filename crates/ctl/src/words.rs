@@ -561,6 +561,11 @@ pub fn event(event: &Event) -> Option<String> {
         Event::Profile(profile) => format!("Profile {} saved", profile.name),
         Event::ProfileDeleted { id } => format!("Profile {id} deleted"),
         Event::Actions(actions) => format!("{} actions available", actions.len()),
+        Event::Conditions(conditions) => format!("{} conditions available", conditions.len()),
+        Event::Block(state) => match state.open {
+            Some(open) => format!("If block {} shows branch {}", state.block, open + 1),
+            None => format!("If block {} shows nothing", state.block),
+        },
         Event::Picture { .. } => return None,
         Event::Input(input) => words(*input),
         Event::Decks(decks) => format!("{} decks connected", decks.len()),

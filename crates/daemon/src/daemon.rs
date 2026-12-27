@@ -450,6 +450,8 @@ impl Daemon {
             Call::Profiles => return json(self.store.all()),
             Call::Actions => return json(self.actions()),
             Call::Plugins => return json(self.plugin_list()),
+            Call::Conditions | Call::Blocks => return Ok(Value::Array(Vec::new())),
+            Call::HoldBranch { .. } => return Err("if blocks are not ready yet".into()),
             Call::SaveProfile(profile) => {
                 let id = profile.id.clone();
                 self.mark_used(&profile);

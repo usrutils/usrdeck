@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 
 use crate::action::ActionInfo;
 use crate::api::Api;
+use crate::block::{BlockState, ConditionInfo};
 use crate::deck::{DeckSettings, DeckStatus};
 use crate::grant::{CodeState, Permission, SubjectKind};
 use crate::model::{DeckInfo, Profile};
@@ -46,6 +47,18 @@ pub enum Call {
     ReloadIcons,
     Profiles,
     Actions,
+    /// What blocks can ask for, `Vec<ConditionInfo>`.
+    Conditions,
+    /// The blocks of the open page, `Vec<BlockState>`.
+    Blocks,
+    /// Shows this branch of a block on the open page, counted from 0, whatever its conditions
+    /// say. One more than the last one is no branch. None: it follows its conditions again, as it
+    /// does after the end of this connection.
+    HoldBranch {
+        block: String,
+        #[serde(default)]
+        branch: Option<u32>,
+    },
     Plugins,
     /// Saves it, and draws again if it is open.
     SaveProfile(Profile),
@@ -273,6 +286,10 @@ pub enum Event {
         id: String,
     },
     Actions(Vec<ActionInfo>),
+    Conditions(Vec<ConditionInfo>),
+    /// A block of the open page shows another branch, or a test changed. Also comes for each of
+    /// them after `Subscribe` and `UseDeck`.
+    Block(BlockState),
     /// The code of an item or what is allowed changed. The same list as `Call::Code` gives.
     Code(Vec<CodeState>),
     Console(Line),

@@ -345,6 +345,8 @@ impl Native {
             // Pages have no way to use them yet.
             FromProvider::Panel { .. } | FromProvider::Flash { .. } if self.is_web => return,
             FromProvider::Page { .. }
+            | FromProvider::Conditions { .. }
+            | FromProvider::State { .. }
             | FromProvider::Options(_)
             | FromProvider::Answer { .. }
             | FromProvider::Emit { .. }

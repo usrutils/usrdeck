@@ -211,6 +211,10 @@ pub fn page(cli: &Cli, client: &mut Client, command: &PageCommand) -> Result<(),
             for show in &mut page.shows {
                 show.id = new_id();
             }
+            for block in &mut page.blocks {
+                block.id = new_id();
+                block.tests_mut().for_each(|test| test.id = new_id());
+            }
             let id = page.id.clone();
             profile.pages.insert(ix + 1, page);
             session.save(profile)?;

@@ -74,7 +74,7 @@ pub fn widget(dial: u8, item: Item) -> Widget {
     }
 }
 
-/// The pages without what only usrdeck has: pinned items, slideshows, menus and added actions.
+/// The pages without what only usrdeck has: pinned items, slideshows, if blocks, menus and added actions.
 pub fn plain_pages(profile: &Profile, notes: &mut Vec<String>) -> Vec<Page> {
     if !profile.pinned.is_empty() {
         notes.push("What was pinned is now on every page by itself.".into());
@@ -82,6 +82,12 @@ pub fn plain_pages(profile: &Profile, notes: &mut Vec<String>) -> Vec<Page> {
     for page in profile.all_pages() {
         if !page.shows.is_empty() {
             notes.push("Of every slideshow, only the first slide is taken along.".into());
+        }
+        if !page.blocks.is_empty() {
+            notes.push(
+                "If blocks are left out. What they show when nothing else fits is taken along."
+                    .into(),
+            );
         }
         let mut slides = page.shows.iter().flat_map(|show| &show.slides);
         if slides.any(|slide| slide.picture.is_some()) {

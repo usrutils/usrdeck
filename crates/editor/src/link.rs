@@ -347,6 +347,7 @@ fn from_event(event: Event) -> Option<News> {
         Event::Slide { show, index } => News::Slide { show, index },
         Event::Input(input) => News::Input(input),
         Event::Panel { item } => News::Panel(item),
+        Event::Conditions(_) | Event::Block(_) => return None,
         Event::Failed { item, message } => News::ActionFailed { item, message },
     })
 }

@@ -89,6 +89,8 @@ impl Daemon {
                     line.item = self.split(&line.item).0;
                     self.tell(&Told::Console(line));
                 }
+                // The part that shows blocks comes next.
+                FromProvider::Conditions { .. } | FromProvider::State { .. } => {}
                 FromProvider::Actions { .. }
                 | FromProvider::Draw { .. }
                 | FromProvider::Settings { .. } => {}

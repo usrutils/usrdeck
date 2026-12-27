@@ -5,6 +5,7 @@
 
 use std::collections::HashSet;
 
+use crate::block::Block;
 use crate::model::{Item, Page, Profile};
 use crate::show::Show;
 
@@ -60,20 +61,36 @@ impl Profile {
         self.all_pages_mut().find_map(|page| page.find_mut(id))
     }
 
-    /// The page as the deck shows it, with pinned items in free places and the open slides.
-    pub fn as_shown(&self, page: &Page, open: impl Fn(&Show) -> usize) -> Page {
-        page.with_pinned(&self.pinned).with_slides(open)
+    /// The page as the deck shows it, with pinned items in free places and the open slides. Of
+    /// blocks it has the branches without a condition.
+    pub fn as_shown(&self, page: &Page, slide: impl Fn(&Show) -> usize) -> Page {
+        self.as_shown_with(page, slide, Block::otherwise)
+    }
+
+    /// The same with these branches.
+    pub fn as_shown_with(
+        &self,
+        page: &Page,
+        slide: impl Fn(&Show) -> usize,
+        branch: impl Fn(&Block) -> Option<usize>,
+    ) -> Page {
+        let all = page.with_pinned(&self.pinned);
+        let open = |show: &Show| match all.block(&show.id) {
+            Some(block) => block.slide(branch(block)),
+            None => slide(show),
+        };
+        all.with_blocks(&self.pinned, &branch).with_slides(open)
     }
 }
 
 impl Page {
     /// Whether nothing is on it.
     pub fn is_empty(&self) -> bool {
-        self.items().next().is_none() && self.shows.is_empty()
+        self.items().next().is_none() && self.shows.is_empty() && self.blocks.is_empty()
     }
 
     /// Fills free places with what is pinned. What the page has itself always wins, also the
-    /// empty spaces of its slideshows.
+    /// empty spaces of its slideshows. Those of its blocks are filled by `with_blocks`.
     #[must_use]
     pub fn with_pinned(&self, pinned: &Self) -> Self {
         let mut page = self.clone();
@@ -84,6 +101,20 @@ impl Page {
                     .is_none_or(|strip| self.is_free(strip.x, strip.width, None));
             if is_free {
                 page.shows.push(show.clone());
+            }
+        }
+        for block in &pinned.blocks {
+            let is_free = block.keys.iter().all(|key| self.is_key_free(*key))
+                && block
+                    .strip
+                    .is_none_or(|strip| self.is_free(strip.x, strip.width, None))
+                && block.dial.is_none_or(|dial| {
+                    self.dial(dial).is_none() && self.block_on_dial(dial).is_none()
+                })
+                && !(block.background
+                    && (self.strip_background.is_some() || self.block_behind().is_some()));
+            if is_free {
+                page.blocks.push(block.clone());
             }
         }
         for (key, item) in &pinned.keys {
@@ -110,7 +141,9 @@ impl Page {
     }
 
     fn is_key_free(&self, key: u8) -> bool {
-        !self.keys.contains_key(&key) && self.show_on_key(key).is_none()
+        !self.keys.contains_key(&key)
+            && self.show_on_key(key).is_none()
+            && self.block_on_key(key).is_none()
     }
 }
 

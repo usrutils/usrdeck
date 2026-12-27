@@ -62,6 +62,35 @@ pub fn read(value: Value, pictures: &mut Pictures) -> Result<Imported, String> {
             }
         }
     }
+    for page in profile.all_pages_mut() {
+        for mut block in std::mem::take(&mut page.blocks) {
+            for branch in &mut block.branches {
+                branch.strip = without_overlaps(std::mem::take(&mut branch.strip), pictures);
+            }
+            // The user allows code by this id.
+            block.tests_mut().for_each(|test| test.id = new_id());
+            let is_free =
+                block.keys.iter().all(|key| {
+                    page.show_on_key(*key).is_none() && page.block_on_key(*key).is_none()
+                }) && block
+                    .strip
+                    .is_none_or(|it| page.is_free(it.x, it.width, None))
+                    && block
+                        .dial
+                        .is_none_or(|dial| page.block_on_dial(dial).is_none())
+                    && !(block.background && page.block_behind().is_some());
+            if !is_free {
+                pictures.note("Left out an if block that lies on top of something else.");
+                continue;
+            }
+            page.keys.retain(|key, _| !block.keys.contains(key));
+            page.dials.retain(|dial, _| block.dial != Some(*dial));
+            if block.background {
+                page.strip_background = None;
+            }
+            page.blocks.push(block);
+        }
+    }
     check_folders(&mut profile, pictures);
     profile.id = new_id();
     each_item(&mut profile, |item| {

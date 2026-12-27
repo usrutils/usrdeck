@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 
 use crate::action::{ActionInfo, Field, Place};
 use crate::api::Topic;
+use crate::block::ConditionInfo;
 use crate::draw::Drawing;
 use crate::grant::Permission;
 use crate::ipc::Outcome;
@@ -143,6 +144,19 @@ pub enum ToProvider {
         #[serde(default)]
         with: Value,
     },
+    /// Say with `FromProvider::State` whether this is so, now and after each change, until
+    /// `Unwatch`. Nobody waits for it on a page that is not open. For code, `Granted` comes
+    /// before it, with the same id as `item`.
+    Watch {
+        /// Of the test in a profile. Several tests that are the same are watched once.
+        id: String,
+        /// `ConditionInfo::id`
+        condition: String,
+        settings: Value,
+    },
+    Unwatch {
+        id: String,
+    },
     /// Whether somebody has subscribed to what this plugin tells with `FromProvider::Emit`. It is
     /// off at the start. Only plugins that come with usrdeck get it.
     Listened {
@@ -157,6 +171,19 @@ pub enum FromProvider {
     /// Replaces the list from before.
     Actions {
         actions: Vec<ActionInfo>,
+    },
+    /// What blocks can ask for. Replaces the list from before.
+    Conditions {
+        conditions: Vec<ConditionInfo>,
+    },
+    /// To `ToProvider::Watch`.
+    State {
+        id: String,
+        /// None: it cannot be known now.
+        value: Option<bool>,
+        /// Why it cannot be known, or what more there is to say. For people.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
     },
     /// What the plugin itself has to set, not one of its items. Replaces the one from before.
     /// Only plugins that come with usrdeck can have it.

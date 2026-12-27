@@ -9,10 +9,11 @@ use serde::de::Error;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
+use crate::block::{Block, Branch};
 use crate::show::{Show, Slide};
 
 /// The format of the profile files. Goes up when old files need a conversion.
-pub const FORMAT: u32 = 2;
+pub const FORMAT: u32 = 3;
 
 /// What a deck has. Sizes are in pixels.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +69,9 @@ pub struct Page {
     /// Spaces that change by themselves or by hand.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub shows: Vec<Show>,
+    /// Spaces that show something else when something is so.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<Block>,
 }
 
 /// JSON has only text as keys. Inside of the socket messages, serde does not turn it into numbers
@@ -269,11 +273,15 @@ impl Page {
             .find(|widget| (widget.x..widget.x.saturating_add(widget.width)).contains(&x))
     }
 
-    /// Whether a widget or slideshow fits there. `except` is the one that is being moved.
+    /// Whether a widget, slideshow or block fits there. `except` is the one that is being moved.
     pub fn is_free(&self, x: u32, width: u32, except: Option<&str>) -> bool {
         let end = x.saturating_add(width);
         width > 0
             && !self.is_shown_on(x, width, except)
+            && self
+                .blocks
+                .iter()
+                .all(|block| Some(block.id.as_str()) == except || !block.overlaps(x, width))
             && self.strip.iter().all(|other| {
                 Some(other.item.id.as_str()) == except
                     || end <= other.x
@@ -281,27 +289,33 @@ impl Page {
             })
     }
 
-    /// Everything on the page, behind its strip and in its slideshows, without the extras.
+    /// Everything on the page, behind its strip and in its slideshows and blocks, without the
+    /// extras.
     pub fn items(&self) -> impl Iterator<Item = &Item> {
         let widgets = self.strip.iter().map(|widget| &widget.item);
         let slides = self.shows.iter().flat_map(|show| &show.slides);
+        let branches = self.blocks.iter().flat_map(|block| &block.branches);
         self.keys
             .values()
             .chain(self.dials.values())
             .chain(widgets)
             .chain(&self.strip_background)
             .chain(slides.flat_map(Slide::items))
+            .chain(branches.flat_map(Branch::items))
     }
 
     pub fn items_mut(&mut self) -> impl Iterator<Item = &mut Item> {
         let widgets = self.strip.iter_mut().map(|widget| &mut widget.item);
         let slides = self.shows.iter_mut().flat_map(|show| &mut show.slides);
+        let blocks = self.blocks.iter_mut();
+        let branches = blocks.flat_map(|block| &mut block.branches);
         self.keys
             .values_mut()
             .chain(self.dials.values_mut())
             .chain(widgets)
             .chain(&mut self.strip_background)
             .chain(slides.flat_map(Slide::items_mut))
+            .chain(branches.flat_map(Branch::items_mut))
     }
 
     /// Finds an item, an extra or a button of a menu.

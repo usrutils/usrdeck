@@ -1,0 +1,36 @@
+{
+  "format": 3,
+  "app": "1.0.0",
+  "id": "games",
+  "name": "Games",
+  "pages": [
+    {
+      "id": "one",
+      "name": "One",
+      "keys": {},
+      "dials": {},
+      "strip": [],
+      "blocks": [
+        {
+          "id": "b1",
+          "name": "Music or clock",
+          "keys": [1],
+          "change": { "kind": "morph", "ms": 300 },
+          "branches": [
+            {
+              "id": "music",
+              "when": {
+                "any": [
+                  { "id": "t1", "kind": "when/program", "settings": { "program": "firefox" } },
+                  { "id": "t2", "kind": "when/playing", "settings": {} }
+                ]
+              },
+              "keys": { "1": { "id": "k1", "action": "spotify/player", "settings": {} } }
+            },
+            { "id": "clock", "keys": { "1": { "id": "k2", "action": "builtin/clock", "settings": {} } } }
+          ]
+        }
+      ]
+    }
+  ]
+}
