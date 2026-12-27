@@ -16,7 +16,7 @@ pub fn placeholder(item: &Item, width: u32, height: u32) -> Drawing {
 
 /// It brings code that nobody has allowed.
 pub fn not_allowed(item: &Item, width: u32, height: u32) -> Drawing {
-    quiet(item, "ph-bold:lock", "Not allowed yet", width, height)
+    quiet(item, "ph-bold:lock", "Not allowed", width, height)
 }
 
 fn quiet(item: &Item, icon: &str, text: &str, width: u32, height: u32) -> Drawing {

@@ -5,8 +5,8 @@
 //!
 //! Only programs on the socket get here. Nothing that a provider sends can change a grant.
 
-use usrdeck_core::action::FieldKind;
-use usrdeck_core::grant::{CodeState, DATA, Permission, SubjectKind, hash_item, wants_of};
+use usrdeck_core::action::{Field, FieldKind};
+use usrdeck_core::grant::{CodeState, DATA, Permission, SubjectKind, hash_item, is_code, wants_of};
 use usrdeck_core::model::Item;
 
 use super::*;
@@ -22,31 +22,29 @@ pub(super) struct Pass {
     pub(super) granted: Option<Vec<Permission>>,
 }
 
-/// The keys of the settings that are code. Empty: the action has none.
-fn code_keys(info: &ActionInfo) -> Vec<&str> {
-    let fields = info.fields.iter();
-    let code = fields.filter(|field| matches!(field.kind, FieldKind::Code { .. }));
-    code.map(|field| field.key.as_str()).collect()
-}
-
-fn is_blank(value: Option<&Value>) -> bool {
-    match value {
+/// Nothing that somebody else could have written: it is empty, or the example that comes with the
+/// action.
+fn is_blank(field: &Field, settings: &Value) -> bool {
+    match settings.get(&field.key) {
         None | Some(Value::Null) => true,
-        Some(Value::String(text)) => text.trim().is_empty(),
-        Some(_) => false,
+        Some(Value::String(text)) if text.trim().is_empty() => true,
+        Some(value) => *value == field.default,
     }
 }
 
 /// None: the item has no code.
 pub(super) fn pass_of(item: &Item, info: &ActionInfo, grants: &Grants) -> Option<Pass> {
-    let keys = code_keys(info);
-    if keys.is_empty() {
+    if !is_code(info) {
         return None;
     }
     let hash = hash_item(&item.id, &item.settings);
     let granted = grants.get(SubjectKind::Item, &item.id, &hash);
-    // Without any code there is nothing to ask about.
-    let is_empty = keys.iter().all(|key| is_blank(item.settings.get(key)));
+    let mut code = info
+        .fields
+        .iter()
+        .filter(|field| matches!(field.kind, FieldKind::Code { .. }));
+    // Without any code there is nothing to ask about. It runs, but gets nothing.
+    let is_empty = code.all(|field| is_blank(field, &item.settings));
     let granted = granted.or_else(|| is_empty.then(Vec::new));
     Some(Pass { hash, granted })
 }

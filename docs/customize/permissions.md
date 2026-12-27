@@ -9,7 +9,7 @@ Pages in the widget Custom and plugins can ask the daemon for more than drawing:
 
 ## How it works
 
-- A widget with code of its own does not run until you allow it. This also counts for one that wants nothing. Until then it shows "Not allowed yet".
+- A widget with code of its own does not run until you allow it. This also counts for one that wants nothing. Until then it shows "Not allowed".
 - An item without any code runs at once, so a new one is no trouble. Code that you type in the editor keeps what you have allowed. If it wants something new, you are asked again.
 - What you allow belongs to exactly this code in this item. When the code changes in another way, it stops and you are asked again.
 - An item from an import, a copy or a profile file of somebody else always starts without permissions. What you have allowed is never in a profile or an export.

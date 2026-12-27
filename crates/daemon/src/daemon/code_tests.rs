@@ -213,7 +213,10 @@ impl Stage {
     }
 
     fn announce(&mut self) {
-        let field = |key: &str, language: &str| json!({"key": key, "label": key, "type": "code", "language": language});
+        let field = |key: &str, language: &str| {
+            let example = format!("example of {language}");
+            json!({"key": key, "label": key, "type": "code", "language": language, "default": example})
+        };
         let custom = json!({
             "id": "web/custom", "name": "Custom", "category": "Web", "icon": "",
             "places": ["key", "strip"], "fields": [field("html", "html"), field("js", "js")],
@@ -535,6 +538,17 @@ fn code_that_the_user_types_keeps_what_it_had() {
     let state = stage.call(save("b", code("2", &[]))).unwrap();
     assert_eq!(state["granted"], Value::Null);
     let state = stage.call(save("a", json!({}))).unwrap();
+    assert_eq!(state["granted"], json!([]));
+
+    // A new item starts with the example, and what the user makes of it runs without a question.
+    // It still has to ask for what it wants.
+    let example = json!({"html": "example of html", "js": "example of js", "wants": ["system"]});
+    let new = profile(&[("c", example.clone())]);
+    stage.call(Call::SaveProfile(new)).unwrap();
+    assert_eq!(stage.state("c").granted, Some(vec![]));
+    let mut typed = example;
+    typed["js"] = json!("mine");
+    let state = stage.call(save("c", typed)).unwrap();
     assert_eq!(state["granted"], json!([]));
 }
 
