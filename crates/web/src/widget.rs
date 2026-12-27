@@ -38,6 +38,8 @@ const MAX_EARLY: usize = 100;
 const MOST_BYTES: usize = MOST_PROFILE + 1024;
 /// Messages of one page in a second.
 const MOST_MESSAGES: u32 = 200;
+/// Bytes of the settings of an item with code. The daemon does not save more.
+const MOST_DATA: usize = 256 * 1024;
 /// Letters of the three texts together.
 const MOST_CODE: usize = 512 * 1024;
 /// A page that does not run anything for this long hangs.
@@ -467,6 +469,13 @@ fn receive(item: &Known, text: &str) {
                 // Never the code, whatever the page calls it.
                 Some(code) => {
                     if !code.is_object() {
+                        return;
+                    }
+                    if new.to_string().len() > MOST_DATA {
+                        let text = "The settings are larger than 256 KiB and are not saved";
+                        say(&json!({
+                            "type": "console", "item": id, "level": "error", "text": text,
+                        }));
                         return;
                     }
                     code[DATA] = new;

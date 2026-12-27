@@ -66,7 +66,9 @@ def draw(id):
 
 for line in sys.stdin:
     message = json.loads(line)
-    id = message["item"]
+    id = message.get("item")
+    if id is None:
+        continue  # About everything, such as the units
     match message["type"]:
         case "show":
             items[id] = {**message, "count": 0}
@@ -101,6 +103,8 @@ The repository has a [larger example](https://github.com/usrutils/usrdeck/tree/m
 | `version`, `author`, `description`, `homepage` | Optional |
 | `start` | `"when-shown"`, the default, or `"always"` |
 | `actions` | See below. A plugin can also send them later with `actions` |
+| `wants` | [Permissions](permissions.md#permissions) for calls, such as `["deck", "sound"]`. The user is asked for them |
+| `api` | What it [offers](#offer-an-api) to pages and other plugins |
 
 The folder name without `.usrdeck` is the id of the plugin. It can have letters, digits, `-`, `_` and `.`.
 
@@ -162,6 +166,58 @@ Every message has a `type` and an `item`. An item is one action on one key, dial
 | `log` | `message` | Writes a line into the log |
 
 Commands are `{"name": "next-page"}`, `{"name": "previous-page"}`, `{"name": "page", "id": "…"}`, `{"name": "profile", "id": "…"}`, `{"name": "brightness", "value": 70}` and `{"name": "change-brightness", "by": -10}`.
+
+## Control usrdeck
+
+A plugin can do most of what the editor can do, such as saving a profile, changing a volume or running an action. It names the permissions in `wants` and sends `call`:
+
+```python
+send({"type": "call", "id": 1, "call": {"call": "set-sound", "with": {"level": 0.5}}})
+# {"type": "reply", "id": 1, "item": null, "result": {"ok": null}}
+```
+
+[Calls and permissions](permissions.md#calls) lists all calls and events.
+
+!!! note
+    Permissions of a native plugin are a promise, not a fence. It is a program that runs as you, so it can do what you can do. usrdeck only checks what goes through usrdeck.
+
+After an update of its files, a plugin with `wants` has to be allowed again. It cannot have links in its folder.
+
+## Offer an API
+
+A plugin can offer functions and events to HTML widgets, the widget Custom and other plugins. Name them in `plugin.toml`:
+
+```toml
+[[api]]
+name = "roll"
+note = "Rolls a die with this number of sides, and tells the number"
+
+[[api]]
+name = "rolled"
+note = "Event: somebody rolled this number"
+```
+
+A page that wants `plugin:dice` can then use them:
+
+```js
+const number = await usrdeck.plugins.dice.roll(6);
+usrdeck.plugins.dice.on("rolled", (number) => console.log(number));
+```
+
+The plugin gets `ask` and sends `answer`. For an event it sends `emit`. If it does not run, the first question starts it.
+
+```python
+for line in sys.stdin:
+    message = json.loads(line)
+    if message["type"] == "ask" and message["name"] == "roll":
+        number = random.randint(1, message["with"] or 6)
+        send({"type": "answer", "id": message["id"], "result": {"ok": number}})
+        send({"type": "emit", "name": "rolled", "with": number})
+```
+
+A function has one value and one answer, both any JSON. It has 10 seconds. Names have letters, digits, `-`, `_` and `.`, and cannot be `on` or `off`. Check what you get, because every page with the permission can send anything.
+
+The repository has [this plugin](https://github.com/usrutils/usrdeck/tree/main/examples/plugins/dice.usrdeck) and [a page that uses it](https://github.com/usrutils/usrdeck/tree/main/examples/plugins/dice-roll.usrdeckweb). [Elgato-format plugins](elgato-plugins.md) cannot offer an API, because their format has no place for it.
 
 ## Drawings
 

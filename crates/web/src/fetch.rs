@@ -62,7 +62,7 @@ pub async fn answer(message: Map<String, Value>, servers: Vec<String>) -> Result
     for _ in 0..=REDIRECTS {
         if !is_allowed(&address, &servers) {
             let host = address.host().unwrap_or_default();
-            return Err(format!("This needs the permission network:{host}"));
+            return Err(format!("not allowed: network:{host}"));
         }
         let request = Message::from_uri(&method, &address);
         // Every new address has to be checked here.

@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Arne K.
+# SPDX-License-Identifier: EUPL-1.2
+
+name = "Dice roll"
+version = "1.0"
+description = "Shows the last numbers of the plugin Dice. A tap or press rolls."
+author = "usrutils"
+homepage = "https://github.com/usrutils/usrdeck"
+icon = "ph-bold:dice-three"
+places = ["key", "strip"]
+width = 200
+wants = ["plugin:dice"]

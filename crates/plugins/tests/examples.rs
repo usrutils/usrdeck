@@ -11,14 +11,16 @@ use std::process::Command;
 use serde_json::json;
 use support::{Bench, home};
 use usrdeck_core::action::Place;
-use usrdeck_core::provider::ToProvider;
+use usrdeck_core::ipc::Outcome;
+use usrdeck_core::provider::{FromProvider, ToProvider};
 
 #[test]
-fn the_counter_counts() {
+fn the_examples_work() {
     let home = home("examples");
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
     let mut copy = Command::new("cp");
     copy.arg("-r").arg(examples.join("counter.usrdeck"));
+    copy.arg(examples.join("dice.usrdeck"));
     assert!(
         copy.arg(home.join("data/plugins"))
             .status()
@@ -42,4 +44,20 @@ fn the_counter_counts() {
     };
     bench.tell("counter", turn);
     assert_eq!(bench.settings("a")["count"], -3);
+
+    // The dice answer pages, also when no key of theirs is on the deck.
+    for (id, sides) in [(1, json!(2)), (2, json!("many"))] {
+        let ask = json!({
+            "type": "ask", "id": id, "from": "b", "from_name": "B", "name": "roll", "with": sides,
+        });
+        bench.tell("dice", serde_json::from_value(ask).unwrap());
+        let result = bench.wait("answer", |_, message| match message {
+            FromProvider::Answer { id: of, result } if of == id => Some(result),
+            _ => None,
+        });
+        match result {
+            Outcome::Ok(number) => assert!(id == 1 && [json!(1), json!(2)].contains(&number)),
+            Outcome::Error(_) => assert_eq!(id, 2),
+        }
+    }
 }

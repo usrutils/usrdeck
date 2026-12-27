@@ -7,7 +7,24 @@ SPDX-License-Identifier: EUPL-1.2
 
 An HTML widget is a page that usrdeck shows on a key or on the touch strip. It is written in HTML, CSS and JavaScript, needs no build step, and can have any width. It needs WebKitGTK for GTK 4.
 
-## A small one
+There are two ways to make one:
+
+- The widget **Custom** takes HTML, CSS and JavaScript in the editor. Nothing has to be installed.
+- A folder with files is better for larger widgets, for pictures, and to give to others.
+
+Both have the same [usrdeck object](#the-usrdeck-object).
+
+## Custom
+
+Add **Custom** from the action list to a key, a dial or the strip. It starts with a small clock that you can change. The page is the HTML with the CSS and the JavaScript already in it, so you need no `<link>` or `<script>`.
+
+The editor shows errors with their line, and everything from `console.log`. The three texts can have 512 KiB together.
+
+New code runs after you have allowed it, see [permissions](permissions.md). Code that you type yourself stays allowed. `usrdeckctl code set` takes the texts from files, if you like your own editor better.
+
+`usrdeck.settings` is empty at first in Custom. It holds what the page saves with `usrdeck.setSettings`, at most 256 KiB. A page can never change its own code or permissions.
+
+## A widget in a folder
 
 A widget is a folder with the ending `.usrdeckweb` in `~/.local/share/usrutils/usrdeck/plugins`. This one shows a word that you can type in:
 
@@ -60,20 +77,67 @@ Load it with `usrdeckctl plugin reload`. The repository has [another example](ht
 | `places` | Any of `"key"`, `"dial"` and `"strip"`. The default is `["strip"]` |
 | `width` | Pixels on the strip when somebody adds it. The default is 200 |
 | `frames_per_second` | From 1 to 60. The default is 30 |
-| `network` | Servers the page may talk to, such as `["api.example.org", "*.example.com", "localhost:8080"]`. The default is none |
+| `wants` | [Permissions](permissions.md#permissions), such as `["system", "network:api.example.org"]`. The user is asked for them. The default is none |
 | `fields` | Settings, written as for [native plugins](plugins.md#settings) |
 
 ## The usrdeck object
 
+Functions with an answer return a Promise. When something is not allowed or does not work, it fails with a message:
+
+```js
+try {
+  const { cpu } = await usrdeck.system();
+  document.body.textContent = `${Math.round(cpu)} %`;
+} catch (error) {
+  console.error(error.message); // not allowed: system
+}
+```
+
+[usrdeck.d.ts](usrdeck.d.ts) describes all of it for TypeScript and for editors such as VS Code.
+
+### Without a permission
+
 | | |
 |---|---|
 | `usrdeck.settings` | The settings, with your defaults filled in |
-| `usrdeck.setSettings(settings)` | Replaces them. They are saved in the profile |
+| `usrdeck.setSettings({ color: "#ff0000" })` | Replaces them. They are saved in the profile |
 | `usrdeck.place` | `"key"`, `"dial"` or `"strip"` |
 | `usrdeck.width`, `usrdeck.height` | In pixels of the deck |
 | `usrdeck.done()` | Shows for a moment that it worked |
-| `usrdeck.fail(message)` | Shows for a moment that it did not work |
-| `usrdeck.on(name, run)` | Calls `run` for every event with this name |
+| `usrdeck.fail("No answer")` | Shows for a moment that it did not work |
+| `const { accent } = await usrdeck.look()` | `accent`, `font`, `units` and `locale` of the deck |
+| `div.innerHTML = await usrdeck.icon("ph-bold:heart")` | An icon of the [packs](icon-packs.md) as SVG |
+| `await usrdeck.storage.set("best", 12)` | Saves a value on this computer. Each item has its own 1 MiB |
+| `await usrdeck.storage.get("best")` | `null` if there is nothing. There are also `delete(key)`, `keys()` and `clear()` |
+| `const stop = usrdeck.on("tap", run)` | Calls `run` for every event with this name, until you call `stop()` |
+
+### With a permission
+
+| | Needs |
+|---|---|
+| `const { cpu, memory } = await usrdeck.system()` | `system` |
+| `const song = await usrdeck.player.get()` | `player` |
+| `usrdeck.player.toggle()`, `next()`, `previous()`, `seek(30)` | `player` |
+| `const { outputs, inputs } = await usrdeck.sound.get()` | `sound` |
+| `usrdeck.sound.set({ level: 0.5, muted: false })` | `sound` |
+| `usrdeck.notify("Tea", "It is ready")` | `notify` |
+| `usrdeck.open("https://example.org")` | `open` |
+| `const profiles = await usrdeck.deck.pages()` | `deck` |
+| `usrdeck.deck.openPage(id)`, `openProfile(id)`, `nextPage()`, `previousPage()` | `deck` |
+| `usrdeck.deck.command({ name: "brightness", value: 70 })` | `deck` |
+| `usrdeck.deck.status()`, `usrdeck.deck.list()` | `deck` |
+| `usrdeck.deck.input({ input: "key-down", key: 0 })` | `actions` |
+| `const answer = await usrdeck.fetch("https://example.org/a.json")` | `network:example.org` |
+| `await usrdeck.plugins.lights.set({ on: true })` | `plugin:lights` |
+| `usrdeck.profiles.list()`, `save(profile)`, `delete(id)`, `settings()`, `saveSettings(settings)` | `profiles` |
+| `usrdeck.run("notify-send", "Hello")` | `commands` |
+| `usrdeck.runAction("builtin/clock", {})` | `commands` |
+
+What comes back is described in [calls](permissions.md#calls).
+
+`usrdeck.fetch` works like `fetch`, but also with servers that do not expect web pages (CORS). It has 10 seconds and takes answers up to 4 MiB. The usual `fetch`, pictures and WebSockets work with allowed servers as well.
+
+### Events
 
 | Event | |
 |---|---|
@@ -84,15 +148,21 @@ Load it with `usrdeckctl plugin reload`. The repository has [another example](ht
 | `dialdown`, `dialup` | `dial` |
 | `tap` | `x`, `y`, `long` |
 | `swipe` | `from` and `to`, each with `x` and `y` |
+| `look` | The colors, font or units have changed |
+| `system`, `player`, `sound`, `deck`, `input`, `profiles` | See [events](permissions.md#events). They need the permission named there |
+
+`usrdeck.plugins.lights.on("changed", run)` listens to a plugin.
 
 These are events of usrdeck. Mouse events of the page do not happen on the deck.
 
 ## What a page may do
 
 - Read the files in its own folder, and nothing else on your disk
-- Talk to the servers in `network`. All others are blocked, and the log says which
+- Talk to the servers that you have allowed. All others are blocked, and the log says which
 - No windows, downloads, camera, microphone or location
 
-`console.log` and errors go into `~/.local/state/usrutils/usrdeck/logs/`, one file for each widget.
+A page that does nothing but calculate for 10 seconds, or that takes more than 512 MiB, is stopped, and the deck shows "Stopped". It starts again when the page of the deck is opened the next time or its code changes. If a page sends more than 200 messages in a second, the rest is left out.
 
-The page closes a while after it left the deck and then starts from the beginning. Keep what matters in the settings. A page that does not change costs almost nothing, so stop animations that nobody needs.
+The console of a widget in a folder goes into `~/.local/state/usrutils/usrdeck/logs/`, one file for each widget. The one of Custom is in the editor.
+
+The page closes a while after it left the deck and then starts from the beginning. Keep what matters in the settings or the storage. A page that does not change costs almost nothing, so stop animations that nobody needs.
