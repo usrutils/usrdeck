@@ -1,0 +1,225 @@
+// SPDX-FileCopyrightText: 2026 Arne K.
+// SPDX-License-Identifier: EUPL-1.2
+
+//! In which units people read temperatures, distances and sizes, and how they write the time.
+//! Without a choice it follows the locale of the system.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Temperature {
+    /// Like the locale. `Units::resolve` replaces it.
+    #[default]
+    System,
+    Celsius,
+    Fahrenheit,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Distance {
+    #[default]
+    System,
+    Km,
+    Miles,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Data {
+    /// GiB, as the size of memory is counted. No locale says anything about it.
+    #[default]
+    System,
+    /// Steps of 1000: kB, MB, GB.
+    Gb,
+    /// Steps of 1024: KiB, MiB, GiB.
+    Gib,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Units {
+    pub temperature: Temperature,
+    pub distance: Distance,
+    pub data: Data,
+}
+
+/// How the time is written where the user lives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimeStyle {
+    /// 1 to 12 with AM and PM.
+    pub twelve: bool,
+    /// Counted from Monday, which is 0.
+    pub first_day: u8,
+}
+
+/// Countries by their code, as in the Unicode CLDR.
+const FAHRENHEIT: &str = "US PR GU VI AS MP UM BS BZ KY LR PW FM MH";
+const MILES: &str = "US PR GU VI AS MP UM GB IM JE GG LR MM";
+const TWELVE_HOURS: &str = "US PR GU VI AS MP UM AU NZ IN PK BD PH MY SG HK TW KR EG SA AE JO IQ \
+    KW QA BH OM YE SY LY SD GR CY AL CO DO PA JM TT BS BZ KY";
+const SUNDAY: &str = "US PR GU VI AS UM CA MX BR JP KR TW HK MO IN BD PK NP BT TH KH LA MM PH ID \
+    SG IL SA YE ZA ZW BW KE ET MZ CO PE VE PY GT HN SV NI PA DO JM TT AG BS BZ DM PT MT";
+const SATURDAY: &str = "EG DZ LY SD DJ SY JO IQ KW BH QA OM IR AF";
+
+impl Units {
+    /// Without `System`: what to show on this computer.
+    pub fn resolve(self) -> Self {
+        self.resolve_with(|name| std::env::var(name).ok())
+    }
+
+    fn resolve_with(self, read: impl Fn(&str) -> Option<String>) -> Self {
+        let locale = locale("LC_MEASUREMENT", read);
+        let is_in = |countries| is_in(&locale, countries);
+        Self {
+            temperature: match self.temperature {
+                Temperature::System if is_in(FAHRENHEIT) => Temperature::Fahrenheit,
+                Temperature::System => Temperature::Celsius,
+                chosen => chosen,
+            },
+            distance: match self.distance {
+                Distance::System if is_in(MILES) => Distance::Miles,
+                Distance::System => Distance::Km,
+                chosen => chosen,
+            },
+            data: match self.data {
+                Data::System => Data::Gib,
+                chosen => chosen,
+            },
+        }
+    }
+}
+
+impl TimeStyle {
+    pub fn system() -> Self {
+        Self::with(|name| std::env::var(name).ok())
+    }
+
+    fn with(read: impl Fn(&str) -> Option<String>) -> Self {
+        let locale = locale("LC_TIME", read);
+        // Canada writes the time in the way of the language.
+        let is_canada = is_in(&locale, "CA") && locale.starts_with("en");
+        let first_day = if is_in(&locale, SUNDAY) {
+            6
+        } else if is_in(&locale, SATURDAY) {
+            5
+        } else {
+            0
+        };
+        Self {
+            twelve: is_canada || is_in(&locale, TWELVE_HOURS),
+            first_day,
+        }
+    }
+}
+
+/// The locale for one purpose. An empty variable counts as none.
+fn locale(name: &str, read: impl Fn(&str) -> Option<String>) -> String {
+    let mut found = ["LC_ALL", name, "LANG"].into_iter().filter_map(read);
+    found.find(|locale| !locale.is_empty()).unwrap_or_default()
+}
+
+/// `en_US.UTF-8` is in `US`. `C` is nowhere.
+fn is_in(locale: &str, countries: &str) -> bool {
+    let name = locale.split(['.', '@']).next().unwrap_or_default();
+    let country = name.split(['_', '-']).nth(1);
+    country.is_some_and(|country| {
+        countries
+            .split_whitespace()
+            .any(|one| one.eq_ignore_ascii_case(country))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(set: &'static [(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        move |name| {
+            let found = set.iter().find(|(key, _)| *key == name);
+            found.map(|(_, value)| value.to_string())
+        }
+    }
+
+    #[test]
+    fn units_of_several_places() {
+        use {Distance::*, Temperature::*};
+        for (locale, temperature, distance) in [
+            ("en_US.UTF-8", Fahrenheit, Miles),
+            ("es_PR", Fahrenheit, Miles),
+            ("en_GB.UTF-8", Celsius, Miles),
+            ("en_BS", Fahrenheit, Km),
+            ("de_DE@euro", Celsius, Km),
+            ("en_CA.UTF-8", Celsius, Km),
+            ("C.UTF-8", Celsius, Km),
+            ("POSIX", Celsius, Km),
+            ("en", Celsius, Km),
+            ("", Celsius, Km),
+        ] {
+            let units = Units::default()
+                .resolve_with(|name| (name == "LC_MEASUREMENT").then(|| locale.to_string()));
+            let expected = Units {
+                temperature,
+                distance,
+                data: Data::Gib,
+            };
+            assert_eq!(units, expected, "{locale}");
+        }
+    }
+
+    #[test]
+    fn the_order_of_the_variables() {
+        let miles = |set| {
+            let units = Units::default().resolve_with(read(set));
+            units.distance == Distance::Miles
+        };
+        assert!(!miles(&[("LANG", "en_US"), ("LC_MEASUREMENT", "de_DE")]));
+        assert!(miles(&[("LANG", "en_US"), ("LC_MEASUREMENT", "")]));
+        assert!(miles(&[("LC_ALL", "en_US"), ("LC_MEASUREMENT", "de_DE")]));
+        assert!(!miles(&[("LC_ALL", "C"), ("LANG", "en_US")]));
+        assert!(!miles(&[("LC_TIME", "en_US")]));
+        assert!(!miles(&[]));
+    }
+
+    #[test]
+    fn a_choice_wins() {
+        let chosen = Units {
+            temperature: Temperature::Celsius,
+            distance: Distance::Km,
+            data: Data::Gb,
+        };
+        assert_eq!(chosen.resolve_with(read(&[("LANG", "en_US")])), chosen);
+        let text = serde_json::to_string(&chosen).unwrap();
+        assert_eq!(
+            text,
+            r#"{"temperature":"celsius","distance":"km","data":"gb"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<Units>("{}").unwrap(),
+            Units::default()
+        );
+    }
+
+    #[test]
+    fn times_of_several_places() {
+        for (locale, twelve, first_day) in [
+            ("en_US.UTF-8", true, 6),
+            ("de_DE.UTF-8", false, 0),
+            ("en_GB.UTF-8", false, 0),
+            ("ja_JP.UTF-8", false, 6),
+            ("ar_EG.UTF-8", true, 5),
+            ("en_CA", true, 6),
+            ("fr_CA", false, 6),
+            ("C", false, 0),
+            ("", false, 0),
+        ] {
+            let style = TimeStyle::with(|name| (name == "LC_TIME").then(|| locale.to_string()));
+            assert_eq!(
+                (style.twelve, style.first_day),
+                (twelve, first_day),
+                "{locale}"
+            );
+        }
+    }
+}
