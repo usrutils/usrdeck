@@ -102,6 +102,14 @@ pub enum Call {
         id: String,
         button: String,
     },
+    /// Plays the sound that the settings of an item name with `sound`, `sound_file` and
+    /// `sound_volume`, for a few seconds at most. The reply comes when it is over, or says why it
+    /// cannot be played. There is one at a time: the next call ends it, also one without a sound,
+    /// and so does the end of the connection.
+    TrySound {
+        #[serde(default)]
+        settings: Value,
+    },
     /// The settings of the daemon.
     Settings,
     /// Saves them and uses them at once.

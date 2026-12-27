@@ -29,11 +29,13 @@ mod tests;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError, channel};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use image::{RgbaImage, imageops};
 use serde_json::Value;
+use usrdeck_builtin::alarms::{self, Alarm};
 use usrdeck_core::action::ActionInfo;
 use usrdeck_core::deck::{DeckDetails, DeckStatus};
 use usrdeck_core::draw::Drawing;
@@ -207,6 +209,8 @@ pub struct Daemon {
     /// In the order of the action list.
     workers: Vec<Worker>,
     bundle: Bundle,
+    /// The sound that somebody tries out, and the connection that wanted it.
+    trial: Option<(u64, Alarm)>,
     store: Store,
     state: State,
     state_path: PathBuf,
@@ -264,6 +268,7 @@ impl Daemon {
             tray,
             workers: Vec::new(),
             bundle: Bundle::default(),
+            trial: None,
             store,
             state,
             state_path: paths.state,
@@ -393,6 +398,10 @@ impl Daemon {
                     self.answer_later(number, request.id, &request.call);
                     return false;
                 }
+                if let Call::TrySound { settings } = &request.call {
+                    self.try_sound(number, request.id, settings);
+                    return false;
+                }
                 let is_quit = request.call == Call::Quit;
                 let is_subscribing = request.call == Call::Subscribe;
                 let is_choosing = matches!(request.call, Call::UseDeck { .. });
@@ -414,6 +423,7 @@ impl Daemon {
             Event::Answer(answer) => self.service_answers(answer),
             Event::Closed(number) => {
                 self.connections.remove(&number);
+                self.trial.take_if(|(own, _)| *own == number);
                 self.on_all(|daemon| daemon.release(|held| held.connection == Some(number)));
                 self.arrange_all();
             }
@@ -502,7 +512,7 @@ impl Daemon {
             Call::SetPluginOptions { id, values } => self.set_options(&id, values)?,
             Call::PressPluginButton { id, button } => self.press_option(&id, button)?,
             // `handle` looks for them.
-            Call::Quit | Call::Fonts | Call::ReloadIcons => {}
+            Call::Quit | Call::Fonts | Call::ReloadIcons | Call::TrySound { .. } => {}
         }
         Ok(Value::Null)
     }
@@ -550,6 +560,22 @@ impl Daemon {
         if let Some(connection) = self.connections.get(&connection) {
             connection.output.send(&Message::Reply { id, result });
         }
+    }
+
+    fn try_sound(&mut self, connection: u64, id: u64, settings: &Value) {
+        // The old one ends first, so that nobody hears two.
+        self.trial = None;
+        let events = self.events.clone();
+        let alarm = alarms::try_out(settings, move |result| {
+            // This can be the thread that reads the events, which must not wait for itself.
+            let answer = Event::Answered(connection, id, result.map(|()| Value::Null));
+            if let Err(TrySendError::Full(answer)) = events.try_send(answer) {
+                thread::spawn(move || {
+                    let _ = events.send(answer);
+                });
+            }
+        });
+        self.trial = alarm.map(|alarm| (connection, alarm));
     }
 
     /// Reading all fonts or icon packs takes too long for this thread.
