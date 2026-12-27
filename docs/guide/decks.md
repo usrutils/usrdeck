@@ -40,6 +40,8 @@ An action that opens a page does that on the deck where you pressed it. If a plu
 
 A key or the strip gets at most 30 pictures a second. You can choose 10, 15, 20, 30 or 60 in the settings. If the deck is slower than that, it gets the newest picture and the ones before it are left out, so nothing runs late.
 
+On a Stream Deck +, one key takes about 5 ms and the whole strip about 30 ms. So a single widget can move at 30 pictures a second or more, and a slideshow over all keys and the strip gets 15 to 20.
+
 **Fewer pictures when the computer is busy** goes down to 5 pictures a second while the processor is above a limit, 80 % unless you change it. It starts after 3 seconds above the limit and ends after 5 seconds at more than 10 % below it. usrdeck only looks at the processor while this is on. Keys and dials react as before, but you can see the change on the deck up to a fifth of a second later.
 
 ## Fonts
