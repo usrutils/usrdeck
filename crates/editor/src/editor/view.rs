@@ -19,6 +19,8 @@ const CROSS: &str = "M1.5 1.5L10.5 10.5M10.5 1.5L1.5 10.5";
 const INSPECTOR: f32 = 262.;
 /// Around the panel, together with the shadow of the window.
 const MARGIN: f32 = 8.;
+/// Below this width the title bar has no room for the name of the deck.
+const NARROW: f32 = 960.;
 
 struct DraggedPage {
     id: String,
@@ -240,6 +242,8 @@ impl Editor {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        // The names of the pages are more important than that of the deck.
+        let narrow = f32::from(window.viewport_size().width) < NARROW;
         div()
             .id("title bar")
             .h(px(TITLE_BAR))
@@ -260,7 +264,7 @@ impl Editor {
             })
             .children(self.profile_button(theme, cx))
             .child(self.page_tabs(theme, cx))
-            .child(self.deck_state(theme))
+            .child(self.deck_state(narrow, theme))
             .child(
                 self.bar_tool(
                     "undo",
@@ -538,19 +542,14 @@ impl Editor {
     }
 
     /// The name of the deck, or what is wrong in two words.
-    fn deck_state(&self, theme: Theme) -> Stateful<Div> {
+    fn deck_state(&self, narrow: bool, theme: Theme) -> Stateful<Div> {
         let status = self.status.as_ref();
         let deck = status.and_then(|status| status.deck.as_ref());
         let (text, color): (SharedString, _) = match (&self.connection, deck) {
             (Connection::Waiting, _) => ("Connecting".into(), theme.track),
             (Connection::Offline(_), _) => ("Not running".into(), theme.danger),
             (_, Some(deck)) if status.is_some_and(|status| status.problem.is_none()) => {
-                let name = if deck.simulated {
-                    format!("{} (simulated)", deck.name)
-                } else {
-                    deck.name.clone()
-                };
-                (name.into(), theme.accent)
+                (deck.name.clone().into(), theme.accent)
             }
             (_, Some(_)) => ("Deck in use".into(), theme.danger),
             _ => ("No deck".into(), theme.muted),
@@ -566,7 +565,13 @@ impl Editor {
             .text_size(px(12.))
             .text_color(theme.muted)
             .child(div().size(px(8.)).flex_none().bg(color))
-            .child(text)
+            .map(|state| {
+                if narrow {
+                    state.tooltip(tip(text))
+                } else {
+                    state.child(text)
+                }
+            })
     }
 
     // Messages

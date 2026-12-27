@@ -71,7 +71,13 @@ impl Shots {
     }
 
     fn take(&mut self, what: &str) {
-        self.settle(24);
+        // No screen asks for the next step of a movement here.
+        for _ in 0..12 {
+            self.cx
+                .update_window(self.window.into(), |_, window, _| window.refresh())
+                .unwrap();
+            self.settle(2);
+        }
         let picture = self.cx.capture_screenshot(self.window.into()).unwrap();
         let file = self.folder.join(format!("{}-{what}.png", self.name));
         picture.save(file).unwrap();

@@ -137,6 +137,8 @@ impl Editor {
                 .h(scale.of(height))
                 .w(scale.of(width * height))
                 .flex_none()
+                // The corners of the tile do not cut off a picture.
+                .rounded(px(8.))
                 .into_any_element();
         }
         let color = item.look.color.as_deref().and_then(theme::color);
@@ -489,7 +491,8 @@ impl Editor {
             [Spot::Widget(id)] => Some(id.clone()),
             _ => None,
         };
-        let lane = scale.of(LANE);
+        // The icon needs its room in small windows too.
+        let lane = scale.of(LANE).max(px(28.));
         let column = width_of(self.shape) / f32::from(self.shape.dials.max(1));
         let links = (0..self.shape.dials).map(|dial| {
             let middle = (f32::from(dial) + 0.5) * column;
