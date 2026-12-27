@@ -7,7 +7,9 @@
 use std::path::Path;
 
 use gpui::{Animation, AnimationExt, AnyElement, ClickEvent, Div, PathPromptOptions, div};
+use usrdeck_core::draw::{Area, Drawing, Shape as Figure};
 use usrdeck_core::show::{Change as Turn, ChangeKind, Show, Slide, Stretch};
+use usrdeck_render::{Morph, Scene};
 
 use super::inspector::{Key, ROW, drop_button, row, tool};
 use super::*;
@@ -19,7 +21,7 @@ use crate::widgets::{button, heading, keyboard, mono, reset_slot, segment, segme
 /// Seconds for a new slideshow.
 const EVERY: u32 = 10;
 
-const KINDS: [(ChangeKind, &str); 8] = [
+const KINDS: [(ChangeKind, &str); 9] = [
     (ChangeKind::None, "None"),
     (ChangeKind::Fade, "Fade"),
     (ChangeKind::SlideLeft, "Slide left"),
@@ -28,9 +30,28 @@ const KINDS: [(ChangeKind, &str); 8] = [
     (ChangeKind::SlideDown, "Slide down"),
     (ChangeKind::Cover, "Cover"),
     (ChangeKind::KeyByKey, "Key by key"),
+    (ChangeKind::Morph, "Morph"),
 ];
 
 const SPEEDS: [(u32, &str); 3] = [(150, "Fast"), (300, "Normal"), (800, "Slow")];
+/// Longer, because one wants to follow what moves.
+const MORPH_SPEEDS: [(u32, &str); 3] = [(300, "Fast"), (600, "Normal"), (1200, "Slow")];
+
+fn speeds_of(kind: ChangeKind) -> [(u32, &'static str); 3] {
+    match kind {
+        ChangeKind::Morph => MORPH_SPEEDS,
+        _ => SPEEDS,
+    }
+}
+
+/// A fast change stays a fast one.
+fn set_kind(change: &mut Turn, kind: ChangeKind) {
+    let speeds = speeds_of(change.kind);
+    if let Some(ix) = speeds.iter().position(|(ms, _)| *ms == change.ms) {
+        change.ms = speeds_of(kind)[ix].0;
+    }
+    change.kind = kind;
+}
 
 fn name_of_kind(kind: ChangeKind) -> &'static str {
     let mut kinds = KINDS.iter();
@@ -100,7 +121,7 @@ impl Editor {
         spots.any(|spot| show_of(page, std::slice::from_ref(spot)).is_some())
     }
 
-    fn slide_of(&self, show: &Show) -> usize {
+    pub(super) fn slide_of(&self, show: &Show) -> usize {
         let open = self.document.open_slide(&show.id);
         open.min(show.slides.len().saturating_sub(1))
     }
@@ -217,6 +238,20 @@ impl Editor {
             };
             self.link.send(Call::Command(command));
         }
+    }
+
+    /// None: as long as the slideshow says.
+    pub(super) fn set_stay(&mut self, name: &str, stay: Option<u32>, cx: &mut Context<Self>) {
+        let Some(open) = self.chosen_show().map(|show| self.slide_of(show)) else {
+            return;
+        };
+        let set = |show: &mut Show| {
+            let stay = stay.filter(|stay| Some(*stay) != show.every);
+            if let Some(slide) = show.slides.get_mut(open) {
+                slide.stay = stay;
+            }
+        };
+        self.change_show(name, set, cx);
     }
 
     fn step_slide(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -411,6 +446,8 @@ impl Editor {
     ) -> Option<Div> {
         let show = self.chosen_show()?;
         let (open, count) = (self.slide_of(show), show.slides.len());
+        // It does nothing when the slides change only by hand.
+        let own_time = |index: usize| show.slide(index)?.stay.filter(|_| show.every.is_some());
         let slides = (0..count).map(|index| {
             let is_open = index == open;
             let slide = div()
@@ -434,18 +471,37 @@ impl Editor {
                             .hover(|slide| slide.bg(theme.hover).text_color(theme.text))
                     }
                 })
+                .gap(px(6.))
                 .child(mono((index + 1).to_string()))
+                .children(own_time(index).map(|time| {
+                    mono(format!("{time} s"))
+                        .text_size(px(11.))
+                        .text_color(theme.muted)
+                }))
                 .on_click(cx.listener(move |this, _, _, cx| this.go_to_slide(index, cx)));
             keyboard(slide, theme)
         });
         let slides: Vec<_> = slides.collect();
+        let time = show.every.map(|_| {
+            div()
+                .id("time of the slide")
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(2.))
+                .tooltip(tip("How long this slide stays"))
+                .child(div().pr(px(6.)).text_color(theme.muted).child("Seconds"))
+                .child(self.number_box(Key::Stay, theme, window, cx).w(px(96.)))
+                .child(self.reset_slot(Key::Stay, theme, cx))
+        });
         let step = |id: &'static str, icon: Icon, text: &'static str, by: isize| {
             tool(id, icon, theme)
                 .tooltip(tip(text))
                 .on_click(cx.listener(move |this, _, _, cx| this.step_slide(by, cx)))
         };
         let is_open = self.show_open;
-        let bar = div()
+        let slides = div()
+            .min_w_0()
             .flex()
             .items_center()
             .gap(px(4.))
@@ -475,8 +531,14 @@ impl Editor {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.add_slides(vec![Slide::default()], cx);
                     })),
-            )
-            .child(div().flex_1())
+            );
+        let tools = div()
+            .ml_auto()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(4.))
+            .children(time)
             .child(
                 tool("slide menu", Icon::DotsThree, theme)
                     .tooltip(tip("Change this slide"))
@@ -493,6 +555,9 @@ impl Editor {
                         cx.notify();
                     })),
             );
+        // In a narrow window the tools go below the slides.
+        let bar = div().flex().flex_wrap().items_center().gap(px(4.));
+        let bar = bar.child(slides).child(tools);
         let settings = is_open.then(|| self.show_settings(show, open, theme, window, cx));
         Some(
             div()
@@ -593,7 +658,11 @@ impl Editor {
                         editor.update(cx, |this, cx| {
                             this.document.end_field();
                             this.replay += 1;
-                            this.change_show("change", |show| show.change.kind = value, cx);
+                            this.change_show(
+                                "change",
+                                |show| set_kind(&mut show.change, value),
+                                cx,
+                            );
                         });
                     })
                     .checked(value == kind)
@@ -602,7 +671,7 @@ impl Editor {
             },
         ));
         let ms = show.change.ms;
-        let speeds = segments("speeds", theme).children(SPEEDS.map(|(value, name)| {
+        let speeds = segments("speeds", theme).children(speeds_of(kind).map(|(value, name)| {
             segment(name, value == ms, theme).on_click(cx.listener(move |this, _, _, cx| {
                 this.document.end_field();
                 this.replay += 1;
@@ -645,6 +714,14 @@ impl Editor {
             .child(row("Next slide", "", theme).child(when).children(hint))
             .children(seconds)
             .child(row("Change", "", theme).child(choose).child(replay))
+            .when(kind == ChangeKind::Morph, |settings| {
+                settings.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.muted)
+                        .child("Works best when both slides have the same kind of widget."),
+                )
+            })
             .when(kind != ChangeKind::None, |settings| {
                 settings.child(row("Speed", "", theme).child(speeds))
             })
@@ -679,6 +756,9 @@ fn preview(change: Turn, replay: usize, theme: Theme) -> AnyElement {
     } else {
         u64::from(change.ms.max(1))
     };
+    if change.kind == ChangeKind::Morph {
+        return morph_preview((width, PITCH), ms, replay, theme);
+    }
     let slide = move |is_new: bool, left: f32, top: f32| {
         let color = if is_new { theme.accent } else { theme.track };
         div()
@@ -744,6 +824,68 @@ fn preview(change: Turn, replay: usize, theme: Theme) -> AnyElement {
         .h(px(PITCH))
         .children(cells)
         .into_any_element()
+}
+
+/// A square and a bar that change places, moved by the same code as on the deck.
+fn morph_preview((width, height): (f32, f32), ms: u64, replay: usize, theme: Theme) -> AnyElement {
+    let hex = |color: gpui::Rgba| {
+        let part = |part: f32| (part * 255.).round() as u8;
+        let (red, green, blue) = (part(color.r), part(color.g), part(color.b));
+        format!("#{red:02x}{green:02x}{blue:02x}")
+    };
+    let shape = |(x, y, width, height): (f32, f32, f32, f32), color| Figure::Box {
+        area: Area {
+            x,
+            y,
+            width,
+            height,
+        },
+        color: hex(color),
+        radius: 4.,
+    };
+    let scene = |shapes| Scene {
+        drawing: Drawing {
+            shapes,
+            ..Drawing::default()
+        },
+        width: width as u32,
+        height: height as u32,
+        is_clear: false,
+    };
+    let (quiet, strong) = (theme.track, theme.accent);
+    let from = [
+        shape((3., 3., 26., 26.), quiet),
+        shape((37., 11., 56., 10.), strong),
+    ];
+    let to = [
+        shape((67., 3., 26., 26.), strong),
+        shape((3., 3., 56., 26.), quiet),
+    ];
+    let morph = Morph::new(scene(from.to_vec()), scene(to.to_vec()));
+    let picture = div().relative().w(px(width)).h(px(height));
+    let Some(morph) = morph else {
+        return picture.into_any_element();
+    };
+    let draw = move |picture: Div, part: f32| {
+        let shapes = morph.at(part).drawing.shapes.into_iter();
+        let shapes = shapes.filter_map(|shape| {
+            let Figure::Box {
+                area,
+                color,
+                radius,
+            } = shape
+            else {
+                return None;
+            };
+            let shape = div().absolute().left(px(area.x)).top(px(area.y));
+            let shape = shape.w(px(area.width)).h(px(area.height));
+            Some(shape.rounded(px(radius)).bg(theme::color(&color)?))
+        });
+        picture.children(shapes)
+    };
+    let name = SharedString::from(format!("morph {ms} {replay}"));
+    let time = Animation::new(Duration::from_millis(ms));
+    picture.with_animation(name, time, draw).into_any_element()
 }
 
 #[cfg(test)]

@@ -40,6 +40,8 @@ pub(super) enum Key {
     FolderName,
     /// The seconds of a slideshow.
     Every,
+    /// Those of the open slide.
+    Stay,
     Setting(SettingKey),
 }
 
@@ -75,6 +77,7 @@ impl Key {
             Self::ShowName => "show name".into(),
             Self::FolderName => "folder name".into(),
             Self::Every => "every".into(),
+            Self::Stay => "stay".into(),
             Self::Setting(key) => format!("setting {}", key.name()),
         }
     }
@@ -341,6 +344,11 @@ impl Editor {
                 let every = self.chosen_show().and_then(|show| show.every);
                 every.map_or_else(String::new, |every| every.to_string())
             }
+            Key::Stay => {
+                let show = self.chosen_show();
+                let stay = show.and_then(|show| show.time_of(self.slide_of(show)));
+                stay.map_or_else(String::new, |stay| stay.to_string())
+            }
             Key::Setting(key) => match (self.owner(key.extra.as_deref()), self.field_of(key)) {
                 (Some(item), Some(field)) => value_text(&value_of(item, field)),
                 _ => String::new(),
@@ -350,7 +358,7 @@ impl Editor {
 
     fn means_the_same(&self, key: &Key, one: &str, other: &str) -> bool {
         let is_number = match key {
-            Key::X | Key::Width | Key::Every => true,
+            Key::X | Key::Width | Key::Every | Key::Stay => true,
             Key::Accent | Key::Color | Key::Background => {
                 return read_color(one) == read_color(other);
             }
@@ -376,7 +384,7 @@ impl Editor {
         }
         let show = self.chosen_show().map(|show| show.id.clone());
         if show.is_some() {
-            keys.extend([Key::ShowName, Key::Every]);
+            keys.extend([Key::ShowName, Key::Every, Key::Stay]);
         }
         if let Some(item) = self.only_item() {
             keys.push(Key::Title);
@@ -494,6 +502,11 @@ impl Editor {
                 button.look.title.as_ref()?;
                 Some(self.name_of(button))
             }
+            Key::Stay => {
+                let show = self.chosen_show()?;
+                show.slide(self.slide_of(show))?.stay?;
+                Some(format!("{} s", show.every?))
+            }
             Key::X | Key::Width | Key::ShowName | Key::FolderName | Key::Every => None,
             Key::Setting(key) => {
                 let (item, field) = (self.owner(key.extra.as_deref())?, self.field_of(key)?);
@@ -534,6 +547,7 @@ impl Editor {
             Key::Color => self.change_item(&name, |item| item.look.color = None, cx),
             Key::Background => self.change_item(&name, |item| item.look.background = None, cx),
             Key::ButtonTitle(id) => self.change_button(&name, id, |look| look.title = None, cx),
+            Key::Stay => self.set_stay(&name, None, cx),
             Key::X | Key::Width | Key::ShowName | Key::FolderName | Key::Every => {}
             Key::Setting(key) => self.unset(&name, key, cx),
         }
@@ -679,6 +693,13 @@ impl Editor {
                 }
             }
             Key::ShowName => self.change_show(&name, |show| show.name = text.trim().into(), cx),
+            Key::Stay => {
+                let stay = text.trim().parse::<u32>().ok();
+                let Some(stay) = stay.filter(|stay| (1..=MOST_SECONDS).contains(stay)) else {
+                    return false;
+                };
+                self.set_stay(&name, Some(stay), cx);
+            }
             Key::Every => {
                 let every = text.trim().parse::<u32>().ok();
                 let Some(every) = every.filter(|every| (1..=MOST_SECONDS).contains(every)) else {
@@ -741,7 +762,7 @@ impl Editor {
         let (min, max, step) = match key {
             Key::X => (0., f64::from(u32::MAX), 10.),
             Key::Width => (f64::from(strip::MIN_WIDTH), f64::from(u32::MAX), 10.),
-            Key::Every => (1., f64::from(MOST_SECONDS), 1.),
+            Key::Every | Key::Stay => (1., f64::from(MOST_SECONDS), 1.),
             Key::Setting(setting) => match self.field_of(setting).map(|field| &field.kind) {
                 Some(FieldKind::Number { min, max, step }) => (*min, *max, *step),
                 _ => return,
@@ -754,6 +775,13 @@ impl Editor {
         if self.take_text(key, &text, cx) {
             self.refresh_fields(cx);
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn text_in(&self, is: impl Fn(&Key) -> bool, cx: &gpui::App) -> Option<String> {
+        let mut fields = self.fields.text.iter();
+        let field = fields.find(|field| is(&field.key))?;
+        Some(field.input.read(cx).text().to_string())
     }
 
     #[cfg(test)]
@@ -955,7 +983,7 @@ impl Editor {
             let text = match self.selected.as_slice() {
                 [] => "Nothing is selected.",
                 [Spot::Key(_)] => "This key is empty.",
-                [Spot::Dial(_)] => "This dial does nothing yet.",
+                [Spot::Dial(_)] => "This dial has no action of its own.",
                 [Spot::Gap(_)] => "This part of the touch strip is empty.",
                 [Spot::Background] => "Nothing lies behind the touch strip.",
                 _ => "These places are empty.",
@@ -967,6 +995,7 @@ impl Editor {
             };
             return body
                 .child(heading(text))
+                .children(self.control_line(theme, cx))
                 .child(div().text_color(theme.muted).child(hint))
                 .children(self.background_row(theme, cx))
                 .into_any_element();
@@ -1029,6 +1058,7 @@ impl Editor {
                 settings
             });
         body.child(title)
+            .children(self.control_line(theme, cx))
             .children(self.item_grants(item, theme, cx))
             .child(columns)
             .children(self.gestures(item, theme, window, cx))
@@ -1098,6 +1128,7 @@ impl Editor {
             .children(title)
             .child(icon)
             .children(self.dial_links(theme, cx))
+            .children(self.link_row(theme, cx))
     }
 
     /// What is rarely needed. Closed at first.

@@ -20,6 +20,10 @@ struct Tip(SharedString);
 
 impl Render for Tip {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        // It would cover the first entries of the menu that the button opened.
+        if crate::menu::is_open() {
+            return div().into_any_element();
+        }
         let theme = Theme::of(window);
         let tip = div()
             .px(px(10.))
@@ -33,7 +37,7 @@ impl Render for Tip {
             .font_family(SANS)
             .text_size(px(12.))
             .child(self.0.clone());
-        fade_in(tip, "tip")
+        fade_in(tip, "tip").into_any_element()
     }
 }
 

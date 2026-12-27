@@ -7,7 +7,7 @@ use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, siz
 use serde_json::json;
 use usrdeck_core::action::{Choice, Field, FieldKind};
 use usrdeck_core::ipc::Input as Press;
-use usrdeck_core::model::{DeckInfo, Gesture};
+use usrdeck_core::model::{DeckInfo, Gesture, Link};
 use usrdeck_core::provider::{Button as PluginButton, Options};
 
 use super::*;
@@ -170,7 +170,7 @@ pub(crate) fn open(cx: &mut TestAppContext) -> Test<'_> {
     // Icons are read outside of the test scheduler.
     cx.executor().allow_parking();
     cx.update(|cx| crate::keymap::apply(&Default::default(), cx));
-    let (link, calls) = Link::fake();
+    let (link, calls) = crate::link::Link::fake();
     let (news, receiver) = async_channel::unbounded();
     let file = std::env::temp_dir()
         .join(format!("usrdeck-editor-{}", spot::new_id()))
@@ -817,6 +817,7 @@ fn extras_have_their_own_settings_and_order(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_widget_without_a_dial_can_get_one(cx: &mut TestAppContext) {
     let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(1200.)));
     test.click("widget 200");
     test.click("link 1");
     assert!(test.page().strip[0].dials.is_empty());
@@ -1835,4 +1836,149 @@ fn code_runs_only_after_a_yes(cx: &mut TestAppContext) {
     test.click("button Run it");
     let expected = ("other".to_string(), vec![Permission::System]);
     assert_eq!(granted(test.calls()), Some(expected));
+}
+
+#[gpui::test]
+fn a_slide_stays_for_its_own_time(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.choose("key 0", "Make a slideshow");
+    let stays = |test: &mut Test<'_>| -> Vec<Option<u32>> {
+        test.show().slides.iter().map(|slide| slide.stay).collect()
+    };
+    let shown = |test: &mut Test<'_>| {
+        let is_stay = |key: &inspector::Key| *key == inspector::Key::Stay;
+        test.editor
+            .read_with(test.cx, |this, cx| this.text_in(is_stay, cx))
+    };
+    assert_eq!(shown(&mut test).as_deref(), Some("10"));
+    test.click("stay 1");
+    test.click("stay 1");
+    assert_eq!(stays(&mut test), [Some(12), None]);
+    test.click("slide 2");
+    assert_eq!(shown(&mut test).as_deref(), Some("10"));
+    test.click("slide 1");
+    assert_eq!(shown(&mut test).as_deref(), Some("12"));
+
+    // It goes along with its slide, and with a copy.
+    test.click("slide menu");
+    test.click("menu Move forward");
+    assert_eq!(stays(&mut test), [None, Some(12)]);
+    test.click("slide menu");
+    test.click("menu Duplicate slide");
+    assert_eq!(stays(&mut test), [None, Some(12), Some(12)]);
+    test.click("reset stay");
+    assert_eq!(stays(&mut test), [None, Some(12), None]);
+    assert!(!test.is_drawn("reset stay"));
+    test.keys("ctrl-z");
+    assert_eq!(stays(&mut test), [None, Some(12), Some(12)]);
+
+    // Nothing to wait for when somebody changes the slides by hand. The times stay saved.
+    test.click("choice Only by button");
+    assert!(!test.is_drawn("field stay"));
+    assert_eq!(stays(&mut test), [None, Some(12), Some(12)]);
+}
+
+#[gpui::test]
+fn morph_takes_longer(cx: &mut TestAppContext) {
+    use usrdeck_core::show::ChangeKind;
+    let mut test = open(cx);
+    test.choose("key 0", "Make a slideshow");
+    let choose = |test: &mut Test<'_>, name: &str| {
+        test.click("change");
+        test.click(&format!("menu {name}"));
+        let change = test.show().change;
+        (change.kind, change.ms)
+    };
+    assert_eq!(choose(&mut test, "Morph"), (ChangeKind::Morph, 600));
+    test.click("choice Slow");
+    assert_eq!(choose(&mut test, "Fade"), (ChangeKind::Fade, 800));
+}
+
+impl Test<'_> {
+    fn links(&mut self, spot: &Spot) -> Vec<Link> {
+        spot::item(&self.page(), spot).unwrap().links.clone()
+    }
+}
+
+#[gpui::test]
+fn a_free_dial_controls_a_key(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.click("key 1");
+    // Dial 2 has the widget.
+    test.click("link to Dial 2");
+    assert_eq!(test.links(&Spot::Key(1)), []);
+    assert!(!test.is_drawn("gestures"));
+    test.click("link to Dial 1");
+    assert_eq!(test.links(&Spot::Key(1)), [Link::Dial(0)]);
+    // The turns of the dial can do something else.
+    assert!(test.is_drawn("gesture Press") && test.is_drawn("gesture Turn"));
+
+    // From the dial, there is a way to the key.
+    test.click("dial 0");
+    assert_eq!(test.selected(), [Spot::Dial(0)]);
+    assert!(test.is_drawn("controls"));
+    test.click("button Go there");
+    assert_eq!(test.selected(), [Spot::Key(1)]);
+
+    // Another key cannot have the same one, and a copy does not take it.
+    test.click("key 0");
+    test.click("link to Dial 1");
+    assert_eq!(test.links(&Spot::Key(0)), []);
+    test.click("key 1");
+    test.keys("ctrl-d");
+    assert_eq!(test.links(&Spot::Key(2)), []);
+    // A moved one keeps it.
+    test.drag_to("key 1", "key 6", NONE);
+    assert_eq!(test.links(&Spot::Key(6)), [Link::Dial(0)]);
+
+    // An own action of the dial wins, and the link stays.
+    test.drag_to("action builtin/volume", "dial 0", NONE);
+    test.click("key 6");
+    assert!(test.is_drawn("link problem"));
+    assert_eq!(test.links(&Spot::Key(6)), [Link::Dial(0)]);
+    test.click("reset link");
+    assert_eq!(test.links(&Spot::Key(6)), []);
+    test.keys("ctrl-z");
+    assert_eq!(test.links(&Spot::Key(6)), [Link::Dial(0)]);
+}
+
+#[gpui::test]
+fn a_free_key_controls_a_widget(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    let widget = Spot::Widget("w".into());
+    test.click("widget 200");
+    test.click("link to Key 1");
+    assert_eq!(test.links(&widget), []);
+    test.click("link to Key 4");
+    assert_eq!(test.links(&widget), [Link::Key(3)]);
+    test.click("key 3");
+    assert_eq!(test.selected(), [Spot::Key(3)]);
+    assert!(test.is_drawn("controls"));
+
+    // Something that only shows a picture leaves the press to the widget.
+    test.drag_to("action ", "key 3", NONE);
+    assert_eq!(test.page().keys[&3].action, "");
+    assert!(test.is_drawn("controls"));
+    test.drag_to("action builtin/keys", "key 3", NONE);
+    assert!(!test.is_drawn("controls"));
+    test.click("widget 200");
+    assert!(test.is_drawn("link problem"));
+    test.click("link to Key 4");
+    assert_eq!(test.links(&widget), []);
+
+    // On a key it would mean nothing.
+    test.click("link to Key 6");
+    test.drag_to("widget 200", "key 7", NONE);
+    assert_eq!(test.links(&Spot::Key(7)), []);
+}
+
+#[gpui::test]
+fn no_dials_to_link_without_dials(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    let mut small = status("main");
+    let deck = small.deck.as_mut().unwrap();
+    (deck.dials, deck.strip) = (0, None);
+    test.tell(News::Status(small));
+    test.click("key 0");
+    assert!(!test.is_drawn("link places"));
 }

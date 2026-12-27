@@ -12,7 +12,7 @@ use gpui::{
 use usrdeck_core::crash;
 use usrdeck_core::deck::DeckSettings;
 use usrdeck_core::ipc::{RATES, SLOW_RATE};
-use usrdeck_core::units::{Data, Distance, Temperature, Units};
+use usrdeck_core::units::{Data, Distance, Rain, Temperature, Units, Wind};
 use usrdeck_core::version::version;
 
 use super::inspector::font_button;
@@ -866,6 +866,14 @@ impl Editor {
             Distance::Miles => "In your region: miles",
             _ => "In your region: km",
         };
+        let wind = match here.wind {
+            Wind::Mph => "In your region: mph",
+            _ => "In your region: km/h",
+        };
+        let rain = match here.rain {
+            Rain::Inch => "In your region: inches",
+            _ => "In your region: mm",
+        };
         let rows = vec![
             unit_row(
                 "Temperature",
@@ -890,6 +898,34 @@ impl Editor {
                 ],
                 units.distance,
                 |units, value| units.distance = value,
+                (narrow, theme),
+                cx,
+            ),
+            unit_row(
+                "Wind",
+                wind,
+                [
+                    ("Region", Wind::System),
+                    ("km/h", Wind::Kmh),
+                    ("mph", Wind::Mph),
+                    ("m/s", Wind::Ms),
+                    ("knots", Wind::Knots),
+                ],
+                units.wind,
+                |units, value| units.wind = value,
+                (narrow, theme),
+                cx,
+            ),
+            unit_row(
+                "Rain",
+                rain,
+                [
+                    ("Region", Rain::System),
+                    ("mm", Rain::Mm),
+                    ("inches", Rain::Inch),
+                ],
+                units.rain,
+                |units, value| units.rain = value,
                 (narrow, theme),
                 cx,
             ),

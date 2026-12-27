@@ -434,6 +434,60 @@ fn place_shots() {
     }
 }
 
+/// Links between places, and slides with their own time.
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn end_shots() {
+    use usrdeck_core::model::Link;
+    for (theme, width, height) in [
+        ("dark", 1180., 980.),
+        ("light", 1180., 980.),
+        ("light", 760., 900.),
+    ] {
+        let mut shots = Shots::new(theme, width, height);
+        shots.name += "-links";
+        shots.act(|this, _, cx| {
+            this.document.change_page(None, |page| {
+                for widget in &mut page.strip {
+                    widget.dials.retain(|dial| *dial != 3);
+                }
+                page.dials.remove(&3);
+                page.keys.remove(&6);
+                page.keys.get_mut(&0).unwrap().links = vec![Link::Dial(3)];
+                page.strip[0].item.links = vec![Link::Key(6)];
+            });
+            this.changed(cx);
+            this.select(vec![Spot::Key(0)], cx);
+        });
+        shots.settle(40);
+        shots.take("key");
+        shots.act(|this, _, cx| this.select(vec![Spot::Dial(3)], cx));
+        shots.take("dial");
+        shots.act(|this, _, cx| {
+            let id = this.document.page().unwrap().strip[0].item.id.clone();
+            this.select(vec![Spot::Widget(id)], cx);
+        });
+        shots.take("widget");
+        shots.act(|this, _, cx| {
+            this.select(vec![Spot::Key(1), Spot::Key(2)], cx);
+            this.make_show(cx);
+            this.set_stay("stay", Some(25), cx);
+            let morph = |show: &mut usrdeck_core::show::Show| {
+                show.change.kind = usrdeck_core::show::ChangeKind::Morph;
+                show.change.ms = 600;
+            };
+            this.change_show("change", morph, cx);
+        });
+        shots.take("slides");
+        shots.act(|this, window, cx| {
+            for _ in 0..6 {
+                this.undo(&Undo, window, cx);
+            }
+        });
+        shots.settle(20);
+    }
+}
+
 /// The list of plugins with options, a question and permissions.
 #[test]
 #[ignore = "needs a simulated deck, see above"]

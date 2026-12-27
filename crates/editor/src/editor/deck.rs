@@ -221,9 +221,21 @@ impl Editor {
             .size(size)
             .rounded(px(10.));
         let Some(item) = item else {
-            // The picture of a slide.
-            let picture = self.chosen_or_any_show(key);
-            let picture = picture.and_then(|show| self.pictures.get(&empty_key(&show, key)));
+            let page = self.document.page();
+            let controlled = self.controlled(&spot);
+            // Of a slide, or of a widget that it controls.
+            let has_picture = controlled.is_some() || self.is_on_picture(key);
+            let picture = page.filter(|_| has_picture);
+            let picture = picture.and_then(|page| self.pictures.get(&empty_key(page, key)));
+            let note = self.control_note(&spot);
+            let controlled = controlled.filter(|_| picture.is_none());
+            // Dim, because it belongs to the widget.
+            let icon = controlled.map(|item| {
+                let icon = self.icon_of(item)(f32::from(size) * 0.4, rgb(0xf2f2f2));
+                div().opacity(0.4).child(icon)
+            });
+            let tile = tile.children(icon);
+            let tile = tile.when_some(note, |tile, note| tile.tooltip(tip(note)));
             return tile.children(picture.map(|picture| {
                 img(Arc::clone(&picture.image))
                     .size(size - px(2.))
@@ -237,12 +249,12 @@ impl Editor {
             .on_drag(Dragged::Item(spot), ghost)
     }
 
-    /// The slideshow of a key when its open slide has a picture.
-    fn chosen_or_any_show(&self, key: u8) -> Option<String> {
-        let show = self.document.page()?.show_on_key(key)?;
-        let show = self.document.show(&show.id)?;
-        let slide = show.slide(self.document.open_slide(&show.id))?;
-        slide.picture.is_some().then(|| show.id.clone())
+    /// Whether the open slide of a slideshow has a picture behind this key.
+    fn is_on_picture(&self, key: u8) -> bool {
+        let show = self.document.page().and_then(|page| page.show_on_key(key));
+        let show = show.and_then(|show| self.document.show(&show.id));
+        let slide = show.and_then(|show| show.slide(self.document.open_slide(&show.id)));
+        slide.is_some_and(|slide| slide.picture.is_some())
     }
 
     /// Whether a key belongs to a slideshow or is on all pages.
@@ -251,9 +263,27 @@ impl Editor {
             return Some(self.show_mark(show, ("show on key", usize::from(key)), theme));
         }
         let item = page.keys.get(&key)?;
-        self.document
-            .is_pinned(&item.id)
-            .then(|| pin_mark(("pin on key", usize::from(key)), theme))
+        if self.document.is_pinned(&item.id) {
+            return Some(pin_mark(("pin on key", usize::from(key)), theme));
+        }
+        self.link_mark(&Spot::Key(key), ("link of key", usize::from(key)), theme)
+    }
+
+    /// The sign of an item that a dial or key somewhere else controls.
+    fn link_mark(
+        &self,
+        spot: &Spot,
+        id: impl Into<gpui::ElementId>,
+        theme: Theme,
+    ) -> Option<Stateful<Div>> {
+        let note = self.link_note(spot)?;
+        let color = if self.selected.contains(spot) {
+            theme.accent
+        } else {
+            theme.muted
+        };
+        let mark = div().id(id).child(Icon::LinkSimple.draw(MARK, color));
+        Some(mark.tooltip(tip(note)))
     }
 
     fn show_mark(
@@ -282,6 +312,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let is_selected = self.selected.contains(&target_spot);
+        let is_end = !is_selected && self.is_other_end(&target_spot);
         let (menu_spot, file_spot) = (spot.clone(), spot.clone());
         let border = if theme.dark { theme.border } else { rgb(OFF) };
         div()
@@ -300,6 +331,9 @@ impl Editor {
             })
             .when(is_selected, |tile| {
                 tile.shadow(ring(theme.accent, theme.raised))
+            })
+            .when(is_end, |tile| {
+                tile.shadow(ring(Self::end_color(theme), theme.raised))
             })
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
@@ -417,6 +451,24 @@ impl Editor {
                 .left(scale.of((widget.x + widget.width) as f32) - px(MARK + 2.))
             })
             .collect();
+        let links = page.strip.iter().filter_map(|widget| {
+            let id = &widget.item.id;
+            let name = SharedString::from(format!("link of {id}"));
+            let mark = self.link_mark(&Spot::Widget(id.clone()), name, theme)?;
+            // Beside the pin.
+            let pin = if self.document.is_pinned(id) {
+                MARK + 6.
+            } else {
+                0.
+            };
+            let right = scale.of((widget.x + widget.width) as f32);
+            Some(
+                mark.absolute()
+                    .top(px(-MARK - 4.))
+                    .left(right - px(MARK + 2. + pin)),
+            )
+        });
+        let links: Vec<_> = links.collect();
         let has_picture = page.strip_background.is_some()
             || page.shows.iter().any(|show| {
                 let open = self.document.open_slide(&show.id);
@@ -460,6 +512,7 @@ impl Editor {
             .children(lines)
             .children(marks)
             .children(pins)
+            .children(links)
             .children(gap.map(|gap| {
                 mark(gap)
                     .shadow(ring(theme.accent, theme.raised))
@@ -598,6 +651,9 @@ impl Editor {
             })
             .when(is_selected, |tile| {
                 tile.shadow(ring(theme.accent, theme.raised))
+            })
+            .when(!is_selected && self.is_other_end(&spot), |tile| {
+                tile.shadow(ring(Self::end_color(theme), theme.raised))
             })
             .child(self.face(&widget.item, scale, height))
             .on_click(
@@ -775,13 +831,38 @@ impl Editor {
                     knob.child(self.icon_of(item)(inner, color.unwrap_or(rgb(0xf2f2f2))))
                         .on_drag(Dragged::Item(Spot::Dial(dial)), ghost)
                 }
-                None => knob,
+                None => {
+                    let spot = Spot::Dial(dial);
+                    let controlled = self.controlled(&spot).map(|item| {
+                        let icon = self.icon_of(item)(inner, rgb(0xf2f2f2));
+                        div().opacity(0.4).child(icon)
+                    });
+                    let knob = knob.children(controlled);
+                    let note = self.control_note(&spot);
+                    knob.when_some(note, |knob, note| knob.tooltip(tip(note)))
+                }
             };
-            div()
-                .w(scale.of(column))
-                .flex()
-                .justify_center()
-                .child(knob)
+            let place = Spot::Dial(dial);
+            let ring = if self.selected.contains(&place) {
+                Some(theme.accent)
+            } else {
+                self.is_other_end(&place).then(|| Self::end_color(theme))
+            };
+            // A shadow around a circle would not be round.
+            let ring = ring.map(|color| {
+                div()
+                    .absolute()
+                    .inset(px(-4.))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(color)
+            });
+            div().w(scale.of(column)).flex().justify_center().child(
+                div()
+                    .relative()
+                    .children(ring)
+                    .child(knob.shadow(Vec::new())),
+            )
         });
         let dials: Vec<_> = dials.collect();
         div().flex().flex_none().children(dials)

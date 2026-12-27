@@ -203,6 +203,14 @@ pub fn copy_of(item: &Item) -> Item {
     item
 }
 
+/// A copy on the same page. Two items cannot have the same dial or key.
+pub fn copy_beside(item: &Item) -> Item {
+    Item {
+        links: Vec::new(),
+        ..copy_of(item)
+    }
+}
+
 /// Moves or copies one item. Two items change places when both fit there.
 pub fn move_item(
     page: &mut Page,
@@ -216,19 +224,23 @@ pub fn move_item(
     if from == to {
         return None;
     }
-    let moved = item(page, from)?.clone();
+    let mut moved = item(page, from)?.clone();
     let stays_in_kind = from.place() == to.place();
     if !stays_in_kind && !fits(&moved, to.place()) {
         return None;
     }
+    if !stays_in_kind {
+        // A key is linked to a dial, and a widget to a key.
+        moved.links.clear();
+    }
     if copy {
-        return put(page, strip, to, copy_of(&moved), width);
+        return put(page, strip, to, copy_beside(&moved), width);
     }
     if let (Spot::Widget(one), Spot::Widget(other)) = (from, to) {
         strip::swap(page, strip?, one, other);
         return Some(from.clone());
     }
-    let Some(other) = item(page, to).cloned() else {
+    let Some(mut other) = item(page, to).cloned() else {
         let mut after = page.clone();
         remove(&mut after, from);
         let spot = put(&mut after, strip, to, moved, width)?;
@@ -237,6 +249,9 @@ pub fn move_item(
     };
     if !stays_in_kind && !fits(&other, from.place()) {
         return None;
+    }
+    if !stays_in_kind {
+        other.links.clear();
     }
     // Afterwards the ids are at other places, so the one that is named by its id goes first.
     if matches!(from, Spot::Widget(_)) {
@@ -267,7 +282,7 @@ pub fn move_keys(
     if copy {
         let copies: Vec<_> = keys
             .iter()
-            .map(|key| page.keys.get(key).map(copy_of))
+            .map(|key| page.keys.get(key).map(copy_beside))
             .collect();
         for (target, item) in targets.iter().zip(copies) {
             if let Some(item) = item {
@@ -373,7 +388,7 @@ pub fn paste(
             }
             other => other.clone(),
         };
-        let new = put(page, shape.strip, &spot, copy_of(&one.item), wanted);
+        let new = put(page, shape.strip, &spot, copy_beside(&one.item), wanted);
         return new.into_iter().collect();
     }
     let first_key = items
@@ -398,7 +413,7 @@ pub fn paste(
             Place::Dial => continue,
             Place::Strip => Spot::Gap(copied.at + copied.width / 2),
         };
-        let item = copy_of(&copied.item);
+        let item = copy_beside(&copied.item);
         new.extend(put(page, shape.strip, &spot, item, copied.width));
     }
     new
@@ -408,7 +423,7 @@ pub fn paste(
 pub fn duplicate(page: &mut Page, shape: Shape, spots: &[Spot]) -> Vec<Spot> {
     let mut new = Vec::new();
     for spot in spots {
-        let Some(item) = item(page, spot).map(copy_of) else {
+        let Some(item) = item(page, spot).map(copy_beside) else {
             continue;
         };
         let free = |from: u8, count: u8, used: &dyn Fn(u8) -> bool| {

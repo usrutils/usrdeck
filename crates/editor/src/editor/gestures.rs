@@ -5,7 +5,7 @@
 //! below a clock.
 
 use gpui::{AnyElement, Div, Stateful, div};
-use usrdeck_core::model::{Extra, Gesture};
+use usrdeck_core::model::{Extra, Gesture, Link};
 
 use super::drag::{Dragged, target};
 use super::inspector::{LABEL, ROW, row, tool};
@@ -26,6 +26,12 @@ fn name_of_gesture(gesture: Gesture) -> &'static str {
 
 fn needs_dial(gesture: Gesture) -> bool {
     matches!(gesture, Gesture::Press | Gesture::Turn)
+}
+
+/// It sends its turns and presses to the item on a key, which can have other actions for them.
+fn has_linked_dial(item: &Item) -> bool {
+    let mut links = item.links.iter();
+    links.any(|link| matches!(link, Link::Dial(_)))
 }
 
 /// The neighbor that has the same gesture. The others are somewhere between.
@@ -144,8 +150,12 @@ impl Editor {
                 &[Gesture::Press, Gesture::Turn, Gesture::Tap, Gesture::Swipe],
                 "The widget itself",
             ),
+            [Spot::Key(_)] if has_linked_dial(item) => {
+                (&[Gesture::Press, Gesture::Turn], "The action itself")
+            }
             _ => return None,
         };
+        let is_key = matches!(self.selected.as_slice(), [Spot::Key(_)]);
         let widget = self.chosen_widget();
         let has_dial = widget.is_none_or(|widget| !widget.dials.is_empty());
         let shown = gestures.iter().filter(|gesture| {
@@ -173,7 +183,11 @@ impl Editor {
                 .child(segments("first dial", theme).children(dials))
         });
         let what = if widget.is_some() { "widget" } else { "action" };
-        let note = format!("An action here replaces what the {what} does itself.");
+        let note = if is_key {
+            "For the linked dial. The key itself keeps its action.".to_string()
+        } else {
+            format!("An action here replaces what the {what} does itself.")
+        };
         Some(
             div()
                 .debug_selector(|| "gestures".into())

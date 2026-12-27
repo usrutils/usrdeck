@@ -169,7 +169,7 @@ impl Editor {
         let (item, from) = match dragged {
             Dragged::Action(info) => (hold_menu::new_widget(info), None),
             Dragged::Item(spot) => match self.item(spot) {
-                Some(item) if copy => (spot::copy_of(item), None),
+                Some(item) if copy => (spot::copy_beside(item), None),
                 Some(item) => (item.clone(), Some(spot.clone())),
                 None => return,
             },

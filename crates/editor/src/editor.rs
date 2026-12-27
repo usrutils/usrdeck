@@ -52,6 +52,7 @@ mod gestures;
 mod grants;
 mod hold_menu;
 mod inspector;
+mod links;
 mod menus;
 mod plugins;
 mod settings_page;
@@ -398,7 +399,8 @@ impl Editor {
                 }
                 self.changed(cx);
             }
-            News::Actions(actions) => {
+            News::Actions(mut actions) => {
+                actions.push(only_a_look());
                 self.icons
                     .want(actions.iter().map(|action| &*action.icon), cx);
                 self.actions = Rc::new(actions);
@@ -433,13 +435,10 @@ impl Editor {
                     return;
                 };
                 let id = match page.keys.get(&key) {
-                    Some(item) => Some(item.id.clone()),
-                    // The picture of the slide shows through.
-                    None => page.show_on_key(key).map(|show| empty_key(&show.id, key)),
+                    Some(item) => item.id.clone(),
+                    None => empty_key(&page, key),
                 };
-                if let Some(id) = id {
-                    self.keep_picture(id, picture, cx);
-                }
+                self.keep_picture(id, picture, cx);
             }
             News::Input(press) => self.pressed_on_deck(press, cx),
             News::ActionFailed { item, message } => {
@@ -1431,6 +1430,24 @@ impl Editor {
 const NUDGE: i64 = 10;
 
 /// With the defaults of its fields, so the action never has to guess.
+/// An item without an action. The daemon draws it and leaves it at that.
+fn only_a_look() -> ActionInfo {
+    ActionInfo {
+        id: String::new(),
+        name: "Picture or text".into(),
+        category: "Look".into(),
+        note: "Only shows its icon, title and colors".into(),
+        icon: "ph-bold:text-aa".into(),
+        places: vec![Place::Key, Place::Strip],
+        width: 200,
+        fields: Vec::new(),
+        settings_page: None,
+        help: None,
+        menu: None,
+        ignores_press: true,
+    }
+}
+
 fn new_item(action: &ActionInfo) -> Item {
     let settings = action
         .fields
@@ -1450,8 +1467,13 @@ fn new_item(action: &ActionInfo) -> Item {
 }
 
 /// The name of the picture on a key without an item.
-fn empty_key(show: &str, key: u8) -> String {
-    format!("{show} {key}")
+fn empty_key(page: &Page, key: u8) -> String {
+    match page.show_on_key(key) {
+        // The picture of the slide shows through.
+        Some(show) => format!("{} {key}", show.id),
+        // Something else is linked to it.
+        None => format!("key {key} of {}", page.id),
+    }
 }
 
 /// The name of the picture of everything on the strip.

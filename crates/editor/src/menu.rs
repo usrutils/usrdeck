@@ -6,6 +6,7 @@
 //! The owner keeps an `Option<Entity<Menu>>`, renders it as a child and drops it on
 //! `DismissEvent`.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -256,6 +257,21 @@ pub struct Menu {
     previous_focus: Option<FocusHandle>,
 }
 
+thread_local! {
+    static OPEN: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Whether there is a menu in any window.
+pub fn is_open() -> bool {
+    OPEN.get() > 0
+}
+
+impl Drop for Menu {
+    fn drop(&mut self) {
+        OPEN.set(OPEN.get().saturating_sub(1));
+    }
+}
+
 impl EventEmitter<DismissEvent> for Menu {}
 
 impl Focusable for Menu {
@@ -286,6 +302,7 @@ impl Menu {
             }
         })
         .detach();
+        OPEN.set(OPEN.get() + 1);
         Self {
             levels: vec![Level::new(&items, 0, window)],
             items,
