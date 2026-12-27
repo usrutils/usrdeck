@@ -4,10 +4,7 @@
 //! The sign-in: OAuth2 with PKCE for a public client, so there is no secret of the application.
 //! Nothing here has `Debug`, so no token gets into a log or a crash report by accident.
 
-use std::fs;
-use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -19,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ureq::Agent;
 use ureq::tls::TlsConfig;
+use usrdeck_core::file::Problem;
+use usrdeck_core::file::kinds::SIGN_IN;
 
 pub const DISCORD: &str = "https://discord.com/api/oauth2";
 const PATIENCE: Duration = Duration::from_secs(15);
@@ -176,48 +175,36 @@ pub fn revoke(server: &str, old: &Token) -> bool {
     reply.is_ok_and(|(status, _)| status == 200)
 }
 
-/// A file that only the user can read. It is complete at every time.
-pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder)?;
-    }
-    let unfinished = path.with_extension("part");
-    // One from a crash could have other rights, or be a link.
-    let _ = fs::remove_file(&unfinished);
-    let mut options = fs::File::options();
-    let mut file = options
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(&unfinished)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    fs::rename(&unfinished, path)
-}
-
 /// Where the tokens are kept.
 pub struct Safe {
     file: PathBuf,
     pub token: Option<Token>,
+    /// Why the file cannot be used, for the log.
+    pub problem: Option<String>,
 }
 
 impl Safe {
     pub fn open(file: PathBuf) -> Self {
-        let read = fs::read(&file).unwrap_or_default();
+        let (token, problem) = match SIGN_IN.load(&file) {
+            Ok(token) => (Some(token), None),
+            Err(Problem::Missing) => (None, None),
+            // The text of the parser could have a part of a token in it.
+            Err(Problem::Broken(_)) => (None, Some("The saved sign-in is broken".into())),
+            Err(problem) => (None, Some(format!("The saved sign-in: {problem}"))),
+        };
         Self {
             file,
-            token: serde_json::from_slice(&read).ok(),
+            token,
+            problem,
         }
     }
 
-    pub fn put(&mut self, token: Token) -> std::io::Result<()> {
-        let text = serde_json::to_vec(&token);
-        self.token = Some(token);
-        write_private(&self.file, &text?)
+    pub fn put(&mut self, token: Token) -> Result<(), String> {
+        SIGN_IN.save(&self.file, self.token.insert(token))
     }
 
     pub fn take(&mut self) -> Option<Token> {
-        let _ = fs::remove_file(&self.file);
+        let _ = SIGN_IN.remove(&self.file);
         self.token.take()
     }
 }
@@ -226,6 +213,7 @@ impl Safe {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::fs;
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
@@ -256,6 +244,22 @@ mod tests {
         assert!(again.token == Some(new));
         again.take();
         assert!(!file.exists() && again.token.is_none());
+    }
+
+    #[test]
+    fn a_newer_sign_in_stays() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("discord.json");
+        let newer = r#"{"format":99,"app":"99-rwx"}"#;
+        fs::write(&file, newer).unwrap();
+        let mut safe = Safe::open(file.clone());
+        assert!(safe.token.is_none());
+        assert!(safe.problem.take().unwrap().contains("newer version"));
+        let body = json!({"access_token": "a", "refresh_token": "r", "expires_in": 604_800});
+        let new = token("1", &body).ok().unwrap();
+        assert!(safe.put(new).unwrap_err().contains("newer version"));
+        safe.take();
+        assert_eq!(fs::read_to_string(&file).unwrap(), newer);
     }
 
     #[test]

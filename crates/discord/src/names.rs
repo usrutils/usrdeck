@@ -4,11 +4,11 @@
 //! The names of the channels and people that the user chose for an item, so the item still has a
 //! name when Discord is closed. The profile has only their ids. No other names are saved.
 
-use std::fs;
 use std::path::PathBuf;
 
+use usrdeck_core::file::kinds::{List, PRIVATE_NAMES};
+
 use crate::actions::Choices;
-use crate::token::write_private;
 
 const MOST: usize = 100;
 
@@ -20,10 +20,10 @@ pub struct Names {
 
 impl Names {
     pub fn load(file: PathBuf) -> Self {
-        let read = fs::read(&file).unwrap_or_default();
+        let read: List = PRIVATE_NAMES.load(&file).unwrap_or_default();
         Self {
             file,
-            list: serde_json::from_slice(&read).unwrap_or_default(),
+            list: read.list,
         }
     }
 
@@ -37,14 +37,15 @@ impl Names {
         let old = self.list.len().saturating_sub(MOST);
         self.list.drain(..old);
         // Without the file only the names are missing the next time.
-        if let Ok(text) = serde_json::to_vec(&self.list) {
-            let _ = write_private(&self.file, &text);
-        }
+        let list = List {
+            list: self.list.clone(),
+        };
+        let _ = PRIVATE_NAMES.save(&self.file, &list);
     }
 
     pub fn clear(&mut self) {
         self.list.clear();
-        let _ = fs::remove_file(&self.file);
+        let _ = PRIVATE_NAMES.remove(&self.file);
     }
 
     /// Those that Discord has now, and the saved one for `chosen` if it is not among them.

@@ -174,10 +174,14 @@ const EVENTS: [&[&str]; 2] = [
 
 impl Engine {
     pub fn new(out: Out, own: Sender<Event<Own>>, places: Places) -> Self {
+        let safe = Safe::open(places.state.join("discord.json"));
+        if let Some(problem) = &safe.problem {
+            out.log(problem);
+        }
         Self {
             out,
             own,
-            safe: Safe::open(places.state.join("discord.json")),
+            safe,
             names: Names::load(places.state.join("discord-names.json")),
             places,
             application: None,
@@ -443,8 +447,9 @@ impl Engine {
                 if let Some(old) = old.filter(is_other) {
                     self.revoke(old);
                 }
-                if self.safe.put(token).is_err() {
-                    self.out.log("Cannot save the sign-in of Discord");
+                if let Err(error) = self.safe.put(token) {
+                    self.out
+                        .log(&format!("Cannot save the sign-in of Discord: {error}"));
                 }
                 self.sign_in = false;
                 if waits && self.has_token() {
