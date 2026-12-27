@@ -3,6 +3,7 @@
 
 //! The deck comes and goes, and somebody uses it.
 
+use super::menu::Button;
 use super::*;
 
 impl Daemon {
@@ -13,6 +14,7 @@ impl Daemon {
                 if self.layout_deck() != info {
                     self.pictures.clear();
                 }
+                self.stats.connected(&info);
                 self.deck = Some(info);
                 self.arrange();
                 self.paint_all();
@@ -23,6 +25,7 @@ impl Daemon {
                     eprintln!("usrdeckd: {problem}");
                 }
                 self.release(|held| held.connection.is_none());
+                self.stats.disconnected();
                 self.deck = None;
                 self.problem = problem;
                 self.arrange();
@@ -30,7 +33,10 @@ impl Daemon {
             }
             DeckEvent::Input(input) => {
                 if self.check(input).is_ok() {
+                    let deck = self.layout_deck();
+                    self.is_counting = self.stats.count(input, &deck);
                     self.input(input, None);
+                    self.is_counting = false;
                 }
             }
         }
@@ -74,7 +80,7 @@ impl Daemon {
                 if self.keys.contains_key(&key) {
                     return;
                 }
-                let item = self.page().and_then(|page| page.keys.get(&key));
+                let item = self.now.keys.get(&key);
                 let items: Vec<_> = item.map(|item| item.id.clone()).into_iter().collect();
                 let held = Held {
                     items: items.clone(),
@@ -120,11 +126,22 @@ impl Daemon {
                 }
             }
             Input::Tap { x, y, long } => {
-                if let Some((item, start, _)) = self.widget_at(x) {
+                if let Some((item, start, width)) = self.widget_at(x)
+                    && !self.touch_menu(&item, x - start, width, long)
+                {
                     self.tap(&item, (x - start, y), long);
                 }
             }
             Input::Swipe { from, to } => match self.widget_at(from.0) {
+                Some((item, start, width)) if self.is_menu_open(&item) => {
+                    if from.0.abs_diff(to.0) < SWIPE {
+                        self.touch_menu(&item, from.0 - start, width, false);
+                    } else if to.0 < from.0 {
+                        self.press_button(Button::Left);
+                    } else {
+                        self.press_button(Button::Right);
+                    }
+                }
                 Some((item, start, width)) => {
                     let (items, has_extras) = self.goals(&item, Gesture::Swipe);
                     if has_extras {
@@ -168,7 +185,7 @@ impl Daemon {
     /// Who gets a gesture on an item: its extras for that, or the item itself. The second value
     /// tells whether these are extras.
     fn goals(&self, id: &str, gesture: Gesture) -> (Vec<String>, bool) {
-        let item = self.page().and_then(|page| page.find(id));
+        let item = self.now.find(id);
         let extras = item.into_iter().flat_map(|item| item.extras_for(gesture));
         let extras: Vec<_> = extras.map(|extra| extra.id.clone()).collect();
         if extras.is_empty() {
@@ -179,7 +196,7 @@ impl Daemon {
     }
 
     /// The dial below an item.
-    fn position(&self, id: &str) -> u8 {
+    pub(super) fn position(&self, id: &str) -> u8 {
         let deck = self.layout_deck();
         self.shown
             .get(id)
@@ -203,12 +220,12 @@ impl Daemon {
     }
 
     pub(super) fn dial_item(&self, dial: u8) -> Option<String> {
-        Some(self.page()?.dial(dial)?.id.clone())
+        Some(self.now.dial(dial)?.id.clone())
     }
 
     /// The item, where it starts, and its width.
     pub(super) fn widget_at(&self, x: u32) -> Option<(String, u32, u32)> {
-        let widget = self.page()?.widget_at(x)?;
+        let widget = self.now.widget_at(x)?;
         Some((widget.item.id.clone(), widget.x, widget.width))
     }
 
@@ -233,7 +250,15 @@ impl Daemon {
         let Some(shown) = self.shown.get(item).filter(|shown| shown.is_told) else {
             return;
         };
-        let name = provider_of(&shown.slot.item.action);
+        let action = &shown.slot.item.action;
+        let is_release = matches!(
+            message,
+            ToProvider::KeyUp { .. } | ToProvider::DialUp { .. }
+        );
+        if self.is_counting && !is_release {
+            self.stats.count_action(action);
+        }
+        let name = provider_of(action);
         if let Some(worker) = self.workers.iter_mut().find(|worker| worker.name == name) {
             worker.send(message);
         }

@@ -15,6 +15,7 @@ use usrdeck_plugins::Host;
 use usrdeck_render::Renderer;
 
 use crate::daemon::{self, Painter};
+use crate::tray::{Tray, View};
 
 pub struct Pixels(Renderer);
 
@@ -79,5 +80,11 @@ impl daemon::Plugins for Plugins {
 
     fn stop(&mut self) {
         self.0.stop();
+    }
+}
+
+impl daemon::Tray for Tray {
+    fn show(&self, view: Option<View>) {
+        Self::show(self, view);
     }
 }

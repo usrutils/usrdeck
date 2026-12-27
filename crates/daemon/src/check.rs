@@ -93,6 +93,7 @@ fn key_picture(key: u8, deck: &DeckInfo) -> Drawing {
             },
             number(u32::from(key) + 1, area(size)),
         ],
+        ..Drawing::default()
     }
 }
 
@@ -124,8 +125,8 @@ fn strip_picture(step: u32, width: u32, height: u32) -> Drawing {
         radius: 0.0,
     });
     Drawing {
-        background: None,
         shapes,
+        ..Drawing::default()
     }
 }
 

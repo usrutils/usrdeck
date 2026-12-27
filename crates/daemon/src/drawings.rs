@@ -3,7 +3,7 @@
 
 //! What the daemon draws itself.
 
-use usrdeck_core::draw::{Align, Area, Drawing, Shape};
+use usrdeck_core::draw::{ACCENT, Align, Area, Drawing, Shape};
 use usrdeck_core::model::Item;
 
 const DIM: &str = "#5c5c5c";
@@ -43,8 +43,80 @@ pub fn placeholder(item: &Item, width: u32, height: u32) -> Drawing {
         });
     }
     Drawing {
-        background: None,
         shapes,
+        ..Drawing::default()
+    }
+}
+
+/// A button of the menu over a widget.
+pub struct Face {
+    pub icon: Option<String>,
+    /// Only there without an icon.
+    pub title: String,
+    pub color: Option<String>,
+}
+
+pub fn close() -> Face {
+    Face {
+        icon: Some("ph-bold:x".into()),
+        title: String::new(),
+        color: Some("#b0b0b0".into()),
+    }
+}
+
+/// Three buttons of the same width. A place without a button stays empty.
+pub fn menu(buttons: &[Option<Face>; 3], lit: Option<usize>, width: u32, height: u32) -> Drawing {
+    let (width, height) = (width as f32 / 3.0, height as f32);
+    let gap = height * 0.04;
+    let mut shapes = Vec::new();
+    for (at, face) in buttons.iter().enumerate() {
+        let Some(face) = face else { continue };
+        let left = width * at as f32;
+        shapes.push(Shape::Box {
+            area: Area {
+                x: left + gap,
+                y: gap,
+                width: (width - gap * 2.0).max(1.0),
+                height: height - gap * 2.0,
+            },
+            color: if lit == Some(at) { ACCENT } else { "#2a2a2a" }.into(),
+            radius: height * 0.12,
+        });
+        let color = face.color.clone().unwrap_or_else(|| "#ffffff".into());
+        if let Some(icon) = &face.icon {
+            let size = (height * 0.56).min(width * 0.7);
+            shapes.push(Shape::Icon {
+                area: Area {
+                    x: left + (width - size) / 2.0,
+                    y: (height - size) / 2.0,
+                    width: size,
+                    height: size,
+                },
+                name: icon.clone(),
+                color,
+            });
+        } else {
+            let size = height * 0.22;
+            shapes.push(Shape::Text {
+                area: Area {
+                    x: left + gap * 2.0,
+                    y: (height - size * 1.3) / 2.0,
+                    width: (width - gap * 4.0).max(1.0),
+                    height: size * 1.3,
+                },
+                text: face.title.clone(),
+                size,
+                color,
+                bold: true,
+                mono: false,
+                align: Align::Center,
+            });
+        }
+    }
+    Drawing {
+        background: Some("#111111".into()),
+        shapes,
+        ..Drawing::default()
     }
 }
 

@@ -5,7 +5,7 @@
 
 use usrdeck_core::action::Place;
 use usrdeck_core::ipc::Part;
-use usrdeck_core::model::{DeckInfo, Item, Page};
+use usrdeck_core::model::{DeckInfo, Item, Menu, Page};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Spot {
@@ -14,7 +14,9 @@ pub enum Spot {
     Dial(u8),
     /// From this column on.
     Strip(u32),
-    /// An extra of an item, without a picture. The dial is the one of the item.
+    /// Behind the whole strip.
+    Behind,
+    /// An extra of an item or a button of its menu, without a picture. The dial is the one of the item.
     Extra(u8),
 }
 
@@ -31,7 +33,7 @@ impl Slot {
         match self.spot {
             Spot::Key(_) => Place::Key,
             Spot::Dial(_) | Spot::Extra(_) => Place::Dial,
-            Spot::Strip(_) => Place::Strip,
+            Spot::Strip(_) | Spot::Behind => Place::Strip,
         }
     }
 
@@ -43,14 +45,16 @@ impl Slot {
                 let width = deck.strip.map_or(1, |(width, _)| width.max(1));
                 (x * u32::from(deck.dials) / width) as u8
             }
+            Spot::Behind => 0,
         }
     }
 
+    /// None: it has no picture.
     pub fn part(&self) -> Option<Part> {
         match self.spot {
             Spot::Key(key) => Some(Part::Key(key)),
             Spot::Dial(_) | Spot::Extra(_) => None,
-            Spot::Strip(_) => Some(Part::Strip),
+            Spot::Strip(_) | Spot::Behind => Some(Part::Strip),
         }
     }
 
@@ -66,7 +70,7 @@ pub fn keys(deck: &DeckInfo) -> u8 {
     deck.columns.saturating_mul(deck.rows)
 }
 
-/// A page can be made for a larger deck. What has no place on this one is left out.
+/// `page` is without slideshows, see `Page::with_slides`. It can be made for a larger deck. What has no place on this one is left out.
 pub fn of(page: &Page, deck: &DeckInfo) -> Vec<Slot> {
     let mut slots = Vec::new();
     for (key, item) in page.keys.range(..keys(deck)) {
@@ -102,15 +106,29 @@ pub fn of(page: &Page, deck: &DeckInfo) -> Vec<Slot> {
     let extras = slots.iter().filter(|slot| slot.place() != Place::Key);
     let extras = extras.flat_map(|slot| {
         let dial = slot.position(deck);
-        slot.item.extras.iter().map(move |extra| Slot {
-            spot: Spot::Extra(dial),
-            width: 0,
-            height: 0,
-            item: extra.item.clone(),
-        })
+        // Only a widget can show a menu.
+        let menu = slot.item.menu.iter();
+        let menu = menu.filter(|_| slot.place() == Place::Strip);
+        let extras = slot.item.extras.iter().map(|extra| &extra.item);
+        extras
+            .chain(menu.flat_map(Menu::items))
+            .map(move |item| Slot {
+                spot: Spot::Extra(dial),
+                width: 0,
+                height: 0,
+                item: item.clone(),
+            })
     });
     let extras: Vec<_> = extras.collect();
     slots.extend(extras);
+    if let Some(item) = page.strip_background.as_ref().filter(|_| strip > 0) {
+        slots.push(Slot {
+            spot: Spot::Behind,
+            width: strip,
+            height,
+            item: item.clone(),
+        });
+    }
     slots
 }
 
@@ -130,6 +148,7 @@ mod tests {
             settings: Value::Null,
             look: Look::default(),
             extras: Vec::new(),
+            menu: None,
         };
         let widget = |id: &str, x, dials| Widget {
             x,
@@ -141,6 +160,7 @@ mod tests {
             keys: [(7, item("key")), (8, item("no-such-key"))].into(),
             dials: [(0, item("hidden")), (1, item("dial"))].into(),
             strip: vec![widget("wide", 0, vec![0]), widget("outside", 800, vec![])],
+            strip_background: Some(item("behind")),
             ..Page::default()
         };
         let ids = |deck: &DeckInfo| -> Vec<String> {
@@ -148,7 +168,7 @@ mod tests {
             slots.into_iter().map(|slot| slot.item.id).collect()
         };
         let mut deck = Simulated::info();
-        assert_eq!(ids(&deck), ["key", "dial", "wide"]);
+        assert_eq!(ids(&deck), ["key", "dial", "wide", "behind"]);
         (deck.strip, deck.dials) = (None, 0);
         assert_eq!(ids(&deck), ["key"]);
     }

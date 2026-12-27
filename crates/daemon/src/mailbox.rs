@@ -136,7 +136,7 @@ mod tests {
                 item: "a".into(),
                 drawing: Drawing {
                     background: Some(number.to_string()),
-                    shapes: vec![],
+                    ..Drawing::default()
                 },
             });
             send(FromProvider::Log {

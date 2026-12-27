@@ -9,12 +9,13 @@ mod layout;
 mod mailbox;
 mod parts;
 mod server;
+mod settings;
+mod slides;
 mod state;
+mod stats;
 mod store;
 #[cfg(test)]
 mod testing;
-// The daemon does not use it yet.
-#[expect(dead_code)]
 mod tray;
 mod worker;
 
@@ -32,6 +33,7 @@ use usrdeck_device::{Screen, Simulated, Usb};
 use cli::Command;
 use daemon::{Daemon, Event};
 use mailbox::Mailbox;
+use tray::Tray;
 
 fn main() -> ExitCode {
     usrdeck_core::crash::catch("usrdeckd", env!("CARGO_PKG_VERSION"));
@@ -98,7 +100,12 @@ fn run(simulate: bool) -> Result<(), String> {
     let paths = daemon::Paths {
         profiles: paths::config().join("profiles"),
         state: paths::state().join("daemon.json"),
+        settings: paths::config().join("daemon.json"),
+        stats: paths::state().join("stats"),
     };
+    // A test must not put a second icon into the tray of the user.
+    let has_tray = !simulate || std::env::var_os("USRDECK_TRAY").is_some();
+    let tray = has_tray.then(|| Box::new(Tray::start(sender.clone())) as Box<dyn daemon::Tray>);
     let plugins = parts::Plugins::start(outbox.clone());
     let mut daemon = Daemon::new(
         paths,
@@ -107,6 +114,7 @@ fn run(simulate: bool) -> Result<(), String> {
         screen,
         Box::new(parts::Pixels::new()),
         Box::new(plugins),
+        tray,
     )?;
     // After `Daemon::new`, which creates the folder of the profiles. An action watches it.
     daemon.add_providers(usrdeck_builtin::start(outbox), false);

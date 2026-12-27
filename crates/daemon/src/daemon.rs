@@ -7,9 +7,11 @@
 
 mod input;
 mod mail;
+mod menu;
 mod pages;
 mod paint;
 mod show;
+mod shows;
 mod tell;
 #[cfg(test)]
 mod tests;
@@ -25,19 +27,24 @@ use serde_json::Value;
 use usrdeck_core::action::ActionInfo;
 use usrdeck_core::draw::Drawing;
 use usrdeck_core::ipc::{
-    Call, Event as Told, Input, Message, Outcome, Part, PluginInfo, Request, Status,
+    Call, Event as Told, Input, Message, Outcome, Part, PluginInfo, Request, Settings, Status,
 };
 use usrdeck_core::model::{DeckInfo, Gesture, Look, Page, Profile};
 use usrdeck_core::provider::{Command, FromProvider, Provider, ToProvider};
 use usrdeck_device::{Event as DeckEvent, Screen, Simulated};
 
+use self::menu::OpenMenu;
 use self::paint::{blank, line, size};
+use self::shows::Shows;
 use crate::drawings;
 use crate::layout::{self, Slot, Spot};
 use crate::mailbox::Mailbox;
 use crate::server::{Output, picture_line};
+use crate::settings;
 use crate::state::State;
+use crate::stats::Stats;
 use crate::store::Store;
+use crate::tray::View;
 use crate::worker::Worker;
 
 /// Not more than about 30 pictures of a part in a second.
@@ -52,6 +59,7 @@ const STOP: Duration = Duration::from_secs(3);
 /// A shorter swipe on an empty part of the strip does nothing.
 const SWIPE: u32 = 30;
 
+#[allow(clippy::large_enum_variant)] // Room for 256 of them is less than one picture.
 pub enum Event {
     /// Providers sent something, see `Mailbox`.
     Mail,
@@ -86,6 +94,12 @@ pub trait Plugins {
     fn stop(&mut self);
 }
 
+/// The icon in the system tray. Tests have none.
+pub trait Tray {
+    /// None: no icon.
+    fn show(&self, view: Option<View>);
+}
+
 struct Connection {
     output: Output,
     is_subscribed: bool,
@@ -100,8 +114,9 @@ struct Shown {
     /// Until then the first drawing may still come.
     wait: Option<Instant>,
     mark: Option<(bool, Instant)>,
-    /// Only for widgets. The strip is put together from these.
     picture: Option<RgbaImage>,
+    /// Something lies behind it and shows through.
+    is_clear: bool,
     is_outdated: bool,
 }
 
@@ -122,6 +137,9 @@ struct Held {
 pub struct Paths {
     pub profiles: PathBuf,
     pub state: PathBuf,
+    pub settings: PathBuf,
+    /// A folder of its own.
+    pub stats: PathBuf,
 }
 
 pub struct Daemon {
@@ -130,21 +148,33 @@ pub struct Daemon {
     screen: Screen,
     painter: Box<dyn Painter>,
     plugins: Box<dyn Plugins>,
+    tray: Option<Box<dyn Tray>>,
     /// In the order of the action list.
     workers: Vec<Worker>,
     store: Store,
     state: State,
     state_path: PathBuf,
+    settings: Settings,
+    settings_path: PathBuf,
+    stats: Stats,
+    /// The actions that get something now count in the statistics.
+    is_counting: bool,
     connections: HashMap<u64, Connection>,
 
     deck: Option<DeckInfo>,
     problem: Option<String>,
     /// What the plugins know. Without a deck, but with the editor open, it is a simulated one.
     plugin_deck: Option<DeckInfo>,
+    /// The open page with what is pinned.
+    base: Page,
+    /// The same with the open slides in place of the slideshows.
+    now: Page,
+    shows: Shows,
+    menu: Option<OpenMenu>,
     shown: BTreeMap<String, Shown>,
     pictures: HashMap<Part, Arc<RgbaImage>>,
-    /// Keys to paint black, because their item is gone.
-    empty_keys: BTreeSet<u8>,
+    /// Keys to put together again, also when no item is there.
+    dirty_keys: BTreeSet<u8>,
     is_strip_outdated: bool,
     next_paint: Instant,
     keys: BTreeMap<u8, Held>,
@@ -164,9 +194,11 @@ impl Daemon {
         screen: Screen,
         painter: Box<dyn Painter>,
         plugins: Box<dyn Plugins>,
+        tray: Option<Box<dyn Tray>>,
     ) -> Result<Self, String> {
         let store = Store::open(paths.profiles)?;
         let state = State::load(&paths.state);
+        let settings = settings::load(&paths.settings);
         screen.set_brightness(state.brightness);
         let mut daemon = Self {
             events,
@@ -174,17 +206,26 @@ impl Daemon {
             screen,
             painter,
             plugins,
+            tray,
             workers: Vec::new(),
             store,
             state,
             state_path: paths.state,
+            stats: Stats::new(paths.stats, settings.statistics),
+            settings,
+            settings_path: paths.settings,
+            is_counting: false,
             connections: HashMap::new(),
             deck: None,
             problem: None,
             plugin_deck: None,
+            base: Page::default(),
+            now: Page::default(),
+            shows: Shows::default(),
+            menu: None,
             shown: BTreeMap::new(),
             pictures: HashMap::new(),
-            empty_keys: BTreeSet::new(),
+            dirty_keys: BTreeSet::new(),
             is_strip_outdated: false,
             next_paint: Instant::now(),
             keys: BTreeMap::new(),
@@ -209,7 +250,11 @@ impl Daemon {
                 let _ = events.send(Event::Crashed(name));
             };
             match Worker::start(provider, are_plugins, crashed) {
-                Ok(worker) => self.workers.push(worker),
+                Ok(mut worker) => {
+                    // Before the first item, see `ToProvider::Units`.
+                    worker.send(ToProvider::Units(self.settings.units.resolve()));
+                    self.workers.push(worker);
+                }
                 Err(error) => eprintln!("usrdeckd: cannot start {name}: {error}"),
             }
         }
@@ -219,6 +264,7 @@ impl Daemon {
         let new = self.plugins.take_providers();
         self.add_providers(new, true);
         self.arrange();
+        self.show_tray();
         'run: loop {
             let event = match self.due() {
                 Some(due) => events.recv_timeout(due.saturating_duration_since(Instant::now())),
@@ -252,6 +298,10 @@ impl Daemon {
             self.hide(&shown);
         }
         self.save();
+        self.stats.disconnected();
+        if let Some(tray) = &self.tray {
+            tray.show(None);
+        }
         self.screen.stop();
         let until = Instant::now() + STOP;
         for worker in std::mem::take(&mut self.workers) {
@@ -357,11 +407,42 @@ impl Daemon {
                 self.plugins
                     .open_settings_page(&item, &found.action, &found.settings)?;
             }
+            Call::Decks | Call::UseDeck { .. } | Call::DeckDetails | Call::Fonts => {
+                return Err("this version of usrdeckd cannot do that yet".into());
+            }
+            Call::Settings => return json(&self.settings),
+            Call::SaveSettings(settings) => self.save_settings(settings)?,
+            Call::Statistics { year } => return json(self.stats.read(year)?),
+            Call::DeleteStatistics => self.stats.delete()?,
             Call::ReloadPlugins => self.reload_plugins(),
             // `handle` looks for it.
             Call::Quit => {}
         }
         Ok(Value::Null)
+    }
+
+    fn save_settings(&mut self, settings: Settings) -> Result<(), String> {
+        settings::check(&settings)?;
+        if settings == self.settings {
+            return Ok(());
+        }
+        settings::save(&self.settings_path, &settings)?;
+        let old = std::mem::replace(&mut self.settings, settings);
+        self.stats
+            .turn(self.settings.statistics, self.deck.as_ref());
+        let units = self.settings.units.resolve();
+        if units != old.units.resolve() {
+            for worker in &mut self.workers {
+                worker.send(ToProvider::Units(units));
+            }
+        }
+        if self.settings.accent != old.accent {
+            self.paint_all();
+            self.draw_menu();
+        }
+        self.tell(&Told::Settings(self.settings.clone()));
+        self.show_tray();
+        Ok(())
     }
 
     fn subscribe(&mut self, number: u64) {
@@ -382,6 +463,7 @@ impl Daemon {
                 output.send_picture(part, line);
             }
         }
+        self.tell_slides(&output);
     }
 
     fn reload_plugins(&mut self) {

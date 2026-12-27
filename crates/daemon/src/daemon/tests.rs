@@ -10,9 +10,9 @@ use std::thread::JoinHandle;
 use image::Rgba;
 use serde_json::json;
 use usrdeck_core::action::Place;
-use usrdeck_core::draw::Shape;
-use usrdeck_core::model::{FORMAT, Item, Widget};
+use usrdeck_core::model::{FORMAT, Item, Menu, Widget};
 use usrdeck_core::provider::Outbox;
+use usrdeck_core::show::{Change, ChangeKind, Show, Slide, Stretch};
 use usrdeck_device::Sent;
 
 use super::*;
@@ -31,6 +31,7 @@ struct Plain;
 impl Painter for Plain {
     fn paint(&mut self, drawing: &Drawing, width: u32, height: u32) -> RgbaImage {
         let color = match drawing.background.as_deref() {
+            Some("#00000000") => Rgba([0; 4]),
             _ if !drawing.shapes.is_empty() => SHAPES,
             Some("red") => RED,
             Some("blue") => BLUE,
@@ -40,9 +41,11 @@ impl Painter for Plain {
     }
 
     fn apply(&self, drawing: Drawing, look: &Look, _: u32, _: u32) -> Drawing {
+        let accent = look.accent.clone().filter(|accent| accent == "#0000ff");
+        let accent = accent.map(|_| "blue".to_owned());
         Drawing {
-            background: look.background.clone().or(drawing.background),
-            shapes: drawing.shapes,
+            background: accent.or(look.background.clone()).or(drawing.background),
+            ..drawing
         }
     }
 }
@@ -103,7 +106,7 @@ impl Provider for Fake {
 fn drawing(color: &str) -> Drawing {
     Drawing {
         background: Some(color.into()),
-        shapes: Vec::<Shape>::new(),
+        ..Drawing::default()
     }
 }
 
@@ -118,6 +121,10 @@ struct Running {
 
 impl Running {
     fn start(profile: &Profile) -> Self {
+        Self::start_on(profile, Simulated::default())
+    }
+
+    fn start_on(profile: &Profile, deck: Simulated) -> Self {
         let folder = Folder::new();
         let profiles = folder.0.join("profiles");
         fs::create_dir_all(&profiles).unwrap();
@@ -125,7 +132,6 @@ impl Running {
         fs::write(profiles.join("test.json"), text).unwrap();
 
         let (events, inbox) = sync_channel(256);
-        let deck = Simulated::default();
         let sender = events.clone();
         let screen = Screen::start(deck.clone(), move |event| {
             let _ = sender.send(Event::Deck(event));
@@ -143,6 +149,8 @@ impl Running {
         let paths = Paths {
             profiles,
             state: folder.0.join("state.json"),
+            settings: folder.0.join("settings.json"),
+            stats: folder.0.join("stats"),
         };
         let own = events.clone();
         let thread = std::thread::spawn(move || {
@@ -153,6 +161,7 @@ impl Running {
                 screen,
                 Box::new(Plain),
                 Box::new(NoPlugins),
+                None,
             )
             .unwrap();
             daemon.add_providers(vec![Box::new(provider)], false);
@@ -168,8 +177,28 @@ impl Running {
         }
     }
 
+    /// The next message, without the one about units.
     fn hear(&self) -> ToProvider {
-        self.heard.recv_timeout(PATIENCE).unwrap()
+        loop {
+            let message = self.heard.recv_timeout(PATIENCE).unwrap();
+            if !matches!(message, ToProvider::Units(_)) {
+                return message;
+            }
+        }
+    }
+
+    fn hears_nothing(&self) {
+        let more = self.heard.recv_timeout(Duration::from_millis(60));
+        assert!(more.is_err(), "{more:?}");
+    }
+
+    fn call(&self, call: Call) {
+        let request = Request { id: 1, call };
+        self.events.send(Event::Request(0, request)).unwrap();
+    }
+
+    fn command(&self, command: Command) {
+        self.call(Call::Command(command));
     }
 
     fn key_becomes(&self, key: u8, color: Rgba<u8>) {
@@ -215,6 +244,7 @@ fn item(id: &str, action: &str) -> Item {
         settings: Value::Null,
         look: Look::default(),
         extras: Vec::new(),
+        menu: None,
     }
 }
 
@@ -238,6 +268,7 @@ fn profile(pages: Vec<Page>) -> Profile {
         id: "test".into(),
         name: "Test".into(),
         pages: pages.collect(),
+        pinned: Page::default(),
     }
 }
 
@@ -539,4 +570,409 @@ fn a_flood_is_shown_in_few_pictures() {
     let pictures = pictures.count();
     assert!(count > 1000, "{count} messages are no flood");
     assert!(pictures <= 40, "{pictures} pictures");
+}
+
+fn on_keys(items: &[(u8, &str)]) -> Page {
+    Page {
+        keys: items
+            .iter()
+            .map(|(key, id)| (*key, item(id, "fake/key")))
+            .collect(),
+        ..Page::default()
+    }
+}
+
+fn shows(message: &ToProvider, wanted: &str) {
+    assert!(
+        matches!(message, ToProvider::Show { item, .. } if item == wanted),
+        "{message:?} does not show {wanted}"
+    );
+}
+
+fn hides(message: &ToProvider, wanted: &str) {
+    assert!(
+        matches!(message, ToProvider::Hide { item } if item == wanted),
+        "{message:?} does not hide {wanted}"
+    );
+}
+
+#[test]
+fn pinned_items_stay_while_pages_change() {
+    let mut profile = profile(vec![on_keys(&[(0, "a")]), on_keys(&[(1, "b")])]);
+    profile.pinned = on_keys(&[(1, "covered"), (7, "pinned")]);
+    let running = Running::start(&profile);
+    running.key_becomes(7, RED);
+    running.key_becomes(1, RED);
+    let mut first: Vec<_> = (0..3).map(|_| format!("{:?}", running.hear())).collect();
+    first.sort();
+    assert!(first[2].contains("\"pinned\""), "{first:?}");
+
+    running.command(Command::NextPage);
+    hides(&running.hear(), "a");
+    hides(&running.hear(), "covered");
+    shows(&running.hear(), "b");
+    running.deck.input(Input::KeyDown { key: 7 });
+    let item = "pinned".to_owned();
+    assert_eq!(running.hear(), ToProvider::KeyDown { item });
+    running.hears_nothing();
+}
+
+#[test]
+fn folders_have_a_level_of_their_own() {
+    let mut profile = profile(vec![
+        on_keys(&[(0, "a")]),
+        on_keys(&[(1, "b")]),
+        on_keys(&[(2, "inside")]),
+    ]);
+    profile.pages[2].parent = Some("page-0".into());
+    let running = Running::start(&profile);
+    shows(&running.hear(), "a");
+    // Two pages are outside of the folder.
+    running.command(Command::PreviousPage);
+    hides(&running.hear(), "a");
+    shows(&running.hear(), "b");
+    let id = "page-2".into();
+    running.command(Command::Page { id });
+    hides(&running.hear(), "b");
+    shows(&running.hear(), "inside");
+    running.command(Command::NextPage);
+    running.deck.input(Input::Swipe {
+        from: (700, 50),
+        to: (100, 50),
+    });
+    running.hears_nothing();
+    running.command(Command::ParentPage);
+    hides(&running.hear(), "inside");
+    shows(&running.hear(), "a");
+    running.command(Command::ParentPage);
+    running.hears_nothing();
+}
+
+#[test]
+fn the_accent_of_the_settings_paints_everything_again() {
+    let mut first = on_keys(&[(0, "plain"), (1, "own")]);
+    first.keys.get_mut(&1).unwrap().look.accent = Some("#ff0000".into());
+    let running = Running::start(&profile(vec![first]));
+    running.key_becomes(0, RED);
+    let save = |accent: &str| {
+        running.call(Call::SaveSettings(Settings {
+            accent: Some(accent.into()),
+            ..Settings::default()
+        }));
+    };
+    // `Plain` paints blue where the accent is blue.
+    save("blue is no color");
+    save("#0000ff");
+    running.key_becomes(0, BLUE);
+    running.key_becomes(1, RED);
+    let text = fs::read_to_string(running.folder.0.join("settings.json")).unwrap();
+    assert!(text.contains("#0000ff"));
+}
+
+#[test]
+fn units_come_first_and_after_a_change() {
+    use usrdeck_core::units::{Temperature, Units};
+    let running = Running::start(&profile(vec![on_keys(&[(0, "a")])]));
+    let hear = || running.heard.recv_timeout(PATIENCE).unwrap();
+    assert_eq!(hear(), ToProvider::Units(Units::default().resolve()));
+    shows(&hear(), "a");
+    let units = Units {
+        temperature: Temperature::Fahrenheit,
+        ..Units::default()
+    };
+    running.call(Call::SaveSettings(Settings {
+        units,
+        ..Settings::default()
+    }));
+    assert_eq!(hear(), ToProvider::Units(units.resolve()));
+}
+
+#[test]
+fn a_new_title_shows_the_item_again() {
+    let mut profile = profile(vec![on_keys(&[(0, "a")])]);
+    let running = Running::start(&profile);
+    shows(&running.hear(), "a");
+    let look = &mut profile.pages[0].keys.get_mut(&0).unwrap().look;
+    look.title = Some("New".into());
+    running.call(Call::SaveProfile(profile.clone()));
+    let ToProvider::Show { look, .. } = running.hear() else {
+        panic!("no show");
+    };
+    assert_eq!(look.title.as_deref(), Some("New"));
+    let look = &mut profile.pages[0].keys.get_mut(&0).unwrap().look;
+    look.color = Some("#123456".into());
+    running.call(Call::SaveProfile(profile));
+    running.hears_nothing();
+}
+
+/// Two slides on the keys 1 and 2 and the right half of the strip.
+fn slideshow(every: Option<u32>, kind: ChangeKind) -> Profile {
+    let slide = |key: &str, right: &str| Slide {
+        keys: [(1, item(key, "fake/key"))].into(),
+        strip: vec![widget(right, 400, 400, &[3])],
+        picture: None,
+    };
+    profile(vec![Page {
+        strip: vec![widget("left", 0, 200, &[])],
+        shows: vec![Show {
+            id: "show".into(),
+            keys: vec![1, 2],
+            strip: Some(Stretch { x: 400, width: 400 }),
+            every,
+            change: Change { kind, ms: 200 },
+            slides: vec![slide("a", "b"), slide("c", "d")],
+            ..Show::default()
+        }],
+        ..on_keys(&[(0, "fixed")])
+    }])
+}
+
+#[test]
+fn slides_change_by_hand_and_get_input() {
+    let running = Running::start(&slideshow(None, ChangeKind::None));
+    let first: Vec<_> = (0..4).map(|_| running.hear()).collect();
+    assert!(
+        first
+            .iter()
+            .all(|show| matches!(show, ToProvider::Show { .. }))
+    );
+    running.strip_becomes(500, RED);
+    running.command(Command::NextSlide { show: None });
+    hides(&running.hear(), "a");
+    hides(&running.hear(), "b");
+    shows(&running.hear(), "c");
+    shows(&running.hear(), "d");
+    running.deck.input(Input::KeyDown { key: 1 });
+    running.deck.input(Input::DialTurn { dial: 3, steps: 4 });
+    let item = "c".to_owned();
+    assert_eq!(running.hear(), ToProvider::KeyDown { item });
+    assert!(matches!(
+        running.hear(),
+        ToProvider::DialTurn { item, steps: 4, .. } if item == "d"
+    ));
+    // What an action saves is in its slide.
+    wait(|| {
+        let profile = running.saved();
+        profile.find("d").unwrap().settings == json!({ "level": 4 })
+    });
+    let slide = |show: &str, index| Command::Slide {
+        show: Some(show.into()),
+        index,
+    };
+    running.command(slide("show", 1));
+    running.command(slide("show", 7));
+    running.command(slide("other", 0));
+    running.hears_nothing();
+    // The key is still down.
+    running.command(slide("show", 0));
+    let item = "c".to_owned();
+    assert_eq!(running.hear(), ToProvider::KeyUp { item });
+    hides(&running.hear(), "c");
+    hides(&running.hear(), "d");
+}
+
+#[test]
+fn slides_change_by_themselves_while_somebody_sees_them() {
+    let running = Running::start(&slideshow(Some(1), ChangeKind::Fade));
+    for _ in 0..4 {
+        running.hear();
+    }
+    let start = Instant::now();
+    hides(&running.hear(), "a");
+    let passed = start.elapsed();
+    assert!(passed > Duration::from_millis(700), "{passed:?}");
+    hides(&running.hear(), "b");
+    shows(&running.hear(), "c");
+    shows(&running.hear(), "d");
+    running.deck.unplug();
+    for _ in 0..4 {
+        assert!(matches!(running.hear(), ToProvider::Hide { .. }));
+    }
+    let more = running.heard.recv_timeout(Duration::from_millis(1300));
+    assert!(more.is_err(), "{more:?}");
+}
+
+#[test]
+fn a_change_moves_only_its_spaces() {
+    let mut profile = slideshow(None, ChangeKind::SlideLeft);
+    let blue = |item: &mut Item| item.look.background = Some("blue".into());
+    let slide = &mut profile.pages[0].shows[0].slides[1];
+    slide.items_mut().for_each(blue);
+    let running = Running::start(&profile);
+    running.key_becomes(1, RED);
+    running.strip_becomes(500, RED);
+    std::thread::sleep(Duration::from_millis(100));
+    running.deck.take_sent();
+    running.command(Command::NextSlide { show: None });
+    // On its way, the strip has both.
+    wait(|| {
+        let strip = running.deck.strip();
+        let [left, right] = [401, 798].map(|x| *strip.get_pixel(x, 50));
+        (left, right) == (RED, BLUE)
+    });
+    running.key_becomes(1, BLUE);
+    running.strip_becomes(400, BLUE);
+    std::thread::sleep(Duration::from_millis(100));
+    let sent = running.deck.take_sent();
+    let is_of_show = |sent: &Sent| match sent {
+        Sent::Key(key) => [1, 2].contains(key),
+        Sent::Strip { x, .. } => *x >= 400,
+        _ => false,
+    };
+    assert!(sent.iter().all(is_of_show), "{sent:?}");
+    let count = sent.iter().filter(|sent| **sent == Sent::Key(1)).count();
+    assert!((3..=8).contains(&count), "{count} pictures");
+    // It is quiet afterwards.
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(running.deck.take_sent(), []);
+}
+
+#[test]
+fn the_strip_background_shows_through() {
+    let mut own = widget("own", 200, 200, &[]);
+    own.item.look.background = Some("blue".into());
+    let mut profile = profile(vec![
+        Page {
+            strip: vec![widget("clear", 0, 200, &[0]), own],
+            ..Page::default()
+        },
+        Page {
+            strip_background: Some(item("other", "gone/action")),
+            ..Page::default()
+        },
+    ]);
+    profile.pinned.strip_background = Some(item("behind", "fake/key"));
+    let running = Running::start(&profile);
+    running.strip_becomes(799, RED);
+    // `Plain` leaves the transparent widget out.
+    running.strip_becomes(100, RED);
+    running.strip_becomes(300, BLUE);
+    let hear = || running.hear();
+    let first = [hear(), hear(), hear()];
+    assert!(first.iter().any(|show| matches!(
+        show,
+        ToProvider::Show { item, position: 0, width: 800, height: 100, place: Place::Strip, .. }
+            if item == "behind"
+    )));
+    // It has no input: a swipe turns the page there.
+    running.deck.input(Input::Tap {
+        x: 700,
+        y: 5,
+        long: false,
+    });
+    running.hears_nothing();
+    running.command(Command::NextPage);
+    running.strip_becomes(700, SHAPES);
+}
+
+fn with_menu() -> Profile {
+    let mut song = widget("song", 200, 300, &[1]);
+    song.item.menu = Some(Menu {
+        left: Some(Box::new(item("previous", "fake/button"))),
+        right: Some(Box::new(item("next", "fake/button"))),
+    });
+    profile(vec![
+        Page {
+            strip: vec![song, widget("plain", 600, 200, &[])],
+            ..Page::default()
+        },
+        Page::default(),
+    ])
+}
+
+#[test]
+fn holding_a_widget_opens_its_menu() {
+    let running = Running::start(&with_menu());
+    for _ in 0..4 {
+        running.hear();
+    }
+    running.strip_becomes(250, RED);
+    let touch = |x, long| running.deck.input(Input::Tap { x, y: 50, long });
+    let chosen = |name: &str| {
+        let item = name.to_owned();
+        assert_eq!(running.hear(), ToProvider::DialDown { item, dial: 1 });
+        let item = name.to_owned();
+        assert_eq!(running.hear(), ToProvider::DialUp { item, dial: 1 });
+    };
+    touch(210, true);
+    running.strip_becomes(250, SHAPES);
+    touch(210, false);
+    chosen("previous");
+    touch(490, false);
+    chosen("next");
+    let swipe = |from, to| {
+        running.deck.input(Input::Swipe {
+            from: (from, 50),
+            to: (to, 50),
+        });
+    };
+    swipe(450, 220);
+    chosen("previous");
+    swipe(220, 450);
+    chosen("next");
+    // The one in the middle closes it.
+    touch(350, false);
+    running.strip_becomes(250, RED);
+    touch(350, false);
+    assert!(matches!(running.hear(), ToProvider::Tap { item, long: false, .. } if item == "song"));
+    // Others get their long taps.
+    touch(700, true);
+    assert!(matches!(running.hear(), ToProvider::Tap { item, long: true, .. } if item == "plain"));
+    // And another page has no menu.
+    touch(210, true);
+    running.strip_becomes(250, SHAPES);
+    running.command(Command::NextPage);
+    running.strip_becomes(250, BLACK);
+}
+
+#[test]
+fn a_menu_closes_after_a_while() {
+    let running = Running::start(&with_menu());
+    running.strip_becomes(250, RED);
+    running.deck.input(Input::Tap {
+        x: 250,
+        y: 50,
+        long: true,
+    });
+    running.strip_becomes(250, SHAPES);
+    std::thread::sleep(Duration::from_millis(4000));
+    running.strip_becomes(250, SHAPES);
+    running.strip_becomes(250, RED);
+}
+
+#[test]
+fn statistics_count_only_what_is_done_on_a_real_deck() {
+    let deck = Simulated::new(DeckInfo {
+        simulated: false,
+        ..Simulated::info()
+    });
+    let running = Running::start_on(&profile(vec![on_keys(&[(0, "a")])]), deck);
+    running.key_becomes(0, RED);
+    let press = |key| {
+        running.deck.input(Input::KeyDown { key });
+        running.deck.input(Input::KeyUp { key });
+    };
+    press(0);
+    running.call(Call::SaveSettings(Settings {
+        statistics: true,
+        ..Settings::default()
+    }));
+    std::thread::sleep(Duration::from_millis(50));
+    press(0);
+    press(3);
+    std::thread::sleep(Duration::from_millis(50));
+    // Not from the deck.
+    running.call(Call::Input(Input::KeyDown { key: 0 }));
+    running.call(Call::Input(Input::KeyUp { key: 0 }));
+    running.call(Call::Statistics { year: None });
+    let file = running.folder.0.join("stats");
+    wait(|| file.exists() && fs::read_dir(&file).unwrap().count() == 1);
+    let path = fs::read_dir(&file).unwrap().next().unwrap().unwrap().path();
+    wait(|| path.extension().is_some_and(|end| end == "json"));
+    let year: usrdeck_core::stats::Year = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let day = year.total();
+    assert_eq!(day.keys, [(0, 1), (3, 1)].into());
+    assert_eq!(day.actions, [("fake/key".to_owned(), 1)].into());
+    running.call(Call::DeleteStatistics);
+    wait(|| !file.exists());
 }

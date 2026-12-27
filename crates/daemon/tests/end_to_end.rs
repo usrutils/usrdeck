@@ -165,6 +165,7 @@ fn item(id: &str, action: &str) -> Item {
         action: action.into(),
         settings: json!({}),
         extras: Vec::new(),
+        menu: None,
         look: Look {
             background: Some("#204060".into()),
             ..Look::default()
@@ -196,6 +197,7 @@ fn profile() -> Profile {
         id: "games".into(),
         name: "Games".into(),
         pages: vec![first, second],
+        pinned: Page::default(),
     }
 }
 

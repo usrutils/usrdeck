@@ -3,6 +3,7 @@
 
 //! Which profile and page is open, and saving.
 
+use super::shows::Step;
 use super::*;
 
 impl Daemon {
@@ -31,7 +32,10 @@ impl Daemon {
         let before = self.state.profile.clone();
         self.settle();
         self.arrange();
-        if before != self.state.profile {
+        if before == self.state.profile {
+            // A name may be new.
+            self.show_tray();
+        } else {
             self.tell_status();
         }
     }
@@ -51,6 +55,21 @@ impl Daemon {
                 }
                 self.state.pages.insert(self.state.profile.clone(), id);
             }
+            Command::NextSlide { show } => {
+                return self.change_slides(show.as_deref(), &Step::Next);
+            }
+            Command::PreviousSlide { show } => {
+                return self.change_slides(show.as_deref(), &Step::Previous);
+            }
+            Command::Slide { show, index } => {
+                return self.change_slides(show.as_deref(), &Step::To(index as usize));
+            }
+            Command::ParentPage => {
+                let parent = self.page().and_then(|page| page.parent.clone());
+                if let Some(parent) = parent {
+                    self.state.pages.insert(self.state.profile.clone(), parent);
+                }
+            }
             Command::NextPage => self.turn_page(true),
             Command::PreviousPage => self.turn_page(false),
             Command::Brightness { value } => self.set_brightness(value),
@@ -64,16 +83,17 @@ impl Daemon {
         Ok(())
     }
 
-    /// From the last page to the first one, and back.
+    /// From the last page to the first one, and back. In a folder, only the pages next to it.
     pub(super) fn turn_page(&mut self, is_forward: bool) {
         let (Some(profile), Some(page)) = (self.profile(), self.page()) else {
             return;
         };
-        let count = profile.pages.len();
-        let position = profile.pages.iter().position(|other| other.id == page.id);
+        let pages: Vec<_> = profile.level(page).collect();
+        let count = pages.len();
+        let position = pages.iter().position(|other| other.id == page.id);
         let step = if is_forward { 1 } else { count - 1 };
         let next = (position.unwrap_or_default() + step) % count;
-        let next = profile.pages[next].id.clone();
+        let next = pages[next].id.clone();
         self.state.pages.insert(self.state.profile.clone(), next);
     }
 

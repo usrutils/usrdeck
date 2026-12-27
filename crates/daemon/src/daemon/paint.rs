@@ -4,6 +4,11 @@
 //! When something is due, and the pictures.
 
 use super::*;
+use crate::slides::{Piece, lay_over};
+
+/// Until it looks again whether the deck has everything.
+const BUSY: Duration = Duration::from_millis(5);
+const CLEAR: &str = "#00000000";
 
 impl Daemon {
     /// When to wake up without an event.
@@ -15,14 +20,17 @@ impl Daemon {
                 due.extend(shown.wait);
             }
         }
-        if self.can_paint() {
+        due.extend(self.shows.due());
+        due.extend(self.stats.due());
+        due.extend(self.menu.as_ref().and_then(OpenMenu::due));
+        if self.can_paint() || self.is_moving(Instant::now()) {
             due.push(self.next_paint);
         }
         due.into_iter().min()
     }
 
-    pub(super) fn can_paint(&self) -> bool {
-        !self.empty_keys.is_empty()
+    fn can_paint(&self) -> bool {
+        !self.dirty_keys.is_empty()
             || self.can_paint_strip()
             || self
                 .shown
@@ -31,18 +39,26 @@ impl Daemon {
     }
 
     /// The strip waits for all of its widgets.
-    pub(super) fn can_paint_strip(&self) -> bool {
+    fn can_paint_strip(&self) -> bool {
         self.is_strip_outdated
             && !self
                 .shown
                 .values()
-                .any(|shown| matches!(shown.slot.spot, Spot::Strip(_)) && shown.is_waiting())
+                .any(|shown| shown.slot.part() == Some(Part::Strip) && shown.is_waiting())
+    }
+
+    /// Something needs a new picture all the time.
+    fn is_moving(&self, now: Instant) -> bool {
+        self.shows.is_moving() || self.menu.as_ref().is_some_and(|menu| menu.is_moving(now))
     }
 
     pub(super) fn do_what_is_due(&mut self) {
         let now = Instant::now();
         if self.save_at.is_some_and(|at| at <= now) {
             self.save();
+        }
+        if self.stats.due().is_some_and(|at| at <= now) {
+            self.stats.write();
         }
         for shown in self.shown.values_mut() {
             if shown.mark.is_some_and(|(_, end)| end <= now) {
@@ -53,28 +69,33 @@ impl Daemon {
                 shown.wait = None;
             }
         }
-        if self.can_paint() && self.next_paint <= now {
-            self.next_paint = now + FRAME;
-            self.paint();
+        self.do_what_is_due_for_shows(now);
+        self.do_what_is_due_for_menu(now);
+        let is_moving = self.is_moving(now);
+        if (is_moving || self.can_paint()) && self.next_paint <= now {
+            if is_moving && self.screen.is_busy() {
+                // A slow deck gets fewer pictures of a movement, and none that is late.
+                self.next_paint = now + BUSY;
+            } else {
+                self.next_paint = now + FRAME;
+                self.paint(now);
+            }
         }
     }
 
     pub(super) fn paint_all(&mut self) {
         let deck = self.layout_deck();
-        self.empty_keys.extend(0..layout::keys(&deck));
+        self.dirty_keys.extend(0..layout::keys(&deck));
         self.is_strip_outdated = true;
         for shown in self.shown.values_mut() {
             shown.is_outdated = true;
         }
     }
 
-    pub(super) fn paint(&mut self) {
+    fn paint(&mut self, now: Instant) {
         let deck = self.layout_deck();
-        let mut new: Vec<(Part, RgbaImage)> = Vec::new();
+        let accent = self.settings.accent.as_ref();
         for shown in self.shown.values_mut() {
-            if let Spot::Key(key) = shown.slot.spot {
-                self.empty_keys.remove(&key);
-            }
             if !shown.is_outdated || shown.is_waiting() {
                 continue;
             }
@@ -82,34 +103,111 @@ impl Daemon {
             let Some(part) = shown.slot.part() else {
                 continue;
             };
-            let picture = paint(self.painter.as_mut(), shown);
-            if part == Part::Strip {
-                shown.picture = Some(picture);
-                self.is_strip_outdated = true;
-            } else {
-                new.push((part, picture));
+            shown.picture = Some(paint(self.painter.as_mut(), shown, accent));
+            match part {
+                Part::Key(key) => {
+                    self.dirty_keys.insert(key);
+                }
+                Part::Strip => self.is_strip_outdated = true,
             }
         }
-        for key in std::mem::take(&mut self.empty_keys) {
-            let part = Part::Key(key);
-            new.push((part, blank(size(part, &deck))));
+
+        if self.menu.as_ref().is_some_and(|menu| menu.is_moving(now)) {
+            self.is_strip_outdated = true;
         }
+        let turns = self.shows.turns.values().filter(|turn| !turn.is_waiting());
+        for piece in turns.flat_map(|turn| &turn.area.pieces) {
+            match piece.part {
+                Part::Key(key) => {
+                    self.dirty_keys.insert(key);
+                }
+                Part::Strip => self.is_strip_outdated = true,
+            }
+        }
+        self.shows.turns.retain(|_, turn| !turn.is_over(now));
+
+        let mut strip = None;
         if self.can_paint_strip() {
             self.is_strip_outdated = false;
-            if deck.strip.is_some() {
-                new.push((Part::Strip, self.strip(&deck)));
-            }
+            strip = deck.strip.map(|_| self.strip(&deck));
         }
+        let mut frames: Vec<(&Piece, RgbaImage)> = Vec::new();
+        for (id, turn) in &self.shows.turns {
+            let frame = turn.frame(&self.canvas(id, &turn.area, strip.as_ref()), now);
+            let pieces = turn.area.pieces.iter();
+            frames.extend(pieces.map(|piece| (piece, piece.cut(&frame))));
+        }
+
+        let mut new: Vec<(Part, RgbaImage)> = Vec::new();
+        for key in &self.dirty_keys {
+            let part = Part::Key(*key);
+            if let Some((_, frame)) = frames.iter().find(|(piece, _)| piece.part == part) {
+                new.push((part, frame.clone()));
+            } else if self
+                .on_key(*key)
+                .is_none_or(|shown| shown.picture.is_some())
+            {
+                new.push((part, self.key(*key)));
+            }
+            // Else the old picture stays until the new item is painted.
+        }
+        if let Some(mut strip) = strip {
+            for (piece, frame) in &frames {
+                if piece.part == Part::Strip {
+                    imageops::replace(&mut strip, frame, piece.column.into(), 0);
+                }
+            }
+            self.lay_menu_over(&mut strip, now);
+            new.push((Part::Strip, strip));
+        }
+        self.dirty_keys.clear();
         for (part, picture) in new {
             self.publish(part, picture);
         }
     }
 
+    fn on_key(&self, key: u8) -> Option<&Shown> {
+        let mut shown = self.shown.values();
+        shown.find(|shown| shown.slot.spot == Spot::Key(key))
+    }
+
+    /// A key with its item, without a slide that moves.
+    pub(super) fn key(&self, key: u8) -> RgbaImage {
+        let shown = self.on_key(key);
+        let picture = shown.and_then(|shown| Some((shown.picture.as_ref()?, shown.is_clear)));
+        if let Some((picture, false)) = picture {
+            return picture.clone();
+        }
+        let part = Part::Key(key);
+        let ground = self.shows.pieces().find(|(piece, _)| piece.part == part);
+        let mut ground = ground.map_or_else(
+            || blank(size(part, &self.layout_deck())),
+            |(piece, picture)| piece.cut(picture),
+        );
+        if let Some((picture, _)) = picture {
+            lay_over(&mut ground, picture, 0);
+        }
+        ground
+    }
+
+    /// The strip with its items, without slides that move and without the menu.
     pub(super) fn strip(&self, deck: &DeckInfo) -> RgbaImage {
-        let mut strip = blank(size(Part::Strip, deck));
+        let mut shown = self.shown.values();
+        let behind = shown.find(|shown| shown.slot.spot == Spot::Behind);
+        let behind = behind.and_then(|shown| shown.picture.clone());
+        let mut strip = behind.unwrap_or_else(|| blank(size(Part::Strip, deck)));
+        for (piece, picture) in self.shows.pieces() {
+            if piece.part == Part::Strip {
+                imageops::replace(&mut strip, &piece.cut(picture), piece.column.into(), 0);
+            }
+        }
         for shown in self.shown.values() {
             if let (Spot::Strip(x), Some(picture)) = (shown.slot.spot, &shown.picture) {
-                imageops::replace(&mut strip, picture, x.into(), 0);
+                if shown.is_clear {
+                    lay_over(&mut strip, picture, x);
+                } else {
+                    imageops::replace(&mut strip, picture, x.into(), 0);
+                }
             }
         }
         strip
@@ -148,7 +246,7 @@ pub(super) fn blank((width, height): (u32, u32)) -> RgbaImage {
     RgbaImage::from_pixel(width, height, image::Rgba([0, 0, 0, 255]))
 }
 
-fn paint(painter: &mut dyn Painter, shown: &Shown) -> RgbaImage {
+fn paint(painter: &mut dyn Painter, shown: &Shown, accent: Option<&String>) -> RgbaImage {
     let (slot, item) = (&shown.slot, &shown.slot.item);
     let (width, height) = (slot.width, slot.height);
     let drawing = match &shown.drawing {
@@ -156,7 +254,12 @@ fn paint(painter: &mut dyn Painter, shown: &Shown) -> RgbaImage {
         None if shown.is_told => Drawing::default(),
         None => drawings::placeholder(item, width, height),
     };
-    let mut drawing = painter.apply(drawing, &item.look, width, height);
+    let mut look = item.look.clone();
+    look.accent = look.accent.or_else(|| accent.cloned());
+    let mut drawing = painter.apply(drawing, &look, width, height);
+    if shown.is_clear {
+        drawing.background = Some(CLEAR.into());
+    }
     if let Some((has_failed, _)) = shown.mark {
         drawing
             .shapes

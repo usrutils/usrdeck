@@ -9,15 +9,26 @@ impl Daemon {
     /// Compares the open page with what is shown, and tells the providers about the differences.
     pub(super) fn arrange(&mut self) {
         let deck = self.layout_deck();
-        // With nobody to see it, the actions can rest.
-        let is_visible = self.deck.is_some() || self.is_watched();
+        let is_visible = self.is_visible();
         let plugin_deck = is_visible.then(|| deck.clone());
         if self.plugin_deck != plugin_deck {
             self.plugins.set_deck(plugin_deck.clone());
             self.plugin_deck = plugin_deck;
         }
-        let page = self.page().filter(|_| is_visible);
-        let slots = page.map(|page| layout::of(page, &deck)).unwrap_or_default();
+        let base = self.profile().zip(self.page());
+        let base = base.map(|(profile, page)| page.with_pinned(&profile.pinned));
+        let base = base.unwrap_or_default();
+        if base.id != self.base.id && self.menu.take().is_some() {
+            self.is_strip_outdated = true;
+        }
+        self.base = base;
+        self.arrange_shows(&deck);
+        self.now = self.base.with_slides(|show| self.shows.index(&show.id));
+        let slots = if is_visible {
+            layout::of(&self.now, &deck)
+        } else {
+            Vec::new()
+        };
         let mut new: BTreeMap<String, Slot> = slots
             .into_iter()
             .map(|slot| (slot.item.id.clone(), slot))
@@ -55,7 +66,8 @@ impl Daemon {
             if old.item.look != slot.item.look || old.spot != slot.spot {
                 shown.is_outdated = true;
             }
-            if old.position(&deck) != slot.position(&deck) {
+            let look = |slot: &Slot| (slot.item.look.title.clone(), slot.item.look.icon.clone());
+            if old.position(&deck) != slot.position(&deck) || look(&old) != look(slot) {
                 // Makes it appear again below, with its new settings.
                 shown.is_told = false;
             }
@@ -70,9 +82,11 @@ impl Daemon {
             }
             match old.spot {
                 Spot::Key(key) if old.spot != slot.spot => {
-                    self.empty_keys.insert(key);
+                    self.dirty_keys.insert(key);
                 }
-                Spot::Strip(_) if old.spot != slot.spot => self.is_strip_outdated = true,
+                Spot::Strip(_) | Spot::Behind if old.spot != slot.spot => {
+                    self.is_strip_outdated = true
+                }
                 _ => {}
             }
         }
@@ -84,6 +98,7 @@ impl Daemon {
                 wait: None,
                 mark: None,
                 picture: None,
+                is_clear: false,
                 is_outdated: true,
             };
             self.shown.insert(id, shown);
@@ -109,6 +124,7 @@ impl Daemon {
                         position: shown.slot.position(&deck),
                         width: shown.slot.width,
                         height: shown.slot.height,
+                        look: item.look.clone(),
                     });
                 }
                 None if shown.is_told => {
@@ -119,6 +135,25 @@ impl Daemon {
                 _ => {}
             }
         }
+
+        let is_clear = |shown: &Shown| {
+            shown.slot.item.look.background.is_none() && self.has_ground(&shown.slot)
+        };
+        let shown = self.shown.iter();
+        let changed = shown.filter(|(_, shown)| shown.is_clear != is_clear(shown));
+        let changed: Vec<String> = changed.map(|(id, _)| id.clone()).collect();
+        for id in changed {
+            if let Some(shown) = self.shown.get_mut(&id) {
+                shown.is_clear = !shown.is_clear;
+                shown.is_outdated = true;
+            }
+        }
+        self.draw_menu();
+    }
+
+    /// With nobody to see it, the actions can rest.
+    pub(super) fn is_visible(&self) -> bool {
+        self.deck.is_some() || self.is_watched()
     }
 
     pub(super) fn release_item(&mut self, item: &str) {
@@ -158,9 +193,9 @@ impl Daemon {
     pub(super) fn clear(&mut self, spot: Spot) {
         match spot {
             Spot::Key(key) => {
-                self.empty_keys.insert(key);
+                self.dirty_keys.insert(key);
             }
-            Spot::Strip(_) => self.is_strip_outdated = true,
+            Spot::Strip(_) | Spot::Behind => self.is_strip_outdated = true,
             Spot::Dial(_) | Spot::Extra(_) => {}
         }
     }

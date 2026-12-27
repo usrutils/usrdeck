@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use usrdeck_core::model::{FORMAT, Item, Page, Profile};
+use usrdeck_core::show::{Show, Stretch};
 
 pub struct Store {
     folder: PathBuf,
@@ -69,17 +70,9 @@ impl Store {
                 self.profiles.insert(id, profile);
             }
             Err(error) => {
-                let time = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default();
-                let aside = path.with_extension(format!("json.broken-{}", time.as_secs()));
                 eprintln!("usrdeckd: {} is broken: {error}", path.display());
-                match fs::rename(path, &aside) {
-                    Ok(()) => eprintln!("usrdeckd: it is now called {}", aside.display()),
-                    Err(error) => {
-                        eprintln!("usrdeckd: cannot rename it: {error}");
-                        self.taken.insert(id);
-                    }
+                if !keep_aside(path) {
+                    self.taken.insert(id);
                 }
             }
         }
@@ -98,6 +91,7 @@ impl Store {
             id,
             name: "Default".into(),
             pages: vec![first_page()],
+            pinned: Page::default(),
         };
         if let Err(error) = self.write(&profile) {
             eprintln!("usrdeckd: {error}");
@@ -118,20 +112,14 @@ impl Store {
 
     /// The item and the profile that it is in.
     pub fn item(&self, id: &str) -> Option<(&Profile, &Item)> {
-        self.profiles.values().find_map(|profile| {
-            let mut pages = profile.pages.iter();
-            let item = pages.find_map(|page| page.find(id))?;
-            Some((profile, item))
-        })
+        let mut profiles = self.profiles.values();
+        profiles.find_map(|profile| Some((profile, profile.find(id)?)))
     }
 
     /// The place for the settings of an item, for a change that is written with `write_again`.
     pub fn item_mut(&mut self, id: &str) -> Option<(&str, &mut Item)> {
-        self.profiles.iter_mut().find_map(|(profile, content)| {
-            let mut pages = content.pages.iter_mut();
-            let item = pages.find_map(|page| page.find_mut(id))?;
-            Some((profile.as_str(), item))
-        })
+        let mut profiles = self.profiles.iter_mut();
+        profiles.find_map(|(profile, content)| Some((profile.as_str(), content.find_mut(id)?)))
     }
 
     pub fn save(&mut self, mut profile: Profile) -> Result<(), String> {
@@ -179,6 +167,19 @@ impl Store {
     }
 }
 
+/// Renames a broken file, so that a new one does not replace it. False: it is still there.
+pub fn keep_aside(path: &Path) -> bool {
+    let time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let aside = path.with_extension(format!("json.broken-{}", time.as_secs()));
+    match fs::rename(path, &aside) {
+        Ok(()) => eprintln!("usrdeckd: it is now called {}", aside.display()),
+        Err(error) => eprintln!("usrdeckd: cannot rename it: {error}"),
+    }
+    !path.exists()
+}
+
 /// Replaces a file as a whole, so that a crash or a full disk leaves the old one.
 pub fn write(path: &Path, content: &[u8]) -> io::Result<()> {
     // Some people keep their settings elsewhere and have a link here.
@@ -218,25 +219,118 @@ fn check(profile: &Profile) -> Result<(), String> {
     if profile.pages.is_empty() {
         return Err("a profile needs a page".into());
     }
-    let mut pages = HashSet::new();
-    let mut items = HashSet::new();
+    let mut ids = HashSet::new();
     for page in &profile.pages {
-        if page.id.is_empty() || !pages.insert(&page.id) {
+        if page.id.is_empty() || !ids.insert(&page.id) {
             return Err(format!("the page {} has no id of its own", page.name));
         }
+        match &page.parent {
+            Some(parent) if profile.page(parent).is_none() => {
+                return Err(format!(
+                    "the folder {} is on a page that is not there",
+                    page.name
+                ));
+            }
+            Some(_) if is_in_itself(profile, page) => {
+                return Err(format!("the folder {} is inside of itself", page.name));
+            }
+            _ => {}
+        }
+    }
+    let mut items = HashSet::new();
+    let mut shows = HashSet::new();
+    for page in profile.all_pages() {
+        let place = if std::ptr::eq(page, &raw const profile.pinned) {
+            "among the pinned items".to_owned()
+        } else {
+            format!("on the page {}", page.name)
+        };
         if let Some(item) = page
             .items()
             .flat_map(Item::with_extras)
             .find(|item| item.id.is_empty() || !items.insert(&item.id))
         {
-            return Err(format!(
-                "{} on the page {} has no id of its own",
-                item.action, page.name
-            ));
+            return Err(format!("{} {place} has no id of its own", item.action));
         }
         for widget in &page.strip {
-            if !page.is_free(widget.x, widget.width, Some(&widget.item.id)) {
-                return Err(format!("widgets overlap on the page {}", page.name));
+            let own = Some(widget.item.id.as_str());
+            if let Some(show) = shows_at(page, widget.x, widget.width).next() {
+                return Err(format!("a widget {place} is in the way of {}", name(show)));
+            }
+            if !page.is_free(widget.x, widget.width, own) {
+                return Err(format!("widgets overlap {place}"));
+            }
+        }
+        for (at, show) in page.shows.iter().enumerate() {
+            if show.id.is_empty() || !shows.insert(&show.id) {
+                return Err(format!("{} {place} has no id of its own", name(show)));
+            }
+            check_show(show, page, &page.shows[..at])
+                .map_err(|problem| format!("{} {place} {problem}", name(show)))?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether the way out of a folder never ends.
+fn is_in_itself(profile: &Profile, page: &Page) -> bool {
+    let path = profile.path(&page.id);
+    path.first().is_some_and(|first| first.parent.is_some())
+}
+
+fn name(show: &Show) -> String {
+    if show.name.is_empty() {
+        "a slideshow".into()
+    } else {
+        format!("the slideshow {}", show.name)
+    }
+}
+
+fn shows_at(page: &Page, x: u32, width: u32) -> impl Iterator<Item = &Show> {
+    let end = x.saturating_add(width);
+    page.shows.iter().filter(move |show| {
+        let range = show.strip.map(Stretch::range).unwrap_or_default();
+        x < range.end && range.start < end
+    })
+}
+
+/// `before` are the slideshows that were checked already.
+fn check_show(show: &Show, page: &Page, before: &[Show]) -> Result<(), String> {
+    let mut keys = HashSet::new();
+    for key in &show.keys {
+        let number = u32::from(*key) + 1;
+        if !keys.insert(key) {
+            return Err(format!("has key {number} twice"));
+        }
+        if page.keys.contains_key(key) {
+            return Err(format!("needs key {number}, but something else is there"));
+        }
+        if before.iter().any(|other| other.keys.contains(key)) {
+            return Err(format!("shares key {number} with another slideshow"));
+        }
+    }
+    let range = show.strip.map(Stretch::range).unwrap_or_default();
+    if before.iter().any(|other| {
+        let other = other.strip.map(Stretch::range).unwrap_or_default();
+        range.start < other.end && other.start < range.end
+    }) {
+        return Err("shares a part of the strip with another slideshow".into());
+    }
+    for slide in &show.slides {
+        if let Some(key) = slide.keys.keys().find(|key| !keys.contains(key)) {
+            let number = u32::from(*key) + 1;
+            return Err(format!(
+                "has something on key {number}, which is not a part of it"
+            ));
+        }
+        for (at, widget) in slide.strip.iter().enumerate() {
+            let end = widget.x.saturating_add(widget.width);
+            if widget.x < range.start || end > range.end {
+                return Err("has a widget outside of its part of the strip".into());
+            }
+            let mut others = slide.strip[..at].iter();
+            if others.any(|other| widget.x < other.x.saturating_add(other.width) && other.x < end) {
+                return Err("has widgets that overlap".into());
             }
         }
     }
@@ -249,15 +343,31 @@ fn repair(profile: &mut Profile) {
         profile.pages.push(first_page());
     }
     let mut pages = HashSet::new();
-    let mut items = HashSet::new();
     for page in &mut profile.pages {
         make_unique(&mut page.id, &mut pages, "page");
-        let name = format!("{}-item", profile.id);
+    }
+    // One at a time, because taking one page out of a loop repairs the others.
+    for at in 0..profile.pages.len() {
+        let page = &profile.pages[at];
+        let is_lost = page
+            .parent
+            .as_ref()
+            .is_some_and(|parent| !pages.contains(parent));
+        if is_lost || is_in_itself(profile, page) {
+            profile.pages[at].parent = None;
+        }
+    }
+    let (mut items, mut shows) = (HashSet::new(), HashSet::new());
+    let name = format!("{}-item", profile.id);
+    for page in profile.all_pages_mut() {
         for item in page.items_mut() {
             make_unique(&mut item.id, &mut items, &name);
-            for extra in &mut item.extras {
-                make_unique(&mut extra.item.id, &mut items, &name);
+            for part in item.parts_mut() {
+                make_unique(&mut part.id, &mut items, &name);
             }
+        }
+        for show in &mut page.shows {
+            make_unique(&mut show.id, &mut shows, "slideshow");
         }
     }
 }
@@ -288,6 +398,7 @@ mod tests {
             settings: serde_json::Value::Null,
             look: Look::default(),
             extras: Vec::new(),
+            menu: None,
         }
     }
 
@@ -297,6 +408,7 @@ mod tests {
             id: id.into(),
             name: id.into(),
             pages: vec![first_page()],
+            pinned: Page::default(),
         }
     }
 
@@ -403,6 +515,120 @@ mod tests {
         let profile = store.get("copy").unwrap();
         assert_eq!(profile.id, "copy");
         assert!(check(profile).is_ok());
+    }
+
+    /// What saving says about a profile with this change.
+    fn problem(change: impl FnOnce(&mut Profile)) -> Option<String> {
+        let mut profile = profile("a");
+        change(&mut profile);
+        check(&profile).err()
+    }
+
+    fn folder(id: &str, parent: &str) -> Page {
+        Page {
+            id: id.into(),
+            name: id.into(),
+            parent: Some(parent.into()),
+            ..Page::default()
+        }
+    }
+
+    #[test]
+    fn folders_have_a_way_out() {
+        assert_eq!(
+            problem(|profile| profile.pages.push(folder("a", "page-1"))),
+            None
+        );
+        let lost = problem(|profile| profile.pages.push(folder("a", "gone")));
+        assert_eq!(lost.unwrap(), "the folder a is on a page that is not there");
+        let pages = || [folder("a", "b"), folder("b", "a"), folder("c", "a")];
+        let round = problem(|profile| profile.pages.extend(pages()));
+        assert_eq!(round.unwrap(), "the folder a is inside of itself");
+
+        let mut broken = profile("a");
+        broken.pages.extend(pages());
+        broken.pages.push(folder("d", "gone"));
+        repair(&mut broken);
+        assert_eq!(check(&broken), Ok(()));
+        let parents: Vec<_> = broken
+            .pages
+            .iter()
+            .map(|page| page.parent.as_deref())
+            .collect();
+        assert_eq!(parents, [None, None, Some("a"), Some("a"), None]);
+    }
+
+    #[test]
+    fn slideshows_have_their_places_alone() {
+        let widget = |id: &str, x, width| Widget {
+            x,
+            width,
+            dials: vec![],
+            item: item(id),
+        };
+        let show = || Show {
+            id: "show".into(),
+            name: "Pictures".into(),
+            keys: vec![1, 2],
+            strip: Some(Stretch { x: 200, width: 200 }),
+            slides: vec![usrdeck_core::show::Slide {
+                keys: [(1, item("a"))].into(),
+                strip: vec![widget("b", 200, 100), widget("c", 300, 100)],
+                picture: None,
+            }],
+            ..Show::default()
+        };
+        type Change = fn(&mut Page);
+        let cases: [(&str, Change); 7] = [
+            ("needs key 2, but something else is there", |page| {
+                page.keys.insert(1, item("x"));
+            }),
+            ("has something on key 1, which is", |page| {
+                page.shows[0].slides[0].keys.insert(0, item("x"));
+            }),
+            ("a widget outside of its part", |page| {
+                page.shows[0].slides[0].strip[1].width = 101;
+            }),
+            ("has widgets that overlap", |page| {
+                page.shows[0].slides[0].strip[1].x = 299;
+            }),
+            ("shares key 2 with another", |page| {
+                page.shows.push(Show {
+                    id: "other".into(),
+                    keys: vec![1],
+                    ..Show::default()
+                });
+            }),
+            (
+                "a widget on the page Page 1 is in the way of the slideshow Pictures",
+                |page| {
+                    page.strip.push(Widget {
+                        x: 399,
+                        width: 100,
+                        dials: vec![],
+                        item: item("x"),
+                    });
+                },
+            ),
+            ("test/a on the page Page 1 has no id of its own", |page| {
+                page.keys.insert(0, item("b"));
+            }),
+        ];
+        assert_eq!(problem(|profile| profile.pages[0].shows.push(show())), None);
+        for (words, change) in cases {
+            let problem = problem(|profile| {
+                profile.pages[0].shows.push(show());
+                change(&mut profile.pages[0]);
+            });
+            let problem = problem.unwrap_or_default();
+            assert!(problem.contains(words), "{problem:?} is not {words:?}");
+        }
+        // The same places among the pinned items are fine, but not the same ids.
+        let problem = problem(|profile| {
+            profile.pages[0].shows.push(show());
+            profile.pinned.shows.push(show());
+        });
+        assert!(problem.unwrap().contains("among the pinned items"));
     }
 
     #[test]

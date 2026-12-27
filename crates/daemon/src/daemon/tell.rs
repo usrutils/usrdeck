@@ -45,6 +45,31 @@ impl Daemon {
 
     pub(super) fn tell_status(&self) {
         self.tell(&Told::Status(self.status()));
+        self.show_tray();
+    }
+
+    /// The icon compares, so calling this too often is fine.
+    pub(super) fn show_tray(&self) {
+        let Some(tray) = &self.tray else { return };
+        let view = self.settings.tray.then(|| {
+            let profiles = self.store.all().into_iter();
+            // Folders are reached through their page.
+            let pages = self
+                .profile()
+                .into_iter()
+                .flat_map(|profile| &profile.pages);
+            let pages = pages.filter(|page| page.parent.is_none());
+            View {
+                status: self.status(),
+                profiles: profiles
+                    .map(|profile| (profile.id.clone(), profile.name.clone()))
+                    .collect(),
+                pages: pages
+                    .map(|page| (page.id.clone(), page.name.clone()))
+                    .collect(),
+            }
+        });
+        tray.show(view);
     }
 
     pub(super) fn tell_actions(&self) {
