@@ -91,7 +91,7 @@ A change takes a third of a second. Between the changes the clock draws nothing.
 
 ## Announce the time { #time-signal }
 
-usrdeck can show the time over the whole deck shortly before an hour, as on television. Choose **Announce the time** in the settings under Deck: every hour, every half hour or every quarter. At first it is off.
+usrdeck can show the time large on the deck shortly before an hour, as on television. Choose **Announce the time** in the settings under Deck: every hour, every half hour or every quarter. At first it is off.
 
 Seven seconds before, the touch strip gets dark and shows the time. At the hour the digits change, and two seconds later everything is as before. A deck without a strip shows it on the key at the top right.
 
