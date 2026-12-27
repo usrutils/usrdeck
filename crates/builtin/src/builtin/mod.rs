@@ -15,6 +15,7 @@ pub mod run;
 mod timer;
 mod typing;
 pub mod volume;
+mod zones;
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender};
