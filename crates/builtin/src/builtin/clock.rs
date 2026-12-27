@@ -6,7 +6,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::fmt::Write;
-use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use base64::Engine;
@@ -27,6 +26,7 @@ use crate::flip::{self, Kinds};
 use crate::pen::{
     ACCENT, DANGER, DIGIT, FAINT, MUTED, Pen, RAISED, Style, TEXT, area, faded, measure, size,
 };
+use crate::signal::Local;
 use crate::worker::{switch, text};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,8 +58,7 @@ pub struct Clock {
     has_title: Cell<bool>,
     /// Something in the picture changes every second.
     ticks: bool,
-    /// Where the zone of this computer comes from, to notice when it changes.
-    system: Option<PathBuf>,
+    system: Local,
 }
 
 pub fn info() -> ActionInfo {
@@ -137,18 +136,8 @@ impl Clock {
             title: RefCell::default(),
             has_title: Cell::default(),
             ticks: false,
-            system: None,
+            system: Local::default(),
         }
-    }
-
-    /// The zone of this computer. jiff keeps it for minutes, which is long after a flight.
-    fn automatic(&mut self) -> TimeZone {
-        let system = std::fs::read_link("/etc/localtime").ok();
-        if system != self.system {
-            jiff::tz::reset_system_time_zone_cache();
-            self.system = system;
-        }
-        TimeZone::system()
     }
 
     /// Hours and minutes, and what stands small next to them.
@@ -900,7 +889,7 @@ impl Action for Clock {
             pen.text(second, typed.as_str(), size(13.0).center().color(MUTED));
             return;
         }
-        let zone = self.zone.clone().unwrap_or_else(|| self.automatic());
+        let zone = self.zone.clone().unwrap_or_else(|| self.system.zone());
         let at = |wall: SystemTime| {
             let time = Timestamp::try_from(wall).unwrap_or_default();
             time.to_zoned_datetime(zone.clone())

@@ -19,6 +19,7 @@ mod openxlr;
 pub mod pen;
 mod player;
 pub mod services;
+pub mod signal;
 pub mod slider;
 mod spectrum;
 mod when;

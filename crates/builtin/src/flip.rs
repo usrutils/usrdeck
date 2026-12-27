@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde_json::Value;
 use usrdeck_core::action::Field;
 use usrdeck_core::draw::{Area, Drawing, Shape};
+use usrdeck_core::signal::DigitAnimation;
 
 use crate::change::{FRAME, fade, shift, soft_end};
 use crate::fields;
@@ -78,6 +79,22 @@ pub fn place_fields() -> impl Iterator<Item = Field> {
 fn kind(name: &str) -> Option<Kind> {
     let found = KINDS.iter().find(|(value, ..)| *value == name);
     found.map(|(.., kind)| *kind)
+}
+
+impl From<DigitAnimation> for Kinds {
+    fn from(all: DigitAnimation) -> Self {
+        let whole = match all {
+            DigitAnimation::None => Kind::None,
+            DigitAnimation::Flip => Kind::Flip,
+            DigitAnimation::RollUp => Kind::RollUp,
+            DigitAnimation::RollDown => Kind::RollDown,
+            DigitAnimation::Fade => Kind::Fade,
+        };
+        Self {
+            whole,
+            ..Self::default()
+        }
+    }
 }
 
 impl Kinds {

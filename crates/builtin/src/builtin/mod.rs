@@ -4,7 +4,7 @@
 //! The provider `builtin`. One thread has all its items and sleeps until a message comes or the
 //! next picture is due.
 
-mod alarm;
+pub mod alarm;
 mod clock;
 mod deck;
 mod equalizer;
