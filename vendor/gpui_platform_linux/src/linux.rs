@@ -52,3 +52,19 @@ pub fn current_platform(headless: bool) -> Rc<dyn gpui::Platform> {
 pub fn linux_platform(allowed_modes: WindowingModes) -> Rc<dyn gpui::Platform> {
     Rc::new(LinuxPlatform::new(allowed_modes))
 }
+
+/// What another program got from the compositor to bring one of our windows to the front.
+#[cfg(feature = "wayland")]
+static RAISE_TOKEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// The next `activate` of a window uses this token, and only that one.
+#[cfg(feature = "wayland")]
+pub fn raise_with(token: String) {
+    *RAISE_TOKEN.lock().unwrap_or_else(|error| error.into_inner()) = Some(token);
+}
+
+#[cfg(feature = "wayland")]
+pub(crate) fn take_raise_token() -> Option<String> {
+    let mut token = RAISE_TOKEN.lock().unwrap_or_else(|error| error.into_inner());
+    token.take()
+}

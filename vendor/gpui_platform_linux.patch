@@ -1,3 +1,11 @@
+--- a/src/gpui_platform_linux.rs
++++ b/src/gpui_platform_linux.rs
+@@ -2,3 +2,5 @@
+ mod linux;
+ 
+ pub use linux::{current_platform, linux_platform};
++#[cfg(feature = "wayland")]
++pub use linux::raise_with;
 --- a/src/linux/wayland/client.rs
 +++ b/src/linux/wayland/client.rs
 @@ -549,6 +549,25 @@
@@ -58,3 +66,41 @@
                          if let Some(window) = state.keyboard_focused_window.clone() {
                              if state.composing && state.text_input.is_some() {
                                  drop(state);
+--- a/src/linux/wayland/window.rs
++++ b/src/linux/wayland/window.rs
+@@ -1910,6 +1910,13 @@
+ 
+     fn activate(&self) {
+         let state = self.borrow();
++        // Another program asked for this window and has the right to raise it. Taken in any case,
++        // so an old one is never left over.
++        let raise_token = crate::linux::take_raise_token();
++        if let (Some(activation), Some(token)) = (&state.globals.activation, raise_token) {
++            activation.activate(token, &state.surface);
++            return;
++        }
+         if let (Some(activation), Some(app_id)) = (&state.globals.activation, state.app_id.clone())
+         {
+             let token = activation.get_activation_token(
+--- a/src/linux.rs
++++ b/src/linux.rs
+@@ -52,3 +52,19 @@
+ pub fn linux_platform(allowed_modes: WindowingModes) -> Rc<dyn gpui::Platform> {
+     Rc::new(LinuxPlatform::new(allowed_modes))
+ }
++
++/// What another program got from the compositor to bring one of our windows to the front.
++#[cfg(feature = "wayland")]
++static RAISE_TOKEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
++
++/// The next `activate` of a window uses this token, and only that one.
++#[cfg(feature = "wayland")]
++pub fn raise_with(token: String) {
++    *RAISE_TOKEN.lock().unwrap_or_else(|error| error.into_inner()) = Some(token);
++}
++
++#[cfg(feature = "wayland")]
++pub(crate) fn take_raise_token() -> Option<String> {
++    let mut token = RAISE_TOKEN.lock().unwrap_or_else(|error| error.into_inner());
++    token.take()
++}

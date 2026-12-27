@@ -1910,6 +1910,13 @@ impl PlatformWindow for WaylandWindow {
 
     fn activate(&self) {
         let state = self.borrow();
+        // Another program asked for this window and has the right to raise it. Taken in any case,
+        // so an old one is never left over.
+        let raise_token = crate::linux::take_raise_token();
+        if let (Some(activation), Some(token)) = (&state.globals.activation, raise_token) {
+            activation.activate(token, &state.surface);
+            return;
+        }
         if let (Some(activation), Some(app_id)) = (&state.globals.activation, state.app_id.clone())
         {
             let token = activation.get_activation_token(
