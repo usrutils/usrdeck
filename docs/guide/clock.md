@@ -101,7 +101,14 @@ The timer has minutes, seconds and a name. Turn a linked dial to change the time
 
 ### Sound and flash at the end { #alarm }
 
-**Sound at the end** has 20 sounds. Some play once, and those with "(repeats)" go on until you press, for up to 10 minutes. Under Advanced you can set the volume and choose a sound file of your own.
+**Sound at the end** has 20 sounds:
+
+| | |
+|---|---|
+| Play once | Singing bowl, Wind chimes, Harp, Kalimba, Music box, Glass, Bell, Gong, Arcade, Buzzer |
+| Repeat until you press, for up to 10 minutes | Glow, Waves, Marimba, Droplets, Birds, Wood blocks, Beeps, Pulse, Alarm clock, Siren |
+
+Under Advanced you can set the volume and choose a sound file of your own.
 
 Rest the mouse on a sound in the list for a moment to hear it quietly before you choose it.
 

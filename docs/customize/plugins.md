@@ -210,9 +210,15 @@ Unless you use the keys, they work as always, so a second press of the item come
 
 ## Plugins that come with usrdeck
 
-Spotify, OpenXLR and Discord are plugins too, but they are part of usrdeck and have no folder. You can remove them in the list of plugins, or with `usrdeckctl plugin remove discord`. A removed plugin does not run, connects to nothing and is not in the action list, also after an update. Its items stay in your profiles and work again when you add it back.
+Spotify, OpenXLR, Discord and Weather are plugins too. Each has a folder in the plugin folder, such as `discord.usrdeck`, and runs in a process of its own, such as `usrdeck-discord`. The program is a part of `usrdeckd`, so the folder has only `plugin.toml` and an icon.
 
-Pages and other plugins can use them like any plugin that [offers an API](#offer-an-api), with `plugin:spotify`, `plugin:openxlr` or `plugin:discord`. What they offer is described for [Spotify](../guide/spotify.md#in-your-own-widgets), [OpenXLR](../guide/openxlr.md#in-your-own-widgets) and [Discord](../guide/discord.md#in-your-own-widgets). A question to a removed plugin fails.
+You can remove them in the list of plugins, with `usrdeckctl plugin remove discord`, or by deleting the folder and reloading the plugins. A removed plugin does not run, connects to nothing and is not in the action list, also after an update. Its items stay in your profiles and work again when you add it back, which needs no download.
+
+They run only while something needs them: an item on the deck, a page that asks or listens, or their open settings. After 5 minutes without any of that they end. Discord goes on after you muted yourself from the deck, because Discord would turn the microphone on again.
+
+usrdeck knows these folders by what is in them, not by their names. If a file in one is changed, the plugin is off, and the list of plugins says so. **Restore**, or `usrdeckctl plugin add discord`, writes the folder again and keeps the changed one as `discord.usrdeck.old`, or with a number when that is there already. To use your own version, rename the folder and give it a program. An update renews only folders that nobody has changed.
+
+Pages and other plugins can use them like any plugin that [offers an API](#offer-an-api), with `plugin:spotify`, `plugin:openxlr`, `plugin:discord` or `plugin:weather`. What they offer is described for [Spotify](../guide/spotify.md#in-your-own-widgets), [OpenXLR](../guide/openxlr.md#in-your-own-widgets), [Discord](../guide/discord.md#in-your-own-widgets) and [Weather](../guide/weather.md#in-your-own-widgets). A question to a removed plugin fails.
 
 ## Control usrdeck
 

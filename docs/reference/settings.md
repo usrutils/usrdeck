@@ -14,14 +14,14 @@ Everything has a place in the window. The files are plain text, so you can also 
 | `profiles/*.json` | Your profiles, one file each | 2 | The profile is gone |
 | `daemon.json` | Settings of the daemon, such as the accent color, units and the tray icon | 1 | The settings are the usual ones again |
 | `editor.toml` | Settings of the window | 1 | The same |
-| `plugins.json` | Which plugins that come with usrdeck you removed, and their settings | 1 | Removed plugins come back, and you have to set the others up again |
+| `plugins.json` | Which plugins that come with usrdeck you removed, and their settings | 1 | You have to set these plugins up again |
 | `plugins/*.json` | What plugins made for other apps keep for themselves. Only you can read it, because there can be passwords in it | 1 | You have to set the plugin up again |
 
 ### In `~/.local/share/usrutils/usrdeck/`
 
 | File | What is in it | Format | If you delete it |
 |---|---|---|---|
-| `plugins/` | Plugins and HTML widgets | Their own | The plugins are gone |
+| `plugins/` | Plugins and HTML widgets, also [those that come with usrdeck](../customize/plugins.md#plugins-that-come-with-usrdeck) | Their own | The plugins are gone. You can add back those that come with usrdeck |
 | `icons/` | Your [icon packs](../customize/icon-packs.md). `pack.json` in each says its name and license | 1 | Their icons are missing on the deck. Without `pack.json` only the names are lost |
 | `pictures/*.webp` | Copies of [your own pictures](../customize/icon-packs.md#use-a-single-picture) | | The pictures are missing on the deck |
 | `pictures/index.sqlite` | A list of them with their old names | 1 | Safe. usrdeck makes a new one, without the old names |
@@ -37,6 +37,7 @@ Stop the daemon first with `usrdeckctl quit` if you want to delete something her
 | `grants.json` | What you have [allowed code of others](../customize/permissions.md) to do. Only you can read it | 1 | Safe. You are asked again |
 | `stats/*.json` | [Statistics](../guide/statistics.md) of one year each, if you turned them on | 1 | They are lost for good |
 | `web/*.json` | What widgets with a page keep for themselves | 1 | The widgets start from the beginning |
+| `plugin-folders.json` | Which folders of plugins usrdeck wrote, and a checksum of each, to see whether somebody changed them | 1 | Safe |
 | `discord.json` | The sign-in of the [Discord plugin](../guide/discord.md#what-is-saved). Do not share it | 1 | You have to sign in again. Sign out instead, so that the sign-in ends at Discord too |
 | `discord-names.json` | Names of the channels and people that you chose for an item | 1 | Safe |
 | `weather.json` | The last [weather](../guide/weather.md#source) of up to 20 places, with their coordinates. Only you can read it | 1 | Safe. It is asked for again |

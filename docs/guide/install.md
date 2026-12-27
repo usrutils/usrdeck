@@ -32,7 +32,7 @@ These options go after `sh -s --`:
 | Option | |
 |---|---|
 | `--version 13.1-rwx` | Installs this version |
-| `--uninstall` | Removes usrdeck and asks whether to remove the udev rule too. Your profiles stay |
+| `--uninstall` | Removes usrdeck and asks whether to remove the udev rule too. Your profiles and the [plugin folder](../customize/plugins.md) stay |
 | `--help` | Shows the options |
 
 ## With a package
