@@ -5,6 +5,9 @@
 //!
 //! The pages of one widget with a folder share a process. The code of an item has a process, a
 //! network session and files of its own, because every item can have another author.
+//!
+//! The code of a condition is a page as well, without a picture. Those that talk to no server
+//! share one process, because each process takes much more memory than what runs in it.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -20,7 +23,7 @@ use usrdeck_core::provider::ToProvider;
 use webkit6::prelude::*;
 use webkit6::{LoadEvent, WebProcessTerminationReason, WebView, glib};
 
-use crate::files::{self, Files};
+use crate::files::{self, Conditions, Files};
 use crate::frame::Frames;
 use crate::offscreen::Offscreen;
 use crate::storage::Storage;
@@ -67,6 +70,8 @@ enum Source {
     Code {
         start: CustomStart,
         granted: HashMap<String, (String, Vec<String>)>,
+        /// For the conditions without servers, while there are any.
+        shared: Option<(Conditions, Room)>,
     },
 }
 
@@ -82,6 +87,8 @@ struct Item {
     servers: Vec<String>,
     storage: Rc<RefCell<Storage>>,
     frames: Frames,
+    /// It has no picture and only answers. This is what it said last.
+    condition: Option<Option<Value>>,
     is_shown: bool,
     /// On a dial there is nothing to see.
     is_visible: bool,
@@ -131,8 +138,12 @@ impl Widgets {
     }
 
     pub fn code(start: CustomStart, storage: PathBuf) -> Self {
-        let granted = HashMap::new();
-        Self::new(Source::Code { start, granted }, storage)
+        let source = Source::Code {
+            start,
+            granted: HashMap::new(),
+            shared: None,
+        };
+        Self::new(source, storage)
     }
 
     fn new(source: Source, storage: PathBuf) -> Self {
@@ -158,6 +169,14 @@ impl Widgets {
             ToProvider::Show { ref item, .. } => {
                 self.shows.insert(item.clone(), message.clone());
                 self.show(&message);
+            }
+            ToProvider::Watch { id, settings, .. } => self.watch(&id, &settings),
+            ToProvider::Unwatch { id } => {
+                self.items.remove(&id);
+                self.close_shared();
+                if let Source::Code { granted, .. } = &mut self.source {
+                    granted.remove(&id);
+                }
             }
             ToProvider::Hide { item } => {
                 self.shows.remove(&item);
@@ -318,11 +337,11 @@ impl Widgets {
                     .values()
                     .filter(|other| !other.borrow().is_stopped);
                 let other = others.next().map(|other| other.borrow().page.view.clone());
-                let view = room.open(&about, other.as_ref(), hear);
+                let view = room.open(&about, other.as_ref(), files::HOST, hear);
                 let frames = start.frames_per_second;
                 (None, view, servers.clone(), String::new(), None, frames)
             }
-            Source::Code { start, granted } => {
+            Source::Code { start, granted, .. } => {
                 // The daemon never shows code without it, but this must not depend on that.
                 let Some((hash, servers)) = granted.get(item).cloned() else {
                     eprintln!("{item} is not allowed to run");
@@ -340,7 +359,7 @@ impl Widgets {
                     return;
                 }
                 let room = Room::new(Files::Code { html, css, js }, &servers);
-                let view = room.open(&about, None, hear);
+                let view = room.open(&about, None, files::HOST, hear);
                 let code = Some(settings.clone());
                 (Some(room), view, servers, hash, code, 30)
             }
@@ -356,6 +375,7 @@ impl Widgets {
             servers,
             storage: Rc::new(RefCell::new(Storage::new(&self.storage, item))),
             frames: Frames::default(),
+            condition: None,
             is_shown: true,
             is_visible,
             is_loaded: false,
@@ -370,8 +390,103 @@ impl Widgets {
         *slot.borrow_mut() = Rc::downgrade(&known);
         follow(&known);
         watch(&known);
-        known.borrow().page.view.load_uri(files::START);
+        let start = files::root(files::HOST) + "index.html";
+        known.borrow().page.view.load_uri(&start);
         self.items.insert(item.clone(), known);
+    }
+
+    /// Starts the code of a condition.
+    fn watch(&mut self, id: &str, settings: &Value) {
+        self.items.remove(id);
+        let data = data_of(settings);
+        let Source::Code {
+            start,
+            granted,
+            shared,
+        } = &mut self.source
+        else {
+            return;
+        };
+        let Some((hash, servers)) = granted.get(id).cloned() else {
+            return tell_state(id, &Value::Null, Some("nobody allowed this code yet"));
+        };
+        let js = settings.get("js").and_then(Value::as_str);
+        let js = js.unwrap_or(&start.condition).to_owned();
+        if js.len() > MOST_CODE {
+            return tell_state(id, &Value::Null, Some("the code is longer than 512 KiB"));
+        }
+        let about = json!({"place": "condition", "width": 0, "height": 0, "settings": data});
+        let slot: Rc<RefCell<Weak<RefCell<Item>>>> = Rc::default();
+        let own = slot.clone();
+        let hear = move |text: &str| {
+            let item = own.borrow().upgrade();
+            if let Some(item) = item {
+                receive(&item, text);
+            }
+        };
+        let (room, view, host) = if servers.is_empty() {
+            let (scripts, room) = shared.get_or_insert_with(|| {
+                let scripts = Conditions::default();
+                let room = Room::new(Files::Conditions(scripts.clone()), &[]);
+                (scripts, room)
+            });
+            let host = scripts.add(js);
+            let mut others = self.items.values().filter(|other| {
+                let other = other.borrow();
+                other.condition.is_some() && other._room.is_none() && !other.is_stopped
+            });
+            let other = others.next().map(|other| other.borrow().page.view.clone());
+            let view = room.open(&about, other.as_ref(), &host, hear);
+            scripts.allow(&host, &view);
+            (None, view, host)
+        } else {
+            let (html, css) = (String::new(), String::new());
+            let room = Room::new(Files::Code { html, css, js }, &servers);
+            let view = room.open(&about, None, files::HOST, hear);
+            (Some(room), view, files::HOST.to_owned())
+        };
+        let page = Offscreen::new(view, 1, 1);
+        let now = Instant::now();
+        let known = Rc::new(RefCell::new(Item {
+            id: id.into(),
+            page,
+            _room: room,
+            hash,
+            code: Some(settings.clone()),
+            servers,
+            storage: Rc::new(RefCell::new(Storage::new(&self.storage, id))),
+            frames: Frames::default(),
+            condition: Some(None),
+            is_shown: true,
+            is_visible: false,
+            is_loaded: false,
+            is_stopped: false,
+            early: Vec::new(),
+            pause: CALM,
+            last_change: now,
+            answered: now,
+            messages: (now, 0),
+            timer: None,
+        }));
+        *slot.borrow_mut() = Rc::downgrade(&known);
+        follow(&known);
+        watch(&known);
+        let start = files::root(&host) + "index.html";
+        known.borrow().page.view.load_uri(&start);
+        self.items.insert(id.into(), known);
+    }
+
+    /// The process ends with its last condition.
+    fn close_shared(&mut self) {
+        let is_shared = |item: &Known| {
+            let item = item.borrow();
+            item.condition.is_some() && item._room.is_none()
+        };
+        if !self.items.values().any(is_shared)
+            && let Source::Code { shared, .. } = &mut self.source
+        {
+            *shared = None;
+        }
     }
 
     fn event(&self, item: &str, name: &str, event: &Value) {
@@ -412,6 +527,10 @@ impl Widgets {
     }
 }
 
+fn tell_state(id: &str, value: &Value, message: Option<&str>) {
+    say(&json!({"type": "state", "id": id, "value": value, "message": message}));
+}
+
 fn fail(item: &str, message: &str) {
     say(&json!({"type": "failed", "item": item, "message": message}));
     say(&json!({"type": "console", "item": item, "level": "error", "text": message}));
@@ -445,7 +564,23 @@ fn receive(item: &Known, text: &str) {
     };
     let number = message.get("id").and_then(Value::as_u64);
     let kind = message.remove("type");
-    match (kind.as_ref().and_then(Value::as_str), number) {
+    let kind = kind.as_ref().and_then(Value::as_str);
+    let is_condition = item.borrow().condition.is_some();
+    match (kind, number) {
+        (Some("state"), _) if is_condition => {
+            let value = message.remove("value").filter(Value::is_boolean);
+            let value = value.unwrap_or_default();
+            let text = message.get("message").and_then(Value::as_str);
+            let state = Some(json!([value, text]));
+            let mut open = item.borrow_mut();
+            // Many ask again and again, and only changes matter.
+            if open.condition.as_ref() != Some(&state) {
+                open.condition = Some(state);
+                tell_state(&id, &value, text);
+            }
+        }
+        // There is nothing on the deck that could show it, and nothing to save it in.
+        (Some("state" | "settings" | "done" | "failed"), _) if is_condition => {}
         (Some("console"), _) => {
             let level = message.get("level").and_then(Value::as_str);
             let level = level
@@ -601,6 +736,11 @@ fn stop(item: &Known, why: &str) {
     }
     if let Some(timer) = open.timer.take() {
         timer.remove();
+    }
+    if open.condition.is_some() {
+        let text = why;
+        say(&json!({"type": "console", "item": open.id, "level": "error", "text": text}));
+        return tell_state(&open.id, &Value::Null, Some(why));
     }
     let (width, height) = open.page.size();
     let area = json!({"x": 4, "y": 0, "width": width - 8, "height": height});

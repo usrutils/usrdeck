@@ -156,6 +156,20 @@ What comes back is described in [calls](permissions.md#calls).
 
 These are events of usrdeck. Mouse events of the page do not happen on the deck.
 
+## Conditions
+
+The [condition](../guide/conditions.md) **JavaScript** is code that decides which branch is shown. It has the same `usrdeck` object, and says with `usrdeck.answer` whether it is true:
+
+```js
+usrdeck.on("player", (song) => usrdeck.answer(song?.artist === "Nina Simone"));
+```
+
+- Answer at the start, and again whenever it changes. `usrdeck.answer(null, "no answer from the server")` means that you do not know. It counts as not true, and the editor shows the reason.
+- It runs only after you have allowed it, with the [permissions](permissions.md) that it wants. Each condition with code is asked about on its own.
+- There is no picture and no input. `usrdeck.place` is `"condition"`, and `setSettings`, `done` and `fail` do nothing. `usrdeck.storage` works.
+- It runs only while a page with it is open, and starts from the beginning each time. For something that you want to know when you come back, use the storage.
+- Conditions that need no server share one process and its limits below. If one of them hangs, all of them stop until the page is opened again. They cannot read anything from each other.
+
 ## What a page may do
 
 - Read the files in its own folder, and nothing else on your disk

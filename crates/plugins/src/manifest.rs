@@ -373,6 +373,7 @@ pub fn widget(folder: &Path, id: &str) -> Result<Plugin, String> {
 const HTML: &str = include_str!("custom/start.html");
 const CSS: &str = include_str!("custom/start.css");
 const JS: &str = include_str!("custom/start.js");
+const CONDITION: &str = include_str!("custom/condition.js");
 
 /// The widget with code in its settings. It is always there and needs no folder.
 pub fn custom(folder: &Path) -> Result<Plugin, String> {
@@ -399,13 +400,26 @@ pub fn custom(folder: &Path) -> Result<Plugin, String> {
     let action = serde_json::from_value(action).map_err(|error| error.to_string())?;
     // It runs in there, although it reads nothing from it.
     fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
-    let start = json!({"mode": "custom", "html": HTML, "css": CSS, "js": JS});
+    let start = json!({
+        "mode": "custom", "html": HTML, "css": CSS, "js": JS, "condition": CONDITION,
+    });
+    let condition = json!({
+        "id": "code",
+        "name": "JavaScript",
+        "category": "Your own",
+        "note": "Code that says whether it is true",
+        "icon": "ph-bold:code",
+        "sentence": "The code says yes",
+        "fields": [code("js", "JavaScript", "js", CONDITION)],
+        "help": "https://deck.usrutils.org/customize/html-widgets/#conditions",
+    });
+    let condition = serde_json::from_value(condition).map_err(|error| error.to_string())?;
     Ok(Plugin {
         name: "Custom".into(),
         version: String::new(),
         author: String::new(),
         actions: check_actions(CUSTOM, vec![action])?,
-        conditions: Vec::new(),
+        conditions: check_conditions(CUSTOM, vec![condition])?,
         launch: Launch {
             program: web_helper()?,
             folder: folder.into(),

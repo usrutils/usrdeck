@@ -3,16 +3,19 @@
 
 //! `usrdeck://widget/`: the files of a widget, and nothing outside of its folder.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use webkit6::glib::{self, Bytes};
 use webkit6::soup::{MessageHeaders, MessageHeadersType};
-use webkit6::{URISchemeRequest, URISchemeResponse, WebContext, gio};
+use webkit6::{URISchemeRequest, URISchemeResponse, WebContext, WebView, gio};
 
 pub const SCHEME: &str = "usrdeck";
-pub const START: &str = "usrdeck://widget/index.html";
-pub const ROOT: &str = "usrdeck://widget/";
+/// The host of a page that has a process of its own.
+pub const HOST: &str = "widget";
 const MAX_FILE: u64 = 64 * 1024 * 1024;
 
 pub enum Files {
@@ -23,6 +26,61 @@ pub enum Files {
         css: String,
         js: String,
     },
+    Conditions(Conditions),
+}
+
+/// The scripts of conditions that share a process. Each has a host of its own, which makes them
+/// strangers for the browser engine: none can read what belongs to another one.
+#[derive(Clone, Default)]
+pub struct Conditions(Rc<RefCell<Scripts>>);
+
+#[derive(Default)]
+struct Scripts {
+    count: u64,
+    /// By host, with the page that may read it.
+    all: HashMap<String, (String, glib::WeakRef<WebView>)>,
+}
+
+impl Conditions {
+    /// Returns the host for `allow`.
+    pub fn add(&self, js: String) -> String {
+        let mut scripts = self.0.borrow_mut();
+        scripts.all.retain(|_, (_, view)| view.upgrade().is_some());
+        scripts.count += 1;
+        let host = format!("condition-{}", scripts.count);
+        scripts.all.insert(host.clone(), (js, glib::WeakRef::new()));
+        host
+    }
+
+    /// Only this page gets the script.
+    pub fn allow(&self, host: &str, view: &WebView) {
+        if let Some((_, own)) = self.0.borrow_mut().all.get_mut(host) {
+            own.set(Some(view));
+        }
+    }
+
+    fn read(&self, request: &URISchemeRequest) -> Option<(Vec<u8>, &'static str)> {
+        let address = request.uri()?;
+        let host = address.strip_prefix("usrdeck://")?.split('/').next()?;
+        let scripts = self.0.borrow();
+        let (js, view) = scripts.all.get(host)?;
+        if request.web_view()? != view.upgrade()? {
+            return None;
+        }
+        let text = match request.path()?.as_str() {
+            "/index.html" => page(""),
+            "/script.js" => js.clone(),
+            "/style.css" => String::new(),
+            _ => return None,
+        };
+        let name = request.path()?;
+        Some((text.into_bytes(), kind(Path::new(name.as_str()))))
+    }
+}
+
+/// The beginning of all addresses of a page.
+pub fn root(host: &str) -> String {
+    format!("{SCHEME}://{host}/")
 }
 
 /// `rules` is a Content-Security-Policy. The page has it already, but workers only look at the
@@ -30,7 +88,11 @@ pub enum Files {
 pub fn serve(context: &WebContext, files: Files, rules: String) {
     context.register_uri_scheme(SCHEME, move |request| {
         let path = request.path().unwrap_or_default();
-        let Some((bytes, kind)) = files.read(&path) else {
+        let found = match &files {
+            Files::Conditions(all) => all.read(request),
+            _ => files.read(&path),
+        };
+        let Some((bytes, kind)) = found else {
             return refuse(request, &path);
         };
         let length = bytes.len() as i64;
@@ -58,6 +120,7 @@ impl Files {
     fn read(&self, path: &str) -> Option<(Vec<u8>, &'static str)> {
         match self {
             Self::Folder(folder) => read(folder, path),
+            Self::Conditions(_) => None,
             Self::Code { html, css, js } => {
                 let name = path.trim_start_matches('/');
                 let text = match name {

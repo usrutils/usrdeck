@@ -394,7 +394,7 @@ impl Daemon {
     }
 
     /// Its open calls get no answer any more, because the new code could take it for its own.
-    fn forget(&mut self, who: &Who) {
+    pub(super) fn forget(&mut self, who: &Who) {
         self.api.waiting.retain(|_, waiting| waiting.who != *who);
         if let Some(guest) = self.api.guests.remove(who) {
             self.let_go(guest.number);

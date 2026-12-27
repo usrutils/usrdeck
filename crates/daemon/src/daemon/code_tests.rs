@@ -783,3 +783,83 @@ fn a_hidden_page_can_do_nothing_and_holds_nothing() {
     stage.call(Call::Input(Input::KeyDown { key: 1 })).unwrap();
     stage.waits_for("web", &down);
 }
+
+/// Key 0 shows something else when the code of its test says so.
+fn with_condition(js: &str, wants: &[&str]) -> Profile {
+    let mut profile = profile(&[]);
+    let block = json!({"id": "block", "keys": [0], "branches": [{
+        "id": "yes",
+        "when": {"id": "t", "kind": "web/code", "settings": {"js": js, "wants": wants}},
+        "keys": {"0": {"id": "k", "action": "lights/on", "settings": {}}},
+    }]});
+    profile.pages[0].blocks = vec![serde_json::from_value(block).unwrap()];
+    profile
+}
+
+#[test]
+fn code_in_a_condition_waits_for_the_user_too() {
+    let mut stage = Stage::ready(&[]);
+    let field = json!({
+        "key": "js", "label": "JavaScript", "type": "code", "language": "js", "default": "example",
+    });
+    let conditions = json!([{
+        "id": "web/code", "name": "JavaScript", "category": "", "icon": "", "fields": [field],
+    }]);
+    let conditions = serde_json::from_value(conditions).unwrap();
+    stage.send("web", FromProvider::Conditions { conditions });
+    stage
+        .call(Call::SaveProfile(with_condition("1", &["system"])))
+        .unwrap();
+    let is_watch = |message: &ToProvider| matches!(message, ToProvider::Watch { .. });
+    assert!(!stage.hear("web").iter().any(is_watch));
+    let why = |stage: &mut Stage| {
+        let blocks = stage.call(Call::Blocks).unwrap();
+        blocks[0]["tests"][0].clone()
+    };
+    let told = why(&mut stage);
+    assert_eq!(told["value"], Value::Null);
+    assert!(told["message"].as_str().unwrap().contains("allowed"));
+    assert_eq!(stage.state("t").granted, None);
+    assert!(stage.page("t", json!({"call": "system"})).is_err());
+
+    stage.grant("t", &["system"]).unwrap();
+    let heard = stage.hear("web");
+    assert!(matches!(&heard[0], ToProvider::Granted { item: Some(item), .. } if item == "t"));
+    assert!(is_watch(&heard[1]));
+    assert_eq!(
+        stage.page("t", json!({"call": "system"})),
+        Ok(json!({"cpu": 7}))
+    );
+    let error = stage.page("t", json!({"call": "run", "with": {"program": "true"}}));
+    assert_eq!(error, Err("not allowed: commands".into()));
+    // Only the one who watches it can speak for it.
+    let state = |value| FromProvider::State {
+        id: "t".into(),
+        value: Some(value),
+        message: None,
+    };
+    stage.send("lights", state(false));
+    stage.send("web", state(true));
+    stage.hear("web");
+    assert_eq!(why(&mut stage)["value"], json!(true));
+
+    // What the user types keeps what it had, and starts again.
+    let settings = json!({"js": "2", "wants": ["system", "sound"]});
+    let call = Call::SaveCode {
+        item: "t".into(),
+        settings,
+    };
+    let saved = stage.call(call).unwrap();
+    assert_eq!(saved["granted"], json!(["system"]));
+    let heard = stage.hear("web");
+    assert!(matches!(heard[0], ToProvider::Unwatch { .. }));
+    assert!(is_watch(&heard[2]));
+
+    // Other code from outside does not run.
+    stage
+        .call(Call::SaveProfile(with_condition("evil", &["system"])))
+        .unwrap();
+    let heard = stage.hear("web");
+    assert!(matches!(heard[..], [ToProvider::Unwatch { .. }]));
+    assert!(stage.page("t", json!({"call": "system"})).is_err());
+}

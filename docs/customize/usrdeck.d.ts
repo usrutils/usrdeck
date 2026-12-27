@@ -256,7 +256,7 @@ declare namespace Usrdeck {
   }
 
   interface Api {
-    readonly place: "key" | "dial" | "strip";
+    readonly place: "key" | "dial" | "strip" | "condition";
     /** Pixels of the deck. */
     readonly width: number;
     readonly height: number;
@@ -267,6 +267,8 @@ declare namespace Usrdeck {
     done(): void;
     /** Shows for a moment that it did not work. */
     fail(message: string): void;
+    /** Only in a condition: whether it is true, or `null` if that is unknown, and why. */
+    answer(value: boolean | null, why?: string): void;
     /** The function that comes back ends it. */
     on<Name extends keyof Events>(name: Name, run: (event: Events[Name]) => void): () => void;
 

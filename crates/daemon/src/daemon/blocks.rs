@@ -548,6 +548,8 @@ impl Daemon {
             && worker.watched.remove(id)
         {
             worker.send(ToProvider::Unwatch { id: id.to_owned() });
+            // Its code may have called something.
+            self.forget(&(provider.to_owned(), Some(id.to_owned())));
         }
     }
 

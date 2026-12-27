@@ -91,6 +91,11 @@
     },
     done() { post({ type: "done" }); },
     fail(message) { post({ type: "failed", message: text(message) }); },
+    /** Only for conditions. */
+    answer(value, why) {
+      const message = why === undefined || why === null ? null : text(why);
+      post({ type: "state", value: value === undefined || value === null ? null : Boolean(value), message });
+    },
     on: listen,
 
     look: () => call("look"),
@@ -192,7 +197,7 @@
   };
   // The first line of a stack that is code of the page, as in `run@usrdeck://widget/script.js:3:9`.
   const place = (stack) => {
-    const found = /usrdeck:\/\/widget\/([^:\s]*):(\d+):(\d+)/.exec(stack ?? "");
+    const found = /usrdeck:\/\/[^/:\s]+\/([^:\s]*):(\d+):(\d+)/.exec(stack ?? "");
     return found ? { file: found[1], line: Number(found[2]), column: Number(found[3]) } : {};
   };
   const report = (error) =>

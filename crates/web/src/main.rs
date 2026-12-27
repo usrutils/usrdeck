@@ -32,6 +32,8 @@ struct CustomStart {
     html: String,
     css: String,
     js: String,
+    /// The code of a condition that nobody changed yet.
+    condition: String,
 }
 
 /// Seconds between two looks for pages that nobody needs.

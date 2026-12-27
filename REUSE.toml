@@ -156,7 +156,7 @@ SPDX-License-Identifier = "Apache-2.0"
 
 # What a new HTML widget starts with. A header in it would end up in the code of the user.
 [[annotations]]
-path = "crates/plugins/src/custom/start.*"
+path = "crates/plugins/src/custom/*"
 SPDX-FileCopyrightText = "2026 Arne K."
 SPDX-License-Identifier = "CC0-1.0"
 

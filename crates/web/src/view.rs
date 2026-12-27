@@ -52,11 +52,13 @@ impl Room {
         }
     }
 
-    /// `about` is what the script starts with, and `hear` gets the messages of the page.
+    /// `about` is what the script starts with, and `hear` gets the messages of the page. With
+    /// `other` it shares the process of that page. It can only go to addresses of its `host`.
     pub fn open(
         &self,
         about: &Value,
         other: Option<&WebView>,
+        host: &str,
         hear: impl Fn(&str) + 'static,
     ) -> WebView {
         let settings = Settings::new();
@@ -91,9 +93,10 @@ impl Room {
         .build();
         // With a transparent one, WebKit leaves out what did not change since the last frame.
         view.set_background_color(&gdk::RGBA::BLACK);
-        view.connect_decide_policy(|_, decision, kind| {
+        let root = files::root(host);
+        view.connect_decide_policy(move |_, decision, kind| {
             let is_answer = kind == PolicyDecisionType::Response;
-            if is_answer || is_own_page(decision.downcast_ref()) {
+            if is_answer || is_own_page(decision.downcast_ref(), &root) {
                 return false;
             }
             decision.ignore();
@@ -109,12 +112,12 @@ impl Room {
     }
 }
 
-fn is_own_page(decision: Option<&NavigationPolicyDecision>) -> bool {
+fn is_own_page(decision: Option<&NavigationPolicyDecision>, root: &str) -> bool {
     let request = decision
         .and_then(|decision| decision.navigation_action())
         .and_then(|action| action.request());
     let address = request.and_then(|request| request.uri());
-    address.is_some_and(|address| address.starts_with(files::ROOT))
+    address.is_some_and(|address| address.starts_with(root))
 }
 
 /// What the page may load, as a Content-Security-Policy.
