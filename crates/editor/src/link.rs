@@ -65,6 +65,8 @@ pub enum News {
     ProfileDeleted(String),
     Picture(Part, RgbaImage),
     Input(Input),
+    /// The item whose panel lies over the whole strip.
+    Panel(Option<String>),
     /// One of the sounds that were tried is over, or cannot be played.
     SoundOver(Option<String>),
     ActionFailed {
@@ -344,7 +346,7 @@ fn from_event(event: Event) -> Option<News> {
         Event::Settings(settings) => News::Settings(settings),
         Event::Slide { show, index } => News::Slide { show, index },
         Event::Input(input) => News::Input(input),
-        Event::Panel { .. } => return None,
+        Event::Panel { item } => News::Panel(item),
         Event::Failed { item, message } => News::ActionFailed { item, message },
     })
 }

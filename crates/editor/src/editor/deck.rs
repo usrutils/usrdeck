@@ -469,7 +469,14 @@ impl Editor {
             )
         });
         let links: Vec<_> = links.collect();
-        let has_picture = page.strip_background.is_some()
+        // On the deck there is only the panel then, so nothing marks what lies below it.
+        let is_covered = self.panel.is_some()
+            && self
+                .on_deck
+                .as_ref()
+                .is_some_and(|(_, open)| *open == page.id);
+        let has_picture = is_covered
+            || page.strip_background.is_some()
             || page.shows.iter().any(|show| {
                 let open = self.document.open_slide(&show.id);
                 let slide = self
@@ -493,7 +500,7 @@ impl Editor {
         let is_behind_selected = self.selected.contains(&Spot::Background);
         div()
             .id("strip")
-            .when(is_behind_selected, |strip| {
+            .when(is_behind_selected && !is_covered, |strip| {
                 strip.shadow(ring(theme.accent, theme.raised))
             })
             .debug_selector(|| "strip".into())
@@ -509,16 +516,19 @@ impl Editor {
                     .size_full(),
             )
             .children(behind)
-            .children(lines)
-            .children(marks)
-            .children(pins)
-            .children(links)
-            .children(gap.map(|gap| {
-                mark(gap)
-                    .shadow(ring(theme.accent, theme.raised))
-                    .bg(rgb(OFF))
-            }))
-            .children(widgets)
+            .when(!is_covered, |strip| {
+                strip
+                    .children(lines)
+                    .children(marks)
+                    .children(pins)
+                    .children(links)
+                    .children(gap.map(|gap| {
+                        mark(gap)
+                            .shadow(ring(theme.accent, theme.raised))
+                            .bg(rgb(OFF))
+                    }))
+                    .children(widgets)
+            })
             .children(hint.map(|place| {
                 mark(place)
                     .debug_selector(|| "hint".into())
@@ -528,36 +538,39 @@ impl Editor {
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     cx.stop_propagation();
-                    if let Some(x) = this.on_strip(event.position().x) {
-                        this.click(Spot::Gap(x.max(0.) as u32), event.modifiers(), window, cx);
+                    if let Some(spot) = this.spot_on_strip(event.position().x) {
+                        this.click(spot, event.modifiers(), window, cx);
                     }
                 }),
             )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    if let Some(x) = this.on_strip(event.position.x) {
-                        this.item_menu(Spot::Gap(x.max(0.) as u32), event.position, window, cx);
+                    if let Some(spot) = this.spot_on_strip(event.position.x) {
+                        this.item_menu(spot, event.position, window, cx);
                     }
                 }),
             )
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
-                let Some(x) = this.on_strip(window.mouse_position().x) else {
-                    return;
-                };
-                let x = x.max(0.) as u32;
-                let page = this.document.page();
-                let spot = match page.and_then(|page| page.widget_at(x)) {
-                    Some(widget) => Spot::Widget(widget.item.id.clone()),
-                    None => Spot::Gap(x),
-                };
-                this.drop_files(spot, paths, cx);
+                if let Some(spot) = this.spot_on_strip(window.mouse_position().x) {
+                    this.drop_files(spot, paths, cx);
+                }
             }))
             .on_drag_move(cx.listener(Self::drag_over_strip))
             .on_drop(cx.listener(|this, dragged: &Dragged, window, cx| {
                 this.drop_on_strip(dragged, window, cx);
             }))
             .into_any_element()
+    }
+
+    /// What is at this place of the window, also below a panel.
+    fn spot_on_strip(&self, at: Pixels) -> Option<Spot> {
+        let x = self.on_strip(at)?.max(0.) as u32;
+        let widget = self.document.page().and_then(|page| {
+            let widget = page.widget_at(x)?;
+            Some(Spot::Widget(widget.item.id.clone()))
+        });
+        Some(widget.unwrap_or(Spot::Gap(x)))
     }
 
     fn widget(

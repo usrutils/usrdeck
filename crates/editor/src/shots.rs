@@ -91,7 +91,10 @@ fn shots() {
         let mut shots = Shots::new(theme, 1180., 820.);
         shots.act(|this, _, cx| this.select(vec![Spot::Key(3)], cx));
         shots.take("key");
-        shots.act(|this, _, cx| this.select(vec![Spot::Widget("w1".into())], cx));
+        shots.act(|this, _, cx| {
+            let widget = first_widget(this);
+            this.select(vec![widget], cx);
+        });
         shots.take("widget");
         shots.act(|this, _, cx| this.select(vec![Spot::Key(5)], cx));
         shots.take("empty");
@@ -226,7 +229,10 @@ fn gesture_shots() {
         ("dark", 760., 700.),
     ] {
         let mut shots = Shots::new(theme, width, height);
-        shots.act(|this, _, cx| this.select(vec![Spot::Widget("w1".into())], cx));
+        shots.act(|this, _, cx| {
+            let widget = first_widget(this);
+            this.select(vec![widget], cx);
+        });
         shots.take("gestures-none");
         shots.act(|this, _, cx| {
             let find = |id: &str| this.actions.iter().find(|info| info.id == id).cloned();
@@ -361,6 +367,11 @@ fn settings_shots() {
     }
 }
 
+fn first_widget(editor: &Editor) -> Spot {
+    let page = editor.document.page().unwrap();
+    Spot::Widget(page.strip[0].item.id.clone())
+}
+
 /// Slideshows, folders, pins, the menu of a widget and what is behind the strip.
 #[test]
 #[ignore = "needs a simulated deck, see above"]
@@ -380,7 +391,8 @@ fn place_shots() {
                 .pin(&[this.item(&Spot::Key(7)).unwrap().id.clone()], true);
             this.select(vec![Spot::Key(0), Spot::Key(1), Spot::Key(2)], cx);
             this.make_show(cx);
-            this.select(vec![Spot::Widget("w1".into())], cx);
+            let widget = first_widget(this);
+            this.select(vec![widget], cx);
             this.make_show(cx);
             this.select(vec![Spot::Key(1)], cx);
             this.add(&Rc::new(clock.unwrap()), Some(Spot::Background), cx);
@@ -390,7 +402,8 @@ fn place_shots() {
         shots.take("slideshow");
         shots.act(|this, _, cx| {
             this.show_open = false;
-            this.select(vec![Spot::Widget("w1".into())], cx);
+            let widget = first_widget(this);
+            this.select(vec![widget], cx);
         });
         shots.take("strip");
         shots.act(|this, window, cx| {
@@ -410,7 +423,8 @@ fn place_shots() {
         shots.act(|this, window, cx| {
             let first = this.document.profile().unwrap().pages[0].id.clone();
             this.open_page(&first, cx);
-            this.select(vec![Spot::Widget("w1".into())], cx);
+            let widget = first_widget(this);
+            this.select(vec![widget], cx);
             let volume = this.actions.iter().find(|info| info.id == "builtin/volume");
             let volume = volume.cloned().unwrap();
             this.set_button(true, &volume, cx);
@@ -488,6 +502,13 @@ fn end_shots() {
         });
         shots.settle(30);
         shots.take("timer");
+        shots.act(|this, _, cx| {
+            let widget = first_widget(this);
+            this.select(vec![widget], cx);
+            this.hear(News::Panel(Some("timer".into())), cx);
+        });
+        shots.take("panel");
+        shots.act(|this, _, cx| this.hear(News::Panel(None), cx));
         shots.act(|this, window, cx| {
             for _ in 0..8 {
                 this.undo(&Undo, window, cx);

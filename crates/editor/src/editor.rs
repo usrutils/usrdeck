@@ -142,6 +142,8 @@ pub struct Editor {
     fonts: Vec<String>,
     decks: Vec<DeckStatus>,
     details: Option<Box<DeckDetails>>,
+    /// The item whose panel lies over the whole strip of the deck.
+    panel: Option<String>,
     /// The field whose sound is playing, to hear what it is like.
     trying: Option<inspector::SettingKey>,
     /// How many tried sounds have no reply yet. Only the last of them can still be playing.
@@ -317,6 +319,7 @@ impl Editor {
             fonts: Vec::new(),
             decks: Vec::new(),
             details: None,
+            panel: None,
             trying: None,
             sounds: 0,
             statistics: None,
@@ -390,6 +393,7 @@ impl Editor {
                 self.sent.clear();
                 (self.trying, self.sounds) = (None, 0);
                 self.on_deck = None;
+                self.panel = None;
             }
             News::Offline(reason) => {
                 self.connection = Connection::Offline(reason);
@@ -424,6 +428,10 @@ impl Editor {
             News::Decks(decks) => self.decks = decks,
             News::Details(details) => self.details = details,
             News::Statistics(all) => self.statistics = Some(all),
+            News::Panel(item) => {
+                self.panel = item;
+                self.cut_strip(cx);
+            }
             News::Slide { show, index } => self.hear_slide(&show, index as usize, cx),
             News::Profile(profile) => {
                 self.sent.remove(&profile.id);
@@ -517,7 +525,9 @@ impl Editor {
         let Some(picture) = self.strip_picture.take() else {
             return;
         };
-        let widgets: Vec<_> = self.page_on_deck().map_or_else(Vec::new, |page| {
+        // What a panel covers keeps its last picture.
+        let page = self.page_on_deck().filter(|_| self.panel.is_none());
+        let widgets: Vec<_> = page.map_or_else(Vec::new, |page| {
             let widgets = page.strip.iter();
             widgets
                 .map(|widget| (widget.item.id.clone(), widget.x, widget.width))

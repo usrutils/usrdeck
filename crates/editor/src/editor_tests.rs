@@ -386,6 +386,25 @@ fn sounds_can_be_tried(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_panel_covers_the_widgets(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.click("widget 200");
+    assert!(test.is_drawn("left edge 200"));
+    test.tell(News::Panel(Some("a".into())));
+    assert!(!test.is_drawn("widget 200"));
+    assert!(!test.is_drawn("left edge 200"));
+    // What is below can still be selected.
+    test.click("key 0");
+    // The middle of the strip is where the widget ends.
+    let at = test.at("strip") - point(px(20.), px(0.));
+    test.cx.simulate_click(at, NONE);
+    test.cx.run_until_parked();
+    assert_eq!(test.selected(), [Spot::Widget("w".into())]);
+    test.tell(News::Panel(None));
+    assert!(test.is_drawn("widget 200"));
+}
+
+#[gpui::test]
 fn drags_keys(cx: &mut TestAppContext) {
     let mut test = open(cx);
     test.drag_to("key 0", "key 1", NONE);
