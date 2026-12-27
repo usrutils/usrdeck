@@ -155,6 +155,8 @@ Every message has a `type` and an `item`. An item is one action on one key, dial
 | `panel` | `event` | See [Large controls](#large-controls) |
 | `flash-ended` | | Somebody touched the deck, or it flashed for a minute. End your sound too |
 | `away` | `is_deleted` | Comes once after `hide` when the item does not come back with its page. With `true` it is in no profile any more, with `false` another profile is open |
+| `watch` | `id`, `condition`, `settings` | See [Conditions](#conditions) |
+| `unwatch` | `id` | Nothing needs this condition any more |
 | `units` | `temperature`, `distance`, `data`, `wind`, `rain` | Which units to show: `"celsius"` or `"fahrenheit"`, `"km"` or `"miles"`, `"gb"` or `"gib"`, `"kmh"`, `"mph"`, `"ms"` or `"knots"`, `"mm"` or `"inch"`. Comes before the first `show` and again after a change. There is no `item` |
 
 `action` is written as `plugin/action`, such as `counter/count`. An item on a dial has no picture, so its width and height are 0. Ignore types that you do not know, because there can be new ones.
@@ -170,6 +172,8 @@ Every message has a `type` and an `item`. An item is one action on one key, dial
 | `actions` | `actions` | Replaces the list of actions, for example when a choice has new options |
 | `panel` | `item`, `change` | See [Large controls](#large-controls) |
 | `flash` | `item`, `is_on`, `color` | The whole deck pulses, in red or in a color such as `"#3080ff"`. Needs the permission `deck` |
+| `conditions` | `conditions` | Replaces the list of [conditions](#conditions) |
+| `state` | `id`, `value`, `message` | The answer to `watch` |
 | `command` | `command` | Does something with the deck, see below |
 | `log` | `message` | Writes a line into the log |
 
@@ -207,6 +211,42 @@ It works while the item is held and for 2 seconds after that, once for each pres
 | `close` | | |
 
 Unless you use the keys, they work as always, so a second press of the item comes as `key-down`. The control closes by itself when the page changes, when another one opens, and after 15 seconds without a touch. After `hide` it is closed without another message. When it closes while a key is held, `key-up` does not come.
+
+## Conditions
+
+A plugin can offer [conditions](../guide/conditions.md), such as "in a voice channel". Write each one into `plugin.toml`:
+
+```toml
+[[conditions]]
+id = "in-channel"
+name = "In a voice channel"
+sentence = "I am in the channel {channel}"
+
+[[conditions.fields]]
+key = "channel"
+label = "Channel"
+type = "text"
+```
+
+`sentence` is what the editor shows in its list, with the values of the fields in it. It can be left out if the name says enough. `note`, `icon` and `fields` are the same as for actions.
+
+When a condition is on an open page, the plugin gets a `watch`:
+
+```json
+{"type": "watch", "id": "k3x9", "condition": "chat/in-channel", "settings": {"channel": "Games"}}
+```
+
+It answers with a `state`, and sends another one whenever that changes:
+
+```json
+{"type": "state", "id": "k3x9", "value": true}
+```
+
+- `value` is `true`, `false` or `null`. `null` means that you do not know, and counts as not true. Say why in `message`, such as `"not connected"`. The editor shows it.
+- Answer soon, also with `false` or `null`. A page waits for up to a second for its first answers.
+- Keep watching until `unwatch`. When the settings change, there is an `unwatch` and a new `watch`, which can have the same `id`.
+- Send only changes, and do not ask other programs again and again if they can tell you by themselves. A change shows on the deck when it stays for 0.3 seconds.
+- The program runs as long as a condition of it is watched. Nothing is watched while no visible page needs it.
 
 ## Plugins that come with usrdeck
 

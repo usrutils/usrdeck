@@ -14,7 +14,7 @@ use usrdeck_core::ipc::Outcome;
 use usrdeck_core::provider::{FromProvider, PanelChange, ToProvider};
 
 use crate::limits::Pauses;
-use crate::manifest::{CUSTOM, Plugin, check_actions, icon};
+use crate::manifest::{CUSTOM, Plugin, check_actions, check_conditions, icon};
 use crate::plugin::{Event, Handle, Shared};
 use crate::program::{Heard, Launch, Program, reason};
 
@@ -43,6 +43,7 @@ pub fn start(plugin: Plugin, shared: Shared) -> (Handle, Sender<Event>) {
         first: First::default(),
         waiting: Vec::new(),
         shown: BTreeMap::new(),
+        watched: BTreeMap::new(),
         program: None,
         run: 0,
         pauses: Pauses::default(),
@@ -111,6 +112,8 @@ struct Native {
     /// The `Show` of every item on the deck, with its newest settings. A program that starts
     /// again gets all of them.
     shown: BTreeMap<String, ToProvider>,
+    /// The `Watch` of every condition that a block needs, for the same reason.
+    watched: BTreeMap<String, ToProvider>,
     program: Option<Program>,
     run: u64,
     pauses: Pauses,
@@ -161,6 +164,7 @@ impl Native {
             || self.is_busy
             || self.first.listened.is_some()
             || !self.shown.is_empty()
+            || !self.watched.is_empty()
             || !self.waiting.is_empty()
     }
 
@@ -198,7 +202,7 @@ impl Native {
                 self.program = Some(program);
                 self.shared.set_running(true);
                 let mut messages: Vec<_> = self.first.of_plugin().cloned().collect();
-                for (id, show) in &self.shown {
+                for (id, show) in self.shown.iter().chain(&self.watched) {
                     messages.extend(self.first.items.get(id).cloned());
                     messages.push(show.clone());
                 }
@@ -230,6 +234,14 @@ impl Native {
         self.run += 1;
         self.is_busy = false;
         self.shared.set_broken(problem);
+        // What it said is old now.
+        for id in self.watched.keys() {
+            self.shared.send(FromProvider::State {
+                id: id.clone(),
+                value: None,
+                message: Some("its plugin has stopped".into()),
+            });
+        }
         let pause = self.pauses.next(ran);
         if self.is_needed() {
             self.retry_at = Some(Instant::now() + pause);
@@ -303,6 +315,21 @@ impl Native {
                     return;
                 }
             }
+            ToProvider::Watch { id, .. } => {
+                self.watched.insert(id.clone(), message.clone());
+                self.idle_at = None;
+                if self.program.is_none() {
+                    self.wake();
+                    return;
+                }
+            }
+            ToProvider::Unwatch { id } => {
+                if self.watched.remove(id).is_none() {
+                    return;
+                }
+                self.first.items.remove(id);
+                self.rest();
+            }
             ToProvider::Hide { item } => {
                 if self.shown.remove(item).is_none() {
                     return;
@@ -367,12 +394,13 @@ impl Native {
             _ => None,
         };
         // It may still draw something that was hidden a moment ago.
-        if item.is_some_and(|item| !self.shown.contains_key(item)) {
+        let is_known = |item| self.shown.contains_key(item) || self.watched.contains_key(item);
+        if item.is_some_and(|item| !is_known(item)) {
             return;
         }
         // It works, so an old problem is over.
         let is_good = match message {
-            FromProvider::Draw { .. } => true,
+            FromProvider::Draw { .. } | FromProvider::State { .. } => true,
             FromProvider::Actions { .. } => self.is_own,
             _ => false,
         };
@@ -392,6 +420,20 @@ impl Native {
                     Ok(good) => *actions = good,
                     Err(problem) => return self.shared.set_problem(Some(problem)),
                 }
+            }
+            FromProvider::Conditions { conditions } if !self.is_web => {
+                for condition in conditions.iter_mut().filter(|_| !self.is_own) {
+                    condition.icon = icon(folder, &condition.icon).unwrap_or_default();
+                }
+                match check_conditions(&self.shared.id, std::mem::take(conditions)) {
+                    Ok(good) => *conditions = good,
+                    Err(problem) => return self.shared.set_problem(Some(problem)),
+                }
+            }
+            FromProvider::State { id, message, .. } if self.watched.contains_key(id) => {
+                *message = message
+                    .take()
+                    .map(|text| text.chars().take(MAX_TEXT).collect());
             }
             FromProvider::Draw { .. } | FromProvider::Panel { .. } if self.is_own => {}
             FromProvider::Options(_) if self.is_own => {}

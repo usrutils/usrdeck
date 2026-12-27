@@ -23,6 +23,7 @@ use std::sync::mpsc::Sender;
 
 use serde_json::Value;
 use usrdeck_core::action::ActionInfo;
+use usrdeck_core::block::ConditionInfo;
 use usrdeck_core::grant::hash_files;
 use usrdeck_core::ipc::{PluginInfo, PluginKind};
 use usrdeck_core::model::DeckInfo;
@@ -216,8 +217,8 @@ impl Host {
 
     fn open_plugin(&self, plugin: manifest::Plugin, info: PluginInfo) -> Opened {
         let shared = Shared::new(info, self.outbox.clone());
-        let actions = plugin.actions.clone();
-        (shared.clone(), native::start(plugin, shared), actions)
+        let offers = (plugin.actions.clone(), plugin.conditions.clone());
+        (shared.clone(), native::start(plugin, shared), offers)
     }
 
     fn open_elgato(&mut self, info: &mut PluginInfo, folder: &Path) -> Result<Opened, String> {
@@ -243,7 +244,7 @@ impl Host {
             server,
             self.deck.clone(),
         );
-        Ok((shared, started, actions))
+        Ok((shared, started, (actions, Vec::new())))
     }
 
     pub fn list(&self) -> Vec<PluginInfo> {
@@ -361,8 +362,11 @@ fn new_info(id: &str, kind: PluginKind) -> PluginInfo {
     }
 }
 
-fn started((shared, (handle, events), actions): Opened) -> Plugin {
+fn started((shared, (handle, events), (actions, conditions)): Opened) -> Plugin {
     shared.send(FromProvider::Actions { actions });
+    if !conditions.is_empty() {
+        shared.send(FromProvider::Conditions { conditions });
+    }
     Plugin {
         shared,
         events: Some(events),
@@ -395,6 +399,7 @@ fn open_own(own: &Own, state: State, outbox: &Outbox) -> Plugin {
         version: own.version.clone(),
         author: String::new(),
         actions: Vec::new(),
+        conditions: Vec::new(),
         launch: Launch {
             program: own.program.clone(),
             arguments: own.arguments.clone(),
@@ -418,4 +423,5 @@ fn open_own(own: &Own, state: State, outbox: &Outbox) -> Plugin {
     }
 }
 
-type Opened = (Shared, (Handle, Sender<Event>), Vec<ActionInfo>);
+type Offers = (Vec<ActionInfo>, Vec<ConditionInfo>);
+type Opened = (Shared, (Handle, Sender<Event>), Offers);

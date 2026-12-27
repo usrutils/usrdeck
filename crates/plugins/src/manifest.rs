@@ -12,6 +12,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use usrdeck_core::action::{ActionInfo, Field, Place};
 use usrdeck_core::api::Api;
+use usrdeck_core::block::ConditionInfo;
 use usrdeck_core::grant::Permission;
 
 use crate::folder::check_id;
@@ -31,6 +32,7 @@ pub struct Plugin {
     pub version: String,
     pub author: String,
     pub actions: Vec<ActionInfo>,
+    pub conditions: Vec<ConditionInfo>,
     pub launch: Launch,
     /// Runs also while nothing of it is on the deck.
     pub is_always_on: bool,
@@ -57,6 +59,9 @@ struct PluginFile {
     start: Start,
     #[serde(default)]
     actions: Vec<ActionFile>,
+    /// For if blocks.
+    #[serde(default)]
+    conditions: Vec<ConditionFile>,
     #[serde(default)]
     wants: Vec<Permission>,
     /// What it offers to pages and other plugins.
@@ -87,6 +92,20 @@ struct ActionFile {
     ignores_press: bool,
     #[serde(default)]
     turns_pressed: bool,
+    #[serde(default)]
+    fields: Vec<Field>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConditionFile {
+    id: String,
+    name: String,
+    #[serde(default)]
+    note: String,
+    icon: Option<String>,
+    #[serde(default)]
+    sentence: String,
     #[serde(default)]
     fields: Vec<Field>,
 }
@@ -175,6 +194,20 @@ pub fn plugin(folder: &Path, id: &str) -> Result<Plugin, String> {
             turns_pressed: action.turns_pressed,
         });
     }
+    let mut conditions = Vec::new();
+    for condition in file.conditions {
+        let icon_name = condition.icon.as_deref().unwrap_or(PLAIN_ICON);
+        conditions.push(ConditionInfo {
+            id: condition.id,
+            name: condition.name,
+            category: file.name.clone(),
+            note: condition.note,
+            icon: icon(folder, icon_name).ok_or_else(|| format!("There is no {icon_name}"))?,
+            sentence: condition.sentence,
+            fields: condition.fields,
+            help: None,
+        });
+    }
     let (program, arguments) = file.command.split_first().ok_or("The command is empty")?;
     let program = if program.contains('/') {
         inside(folder, program)
@@ -188,6 +221,7 @@ pub fn plugin(folder: &Path, id: &str) -> Result<Plugin, String> {
         version: file.version,
         author: file.author,
         actions: check_actions(id, actions)?,
+        conditions: check_conditions(id, conditions)?,
         launch: Launch {
             program,
             arguments: arguments.iter().map(Into::into).collect(),
@@ -226,6 +260,38 @@ fn check_apis(apis: Vec<Api>) -> Result<Vec<Api>, String> {
     Ok(apis)
 }
 
+/// The part of an id behind the name of the plugin, which can be left out.
+fn own_name(id: &str, name: &str, what: &str) -> Result<String, String> {
+    let own = match name.split_once('/') {
+        Some((plugin, _)) if plugin != id => {
+            return Err(format!("The {what} {name} belongs to another plugin"));
+        }
+        Some((_, own)) => own,
+        None => name,
+    };
+    check_id(own)?;
+    Ok(own.to_owned())
+}
+
+/// The same as `check_actions`.
+pub fn check_conditions(
+    id: &str,
+    mut conditions: Vec<ConditionInfo>,
+) -> Result<Vec<ConditionInfo>, String> {
+    if conditions.len() > MAX_ACTIONS {
+        return Err(format!("More than {MAX_ACTIONS} conditions"));
+    }
+    let mut seen = HashSet::new();
+    for condition in &mut conditions {
+        let own = own_name(id, &condition.id, "condition")?;
+        if !seen.insert(own.clone()) {
+            return Err(format!("There are two conditions called {own}"));
+        }
+        condition.id = format!("{id}/{own}");
+    }
+    Ok(conditions)
+}
+
 /// Adds the name of the plugin to ids without one. Actions of others are refused.
 pub fn check_actions(id: &str, mut actions: Vec<ActionInfo>) -> Result<Vec<ActionInfo>, String> {
     if actions.len() > MAX_ACTIONS {
@@ -233,17 +299,7 @@ pub fn check_actions(id: &str, mut actions: Vec<ActionInfo>) -> Result<Vec<Actio
     }
     let mut seen = HashSet::new();
     for action in &mut actions {
-        let own = match action.id.split_once('/') {
-            Some((plugin, _)) if plugin != id => {
-                return Err(format!(
-                    "The action {} belongs to another plugin",
-                    action.id
-                ));
-            }
-            Some((_, own)) => own.to_owned(),
-            None => action.id.clone(),
-        };
-        check_id(&own)?;
+        let own = own_name(id, &action.id, "action")?;
         if !seen.insert(own.clone()) {
             return Err(format!("There are two actions called {own}"));
         }
@@ -297,6 +353,7 @@ pub fn widget(folder: &Path, id: &str) -> Result<Plugin, String> {
         version: file.version,
         author: file.author,
         actions: check_actions(id, vec![action])?,
+        conditions: Vec::new(),
         launch: Launch {
             program: web_helper()?,
             folder: folder.into(),
@@ -348,6 +405,7 @@ pub fn custom(folder: &Path) -> Result<Plugin, String> {
         version: String::new(),
         author: String::new(),
         actions: check_actions(CUSTOM, vec![action])?,
+        conditions: Vec::new(),
         launch: Launch {
             program: web_helper()?,
             folder: folder.into(),
