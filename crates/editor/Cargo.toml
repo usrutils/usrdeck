@@ -3,6 +3,7 @@
 
 [package]
 name = "usrdeck"
+description = "Editor for stream controllers on Linux"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,5 +12,21 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+async-channel = "2"
+base64.workspace = true
+dirs.workspace = true
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+serde.workspace = true
 serde_json.workspace = true
+toml_edit = { version = "0.25.22", features = ["serde"] }
+unicode-segmentation = "1.14.0"
+usrdeck-convert.workspace = true
 usrdeck-core.workspace = true
+usrdeck-render.workspace = true
+
+[dev-dependencies]
+gpui = { version = "0.3.0", features = ["test-support"] }
+gpui_platform = { version = "0.3.0", features = ["test-support"] }
+gpui_renderer_wgpu = "0.3.0"

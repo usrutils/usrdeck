@@ -6421,6 +6421,7 @@ dependencies = [
 name = "usrdeck-builtin"
 version = "1.0.0-r"
 dependencies = [
+ "async-channel",
  "base64 0.22.1",
  "evdev",
  "futures-lite",

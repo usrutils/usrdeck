@@ -1,0 +1,656 @@
+// SPDX-FileCopyrightText: 2026 Arne K.
+// SPDX-License-Identifier: EUPL-1.2
+
+//! The deck in the right proportions, with what is on it now.
+
+use gpui::{
+    AnyElement, BoxShadow, CursorStyle, Div, ExternalPaths, MouseButton, MouseDownEvent, Rgba,
+    Stateful, canvas, div, img, rgb,
+};
+use usrdeck_core::model::Widget;
+
+use super::drag::{AnyIcon, Dragged, target};
+use super::*;
+use crate::icon::Icon;
+use crate::theme::Theme;
+use crate::widgets::tip;
+
+/// In pixels of the strip, where 200 belong to one column.
+const PITCH: f32 = 200.;
+const KEY: f32 = 136.;
+const ROW: f32 = 164.;
+const LANE: f32 = 40.;
+const DIAL: f32 = 96.;
+const EDGE: f32 = 30.;
+
+/// Keys that are off are black on the real deck, in both themes.
+const OFF: u32 = 0x0c0c0c;
+
+/// Lengths of the drawing for one window size.
+#[derive(Clone, Copy)]
+pub(super) struct Scale(f32);
+
+impl Scale {
+    /// As large as fits, without making keys larger than the pictures on them.
+    pub(super) fn fitting(shape: Shape, width: f32, height: f32) -> Self {
+        let wide = width_of(shape) + 2. * EDGE;
+        let high = height_of(shape) + 2. * EDGE;
+        Self((width / wide).min(height / high).clamp(0.3, 0.95))
+    }
+
+    fn of(self, length: f32) -> Pixels {
+        // Whole pixels, so all gaps look the same.
+        px((length * self.0).round())
+    }
+}
+
+fn width_of(shape: Shape) -> f32 {
+    shape
+        .strip
+        .map_or(PITCH * f32::from(shape.columns), |strip| strip.width as f32)
+}
+
+fn height_of(shape: Shape) -> f32 {
+    let strip = if shape.strip.is_some() {
+        shape.strip_height as f32 + 12.
+    } else {
+        0.
+    };
+    let dials = if shape.dials > 0 { LANE + DIAL } else { 0. };
+    f32::from(shape.rows) * ROW + strip + dials
+}
+
+impl Editor {
+    pub(super) fn deck(&self, scale: Scale, theme: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let Some(page) = self.document.page() else {
+            return div().into_any_element();
+        };
+        let shape = self.shape;
+        let rows = (0..shape.rows).map(|row| {
+            let keys = (0..shape.columns).map(|column| {
+                let key = row * shape.columns + column;
+                div()
+                    .w(scale.of(width_of(shape) / f32::from(shape.columns)))
+                    .flex()
+                    .justify_center()
+                    .child(self.key(key, page.keys.get(&key), scale, theme, cx))
+            });
+            let keys: Vec<_> = keys.collect();
+            div().h(scale.of(ROW)).flex().children(keys)
+        });
+        let rows: Vec<_> = rows.collect();
+        div()
+            .id("deck")
+            .debug_selector(|| "deck".into())
+            .key_context("Deck")
+            .track_focus(&self.deck_focus)
+            .flex()
+            .flex_none()
+            .flex_col()
+            .items_center()
+            .p(scale.of(EDGE))
+            .rounded(px(18.))
+            .bg(theme.raised)
+            .border_1()
+            .border_color(theme.border)
+            .focus_visible(|deck| deck.border_color(theme.muted))
+            .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::cut))
+            .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::duplicate))
+            .on_action(cx.listener(Self::delete))
+            .on_action(cx.listener(Self::select_all))
+            .on_action(cx.listener(|this, _: &GoLeft, _, cx| this.go(-1, 0, cx)))
+            .on_action(cx.listener(|this, _: &GoRight, _, cx| this.go(1, 0, cx)))
+            .on_action(cx.listener(|this, _: &GoUp, _, cx| this.go(0, -1, cx)))
+            .on_action(cx.listener(|this, _: &GoDown, _, cx| this.go(0, 1, cx)))
+            .on_action(cx.listener(|this, _: &ExtendLeft, _, cx| this.extend(-1, 0, cx)))
+            .on_action(cx.listener(|this, _: &ExtendRight, _, cx| this.extend(1, 0, cx)))
+            .on_action(cx.listener(|this, _: &ExtendUp, _, cx| this.extend(0, -1, cx)))
+            .on_action(cx.listener(|this, _: &ExtendDown, _, cx| this.extend(0, 1, cx)))
+            .on_action(cx.listener(|this, _: &MoveLeft, _, cx| this.nudge(-1, 0, cx)))
+            .on_action(cx.listener(|this, _: &MoveRight, _, cx| this.nudge(1, 0, cx)))
+            .on_action(cx.listener(|this, _: &MoveUp, _, cx| this.nudge(0, -1, cx)))
+            .on_action(cx.listener(|this, _: &MoveDown, _, cx| this.nudge(0, 1, cx)))
+            .on_action(cx.listener(|this, _: &Narrower, _, cx| this.resize_by(-NUDGE, cx)))
+            .on_action(cx.listener(|this, _: &Wider, _, cx| this.resize_by(NUDGE, cx)))
+            .on_action(cx.listener(Self::edit_item))
+            .on_action(cx.listener(Self::menu_by_key))
+            .children(rows)
+            .when(shape.strip.is_some(), |deck| {
+                deck.child(self.touch_strip(page, scale, theme, cx))
+            })
+            .when(shape.dials > 0, |deck| {
+                deck.child(self.links(page, scale, theme, cx))
+                    .child(self.dials(page, scale, theme, cx))
+            })
+            .into_any_element()
+    }
+
+    /// The picture from the deck, or the icon until there is one.
+    fn face(&self, item: &Item, scale: Scale, height: f32) -> AnyElement {
+        if let Some(picture) = self.pictures.get(&item.id) {
+            let size = picture.image.size(0);
+            // As wide as it was drawn, also while the widget is being resized.
+            let width = i32::from(size.width) as f32 / i32::from(size.height).max(1) as f32;
+            return img(Arc::clone(&picture.image))
+                .h(scale.of(height))
+                .w(scale.of(width * height))
+                .flex_none()
+                .into_any_element();
+        }
+        let color = item.look.color.as_deref().and_then(theme::color);
+        let color = color.unwrap_or(rgb(0xf2f2f2));
+        let title = item.look.title.clone().filter(|_| !item.look.hide_title);
+        let size = f32::from(scale.of(height)) * if title.is_some() { 0.38 } else { 0.46 };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(5.))
+            .overflow_hidden()
+            .when_some(
+                item.look.background.as_deref().and_then(theme::color),
+                |face, color| face.bg(color),
+            )
+            .child(self.icon_of(item)(size, color))
+            .children(title.map(|title| {
+                div()
+                    .max_w_full()
+                    .px(px(4.))
+                    .truncate()
+                    .text_size(px(11.))
+                    .text_color(color)
+                    .child(title)
+            }))
+            .into_any_element()
+    }
+
+    pub(super) fn icon_of(&self, item: &Item) -> AnyIcon {
+        let own = item.look.icon.clone();
+        let name = own.or_else(|| self.info(&item.action).map(|info| info.icon.clone()));
+        match name {
+            Some(name) => self.icons.get(&name),
+            None => Rc::new(|size, color| Icon::PuzzlePiece.draw(size, color).into_any_element()),
+        }
+    }
+
+    fn key(
+        &self,
+        key: u8,
+        item: Option<&Item>,
+        scale: Scale,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let spot = Spot::Key(key);
+        let size = scale.of(KEY);
+        let tile = self
+            .place(
+                ("key", usize::from(key)),
+                spot.clone(),
+                spot.clone(),
+                theme,
+                cx,
+            )
+            .debug_selector(|| format!("key {key}"))
+            .size(size)
+            .rounded(px(10.));
+        let Some(item) = item else {
+            return tile;
+        };
+        let picture = self.pictures.get(&item.id).map(|p| Arc::clone(&p.image));
+        let ghost = self.ghost(self.icon_of(item), picture, (size, size));
+        tile.child(self.face(item, scale, KEY))
+            .on_drag(Dragged::Item(spot), ghost)
+    }
+
+    /// What keys and dials have in common: selection, menu and dropping on `target_spot`.
+    fn place(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        spot: Spot,
+        target_spot: Spot,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let is_selected = self.selected.contains(&target_spot);
+        let (menu_spot, file_spot) = (spot.clone(), spot.clone());
+        let border = if theme.dark { theme.border } else { rgb(OFF) };
+        div()
+            .id(id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .overflow_hidden()
+            .bg(rgb(OFF))
+            .border_1()
+            .border_color(border)
+            .cursor_pointer()
+            .when(!is_selected, |tile| {
+                tile.hover(|tile| tile.border_color(theme.muted))
+            })
+            .when(is_selected, |tile| {
+                tile.shadow(ring(theme.accent, theme.raised))
+            })
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.click(spot.clone(), event.modifiers(), window, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.item_menu(menu_spot.clone(), event.position, window, cx);
+                }),
+            )
+            .drag_over::<Dragged>(move |style, _, _, _| target(style, theme))
+            .on_drop(cx.listener(move |this, dragged: &Dragged, window, cx| {
+                cx.stop_propagation();
+                this.drop_on(target_spot.clone(), dragged, window, cx);
+            }))
+            .drag_over::<ExternalPaths>(move |style, _, _, _| target(style, theme))
+            .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
+                this.drop_file(file_spot.clone(), paths, cx);
+            }))
+    }
+
+    // The touch strip
+
+    fn touch_strip(
+        &self,
+        page: &Page,
+        scale: Scale,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(strip) = self.strip() else {
+            return div().into_any_element();
+        };
+        let height = self.shape.strip_height as f32;
+        let bounds = self.strip_bounds.clone();
+        let is_busy = cx.has_active_drag() || self.resizing.is_some();
+        let lines = (1..strip.width / strip.grid.max(1)).map(|line| {
+            div()
+                .absolute()
+                .top_0()
+                .h_full()
+                .w(px(1.))
+                .left(scale.of((line * strip.grid) as f32))
+                .bg(rgb(0x3a3a3a))
+        });
+        let lines: Vec<_> = lines.filter(|_| is_busy).collect();
+        let widgets = page
+            .strip
+            .iter()
+            .map(|widget| self.widget(widget, scale, theme, cx));
+        let widgets: Vec<_> = widgets.collect();
+        let gap = self.selected.iter().find_map(|spot| match spot {
+            Spot::Gap(x) => {
+                let left = i64::from(*x) - i64::from(strip.grid) / 2;
+                strip::fit(page, strip, left, strip.grid, None, true)
+            }
+            _ => None,
+        });
+        // Rings are drawn outside of what they belong to, so nothing here cuts them off.
+        let mark = |(x, width): (u32, u32)| {
+            div()
+                .absolute()
+                .top_0()
+                .left(scale.of(x as f32))
+                .w(scale.of(width as f32))
+                .h(scale.of(height))
+                .rounded(px(8.))
+        };
+        let hint = self.hint.as_ref().and_then(|hint| match hint {
+            Hint::Room { x, width } => Some((*x, *width)),
+            Hint::Widget(id) => {
+                let widget = page.strip.iter().find(|widget| widget.item.id == *id)?;
+                Some((widget.x, widget.width))
+            }
+        });
+        div()
+            .id("strip")
+            .debug_selector(|| "strip".into())
+            .relative()
+            .flex_none()
+            .w(scale.of(strip.width as f32))
+            .h(scale.of(height))
+            .rounded(px(8.))
+            .bg(rgb(OFF))
+            .child(
+                canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
+            .children(lines)
+            .children(gap.map(|gap| {
+                mark(gap)
+                    .shadow(ring(theme.accent, theme.raised))
+                    .bg(rgb(OFF))
+            }))
+            .children(widgets)
+            .children(hint.map(|place| {
+                mark(place)
+                    .debug_selector(|| "hint".into())
+                    .border_2()
+                    .border_color(theme.accent)
+            }))
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    if let Some(x) = this.on_strip(event.position().x) {
+                        this.click(Spot::Gap(x.max(0.) as u32), event.modifiers(), window, cx);
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    if let Some(x) = this.on_strip(event.position.x) {
+                        this.item_menu(Spot::Gap(x.max(0.) as u32), event.position, window, cx);
+                    }
+                }),
+            )
+            .on_drag_move(cx.listener(Self::drag_over_strip))
+            .on_drop(cx.listener(|this, dragged: &Dragged, window, cx| {
+                this.drop_on_strip(dragged, window, cx);
+            }))
+            .into_any_element()
+    }
+
+    fn widget(
+        &self,
+        widget: &Widget,
+        scale: Scale,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let id = widget.item.id.clone();
+        let spot = Spot::Widget(id.clone());
+        let held = self.resizing.as_ref().filter(|held| held.id == id);
+        let (x, width) = held.map_or((widget.x, widget.width), |held| held.place);
+        let height = self.shape.strip_height as f32;
+        let is_selected = self.selected.contains(&spot);
+        let picture = self.pictures.get(&id).map(|p| Arc::clone(&p.image));
+        let size = (scale.of(width as f32), scale.of(height));
+        let ghost = self.ghost(self.icon_of(&widget.item), picture, size);
+        let this = cx.weak_entity();
+        let group = SharedString::from(format!("widget {id}"));
+        let handles = [Edge::Left, Edge::Right].map(|edge| {
+            let id = id.clone();
+            let bar = div()
+                .w(px(4.))
+                .h(px(22.))
+                .rounded(px(2.))
+                .bg(theme.accent)
+                .when(!is_selected, |bar| {
+                    bar.invisible()
+                        .group_hover(group.clone(), |bar| bar.visible())
+                });
+            div()
+                .id(if edge == Edge::Left {
+                    "left edge"
+                } else {
+                    "right edge"
+                })
+                .debug_selector(|| {
+                    let side = if edge == Edge::Left { "left" } else { "right" };
+                    format!("{side} edge {}", widget.x)
+                })
+                .absolute()
+                .top_0()
+                .h_full()
+                .w(px(10.))
+                .map(|handle| match edge {
+                    Edge::Left => handle.left_0(),
+                    Edge::Right => handle.right_0(),
+                })
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor(CursorStyle::ResizeLeftRight)
+                .child(bar)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        // Otherwise the widget itself would be dragged.
+                        cx.stop_propagation();
+                        window.focus(&this.deck_focus, cx);
+                        this.grab_edge(&id, edge, cx);
+                    }),
+                )
+                .on_click(|_, _, cx| cx.stop_propagation())
+        });
+        // The strip finds out itself what a drop on a widget means.
+        let menu_spot = spot.clone();
+        let click_spot = spot.clone();
+        div()
+            .id(group.clone())
+            .group(group)
+            .debug_selector(|| format!("widget {}", widget.x))
+            .absolute()
+            .top_0()
+            .left(scale.of(x as f32))
+            .w(size.0)
+            .h(size.1)
+            .rounded(px(8.))
+            .overflow_hidden()
+            .bg(rgb(OFF))
+            .border_1()
+            .border_color(rgb(0x2a2a2a))
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .when(!is_selected, |tile| {
+                tile.hover(|tile| tile.border_color(theme.muted))
+            })
+            .when(is_selected, |tile| {
+                tile.shadow(ring(theme.accent, theme.raised))
+            })
+            .child(self.face(&widget.item, scale, height))
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.click(click_spot.clone(), event.modifiers(), window, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.item_menu(menu_spot.clone(), event.position, window, cx);
+                }),
+            )
+            .on_drag(Dragged::Item(spot), move |dragged, at, window, cx| {
+                this.update(cx, |this, _| this.grab = at.x).ok();
+                ghost(dragged, at, window, cx)
+            })
+            .children(handles)
+    }
+
+    // Dials
+
+    /// Lines from the dials to their widgets. A click makes or ends a link.
+    fn links(&self, page: &Page, scale: Scale, theme: Theme, cx: &mut Context<Self>) -> Div {
+        let chosen = match self.selected.as_slice() {
+            [Spot::Widget(id)] => Some(id.clone()),
+            _ => None,
+        };
+        let lane = scale.of(LANE);
+        let column = width_of(self.shape) / f32::from(self.shape.dials.max(1));
+        let links = (0..self.shape.dials).map(|dial| {
+            let middle = (f32::from(dial) + 0.5) * column;
+            let linked = page
+                .strip
+                .iter()
+                .find(|widget| widget.dials.contains(&dial));
+            let below = page.widget_at(middle as u32);
+            let goal = chosen
+                .clone()
+                .or_else(|| linked.or(below).map(|widget| widget.item.id.clone()));
+            let is_on = linked.is_some_and(|widget| Some(&widget.item.id) == goal.as_ref());
+            let name = goal.as_ref().and_then(|id| {
+                let item = self.item(&Spot::Widget(id.clone()))?;
+                Some(self.name_of(item))
+            });
+            let group = SharedString::from(format!("link {dial}"));
+            let color = if is_on && chosen.is_some() {
+                theme.accent
+            } else {
+                theme.muted
+            };
+            let is_shown = linked.is_some() || chosen.is_some();
+            let button = div()
+                .id(group.clone())
+                .group(group.clone())
+                .debug_selector(|| format!("link {dial}"))
+                .absolute()
+                .top_0()
+                .left(scale.of(middle) - px(20.))
+                .w(px(40.))
+                .h(lane)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .px(px(3.))
+                        .py(px(2.))
+                        .rounded(px(5.))
+                        .bg(theme.raised)
+                        .when(!is_shown, |icon| {
+                            icon.invisible()
+                                .group_hover(group.clone(), |icon| icon.visible())
+                        })
+                        .group_hover(group, |icon| icon.bg(theme.hover))
+                        .child(
+                            Icon::LinkSimple
+                                .draw(14., if linked.is_some() { color } else { theme.track }),
+                        ),
+                );
+            let line = linked.map(|widget| {
+                // To the nearest place of the widget, straight up if it is right above.
+                let (from, to) = (widget.x as f32 + 8., (widget.x + widget.width) as f32 - 8.);
+                let end = middle.clamp(from, to);
+                let line = div().absolute().bg(color);
+                let up = line
+                    .top_0()
+                    .h(lane)
+                    .w(px(2.))
+                    .left(scale.of(middle) - px(1.));
+                let is_beside = (end - middle).abs() > 1.;
+                let bow = div()
+                    .absolute()
+                    .bg(color)
+                    .top(px(4.))
+                    .h(px(2.))
+                    .left(scale.of(end.min(middle)) - px(1.))
+                    .w(scale.of((end - middle).abs()) + px(2.));
+                let end = div()
+                    .absolute()
+                    .bg(color)
+                    .top_0()
+                    .h(px(6.))
+                    .w(px(2.))
+                    .left(scale.of(end) - px(1.));
+                div()
+                    .when(!is_beside, |line| line.child(up))
+                    .when(is_beside, |line| {
+                        let up = div().absolute().bg(color).w(px(2.));
+                        line.child(
+                            up.top(px(4.))
+                                .h(lane - px(4.))
+                                .left(scale.of(middle) - px(1.)),
+                        )
+                        .child(bow)
+                        .child(end)
+                    })
+            });
+            let button = match (goal, name) {
+                (Some(goal), Some(name)) => {
+                    let number = dial + 1;
+                    let text = if is_on {
+                        format!("Unlink dial {number} from {name}")
+                    } else {
+                        format!("Link dial {number} to {name}")
+                    };
+                    button
+                        .cursor_pointer()
+                        .tooltip(tip(text))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            window.focus(&this.deck_focus, cx);
+                            this.document
+                                .change_page(None, |page| strip::toggle_link(page, &goal, dial));
+                            this.changed(cx);
+                        }))
+                        .into_any_element()
+                }
+                _ => div().into_any_element(),
+            };
+            div().children(line).child(button)
+        });
+        let links: Vec<_> = links.collect();
+        div()
+            .relative()
+            .flex_none()
+            .w(scale.of(width_of(self.shape)))
+            .h(lane)
+            .children(links)
+    }
+
+    fn dials(&self, page: &Page, scale: Scale, theme: Theme, cx: &mut Context<Self>) -> Div {
+        let column = width_of(self.shape) / f32::from(self.shape.dials.max(1));
+        let dials = (0..self.shape.dials).map(|dial| {
+            // A linked dial leads to its widget, which gets the turns.
+            let spot = self.spot_of_dial(dial);
+            let is_linked = matches!(spot, Spot::Widget(_));
+            let item = page.dials.get(&dial).filter(|_| !is_linked);
+            let size = scale.of(DIAL);
+            let inner = f32::from(size) * 0.36;
+            let knob = self
+                .place(
+                    ("dial", usize::from(dial)),
+                    spot,
+                    Spot::Dial(dial),
+                    theme,
+                    cx,
+                )
+                .debug_selector(|| format!("dial {dial}"))
+                .size(size)
+                .rounded_full()
+                .border_4()
+                .border_color(rgb(0x2c2c2c))
+                .bg(rgb(0x191919));
+            let knob = match item {
+                Some(item) => {
+                    let color = item.look.color.as_deref().and_then(theme::color);
+                    let ghost = self.ghost(self.icon_of(item), None, (size, size));
+                    knob.child(self.icon_of(item)(inner, color.unwrap_or(rgb(0xf2f2f2))))
+                        .on_drag(Dragged::Item(Spot::Dial(dial)), ghost)
+                }
+                None => knob,
+            };
+            div()
+                .w(scale.of(column))
+                .flex()
+                .justify_center()
+                .child(knob)
+        });
+        let dials: Vec<_> = dials.collect();
+        div().flex().flex_none().children(dials)
+    }
+}
+
+/// Around something selected, with a small gap.
+fn ring(color: Rgba, gap: Rgba) -> Vec<BoxShadow> {
+    let ring = |color: Rgba, spread: f32| {
+        BoxShadow::new(px(0.), px(0.), color.into()).spread_radius(px(spread))
+    };
+    vec![ring(color, 4.), ring(gap, 2.)]
+}

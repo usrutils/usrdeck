@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Arne K.
+# SPDX-License-Identifier: EUPL-1.2
+
+[Desktop Entry]
+Type=Application
+Name=usrdeck
+GenericName=Stream controller editor
+Comment=Set up the keys, dials and touch strip of a stream controller
+Exec=usrdeck
+Icon=org.usrutils.usrdeck
+StartupWMClass=org.usrutils.usrdeck
+Keywords=deck;macro;keys;shortcuts;streaming;
+Categories=Settings;HardwareSettings;

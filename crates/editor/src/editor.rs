@@ -1,0 +1,1211 @@
+// SPDX-FileCopyrightText: 2026 Arne K.
+// SPDX-License-Identifier: EUPL-1.2
+
+//! The window: which profile, page and item are open, and what happens to them.
+
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    Bounds, ClipboardItem, Context, DismissEvent, Entity, FocusHandle, Focusable, MouseMoveEvent,
+    Pixels, Point, RenderImage, ScrollHandle, SharedString, Subscription, Task, Window, prelude::*,
+    px,
+};
+use image::{Frame, RgbaImage};
+use usrdeck_core::action::{ActionInfo, Place};
+use usrdeck_core::ipc::{Call, Input as Press, Part, PluginInfo, Status};
+use usrdeck_core::model::{Item, Look, Page, Profile};
+use usrdeck_core::provider::Command;
+
+use crate::color_picker::ColorPicker;
+use crate::document::{Change, Document};
+use crate::icon_picker::IconPicker;
+use crate::input::{Input, InputEvent};
+use crate::keys::*;
+use crate::link::{Link, News};
+use crate::menu::{self, Menu};
+use crate::pack::Icons;
+use crate::quick::Quick;
+use crate::settings::{self, Settings};
+use crate::spot::{self, Copied, Shape, Spot};
+use crate::strip::{self, Edge, Strip};
+use crate::theme;
+
+mod actions_list;
+mod deck;
+mod drag;
+mod inspector;
+mod menus;
+mod settings_page;
+mod view;
+
+use drag::Hint;
+use inspector::Fields;
+use settings_page::Category;
+
+/// Changes are saved after this long without another one.
+const SAVE_AFTER: Duration = Duration::from_millis(350);
+/// The daemon may still report the page from before for this long.
+const PAGE_SETTLES: Duration = Duration::from_secs(1);
+const NOTICE_SHOWN: Duration = Duration::from_secs(8);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Connection {
+    Waiting,
+    Offline(String),
+    Online,
+}
+
+struct Notice {
+    text: SharedString,
+    is_problem: bool,
+}
+
+/// What the deck shows for an item.
+struct Picture {
+    image: Arc<RenderImage>,
+    /// To see whether a new one differs.
+    pixels: RgbaImage,
+}
+
+/// A widget whose edge is held.
+struct Resize {
+    id: String,
+    edge: Edge,
+    place: (u32, u32),
+}
+
+enum Renaming {
+    Page(String),
+    Profile,
+}
+
+pub struct Editor {
+    document: Document,
+    link: Link,
+    connection: Connection,
+    status: Option<Status>,
+    actions: Rc<Vec<ActionInfo>>,
+    plugins: Vec<PluginInfo>,
+    shape: Shape,
+    /// The profile and page that the deck shows. Pictures belong to them.
+    on_deck: Option<(String, String)>,
+    /// When another page was asked for.
+    asked: Option<Instant>,
+    /// Sent, but not confirmed yet.
+    sent: HashMap<String, Arc<Profile>>,
+    saving: Option<Task<()>>,
+
+    /// The last one is where the keyboard is.
+    selected: Vec<Spot>,
+    pictures: HashMap<String, Picture>,
+    strip_picture: Option<RgbaImage>,
+    icons: Icons,
+
+    hint: Option<Hint>,
+    /// How far from its left edge a dragged thing is held, in pixels.
+    grab: Pixels,
+    resizing: Option<Resize>,
+    strip_bounds: Rc<Cell<Bounds<Pixels>>>,
+
+    fields: Fields,
+    inspector_scroll: ScrollHandle,
+    search: Entity<Input>,
+    query: String,
+    /// The action that the arrow keys chose in the list.
+    list_cursor: usize,
+    list_scroll: ScrollHandle,
+    closed_categories: Vec<String>,
+
+    settings: Settings,
+    settings_file: PathBuf,
+    settings_open: Option<Category>,
+    accent: Entity<Input>,
+    accent_seen: String,
+    autostart: Option<bool>,
+    brightness: Option<u8>,
+    brightness_bounds: Rc<Cell<Bounds<Pixels>>>,
+    brightness_held: bool,
+
+    menu: Option<Entity<Menu>>,
+    icon_picker: Option<Entity<IconPicker>>,
+    color_picker: Option<Entity<ColorPicker>>,
+    quick: Option<Entity<Quick>>,
+    renaming: Option<(Renaming, Entity<Input>)>,
+    popup: Vec<Subscription>,
+    notice: Option<Notice>,
+    notice_ends: Option<Task<()>>,
+    /// The mouse went down on the title bar.
+    moving: bool,
+
+    focus: FocusHandle,
+    deck_focus: FocusHandle,
+    _listen: Task<()>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Focusable for Editor {
+    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Editor {
+    pub fn new(
+        (link, news): (Link, async_channel::Receiver<News>),
+        settings_file: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (settings, problem) = match settings::load(&settings_file) {
+            Ok(settings) => (settings, None),
+            Err(error) => (
+                Settings::default(),
+                Some(format!("Cannot read {}: {error}", settings_file.display())),
+            ),
+        };
+        theme::choose(&settings);
+        let listen = cx.spawn_in(window, async move |this, cx| {
+            while let Ok(item) = news.recv().await {
+                if this
+                    .update_in(cx, |this, _, cx| this.hear(item, cx))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
+        let search = cx.new(|cx| Input::new("", "Search actions", cx).tab_stop());
+        let accent_text = settings.accent.clone().unwrap_or_default();
+        let accent = cx.new(|cx| Input::new(accent_text.clone(), "#rrggbb", cx).tab_stop());
+        let this = cx.weak_entity();
+        let subscriptions = vec![
+            cx.observe(&search, |this, _, cx| this.search_typed(cx)),
+            cx.subscribe_in(&search, window, Self::search_event),
+            cx.observe(&accent, |this, _, cx| this.accent_typed(cx)),
+            cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
+            cx.intercept_keystrokes(move |event, _, cx| {
+                this.update(cx, |this, cx| this.record_shortcut(event, cx))
+                    .ok();
+            }),
+        ];
+        let this = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            this.update(cx, |this, _| this.save_now()).ok();
+            true
+        });
+        let deck_focus = cx.focus_handle().tab_index(0).tab_stop(true);
+        window.focus(&deck_focus, cx);
+        let mut this = Self {
+            document: Document::default(),
+            link,
+            connection: Connection::Waiting,
+            status: None,
+            actions: Rc::default(),
+            plugins: Vec::new(),
+            shape: Shape::default(),
+            on_deck: None,
+            asked: None,
+            sent: HashMap::new(),
+            saving: None,
+            selected: vec![Spot::Key(0)],
+            pictures: HashMap::new(),
+            strip_picture: None,
+            icons: Icons::default(),
+            hint: None,
+            grab: px(0.),
+            resizing: None,
+            strip_bounds: Rc::default(),
+            fields: Fields::default(),
+            inspector_scroll: ScrollHandle::new(),
+            search,
+            query: String::new(),
+            list_cursor: 0,
+            list_scroll: ScrollHandle::new(),
+            closed_categories: Vec::new(),
+            settings,
+            settings_file,
+            settings_open: None,
+            accent,
+            accent_seen: accent_text,
+            autostart: None,
+            brightness: None,
+            brightness_bounds: Rc::default(),
+            brightness_held: false,
+            menu: None,
+            icon_picker: None,
+            color_picker: None,
+            quick: None,
+            renaming: None,
+            popup: Vec::new(),
+            notice: None,
+            notice_ends: None,
+            moving: false,
+            focus: cx.focus_handle(),
+            deck_focus,
+            _listen: listen,
+            _subscriptions: subscriptions,
+        };
+        if let Some(problem) = problem {
+            this.tell_problem(problem, cx);
+        }
+        this
+    }
+
+    // The daemon
+
+    fn hear(&mut self, news: News, cx: &mut Context<Self>) {
+        match news {
+            News::Connected => {
+                self.connection = Connection::Online;
+                self.sent.clear();
+                self.on_deck = None;
+            }
+            News::Offline(reason) => {
+                self.connection = Connection::Offline(reason);
+                self.status = None;
+            }
+            News::Status(status) => self.hear_status(status, cx),
+            News::Profiles(profiles) => {
+                let is_empty = profiles.is_empty();
+                self.document.load(profiles);
+                if is_empty && self.document.profiles().is_empty() {
+                    let first = crate::document::new_profile("Default".into());
+                    self.document.add_profile(first);
+                }
+                if let Some((profile, page)) = self.on_deck.clone() {
+                    self.document.open(&profile, Some(&page));
+                }
+                self.changed(cx);
+            }
+            News::Actions(actions) => {
+                self.icons
+                    .want(actions.iter().map(|action| &*action.icon), cx);
+                self.actions = Rc::new(actions);
+                self.refresh_fields(cx);
+            }
+            News::Plugins(plugins) => self.plugins = plugins,
+            News::Profile(profile) => {
+                self.sent.remove(&profile.id);
+                self.document.daemon_has(profile);
+                self.cut_strip(cx);
+                self.changed(cx);
+            }
+            News::ProfileDeleted(id) => {
+                self.sent.remove(&id);
+                self.document.daemon_deleted(&id);
+                self.changed(cx);
+            }
+            News::Picture(Part::Strip, picture) => {
+                self.strip_picture = Some(picture);
+                self.cut_strip(cx);
+            }
+            News::Picture(Part::Key(key), picture) => {
+                let item = self.page_on_deck().and_then(|page| page.keys.get(&key));
+                if let Some(id) = item.map(|item| item.id.clone()) {
+                    self.keep_picture(id, picture, cx);
+                }
+            }
+            News::Input(press) => self.pressed_on_deck(press, cx),
+            News::ActionFailed { item, message } => {
+                let name = self.document.page().and_then(|page| {
+                    let item = page.items().find(|other| other.id == item)?;
+                    Some(self.name_of(item))
+                });
+                let text = match name {
+                    Some(name) => format!("{name}: {message}"),
+                    None => message,
+                };
+                self.tell_problem(text, cx);
+            }
+            News::Refused(message) => {
+                self.sent.clear();
+                self.tell_problem(message, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn hear_status(&mut self, status: Status, cx: &mut Context<Self>) {
+        if let Some(deck) = &status.deck {
+            self.shape = Shape::of(deck);
+        }
+        let place = (status.profile.clone(), status.page.clone());
+        let is_new = self.on_deck.as_ref() != Some(&place);
+        self.on_deck = Some(place.clone());
+        let is_open = self.open_ids() == place;
+        if is_open {
+            self.asked = None;
+        }
+        let waits = self.asked.is_some_and(|at| at.elapsed() < PAGE_SETTLES);
+        // The deck went to another page, for example with a key. The window follows.
+        if is_new && !is_open && !waits && self.document.open(&place.0, Some(&place.1)) {
+            self.page_changed(cx);
+        }
+        if !self.brightness_held {
+            self.brightness = Some(status.brightness);
+        }
+        self.status = Some(status);
+    }
+
+    fn open_ids(&self) -> (String, String) {
+        let profile = self.document.profile().map(|profile| profile.id.clone());
+        let page = self.document.page().map(|page| page.id.clone());
+        (profile.unwrap_or_default(), page.unwrap_or_default())
+    }
+
+    fn page_on_deck(&self) -> Option<&Page> {
+        let (profile, page) = self.on_deck.as_ref()?;
+        self.document.saved_page(profile, page)
+    }
+
+    /// The parts of the strip picture that belong to the widgets.
+    fn cut_strip(&mut self, cx: &mut Context<Self>) {
+        let Some(picture) = self.strip_picture.take() else {
+            return;
+        };
+        let widgets: Vec<_> = self.page_on_deck().map_or_else(Vec::new, |page| {
+            let widgets = page.strip.iter();
+            widgets
+                .map(|widget| (widget.item.id.clone(), widget.x, widget.width))
+                .collect()
+        });
+        for (id, x, width) in widgets {
+            let x = x.min(picture.width());
+            let width = width.min(picture.width() - x);
+            let part = image::imageops::crop_imm(&picture, x, 0, width, picture.height());
+            self.keep_picture(id, part.to_image(), cx);
+        }
+        self.strip_picture = Some(picture);
+    }
+
+    fn keep_picture(&mut self, id: String, mut pixels: RgbaImage, cx: &mut Context<Self>) {
+        if pixels.width() == 0 || pixels.height() == 0 {
+            return;
+        }
+        // GPUI wants blue first.
+        for pixel in pixels.pixels_mut() {
+            pixel.0.swap(0, 2);
+        }
+        if self
+            .pictures
+            .get(&id)
+            .is_some_and(|old| old.pixels == pixels)
+        {
+            return;
+        }
+        let image = Arc::new(RenderImage::new(vec![Frame::new(pixels.clone())]));
+        if let Some(old) = self.pictures.insert(id, Picture { image, pixels }) {
+            drop_picture(old, cx);
+        }
+    }
+
+    fn pressed_on_deck(&mut self, press: Press, cx: &mut Context<Self>) {
+        if !self.settings.select_on_press || self.settings_open.is_some() {
+            return;
+        }
+        let spot = match press {
+            Press::KeyDown { key } => Spot::Key(key),
+            Press::DialDown { dial } | Press::DialTurn { dial, .. } => self.spot_of_dial(dial),
+            Press::Tap { x, .. } => {
+                let page = self.document.page();
+                match page.and_then(|page| page.widget_at(x)) {
+                    Some(widget) => Spot::Widget(widget.item.id.clone()),
+                    None => Spot::Gap(x),
+                }
+            }
+            _ => return,
+        };
+        if self.selected != [spot.clone()] {
+            self.select(vec![spot], cx);
+        }
+    }
+
+    /// After every change of the document.
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.keep_selection();
+        self.refresh_fields(cx);
+        let icons: Vec<String> = self.document.page().map_or_else(Vec::new, |page| {
+            let icons = page.items().filter_map(|item| item.look.icon.clone());
+            icons.collect()
+        });
+        self.icons.want(icons.iter().map(String::as_str), cx);
+        if self.connection == Connection::Online {
+            let place = Some(self.open_ids());
+            let waits = self.asked.is_some_and(|at| at.elapsed() < PAGE_SETTLES);
+            if self.on_deck.is_some() && self.on_deck != place && !waits {
+                self.show_on_deck();
+            }
+            if !self.document.unsaved().is_empty() {
+                self.saving = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(SAVE_AFTER).await;
+                    this.update(cx, |this, _| this.save_now()).ok();
+                }));
+            }
+        }
+        cx.notify();
+    }
+
+    fn save_now(&mut self) {
+        self.saving = None;
+        if self.connection != Connection::Online {
+            return;
+        }
+        for change in self.document.unsaved() {
+            match change {
+                Change::Save(profile) => {
+                    if self.sent.get(&profile.id) == Some(&profile) {
+                        continue;
+                    }
+                    self.link.send(Call::SaveProfile((*profile).clone()));
+                    self.sent.insert(profile.id.clone(), profile);
+                }
+                Change::Delete(id) => self.link.send(Call::DeleteProfile { id }),
+            }
+        }
+    }
+
+    /// The deck shows the page that is open here. New pages have to be saved first.
+    fn show_on_deck(&mut self) {
+        self.save_now();
+        let (profile, page) = self.open_ids();
+        let shown = self.on_deck.as_ref();
+        if shown.is_none_or(|(shown, _)| *shown != profile) {
+            self.link
+                .send(Call::Command(Command::Profile { id: profile }));
+        }
+        self.link.send(Call::Command(Command::Page { id: page }));
+        self.asked = Some(Instant::now());
+    }
+
+    fn page_changed(&mut self, cx: &mut Context<Self>) {
+        let first = vec![Spot::Key(0)];
+        self.selected = first;
+        self.resizing = None;
+        self.changed(cx);
+    }
+
+    fn open(&mut self, profile: &str, page: Option<&str>, cx: &mut Context<Self>) {
+        self.settings_open = None;
+        if self.document.open(profile, page) {
+            self.asked = None;
+            self.page_changed(cx);
+        }
+        cx.notify();
+    }
+
+    fn open_page(&mut self, page: &str, cx: &mut Context<Self>) {
+        let (profile, _) = self.open_ids();
+        self.open(&profile, Some(page), cx);
+    }
+
+    fn step_page(&mut self, by: isize, cx: &mut Context<Self>) {
+        let Some(profile) = self.document.profile().cloned() else {
+            return;
+        };
+        let (_, open) = self.open_ids();
+        let count = profile.pages.len() as isize;
+        if let Some(ix) = profile.pages.iter().position(|page| page.id == open) {
+            let next = (ix as isize + by).rem_euclid(count) as usize;
+            self.open_page(&profile.pages[next].id, cx);
+        }
+    }
+
+    // Messages
+
+    fn tell(&mut self, text: impl Into<SharedString>, is_problem: bool, cx: &mut Context<Self>) {
+        self.notice = Some(Notice {
+            text: text.into(),
+            is_problem,
+        });
+        self.notice_ends = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTICE_SHOWN).await;
+            this.update(cx, |this, cx| {
+                this.notice = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    fn tell_problem(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.tell(text, true, cx);
+    }
+
+    // Items
+
+    fn info(&self, action: &str) -> Option<&ActionInfo> {
+        self.actions.iter().find(|info| info.id == action)
+    }
+
+    fn name_of(&self, item: &Item) -> String {
+        let info = self.info(&item.action);
+        info.map_or_else(|| item.action.clone(), |info| info.name.clone())
+    }
+
+    /// An action whose plugin is missing stays where it is.
+    fn fits(actions: &[ActionInfo], item: &Item, place: Place) -> bool {
+        let mut actions = actions.iter();
+        actions
+            .find(|info| info.id == item.action)
+            .is_some_and(|info| info.places.contains(&place))
+    }
+
+    fn width_of(actions: &[ActionInfo], action: &str) -> u32 {
+        let mut actions = actions.iter();
+        actions
+            .find(|info| info.id == action)
+            .map_or(200, |info| info.width.max(strip::MIN_WIDTH))
+    }
+
+    fn item(&self, spot: &Spot) -> Option<&Item> {
+        spot::item(self.document.page()?, spot)
+    }
+
+    /// The one item that the settings below the deck belong to.
+    fn only_item(&self) -> Option<&Item> {
+        match self.selected.as_slice() {
+            [spot] => self.item(spot),
+            _ => None,
+        }
+    }
+
+    fn spot_of_dial(&self, dial: u8) -> Spot {
+        let page = self.document.page();
+        let widget = page.and_then(|page| {
+            let mut widgets = page.strip.iter();
+            widgets.find(|widget| widget.dials.contains(&dial))
+        });
+        widget.map_or(Spot::Dial(dial), |widget| {
+            Spot::Widget(widget.item.id.clone())
+        })
+    }
+
+    fn select(&mut self, spots: Vec<Spot>, cx: &mut Context<Self>) {
+        self.selected = spots;
+        self.document.end_field();
+        self.inspector_scroll = ScrollHandle::new();
+        self.keep_selection();
+        self.refresh_fields(cx);
+        cx.notify();
+    }
+
+    fn click(
+        &mut self,
+        spot: Spot,
+        modifiers: gpui::Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.deck_focus, cx);
+        let mut selected = self.selected.clone();
+        if modifiers.control {
+            match selected.iter().position(|other| *other == spot) {
+                Some(ix) if selected.len() > 1 => {
+                    selected.remove(ix);
+                }
+                Some(_) => {}
+                None => selected.push(spot),
+            }
+        } else if modifiers.shift
+            && let (Some(Spot::Key(from)), Spot::Key(to)) = (selected.first(), &spot)
+        {
+            selected = self.keys_between(*from, *to);
+        } else {
+            selected = vec![spot];
+        }
+        self.select(selected, cx);
+    }
+
+    /// The rectangle of keys with these two in its corners. The last one is `to`.
+    fn keys_between(&self, from: u8, to: u8) -> Vec<Spot> {
+        let (columns, rows) = self.shape.distance(from, to);
+        let range = |by: i32| if by < 0 { by..=0 } else { 0..=by };
+        let mut keys: Vec<u8> = range(rows)
+            .flat_map(|row| range(columns).map(move |column| (column, row)))
+            .filter_map(|(column, row)| self.shape.key_beside(from, column, row))
+            .filter(|key| *key != from && *key != to)
+            .collect();
+        keys.insert(0, from);
+        if to != from {
+            keys.push(to);
+        }
+        keys.into_iter().map(Spot::Key).collect()
+    }
+
+    /// Drops what is not there any more. Something always stays selected.
+    fn keep_selection(&mut self) {
+        let shape = self.shape;
+        if let Some(page) = self.document.page() {
+            self.selected.retain(|spot| match spot {
+                Spot::Key(key) => *key < shape.keys(),
+                Spot::Dial(dial) => *dial < shape.dials,
+                Spot::Widget(_) => spot::item(page, spot).is_some(),
+                Spot::Gap(x) => shape.strip.is_some_and(|strip| {
+                    strip::fit(page, strip, i64::from(*x), 1, None, false).is_some()
+                }),
+            });
+        }
+        if self.selected.is_empty() {
+            self.selected.push(Spot::Key(0));
+        }
+    }
+
+    fn cursor(&self) -> Spot {
+        self.selected.last().cloned().unwrap_or(Spot::Key(0))
+    }
+
+    /// Puts an action on a place. None: on the selected one.
+    fn add(&mut self, action: &ActionInfo, spot: Option<Spot>, cx: &mut Context<Self>) {
+        let spot = spot.unwrap_or_else(|| self.cursor());
+        if !action.places.contains(&spot.place()) {
+            let place = match spot.place() {
+                Place::Key => "a key",
+                Place::Dial => "a dial",
+                Place::Strip => "the touch strip",
+            };
+            return self.tell_problem(format!("{} does not fit on {place}.", action.name), cx);
+        }
+        let item = new_item(action);
+        let strip = self.shape.strip;
+        let width = action.width.max(strip::MIN_WIDTH);
+        let new = self
+            .document
+            .change_page(None, |page| spot::put(page, strip, &spot, item, width));
+        self.after_put(new.flatten().into_iter().collect(), cx);
+    }
+
+    fn after_put(&mut self, spots: Vec<Spot>, cx: &mut Context<Self>) {
+        if spots.is_empty() {
+            return self.tell_problem("There is no room on the touch strip.", cx);
+        }
+        self.selected = spots;
+        self.changed(cx);
+    }
+
+    fn change_item(&mut self, field: &str, change: impl Fn(&mut Item), cx: &mut Context<Self>) {
+        let spots = self.selected.clone();
+        self.document.change_page(Some(field), |page| {
+            for spot in &spots {
+                if let Some(item) = spot::item_mut(page, spot) {
+                    change(item);
+                }
+            }
+        });
+        self.changed(cx);
+    }
+
+    // Keyboard and menus
+
+    fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+        if self.document.undo() {
+            self.asked = None;
+            self.changed(cx);
+        }
+    }
+
+    fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+        if self.document.redo() {
+            self.asked = None;
+            self.changed(cx);
+        }
+    }
+
+    fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = self.document.page() else {
+            return;
+        };
+        let copied = spot::copy(page, &self.selected);
+        if copied.usrdeck_items.is_empty() {
+            return;
+        }
+        if let Ok(text) = serde_json::to_string(&copied) {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
+        self.copy(&Copy, window, cx);
+        self.delete(&Delete, window, cx);
+    }
+
+    fn on_clipboard(cx: &Context<Self>) -> Option<Copied> {
+        let text = cx.read_from_clipboard()?.text()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(copied) = Self::on_clipboard(cx) else {
+            return self.tell_problem("There are no actions on the clipboard.", cx);
+        };
+        let (shape, cursor, actions) = (self.shape, self.cursor(), Rc::clone(&self.actions));
+        let new = self.document.change_page(None, |page| {
+            spot::paste(
+                page,
+                shape,
+                &copied,
+                &cursor,
+                |item| Self::width_of(&actions, &item.action),
+                |item, place| Self::fits(&actions, item, place),
+            )
+        });
+        self.after_put(new.unwrap_or_default(), cx);
+    }
+
+    fn duplicate(&mut self, _: &Duplicate, _: &mut Window, cx: &mut Context<Self>) {
+        let (shape, spots) = (self.shape, self.selected.clone());
+        if !spots.iter().any(|spot| self.item(spot).is_some()) {
+            return;
+        }
+        let new = self
+            .document
+            .change_page(None, |page| spot::duplicate(page, shape, &spots));
+        let new = new.unwrap_or_default();
+        if new.is_empty() {
+            return self.tell_problem("There is no free place left on this page.", cx);
+        }
+        self.selected = new;
+        self.changed(cx);
+    }
+
+    fn delete(&mut self, _: &Delete, _: &mut Window, cx: &mut Context<Self>) {
+        let spots = self.selected.clone();
+        // The place stays selected, so something else can go there.
+        let after = spots.iter().map(|spot| match spot {
+            Spot::Widget(id) => {
+                let page = self.document.page();
+                let widget = page.and_then(|page| page.strip.iter().find(|w| w.item.id == *id));
+                Spot::Gap(widget.map_or(0, |widget| widget.x + widget.width / 2))
+            }
+            other => other.clone(),
+        });
+        let after = after.collect();
+        self.document.change_page(None, |page| {
+            for spot in &spots {
+                spot::remove(page, spot);
+            }
+        });
+        self.selected = after;
+        self.changed(cx);
+    }
+
+    fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = self.document.page() else {
+            return;
+        };
+        let keys = page.keys.keys().map(|key| Spot::Key(*key));
+        let dials = page.dials.keys().map(|dial| Spot::Dial(*dial));
+        let widgets = page
+            .strip
+            .iter()
+            .map(|widget| Spot::Widget(widget.item.id.clone()));
+        let all: Vec<_> = keys.chain(widgets).chain(dials).collect();
+        if !all.is_empty() {
+            self.select(all, cx);
+        }
+    }
+
+    /// Escape: ends whatever is open, one thing at a time.
+    fn select_none(&mut self, _: &SelectNone, window: &mut Window, cx: &mut Context<Self>) {
+        if cx.stop_active_drag(window) {
+            self.hint = None;
+        } else if self.resizing.take().is_some() || self.close_popups(window, cx) {
+        } else if self.settings_open.take().is_some() || !self.deck_focus.is_focused(window) {
+            window.focus(&self.deck_focus, cx);
+        } else {
+            let cursor = self.cursor();
+            self.select(vec![cursor], cx);
+        }
+        cx.notify();
+    }
+
+    fn close_popups(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let any = self.menu.is_some()
+            || self.icon_picker.is_some()
+            || self.color_picker.is_some()
+            || self.quick.is_some()
+            || self.renaming.is_some();
+        self.menu = None;
+        self.icon_picker = None;
+        self.color_picker = None;
+        self.quick = None;
+        self.renaming = None;
+        self.popup.clear();
+        if any {
+            window.focus(&self.deck_focus, cx);
+            cx.notify();
+        }
+        any
+    }
+
+    /// The place beside the cursor, over the keys, the strip and the dials.
+    fn beside(&self, columns: i32, rows: i32) -> Option<Spot> {
+        let page = self.document.page()?;
+        let cursor = self.cursor();
+        let shape = self.shape;
+        let grid = shape.strip.map_or(200, |strip| strip.grid.max(1));
+        // In pixels of the strip, so columns fit together.
+        let middle = match &cursor {
+            Spot::Key(key) => u32::from(key % shape.columns) * grid + grid / 2,
+            Spot::Dial(dial) => u32::from(*dial) * grid + grid / 2,
+            Spot::Gap(x) => *x,
+            Spot::Widget(id) => {
+                let widget = page.strip.iter().find(|widget| widget.item.id == *id)?;
+                widget.x + widget.width / 2
+            }
+        };
+        let column = (middle / grid) as u8;
+        let on_strip = |x: u32| match page.widget_at(x) {
+            Some(widget) => Spot::Widget(widget.item.id.clone()),
+            None => Spot::Gap(x),
+        };
+        let last_row = || {
+            let first = shape.keys().saturating_sub(shape.columns);
+            Some(Spot::Key(first + column.min(shape.columns - 1)))
+        };
+        let dial = || (shape.dials > 0).then(|| Spot::Dial(column.min(shape.dials.max(1) - 1)));
+        match &cursor {
+            Spot::Key(key) => match shape.key_beside(*key, columns, rows) {
+                Some(key) => Some(Spot::Key(key)),
+                None if rows > 0 && shape.strip.is_some() => Some(on_strip(middle)),
+                None if rows > 0 => dial(),
+                None => None,
+            },
+            Spot::Dial(_) if rows < 0 && shape.strip.is_some() => Some(on_strip(middle)),
+            Spot::Dial(_) if rows < 0 => last_row(),
+            Spot::Dial(at) => {
+                let next = i32::from(*at) + columns;
+                let inside = rows == 0 && (0..i32::from(shape.dials)).contains(&next);
+                inside.then_some(Spot::Dial(next as u8))
+            }
+            Spot::Widget(_) | Spot::Gap(_) if rows < 0 => last_row(),
+            Spot::Widget(_) | Spot::Gap(_) if rows > 0 => dial(),
+            Spot::Widget(_) | Spot::Gap(_) => self.beside_on_strip(page, &cursor, columns),
+        }
+    }
+
+    /// Widgets and the free parts between them, from left to right.
+    fn beside_on_strip(&self, page: &Page, cursor: &Spot, by: i32) -> Option<Spot> {
+        let strip = self.shape.strip?;
+        let widgets = page
+            .strip
+            .iter()
+            .map(|widget| (widget.x, Spot::Widget(widget.item.id.clone())));
+        let gaps = strip::gaps(page, strip, None)
+            .into_iter()
+            .filter(|(from, to)| to - from >= strip::MIN_WIDTH)
+            .flat_map(|(from, to)| {
+                let steps = (from..to).step_by(strip.grid.max(1) as usize);
+                steps.map(move |x| (x, Spot::Gap(x + (to - x).min(strip.grid) / 2)))
+            });
+        let mut parts: Vec<_> = widgets.chain(gaps).collect();
+        parts.sort_by_key(|(x, _)| *x);
+        let at = match cursor {
+            Spot::Gap(x) => parts.iter().rposition(|(start, _)| start <= x),
+            _ => parts.iter().position(|(_, spot)| spot == cursor),
+        };
+        let next = at? as i32 + by;
+        let next = usize::try_from(next).ok()?;
+        parts.get(next).map(|(_, spot)| spot.clone())
+    }
+
+    fn go(&mut self, columns: i32, rows: i32, cx: &mut Context<Self>) {
+        if let Some(spot) = self.beside(columns, rows) {
+            self.select(vec![spot], cx);
+        }
+    }
+
+    fn extend(&mut self, columns: i32, rows: i32, cx: &mut Context<Self>) {
+        let Some(spot) = self.beside(columns, rows) else {
+            return;
+        };
+        let spots = match (self.selected.first(), &spot) {
+            (Some(Spot::Key(from)), Spot::Key(to)) => self.keys_between(*from, *to),
+            _ => {
+                let mut spots = self.selected.clone();
+                spots.retain(|other| *other != spot);
+                spots.push(spot);
+                spots
+            }
+        };
+        self.select(spots, cx);
+    }
+
+    /// Moves what is selected: keys and dials by one place, a widget by a few pixels.
+    fn nudge(&mut self, columns: i32, rows: i32, cx: &mut Context<Self>) {
+        let keys: Vec<u8> = self
+            .selected
+            .iter()
+            .filter_map(|spot| match spot {
+                Spot::Key(key) => Some(*key),
+                _ => None,
+            })
+            .collect();
+        let shape = self.shape;
+        if !keys.is_empty() && keys.len() == self.selected.len() {
+            let moved = self.document.change_page(None, |page| {
+                spot::move_keys(page, shape, &keys, (columns, rows), false)
+            });
+            if let Some(Some(keys)) = moved {
+                self.selected = keys.into_iter().map(Spot::Key).collect();
+                self.changed(cx);
+            }
+            return;
+        }
+        let [spot] = self.selected.as_slice() else {
+            return;
+        };
+        let spot = spot.clone();
+        match (&spot, shape.strip) {
+            (Spot::Widget(id), Some(strip)) if rows == 0 => {
+                self.document.change_page(Some("nudge"), |page| {
+                    let widget = page.strip.iter().find(|widget| widget.item.id == *id);
+                    let Some((x, width)) = widget.map(|widget| (widget.x, widget.width)) else {
+                        return;
+                    };
+                    let to = i64::from(x) + i64::from(columns) * NUDGE;
+                    if let Some(place) = strip::fit(page, strip, to, width, Some(id), false)
+                        && place.1 == width
+                    {
+                        strip::place(page, strip, id, place);
+                    }
+                });
+                self.changed(cx);
+            }
+            (Spot::Dial(_), _) if rows == 0 => {
+                if let Some(to @ Spot::Dial(_)) = self.beside(columns, 0) {
+                    self.move_to(&spot, &to, false, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn resize_by(&mut self, by: i64, cx: &mut Context<Self>) {
+        let (Some(strip), [Spot::Widget(id)]) = (self.shape.strip, self.selected.as_slice()) else {
+            return;
+        };
+        let id = id.clone();
+        self.document.change_page(Some("resize"), |page| {
+            let widget = page.strip.iter().find(|widget| widget.item.id == id);
+            let Some(end) = widget.map(|widget| i64::from(widget.x + widget.width)) else {
+                return;
+            };
+            if let Some(place) = strip::resize(page, strip, &id, Edge::Right, end + by, false) {
+                strip::place(page, strip, &id, place);
+            }
+        });
+        self.changed(cx);
+    }
+
+    fn move_to(&mut self, from: &Spot, to: &Spot, copy: bool, cx: &mut Context<Self>) {
+        let (strip, actions) = (self.shape.strip, Rc::clone(&self.actions));
+        let Some(item) = self.item(from).cloned() else {
+            return;
+        };
+        let width = Self::width_of(&actions, &item.action);
+        let moved = self.document.change_page(None, |page| {
+            spot::move_item(page, strip, from, to, copy, width, |item, place| {
+                Self::fits(&actions, item, place)
+            })
+        });
+        match moved.flatten() {
+            Some(spot) => {
+                // The copy looks the same until the deck has drawn it.
+                if copy
+                    && let Some(id) = self.item(&spot).map(|item| item.id.clone())
+                    && let Some(pixels) = self.pictures.get(&item.id).map(|p| p.pixels.clone())
+                {
+                    let image = Arc::new(RenderImage::new(vec![Frame::new(pixels.clone())]));
+                    self.pictures.insert(id, Picture { image, pixels });
+                }
+                self.selected = vec![spot];
+                self.changed(cx);
+            }
+            None if from != to => {
+                self.tell_problem(format!("{} does not fit there.", self.name_of(&item)), cx);
+            }
+            None => {}
+        }
+    }
+
+    /// Enter on the deck: to the list for an empty place, to the title for an item.
+    fn edit_item(&mut self, _: &EditItem, window: &mut Window, cx: &mut Context<Self>) {
+        if self.only_item().is_some() {
+            self.focus_title(window, cx);
+        } else {
+            self.find_action(&FindAction, window, cx);
+        }
+    }
+
+    fn find_action(&mut self, _: &FindAction, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_open = None;
+        let search = self.search.clone();
+        search.update(cx, |search, cx| {
+            search.select_all_text(cx);
+            window.focus(&search.focus_handle(cx), cx);
+        });
+        cx.notify();
+    }
+
+    fn close_window(&mut self, _: &CloseWindow, window: &mut Window, _: &mut Context<Self>) {
+        self.save_now();
+        window.remove_window();
+    }
+
+    /// Presses an item as if it was done on the deck.
+    fn press(&mut self, spot: &Spot) {
+        let calls = match spot {
+            Spot::Key(key) => [Press::KeyDown { key: *key }, Press::KeyUp { key: *key }].to_vec(),
+            Spot::Dial(dial) => [
+                Press::DialDown { dial: *dial },
+                Press::DialUp { dial: *dial },
+            ]
+            .to_vec(),
+            Spot::Widget(id) => {
+                let page = self.document.page();
+                let widget = page.and_then(|page| page.strip.iter().find(|w| w.item.id == *id));
+                let Some(widget) = widget else { return };
+                let (x, y) = (widget.x + widget.width / 2, self.shape.strip_height / 2);
+                vec![Press::Tap { x, y, long: false }]
+            }
+            Spot::Gap(_) => return,
+        };
+        self.save_now();
+        for press in calls {
+            self.link.send(Call::Input(press));
+        }
+    }
+
+    // Renaming
+
+    fn rename(&mut self, what: Renaming, window: &mut Window, cx: &mut Context<Self>) {
+        let name = match &what {
+            Renaming::Page(id) => {
+                let profile = self.document.profile();
+                let page = profile.and_then(|p| p.pages.iter().find(|page| page.id == *id));
+                page.map(|page| page.name.clone())
+            }
+            Renaming::Profile => self.document.profile().map(|profile| profile.name.clone()),
+        };
+        let input = cx.new(|cx| {
+            let mut input = Input::new(name.unwrap_or_default(), "Name", cx);
+            input.select_all_text(cx);
+            input
+        });
+        window.focus(&input.focus_handle(cx), cx);
+        self.popup = vec![
+            cx.subscribe_in(&input, window, |this, _, event, window, cx| {
+                // Leaving the field keeps the name, only Escape does not.
+                match event {
+                    InputEvent::Submit | InputEvent::Leave => this.end_rename(true, window, cx),
+                    InputEvent::Cancel => this.end_rename(false, window, cx),
+                    _ => {}
+                }
+            }),
+        ];
+        self.renaming = Some((what, input));
+        cx.notify();
+    }
+
+    fn end_rename(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((what, input)) = self.renaming.take() else {
+            return;
+        };
+        let name = input.read(cx).text().trim().to_string();
+        if keep && !name.is_empty() {
+            self.document.change_profile(None, |profile| match what {
+                Renaming::Profile => profile.name = name,
+                Renaming::Page(id) => {
+                    if let Some(page) = profile.pages.iter_mut().find(|page| page.id == id) {
+                        page.name = name;
+                    }
+                }
+            });
+            self.changed(cx);
+        }
+        if input.focus_handle(cx).is_focused(window) {
+            window.focus(&self.deck_focus, cx);
+        }
+        cx.notify();
+    }
+
+    fn show_menu(
+        &mut self,
+        items: Vec<menu::Item>,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let menu = cx.new(|cx| Menu::new(menu::tidy(items), at, window, cx));
+        self.popup = vec![cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
+            this.menu = None;
+            cx.notify();
+        })];
+        self.menu = Some(menu);
+        cx.notify();
+    }
+
+    fn mouse_moved(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.moving) && event.dragging() {
+            window.start_window_move();
+        }
+        if self.resizing.is_some() {
+            if event.dragging() {
+                self.drag_edge(event.position, event.modifiers.shift, cx);
+            } else {
+                self.end_resize(cx);
+            }
+        }
+        if self.brightness_held {
+            if event.dragging() {
+                self.drag_brightness(event.position, cx);
+            } else {
+                self.brightness_held = false;
+            }
+        }
+    }
+
+    fn mouse_up(&mut self, cx: &mut Context<Self>) {
+        self.moving = false;
+        self.brightness_held = false;
+        self.end_resize(cx);
+    }
+
+    fn strip(&self) -> Option<Strip> {
+        self.shape.strip
+    }
+}
+
+/// How far Alt and an arrow key move a widget.
+const NUDGE: i64 = 10;
+
+/// With the defaults of its fields, so the action never has to guess.
+fn new_item(action: &ActionInfo) -> Item {
+    let settings = action
+        .fields
+        .iter()
+        .filter(|field| !field.default.is_null())
+        .map(|field| (field.key.clone(), field.default.clone()))
+        .collect();
+    Item {
+        id: spot::new_id(),
+        action: action.id.clone(),
+        settings: serde_json::Value::Object(settings),
+        look: Look::default(),
+    }
+}
+
+/// The frame that is being drawn may still use it.
+fn drop_picture(picture: Picture, cx: &mut Context<Editor>) {
+    cx.defer(move |cx| cx.drop_image(picture.image, None));
+}
+
+#[cfg(test)]
+#[path = "editor_tests.rs"]
+mod tests;
