@@ -201,6 +201,7 @@ fn from_a_saved_profile_to_pictures() {
     assert_eq!(status.profile, "default");
 
     client.call(Call::Subscribe);
+    assert!(client.events.is_empty(), "events came before the reply");
     let mut first = BTreeMap::new();
     while first.len() < 9 {
         if let Event::Picture { part, png } = client.event() {

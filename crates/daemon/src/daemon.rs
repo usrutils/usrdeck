@@ -281,6 +281,7 @@ impl Daemon {
             }
             Event::Request(number, request) => {
                 let is_quit = request.call == Call::Quit;
+                let is_subscribing = request.call == Call::Subscribe;
                 let result = match self.answer(number, request.call) {
                     Ok(value) => Outcome::Ok(value),
                     Err(error) => Outcome::Error(error),
@@ -290,6 +291,9 @@ impl Daemon {
                         id: request.id,
                         result,
                     });
+                }
+                if is_subscribing {
+                    self.subscribe(number);
                 }
                 return is_quit;
             }
@@ -343,7 +347,8 @@ impl Daemon {
                 self.check(input)?;
                 self.input(input, Some(number));
             }
-            Call::Subscribe => self.subscribe(number),
+            // `handle` does it after the reply, so that no event comes before that.
+            Call::Subscribe => {}
             Call::OpenSettingsPage { item } => {
                 let (_, found) = self
                     .store
