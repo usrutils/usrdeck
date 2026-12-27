@@ -12,7 +12,7 @@ use usrdeck_core::provider::{Button as PluginButton, Options};
 
 use super::*;
 
-fn field(key: &str, default: serde_json::Value, kind: FieldKind) -> Field {
+pub(super) fn field(key: &str, default: serde_json::Value, kind: FieldKind) -> Field {
     Field {
         key: key.into(),
         label: key.into(),
@@ -91,7 +91,7 @@ pub fn actions() -> Vec<ActionInfo> {
     vec![clock, keys, open, volume]
 }
 
-fn item(id: &str, action: &str) -> Item {
+pub(super) fn item(id: &str, action: &str) -> Item {
     Item {
         id: id.into(),
         action: format!("builtin/{action}"),
@@ -103,7 +103,7 @@ fn item(id: &str, action: &str) -> Item {
 }
 
 /// Two keys, one widget from 200 to 400, and a second page.
-fn profile() -> Profile {
+pub(super) fn profile() -> Profile {
     let mut page = crate::document::new_page("Main".into());
     page.id = "main".into();
     page.keys.insert(0, item("a", "clock"));
@@ -148,12 +148,12 @@ fn status(page: &str) -> Status {
 
 type Calls = Box<dyn FnMut() -> Vec<Call>>;
 
-struct Test<'a> {
-    editor: Entity<Editor>,
+pub(super) struct Test<'a> {
+    pub(super) editor: Entity<Editor>,
     news: async_channel::Sender<News>,
     calls: Calls,
     file: PathBuf,
-    cx: &'a mut VisualTestContext,
+    pub(super) cx: &'a mut VisualTestContext,
 }
 
 impl Drop for Test<'_> {
@@ -164,7 +164,7 @@ impl Drop for Test<'_> {
     }
 }
 
-fn open(cx: &mut TestAppContext) -> Test<'_> {
+pub(super) fn open(cx: &mut TestAppContext) -> Test<'_> {
     // Icons are read outside of the test scheduler.
     cx.executor().allow_parking();
     cx.update(crate::keys::bind);
@@ -200,12 +200,12 @@ const NONE: Modifiers = Modifiers {
 };
 
 impl Test<'_> {
-    fn tell(&mut self, news: News) {
+    pub(super) fn tell(&mut self, news: News) {
         self.news.try_send(news).ok();
         self.cx.run_until_parked();
     }
 
-    fn at(&mut self, name: &str) -> Point<Pixels> {
+    pub(super) fn at(&mut self, name: &str) -> Point<Pixels> {
         let name: &'static str = Box::leak(name.to_string().into_boxed_str());
         let bounds = self.cx.debug_bounds(name);
         bounds
@@ -213,15 +213,15 @@ impl Test<'_> {
             .center()
     }
 
-    fn is_drawn(&mut self, name: &'static str) -> bool {
+    pub(super) fn is_drawn(&mut self, name: &'static str) -> bool {
         self.cx.debug_bounds(name).is_some()
     }
 
-    fn is_drawn_by(&mut self, name: &str) -> bool {
+    pub(super) fn is_drawn_by(&mut self, name: &str) -> bool {
         self.is_drawn(Box::leak(name.to_string().into_boxed_str()))
     }
 
-    fn click(&mut self, name: &str) {
+    pub(super) fn click(&mut self, name: &str) {
         self.click_with(name, NONE);
     }
 
@@ -231,7 +231,7 @@ impl Test<'_> {
         self.cx.run_until_parked();
     }
 
-    fn keys(&mut self, keys: &str) {
+    pub(super) fn keys(&mut self, keys: &str) {
         self.cx.simulate_keystrokes(keys);
         self.cx.run_until_parked();
     }
@@ -269,7 +269,7 @@ impl Test<'_> {
         )
     }
 
-    fn page(&mut self) -> Page {
+    pub(super) fn page(&mut self) -> Page {
         self.editor
             .read_with(self.cx, |this, _| this.document.page().unwrap().clone())
     }
@@ -290,8 +290,12 @@ impl Test<'_> {
             .read_with(self.cx, |this, _| this.selected.clone())
     }
 
+    pub(super) fn calls_now(&mut self) -> Vec<Call> {
+        (self.calls)()
+    }
+
     /// The calls since the last time, after the pause before saving.
-    fn calls(&mut self) -> Vec<Call> {
+    pub(super) fn calls(&mut self) -> Vec<Call> {
         self.cx.executor().advance_clock(SAVE_AFTER * 2);
         self.cx.run_until_parked();
         (self.calls)()

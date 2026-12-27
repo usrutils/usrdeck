@@ -41,6 +41,7 @@ actions!(
         RenamePage,
         ToggleSettings,
         CloseWindow,
+        SaveCode,
     ]
 );
 
@@ -66,6 +67,7 @@ pub const HELP: &[(&str, &str)] = &[
 pub fn bind(cx: &mut App) {
     let everywhere = Some("Editor");
     let deck = Some("Deck");
+    let code = Some("CodeWindow");
     cx.bind_keys([
         KeyBinding::new("ctrl-z", Undo, everywhere),
         KeyBinding::new("ctrl-shift-z", Redo, everywhere),
@@ -82,6 +84,12 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-w", CloseWindow, everywhere),
         KeyBinding::new("ctrl-q", CloseWindow, everywhere),
         KeyBinding::new("escape", SelectNone, everywhere),
+        KeyBinding::new("ctrl-s", SaveCode, code),
+        KeyBinding::new("ctrl-f", FindAction, code),
+        KeyBinding::new("ctrl-tab", NextPage, code),
+        KeyBinding::new("ctrl-shift-tab", PreviousPage, code),
+        KeyBinding::new("ctrl-w", CloseWindow, code),
+        KeyBinding::new("ctrl-q", CloseWindow, code),
         KeyBinding::new("ctrl-c", Copy, deck),
         KeyBinding::new("ctrl-x", Cut, deck),
         KeyBinding::new("ctrl-v", Paste, deck),
@@ -109,5 +117,6 @@ pub fn bind(cx: &mut App) {
     ]);
     // Later ones win, so a field and an open menu keep their own keys.
     cx.bind_keys(crate::input::keys());
+    cx.bind_keys(crate::code::keys());
     cx.bind_keys(crate::menu::keys());
 }

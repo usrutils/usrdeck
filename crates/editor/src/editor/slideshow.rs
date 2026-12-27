@@ -209,7 +209,7 @@ impl Editor {
         }
         if self.connection == Connection::Online {
             // The deck has to know a new slide before it can show it.
-            self.save_now();
+            self.save_now(cx);
             let index = index as u32;
             let command = Command::Slide {
                 show: Some(id),

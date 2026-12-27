@@ -49,9 +49,12 @@ impl Editor {
         if is_one {
             let pressed = spot.clone();
             items.extend([
-                Entry::action("Press", with(&this, move |this, _, _| this.press(&pressed)))
-                    .icon(Icon::CursorClick)
-                    .enabled(self.is_deck_here()),
+                Entry::action(
+                    "Press",
+                    with(&this, move |this, _, cx| this.press(&pressed, cx)),
+                )
+                .icon(Icon::CursorClick)
+                .enabled(self.is_deck_here()),
                 Entry::action(
                     "Change icon…",
                     with(&this, |this, window, cx| this.pick_icon(window, cx)),

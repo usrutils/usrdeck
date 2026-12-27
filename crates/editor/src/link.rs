@@ -26,6 +26,7 @@ use usrdeck_core::ipc::{
     Call, Event, Input, Message, Outcome, Part, PluginInfo, Request, Settings, Status,
 };
 use usrdeck_core::model::Profile;
+use usrdeck_core::provider::Line;
 use usrdeck_core::stats::Statistics;
 
 const PROGRAM: &str = "usrdeckd";
@@ -45,6 +46,8 @@ pub enum News {
     Actions(Vec<ActionInfo>),
     Plugins(Vec<PluginInfo>),
     Code(Vec<CodeState>),
+    /// The code of an item wrote this.
+    Console(Line),
     /// Those of the daemon.
     Settings(Settings),
     Statistics(Box<Statistics>),
@@ -331,7 +334,7 @@ fn from_event(event: Event) -> Option<News> {
         Event::Picture { part, png } => News::Picture(part, decode(&png)?),
         Event::Plugins(plugins) => News::Plugins(plugins),
         Event::Code(code) => News::Code(code),
-        Event::Console(_) => return None,
+        Event::Console(line) => News::Console(line),
         Event::Decks(decks) => News::Decks(decks),
         Event::Settings(settings) => News::Settings(settings),
         Event::Slide { show, index } => News::Slide { show, index },

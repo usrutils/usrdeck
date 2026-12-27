@@ -4,6 +4,7 @@
 //! The editor. It talks to `usrdeckd`, which has the deck and the profiles.
 
 mod autostart;
+mod code;
 mod color_picker;
 mod document;
 mod editor;
@@ -76,6 +77,11 @@ fn main() {
         keys::bind(cx);
         cx.set_quit_mode(gpui::QuitMode::Explicit);
         cx.on_window_closed(|cx, _| {
+            // The windows for code go with the main one.
+            let mut windows = cx.windows().into_iter();
+            if windows.any(|window| window.downcast::<editor::Editor>().is_some()) {
+                return;
+            }
             cx.spawn(async move |cx| {
                 cx.background_executor().timer(LAST_WORDS).await;
                 cx.update(|cx| cx.quit());

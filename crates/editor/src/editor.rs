@@ -41,6 +41,8 @@ use crate::strip::{self, Edge, Strip};
 use crate::theme;
 
 mod actions_list;
+mod code;
+mod code_window;
 mod deck;
 mod deck_details;
 mod drag;
@@ -55,6 +57,8 @@ mod slideshow;
 mod statistics;
 mod unused;
 mod view;
+
+pub use code_window::CodeWindow;
 
 use drag::Hint;
 use inspector::Fields;
@@ -115,6 +119,7 @@ pub struct Editor {
     plugins: Vec<PluginInfo>,
     /// Items and plugins with code, and what the user allowed.
     code: Vec<CodeState>,
+    own_code: code::Code,
     /// What is ticked for this code before the user says yes.
     grant_choice: Option<grants::Choice>,
     /// The settings of plugins, in the form of items, so they are drawn and changed like those.
@@ -263,7 +268,8 @@ impl Editor {
         ];
         let this = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
-            this.update(cx, |this, _| this.save_now()).ok();
+            CodeWindow::finish_all(&this, cx);
+            this.update(cx, |this, cx| this.save_now(cx)).ok();
             true
         });
         let deck_focus = cx.focus_handle().tab_index(0).tab_stop(true);
@@ -276,6 +282,7 @@ impl Editor {
             actions: Rc::default(),
             plugins: Vec::new(),
             code: Vec::new(),
+            own_code: code::Code::default(),
             grant_choice: None,
             plugin_items: Vec::new(),
             option_changes: BTreeMap::new(),
@@ -380,7 +387,8 @@ impl Editor {
                 self.refresh_fields(cx);
             }
             News::Plugins(plugins) => self.hear_plugins(plugins, cx),
-            News::Code(code) => self.code = code,
+            News::Code(code) => self.hear_code(code),
+            News::Console(line) => return self.hear_line(line, cx),
             News::Settings(settings) => self.hear_settings(settings, cx),
             News::Fonts(fonts) => self.fonts = fonts,
             News::Decks(decks) => self.decks = decks,
@@ -546,19 +554,19 @@ impl Editor {
             let place = Some(self.open_ids());
             let waits = self.asked.is_some_and(|at| at.elapsed() < PAGE_SETTLES);
             if self.on_deck.is_some() && self.on_deck != place && !waits {
-                self.show_on_deck();
+                self.show_on_deck(cx);
             }
             if !self.document.unsaved().is_empty() {
                 self.saving = Some(cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(SAVE_AFTER).await;
-                    this.update(cx, |this, _| this.save_now()).ok();
+                    this.update(cx, |this, cx| this.save_now(cx)).ok();
                 }));
             }
         }
         cx.notify();
     }
 
-    fn save_now(&mut self) {
+    fn save_now(&mut self, cx: &mut Context<Self>) {
         self.saving = None;
         if self.connection != Connection::Online {
             return;
@@ -569,6 +577,7 @@ impl Editor {
                     if self.sent.get(&profile.id) == Some(&profile) {
                         continue;
                     }
+                    self.send_code(&profile, cx);
                     self.link.send(Call::SaveProfile((*profile).clone()));
                     self.document.sent(Arc::clone(&profile));
                     self.sent.insert(profile.id.clone(), profile);
@@ -579,8 +588,8 @@ impl Editor {
     }
 
     /// The deck shows the page that is open here. New pages have to be saved first.
-    fn show_on_deck(&mut self) {
-        self.save_now();
+    fn show_on_deck(&mut self, cx: &mut Context<Self>) {
+        self.save_now(cx);
         let (profile, page) = self.open_ids();
         if page.is_empty() {
             return;
@@ -1239,13 +1248,18 @@ impl Editor {
         cx.notify();
     }
 
-    fn close_window(&mut self, _: &CloseWindow, window: &mut Window, _: &mut Context<Self>) {
-        self.save_now();
-        window.remove_window();
+    fn close_window(&mut self, _: &CloseWindow, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        // The windows for code hand over what is typed there, and that needs this one free.
+        window.defer(cx, move |window, cx| {
+            CodeWindow::finish_all(&this, cx);
+            this.update(cx, |this, cx| this.save_now(cx)).ok();
+            window.remove_window();
+        });
     }
 
     /// Presses an item as if it was done on the deck.
-    fn press(&mut self, spot: &Spot) {
+    fn press(&mut self, spot: &Spot, cx: &mut Context<Self>) {
         let calls = match spot {
             Spot::Key(key) => [Press::KeyDown { key: *key }, Press::KeyUp { key: *key }].to_vec(),
             Spot::Dial(dial) => [
@@ -1262,7 +1276,7 @@ impl Editor {
             }
             Spot::Gap(_) | Spot::Background => return,
         };
-        self.save_now();
+        self.save_now(cx);
         for press in calls {
             self.link.send(Call::Input(press));
         }

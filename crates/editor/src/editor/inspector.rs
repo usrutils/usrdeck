@@ -1292,6 +1292,8 @@ impl Editor {
             .filter(|field| field.advanced == advanced)
             // The page of a folder comes and goes with the item.
             .filter(|field| item.action != crate::folders::FOLDER || field.key != "page")
+            // It has a window of its own.
+            .filter(|field| !matches!(field.kind, FieldKind::Code { .. }))
             .map(|field| {
                 let value = value_of(item, field);
                 let key = SettingKey {
@@ -1321,13 +1323,14 @@ impl Editor {
         let page = info.settings_page.as_ref().filter(|_| !advanced).map(|_| {
             let item = item.id.clone();
             let open = keyboard(button("Open settings…", theme), theme);
-            row("More", "", theme).child(open.on_click(cx.listener(move |this, _, _, _| {
-                this.save_now();
+            row("More", "", theme).child(open.on_click(cx.listener(move |this, _, _, cx| {
+                this.save_now(cx);
                 this.link
                     .send(Call::OpenSettingsPage { item: item.clone() });
             })))
         });
-        list.children(rows).children(page)
+        let code = (!advanced).then(|| self.code_row(item, theme, cx));
+        list.children(code.flatten()).children(rows).children(page)
     }
 
     fn control(
@@ -1384,15 +1387,7 @@ impl Editor {
                     .into_any_element()
             }
             FieldKind::Shortcut => self.shortcut_box(key, &value, theme, cx),
-            FieldKind::Code { .. } => {
-                let lines = value.as_str().map_or(0, |code| code.lines().count());
-                let text = match lines {
-                    0 => "Empty".into(),
-                    1 => "1 line".into(),
-                    _ => format!("{lines} lines"),
-                };
-                div().text_color(theme.muted).child(text).into_any_element()
-            }
+            FieldKind::Code { .. } => div().into_any_element(),
         }
     }
 

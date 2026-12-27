@@ -64,7 +64,31 @@ pub struct Theme {
     pub danger: Rgba,
 }
 
+/// Parts of code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodeColor {
+    Plain,
+    Comment,
+    Text,
+    Number,
+    Word,
+    Name,
+}
+
 impl Theme {
+    /// These stay the same with every accent.
+    pub fn code(&self, part: CodeColor) -> Rgba {
+        let (dark, light) = match part {
+            CodeColor::Plain => return self.text,
+            CodeColor::Comment => return self.muted,
+            CodeColor::Text => (0xa3cf8f, 0x3a6b1f),
+            CodeColor::Number => (0xd9b8f0, 0x7a3a9c),
+            CodeColor::Word => (0xf0a878, 0x9c4310),
+            CodeColor::Name => (0x8fc4ee, 0x1d5f96),
+        };
+        rgb(if self.dark { dark } else { light })
+    }
+
     pub fn of(window: &Window) -> Self {
         let (choice, accent) = CHOICE.get();
         let dark = match choice {

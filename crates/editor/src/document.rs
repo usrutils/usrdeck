@@ -206,6 +206,35 @@ impl Document {
         all
     }
 
+    /// Of any profile, also in extras.
+    pub fn item(&self, id: &str) -> Option<&Item> {
+        let mut profiles = self.now.profiles.iter();
+        profiles.find_map(|profile| items(profile).find(|item| item.id == id))
+    }
+
+    /// Of any profile, wherever it is. Returns whether something is different now.
+    pub fn change_item(
+        &mut self,
+        field: Option<&str>,
+        id: &str,
+        change: impl FnOnce(&mut Item),
+    ) -> bool {
+        self.step(field, |state| {
+            let mut profiles = state.profiles.iter_mut();
+            let profile = profiles.find(|profile| items(profile).any(|item| item.id == id));
+            let Some(profile) = profile else { return };
+            let mut pages = Arc::make_mut(profile).all_pages_mut();
+            if let Some(item) = pages.find_map(|page| page.find_mut(id)) {
+                change(item);
+            }
+        })
+    }
+
+    /// What the daemon has.
+    pub fn saved(&self, profile: &str) -> Option<&Arc<Profile>> {
+        self.saved.get(profile)
+    }
+
     pub fn profile(&self) -> Option<&Arc<Profile>> {
         let mut profiles = self.now.profiles.iter();
         profiles.find(|profile| profile.id == self.now.profile)
