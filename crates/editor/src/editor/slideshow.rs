@@ -79,7 +79,11 @@ fn show_of<'a>(page: &'a Page, spots: &[Spot]) -> Option<&'a Show> {
 }
 
 /// What a slideshow from these places would have. Whole widgets, and what is between them.
-fn spaces(page: &Page, strip: Option<strip::Strip>, spots: &[Spot]) -> (Vec<u8>, Option<Stretch>) {
+pub(super) fn spaces(
+    page: &Page,
+    strip: Option<strip::Strip>,
+    spots: &[Spot],
+) -> (Vec<u8>, Option<Stretch>) {
     let keys = spots.iter().filter_map(|spot| match spot {
         Spot::Key(key) => Some(*key),
         _ => None,
@@ -157,6 +161,10 @@ impl Editor {
                     one.x < other.range().end && other.x < one.range().end
                 })
         });
+        if self.has_block() {
+            let text = "A slideshow cannot have conditions. Remove them first.";
+            return self.tell_problem(text, cx);
+        }
         if overlaps {
             return self.tell_problem("One of these places has a slideshow already.", cx);
         }
@@ -648,48 +656,6 @@ impl Editor {
                 .text_color(theme.muted)
                 .child("Put the action Change slideshow on a key or a dial.")
         });
-        let kind = show.change.kind;
-        let choose = drop_button("change", name_of_kind(kind), None, theme).on_click(cx.listener(
-            move |this, event: &ClickEvent, window, cx| {
-                let editor = cx.entity();
-                let items = KINDS.map(|(value, name)| {
-                    let editor = editor.clone();
-                    Entry::action(name, move |_, cx| {
-                        editor.update(cx, |this, cx| {
-                            this.document.end_field();
-                            this.replay += 1;
-                            this.change_show(
-                                "change",
-                                |show| set_kind(&mut show.change, value),
-                                cx,
-                            );
-                        });
-                    })
-                    .checked(value == kind)
-                });
-                this.show_menu(items.into(), event.position(), window, cx);
-            },
-        ));
-        let ms = show.change.ms;
-        let speeds = segments("speeds", theme).children(speeds_of(kind).map(|(value, name)| {
-            segment(name, value == ms, theme).on_click(cx.listener(move |this, _, _, cx| {
-                this.document.end_field();
-                this.replay += 1;
-                this.change_show("speed", |show| show.change.ms = value, cx);
-            }))
-        }));
-        let replay = div()
-            .id("replay")
-            .debug_selector(|| "replay".into())
-            .rounded(px(6.))
-            .bg(theme.panel)
-            .cursor_pointer()
-            .tooltip(tip("Show the change again"))
-            .child(preview(show.change, self.replay, theme))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.replay += 1;
-                cx.notify();
-            }));
         let picture = show.slide(open).and_then(|slide| slide.picture.clone());
         let text = if picture.is_some() {
             "Another picture…"
@@ -713,18 +679,7 @@ impl Editor {
             )
             .child(row("Next slide", "", theme).child(when).children(hint))
             .children(seconds)
-            .child(row("Change", "", theme).child(choose).child(replay))
-            .when(kind == ChangeKind::Morph, |settings| {
-                settings.child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(theme.muted)
-                        .child("Works best when both slides have the same kind of widget."),
-                )
-            })
-            .when(kind != ChangeKind::None, |settings| {
-                settings.child(row("Speed", "", theme).child(speeds))
-            })
+            .child(self.change_rows(show.change, theme, cx))
             .child(
                 row("Picture", "Behind the items of this slide", theme)
                     .children(shown)
@@ -736,6 +691,64 @@ impl Editor {
                         cx.listener(|this, _, _, cx| this.set_slide_picture(None, cx)),
                     )),
             )
+    }
+
+    /// The transition and its speed, for `change_turn`.
+    pub(super) fn change_rows(&self, change: Turn, theme: Theme, cx: &mut Context<Self>) -> Div {
+        let kind = change.kind;
+        let choose = drop_button("change", name_of_kind(kind), None, theme).on_click(cx.listener(
+            move |this, event: &ClickEvent, window, cx| {
+                let editor = cx.entity();
+                let items = KINDS.map(|(value, name)| {
+                    let editor = editor.clone();
+                    Entry::action(name, move |_, cx| {
+                        editor.update(cx, |this, cx| {
+                            this.document.end_field();
+                            this.replay += 1;
+                            this.change_turn("change", |turn| set_kind(turn, value), cx);
+                        });
+                    })
+                    .checked(value == kind)
+                });
+                this.show_menu(items.into(), event.position(), window, cx);
+            },
+        ));
+        let ms = change.ms;
+        let speeds = segments("speeds", theme).children(speeds_of(kind).map(|(value, name)| {
+            segment(name, value == ms, theme).on_click(cx.listener(move |this, _, _, cx| {
+                this.document.end_field();
+                this.replay += 1;
+                this.change_turn("speed", |turn| turn.ms = value, cx);
+            }))
+        }));
+        let replay = div()
+            .id("replay")
+            .debug_selector(|| "replay".into())
+            .rounded(px(6.))
+            .bg(theme.panel)
+            .cursor_pointer()
+            .tooltip(tip("Show the change again"))
+            .child(preview(change, self.replay, theme))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.replay += 1;
+                cx.notify();
+            }));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(row("Change", "", theme).child(choose).child(replay))
+            .when(kind == ChangeKind::Morph, |settings| {
+                settings.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.muted)
+                        .child("Works best when both have the same kind of widget."),
+                )
+            })
+            .when(kind != ChangeKind::None, |settings| {
+                settings.child(row("Speed", "", theme).child(speeds))
+            })
     }
 }
 

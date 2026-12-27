@@ -44,6 +44,7 @@ use crate::strip::{self, Edge, Strip};
 use crate::theme;
 
 mod actions_list;
+mod blocks;
 mod code;
 mod code_window;
 mod deck;
@@ -188,6 +189,17 @@ pub struct Editor {
     open_extra: Option<String>,
     /// The settings of a slideshow are open above those of the item.
     show_open: bool,
+    /// How a block changes is shown.
+    block_open: bool,
+    /// What blocks can ask for.
+    conditions: Vec<usrdeck_core::block::ConditionInfo>,
+    /// The same, so that their settings are drawn like those of actions.
+    condition_infos: Vec<ActionInfo>,
+    /// The tests of the open branch, as items.
+    test_items: Vec<Item>,
+    block_states: HashMap<String, usrdeck_core::block::BlockState>,
+    /// The block whose branch the deck shows because it is open here.
+    held: Option<String>,
     /// Plays the preview of a change again.
     replay: usize,
     /// Of a widget, to give it to others.
@@ -350,6 +362,12 @@ impl Editor {
             fields: Fields::default(),
             open_extra: None,
             show_open: false,
+            block_open: false,
+            conditions: Vec::new(),
+            condition_infos: Vec::new(),
+            test_items: Vec::new(),
+            block_states: HashMap::new(),
+            held: None,
             replay: 0,
             copied_width: None,
             advanced_open: false,
@@ -401,8 +419,11 @@ impl Editor {
                 (self.trying, self.sounds) = (None, 0);
                 self.on_deck = None;
                 self.panel = None;
+                self.held = None;
+                self.block_states.clear();
             }
             News::Offline(reason) => {
+                self.block_states.clear();
                 self.connection = Connection::Offline(reason);
                 self.status = None;
                 (self.trying, self.sounds) = (None, 0);
@@ -439,6 +460,8 @@ impl Editor {
                 self.panel = item;
                 self.cut_strip(cx);
             }
+            News::Conditions(all) => self.hear_conditions(all, cx),
+            News::Block(state) => self.hear_block(state, cx),
             News::Slide { show, index } => self.hear_slide(&show, index as usize, cx),
             News::Profile(profile) => {
                 self.sent.remove(&profile.id);
@@ -597,6 +620,7 @@ impl Editor {
     /// After every change of the document.
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.keep_selection();
+        self.release_branch();
         self.refresh_fields(cx);
         let icons: Vec<String> = self.document.page().map_or_else(Vec::new, |page| {
             let icons = page.items().filter_map(|item| item.look.icon.clone());
@@ -728,7 +752,7 @@ impl Editor {
 
     fn info(&self, action: &str) -> Option<&ActionInfo> {
         let mut plugins = self.plugin_items.iter();
-        let mut actions = self.actions.iter();
+        let mut actions = self.actions.iter().chain(&self.condition_infos);
         actions
             .find(|info| info.id == action)
             .or_else(|| Some(&plugins.find(|(_, info)| info.id == action)?.1))
@@ -782,6 +806,7 @@ impl Editor {
         self.document.end_field();
         self.inspector_scroll = ScrollHandle::new();
         self.keep_selection();
+        self.release_branch();
         self.refresh_fields(cx);
         cx.notify();
     }

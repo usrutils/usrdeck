@@ -181,7 +181,7 @@ pub fn put(
 /// Links the dials below it that have nothing yet.
 pub fn add_widget(page: &mut Page, strip: Strip, item: Item, (x, width): (u32, u32)) -> Spot {
     let mut dials = strip::dials_below(strip, x, width);
-    dials.retain(|dial| page.dial(*dial).is_none());
+    dials.retain(|dial| page.dial(*dial).is_none() && page.block_on_dial(*dial).is_none());
     let spot = Spot::Widget(item.id.clone());
     page.strip.push(Widget {
         x,

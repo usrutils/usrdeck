@@ -117,7 +117,7 @@ impl Editor {
     fn place_entries(&self, this: &Entity<Self>) -> Vec<Entry> {
         let mut items = Vec::new();
         let on_deck = |spot: &Spot| matches!(spot, Spot::Key(_) | Spot::Widget(_) | Spot::Gap(_));
-        let has_show = self.has_show();
+        let has_show = self.has_show() || self.has_block();
         if self.selected.iter().any(on_deck) && !has_show {
             items.push(
                 Entry::action(
@@ -127,6 +127,7 @@ impl Editor {
                 .icon(Icon::Slideshow),
             );
         }
+        items.extend(self.block_entry(this));
         let ids: Vec<String> = self
             .selected
             .iter()

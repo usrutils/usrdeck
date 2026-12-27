@@ -8,7 +8,7 @@ use gpui::{
     Stateful, canvas, div, img, rgb,
 };
 use usrdeck_core::model::Widget;
-use usrdeck_core::show::Show;
+use usrdeck_core::show::{Show, Stretch};
 
 use super::drag::{AnyIcon, Dragged, target};
 use super::*;
@@ -28,7 +28,7 @@ const BEND: f32 = 6.;
 const DIAL: f32 = 96.;
 const EDGE: f32 = 30.;
 /// Icons beside places that belong to a slideshow or to all pages.
-const MARK: f32 = 12.;
+pub(super) const MARK: f32 = 12.;
 
 /// Keys that are off are black on the real deck, in both themes.
 const OFF: u32 = 0x0c0c0c;
@@ -264,6 +264,9 @@ impl Editor {
         if let Some(show) = page.show_on_key(key) {
             return Some(self.show_mark(show, ("show on key", usize::from(key)), theme));
         }
+        if let Some(block) = page.block_on_key(key) {
+            return Some(self.block_mark(block, ("block on key", usize::from(key)), theme));
+        }
         let item = page.keys.get(&key)?;
         if self.document.is_pinned(&item.id) {
             return Some(pin_mark(("pin on key", usize::from(key)), theme));
@@ -415,7 +418,27 @@ impl Editor {
                 Some((widget.x, widget.width))
             }
         });
-        // Above the strip, over the whole part of a slideshow.
+        // Above the strip, over the whole part of a slideshow or a block.
+        let line = |part: Stretch, color: Rgba, icon: Stateful<Div>| {
+            div()
+                .absolute()
+                .top(px(-MARK - 4.))
+                .left(scale.of(part.x as f32))
+                .w(scale.of(part.width as f32))
+                .h(px(MARK))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(icon)
+                .child(div().flex_1().h(px(2.)).bg(color))
+        };
+        let chosen_block = self.chosen_block().map(|block| &block.id);
+        let blocks = page.blocks.iter().filter_map(|block| {
+            let is_chosen = chosen_block == Some(&block.id);
+            let color = if is_chosen { theme.accent } else { theme.track };
+            let icon = self.block_mark(block, SharedString::from(block.id.clone()), theme);
+            Some(line(block.strip?, color, icon))
+        });
         let marks = page.shows.iter().filter_map(|show| {
             let part = show.strip?;
             let is_chosen = self
@@ -423,21 +446,9 @@ impl Editor {
                 .is_some_and(|chosen| chosen.id == show.id);
             let color = if is_chosen { theme.accent } else { theme.track };
             let icon = self.show_mark(show, SharedString::from(show.id.clone()), theme);
-            Some(
-                div()
-                    .absolute()
-                    .top(px(-MARK - 4.))
-                    .left(scale.of(part.x as f32))
-                    .w(scale.of(part.width as f32))
-                    .h(px(MARK))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(icon)
-                    .child(div().flex_1().h(px(2.)).bg(color)),
-            )
+            Some(line(part, color, icon))
         });
-        let marks: Vec<_> = marks.collect();
+        let marks: Vec<_> = marks.chain(blocks).collect();
         let pins = page
             .strip
             .iter()
@@ -876,7 +887,14 @@ impl Editor {
                 div()
                     .relative()
                     .children(ring)
-                    .child(knob.shadow(Vec::new())),
+                    .child(knob.shadow(Vec::new()))
+                    .children(page.block_on_dial(dial).map(|block| {
+                        let mark = ("block on dial", usize::from(dial));
+                        self.block_mark(block, mark, theme)
+                            .absolute()
+                            .top_0()
+                            .right(px(-MARK - 4.))
+                    })),
             )
         });
         let dials: Vec<_> = dials.collect();

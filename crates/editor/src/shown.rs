@@ -5,21 +5,58 @@
 //! with pinned items where the page has nothing. The editor changes that picture of the page, and
 //! afterwards every item goes back to where it belongs.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
+use usrdeck_core::block::{Block, Branch, MOST_BRANCHES};
 use usrdeck_core::model::{Item, Page, Profile, Widget};
-use usrdeck_core::show::{Show, Slide};
+use usrdeck_core::show::{Show, Slide, Stretch};
 
-/// Its slideshows have their spaces, but no slides.
-pub fn fold(profile: &Profile, page: &Page, open: &impl Fn(&Show) -> usize) -> Page {
+use crate::spot::new_id;
+
+/// Which slides and branches one looks at, by the ids of their slideshows and blocks.
+#[derive(Clone, Debug, Default)]
+pub struct Open {
+    pub slides: HashMap<String, usize>,
+    /// None: nothing fits.
+    pub branches: HashMap<String, Option<usize>>,
+}
+
+impl Open {
+    pub fn slide(&self, show: &str) -> usize {
+        self.slides.get(show).copied().unwrap_or(0)
+    }
+
+    /// The branch can be gone since.
+    pub fn branch(&self, block: &Block) -> Option<usize> {
+        let last = block.branches.len().checked_sub(1)?;
+        match self.branches.get(&block.id) {
+            Some(open) => open.map(|open| open.min(last)),
+            None => Some(block.otherwise().unwrap_or(0)),
+        }
+    }
+}
+
+/// Its slideshows and blocks have their spaces, but no slides and branches.
+pub fn fold(profile: &Profile, page: &Page, open: &Open) -> Page {
     let all = page.with_pinned(&profile.pinned);
+    let blocks = all.blocks.iter().map(|block| Block {
+        branches: Vec::new(),
+        ..block.clone()
+    });
+    let slide = |show: &Show| match all.block(&show.id) {
+        Some(block) => block.slide(open.branch(block)),
+        None => open.slide(&show.id),
+    };
     let shows = all.shows.iter().map(|show| Show {
         slides: Vec::new(),
         ..show.clone()
     });
     Page {
         shows: shows.collect(),
-        ..all.with_slides(open)
+        blocks: blocks.collect(),
+        ..all
+            .with_blocks(&Page::default(), |block| open.branch(block))
+            .with_slides(slide)
     }
 }
 
@@ -40,22 +77,76 @@ pub fn is_pinned(profile: &Profile, id: &str) -> bool {
     pinned_ids(profile).contains(id)
 }
 
-fn overlaps(show: &Show, widget: &Widget) -> bool {
+fn overlaps(part: Option<Stretch>, widget: &Widget) -> bool {
     let end = widget.x.saturating_add(widget.width);
-    let range = show.strip.map(|strip| strip.range());
+    let range = part.map(Stretch::range);
     range.is_some_and(|range| widget.x < range.end && range.start < end)
 }
 
-/// Whether no widget lies across the edge of a slideshow.
+/// The parts of the strip that belong to slideshows and blocks.
+pub fn parts(page: &Page) -> impl Iterator<Item = Stretch> {
+    let blocks = page.blocks.iter().filter_map(|block| block.strip);
+    let shows = page.shows.iter().filter_map(|show| show.strip);
+    shows.chain(blocks)
+}
+
+/// Whether no widget lies across the edge of such a part.
 pub fn keeps_edges(view: &Page) -> bool {
     view.strip.iter().all(|widget| {
-        view.shows.iter().all(|show| {
-            !overlaps(show, widget)
-                || show.strip.is_some_and(|strip| {
-                    strip.x <= widget.x && widget.x + widget.width <= strip.range().end
-                })
+        parts(view).all(|part| {
+            !overlaps(Some(part), widget)
+                || part.x <= widget.x && widget.x + widget.width <= part.range().end
         })
     })
+}
+
+/// What lies in the places of a block, without what is pinned and only shows through.
+fn take_branch(after: &mut Page, block: &Block, is_pinned: &impl Fn(&Item) -> bool) -> Branch {
+    let mut branch = Branch::default();
+    for key in &block.keys {
+        let item = after.keys.remove(key);
+        branch.keys.extend(item.map(|item| (*key, item)));
+    }
+    let (inside, outside) = after
+        .strip
+        .drain(..)
+        .partition(|widget| overlaps(block.strip, widget));
+    (branch.strip, after.strip) = (inside, outside);
+    if let Some(dial) = block.dial
+        && after.dials.get(&dial).is_some_and(|item| !is_pinned(item))
+    {
+        branch.dial = after.dials.remove(&dial);
+    }
+    if block.background {
+        branch.background = after.strip_background.take_if(|item| !is_pinned(item));
+    }
+    branch
+}
+
+fn put_in_branch(block: &mut Block, open: Option<usize>, new: Branch) {
+    let is_empty = new.items().next().is_none();
+    match open {
+        Some(open) => {
+            if let Some(old) = block.branches.get_mut(open) {
+                *old = Branch {
+                    id: std::mem::take(&mut old.id),
+                    when: old.when.take(),
+                    ..new
+                };
+            }
+        }
+        // Something was put where no branch fits, so it is for all other cases.
+        None if !is_empty
+            && block.otherwise().is_none()
+            && block.branches.len() < MOST_BRANCHES =>
+        {
+            block.branches.push(Branch {
+                id: new_id(),
+                ..new
+            })
+        }
+        None => {}
+    }
 }
 
 /// What was hidden by the page stays, what was moved or changed follows, the rest is deleted.
@@ -64,30 +155,33 @@ fn put_back(
     before: &BTreeMap<u8, Item>,
     after: &BTreeMap<u8, Item>,
     is_pinned: &impl Fn(&Item) -> bool,
-    is_left: &impl Fn(&Item) -> bool,
+    is_hidden: &impl Fn(&Item, u8) -> bool,
 ) {
     let was_shown: HashSet<&str> = before.values().map(|item| item.id.as_str()).collect();
-    pinned.retain(|place, item| {
-        !was_shown.contains(item.id.as_str()) || (is_left(item) && after.contains_key(place))
-    });
+    pinned.retain(|place, item| !was_shown.contains(item.id.as_str()) || is_hidden(item, *place));
     let own = after.iter().filter(|(_, item)| is_pinned(item));
     pinned.extend(own.map(|(place, item)| (*place, item.clone())));
 }
 
 /// Brings the changes from `before` to `after`, two results of `fold`, to the profile.
-pub fn unfold(
-    profile: &mut Profile,
-    id: &str,
-    before: &Page,
-    mut after: Page,
-    open: &impl Fn(&Show) -> usize,
-) {
+pub fn unfold(profile: &mut Profile, id: &str, before: &Page, mut after: Page, open: &Open) {
     let ids: HashSet<String> = pinned_ids(profile).into_iter().map(String::from).collect();
     let is_pinned = |item: &Item| ids.contains(&item.id);
     let Some(at) = profile.pages.iter().position(|page| page.id == id) else {
         return;
     };
-    // What is in the visible slides.
+    let filled: HashSet<u8> = after.dials.keys().copied().collect();
+    let behind = after.strip_background.clone();
+    // What is in the visible branches and slides.
+    for view in std::mem::take(&mut after.blocks) {
+        let branch = take_branch(&mut after, &view, &is_pinned);
+        let page = &mut profile.pages[at];
+        let mut blocks = page.blocks.iter_mut().chain(&mut profile.pinned.blocks);
+        if let Some(block) = blocks.find(|block| block.id == view.id) {
+            let open = open.branch(block);
+            put_in_branch(block, open, branch);
+        }
+    }
     for view in &after.shows {
         let mut slide = Slide::default();
         for key in &view.keys {
@@ -98,13 +192,13 @@ pub fn unfold(
         let (inside, outside) = after
             .strip
             .drain(..)
-            .partition(|widget| overlaps(view, widget));
+            .partition(|widget| overlaps(view.strip, widget));
         (slide.strip, after.strip) = (inside, outside);
         let page = &mut profile.pages[at];
         let mut shows = page.shows.iter_mut().chain(&mut profile.pinned.shows);
         if let Some(show) = shows.find(|show| show.id == view.id) {
             let last = show.slides.len().saturating_sub(1);
-            let index = open(show).min(last);
+            let index = open.slide(&show.id).min(last);
             if let Some(old) = show.slides.get_mut(index) {
                 slide.picture = old.picture.take();
                 *old = slide;
@@ -118,6 +212,10 @@ pub fn unfold(
             let items = show.slides.iter().flat_map(Slide::items);
             items.map(|item| item.id.clone())
         }))
+        .chain(profile.pages[at].blocks.iter().flat_map(|block| {
+            let items = block.branches.iter().flat_map(Branch::items);
+            items.map(|item| item.id.clone())
+        }))
         .collect();
     // A pinned item that something else took the place of is only hidden now.
     let is_left = |item: &Item| !everywhere.contains(&item.id);
@@ -127,14 +225,14 @@ pub fn unfold(
         &before.keys,
         &after.keys,
         &is_pinned,
-        &is_left,
+        &|item, key| is_left(item) && after.keys.contains_key(&key),
     );
     put_back(
         &mut pinned.dials,
         &before.dials,
         &after.dials,
         &is_pinned,
-        &is_left,
+        &|item, dial| is_left(item) && filled.contains(&dial),
     );
 
     let shown = |page: &Page, id: &str| {
@@ -171,7 +269,7 @@ pub fn unfold(
 
     let was_pinned = before.strip_background.as_ref().is_some_and(is_pinned);
     if was_pinned {
-        match &after.strip_background {
+        match &behind {
             None => pinned.strip_background = None,
             Some(item) if is_pinned(item) => pinned.strip_background = Some(item.clone()),
             Some(_) => {}
@@ -235,8 +333,6 @@ pub fn pin(profile: &mut Profile, page: &str, ids: &[String], on: bool) -> bool 
 
 #[cfg(test)]
 mod tests {
-    use usrdeck_core::show::Stretch;
-
     use super::*;
     use crate::spot::tests::item;
 
@@ -280,8 +376,16 @@ mod tests {
         }
     }
 
+    /// The second slide.
+    fn open() -> Open {
+        Open {
+            slides: [("show".to_string(), 1)].into(),
+            branches: [("block".to_string(), Some(0))].into(),
+        }
+    }
+
     fn change(profile: &mut Profile, change: impl FnOnce(&mut Page)) {
-        let open = |_: &Show| 1;
+        let open = open();
         let before = fold(profile, &profile.pages[0], &open);
         let mut after = before.clone();
         change(&mut after);
@@ -365,9 +469,85 @@ mod tests {
 
     #[test]
     fn widgets_do_not_cross_the_edge_of_a_slideshow() {
-        let mut view = fold(&profile(), &profile().pages[0], &|_| 0);
+        let mut view = fold(&profile(), &profile().pages[0], &Open::default());
         assert!(keeps_edges(&view));
         view.strip.push(widget("across", 300, &[]));
         assert!(!keeps_edges(&view));
+    }
+
+    fn with_block() -> Profile {
+        let mut profile = profile();
+        let test: usrdeck_core::block::Condition =
+            serde_json::from_str(r#"{"id":"t","kind":"when/program"}"#).unwrap();
+        let branch = |id: &str, when| Branch {
+            id: id.into(),
+            when,
+            keys: [(5, item(id))].into(),
+            dial: Some(item(&format!("{id} dial"))),
+            ..Branch::default()
+        };
+        profile.pinned.dials.insert(1, item("below"));
+        profile.pages[0].blocks = vec![Block {
+            id: "block".into(),
+            keys: vec![5],
+            strip: Some(Stretch { x: 600, width: 200 }),
+            dial: Some(1),
+            background: true,
+            branches: vec![branch("if", Some(test)), branch("else", None)],
+            ..Block::default()
+        }];
+        profile
+    }
+
+    #[test]
+    fn changes_go_to_the_open_branch() {
+        let mut profile = with_block();
+        let before = profile.clone();
+        change(&mut profile, |page| {
+            assert_eq!(page.keys[&5].id, "if");
+            assert_eq!(page.dials[&1].id, "if dial");
+            assert!(page.blocks[0].branches.is_empty());
+        });
+        assert_eq!(profile, before);
+        change(&mut profile, |page| {
+            page.keys.insert(5, item("new"));
+            page.dials.remove(&1);
+            page.strip.push(widget("in", 600, &[]));
+            page.strip_background = Some(item("behind"));
+        });
+        let block = &profile.pages[0].blocks[0];
+        assert_eq!(block.branches[0].keys[&5].id, "new");
+        assert!(block.branches[0].dial.is_none() && block.branches[0].when.is_some());
+        assert_eq!(block.branches[0].strip[0].item.id, "in");
+        assert_eq!(block.branches[0].background.as_ref().unwrap().id, "behind");
+        assert_eq!(block.branches[1], before.pages[0].blocks[0].branches[1]);
+        assert!(profile.pages[0].strip_background.is_none());
+        // Now the pinned one shows through, and something new only hides it.
+        change(&mut profile, |page| {
+            assert_eq!(page.dials[&1].id, "below");
+            page.dials.insert(1, item("over"));
+        });
+        let first = &profile.pages[0].blocks[0].branches[0];
+        assert_eq!(first.dial.as_ref().unwrap().id, "over");
+        assert_eq!(profile.pinned.dials[&1].id, "below");
+    }
+
+    #[test]
+    fn where_nothing_fits_comes_the_last_branch() {
+        let mut profile = with_block();
+        profile.pages[0].blocks[0].branches.pop();
+        let open = Open {
+            branches: [("block".to_string(), None)].into(),
+            ..open()
+        };
+        let before = fold(&profile, &profile.pages[0], &open);
+        assert!(!before.keys.contains_key(&5));
+        let mut after = before.clone();
+        after.keys.insert(5, item("rest"));
+        unfold(&mut profile, "p", &before, after, &open);
+        let block = &profile.pages[0].blocks[0];
+        assert_eq!(block.otherwise(), Some(1));
+        assert_eq!(block.branches[1].keys[&5].id, "rest");
+        assert!(!block.branches[1].id.is_empty());
     }
 }

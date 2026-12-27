@@ -2149,3 +2149,6 @@ fn an_exported_profile_can_be_shown_in_its_folder(cx: &mut TestAppContext) {
     test.cx.run_until_parked();
     assert!(!test.is_drawn("button Open folder"));
 }
+
+#[path = "editor_block_tests.rs"]
+mod block_tests;

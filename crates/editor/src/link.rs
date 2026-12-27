@@ -20,6 +20,7 @@ use image::{ImageFormat, ImageReader, RgbaImage};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use usrdeck_core::action::ActionInfo;
+use usrdeck_core::block::{BlockState, ConditionInfo};
 use usrdeck_core::deck::{DeckDetails, DeckStatus};
 use usrdeck_core::grant::CodeState;
 use usrdeck_core::ipc::{
@@ -44,6 +45,10 @@ pub enum News {
     Status(Status),
     Profiles(Vec<Profile>),
     Actions(Vec<ActionInfo>),
+    /// What blocks can ask for.
+    Conditions(Vec<ConditionInfo>),
+    /// What a block of the open page shows now.
+    Block(BlockState),
     Plugins(Vec<PluginInfo>),
     Code(Vec<CodeState>),
     /// The code of an item wrote this.
@@ -83,6 +88,9 @@ enum Asked {
     Status,
     Profiles,
     Actions,
+    Conditions,
+    /// Nobody waits for the answer.
+    Hold,
     Plugins,
     Settings,
     Statistics,
@@ -260,6 +268,8 @@ fn talk(
             Call::Status => Asked::Status,
             Call::Profiles => Asked::Profiles,
             Call::Actions => Asked::Actions,
+            Call::Conditions => Asked::Conditions,
+            Call::HoldBranch { .. } => Asked::Hold,
             Call::Plugins | Call::ReloadPlugins => Asked::Plugins,
             Call::Settings => Asked::Settings,
             Call::Fonts => Asked::Fonts,
@@ -281,6 +291,7 @@ fn talk(
     for call in [
         Call::Status,
         Call::Actions,
+        Call::Conditions,
         Call::Profiles,
         Call::Plugins,
         Call::Settings,
@@ -347,7 +358,8 @@ fn from_event(event: Event) -> Option<News> {
         Event::Slide { show, index } => News::Slide { show, index },
         Event::Input(input) => News::Input(input),
         Event::Panel { item } => News::Panel(item),
-        Event::Conditions(_) | Event::Block(_) => return None,
+        Event::Conditions(conditions) => News::Conditions(conditions),
+        Event::Block(block) => News::Block(block),
         Event::Failed { item, message } => News::ActionFailed { item, message },
     })
 }
@@ -367,7 +379,12 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
         Outcome::Error(_)
             if matches!(
                 asked,
-                Asked::Settings | Asked::Fonts | Asked::Code | Asked::Details
+                Asked::Settings
+                    | Asked::Fonts
+                    | Asked::Code
+                    | Asked::Details
+                    | Asked::Conditions
+                    | Asked::Hold
             ) =>
         {
             return None;
@@ -381,6 +398,7 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
         Asked::Status => parsed(value, News::Status),
         Asked::Profiles => parsed(value, News::Profiles),
         Asked::Actions => parsed(value, News::Actions),
+        Asked::Conditions => parsed(value, News::Conditions),
         // A reload may answer with nothing.
         Asked::Plugins if value.is_null() => None,
         Asked::Plugins => parsed(value, News::Plugins),
@@ -392,7 +410,7 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
         Asked::Save(profile) => Some(News::Profile(profile)),
         Asked::Delete(id) => Some(News::ProfileDeleted(id)),
         Asked::Sound => Some(News::SoundOver(None)),
-        Asked::Other => None,
+        Asked::Hold | Asked::Other => None,
     }
 }
 
@@ -442,8 +460,8 @@ mod tests {
                 || -> Request { serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap() };
             assert!(matches!(next(&news), News::Connected), "round {round}");
             assert_eq!(request().call, Call::Status);
-            let rest: Vec<_> = (0..7).map(|_| request().call).collect();
-            assert_eq!(rest[6], Call::Subscribe);
+            let rest: Vec<_> = (0..8).map(|_| request().call).collect();
+            assert_eq!(rest[7], Call::Subscribe);
 
             link.send(Call::Command(Command::NextPage));
             let id = request().id;

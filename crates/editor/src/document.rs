@@ -6,17 +6,19 @@
 //! Every step keeps the whole list. Profiles that did not change are shared, so this is cheap,
 //! and what has to be saved is simply what differs from the daemon.
 
+use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use usrdeck_core::model::{FORMAT, Item, Page, Profile};
-use usrdeck_core::show::Show;
+use usrdeck_core::block::{Block, MOST_BRANCHES, Test};
+use usrdeck_core::model::{FORMAT, Item, Look, Page, Profile};
+use usrdeck_core::show::{Show, Stretch};
 
 use crate::folders;
-use crate::shown;
+use crate::shown::{self, Open};
 use crate::spot::{copy_of, new_id};
 
 const STEPS_KEPT: usize = 200;
@@ -41,10 +43,10 @@ pub struct Document {
     redo: Vec<State>,
     /// The field that made the last step, and when.
     last: Option<(String, Instant)>,
-    /// The slides that are open here, by the id of the slideshow.
-    slides: HashMap<String, usize>,
+    /// The slides and branches that are open here.
+    open: Open,
     /// Those that the deck shows.
-    deck_slides: HashMap<String, usize>,
+    deck_open: Open,
     /// The open page with its slides and pinned items. Made when somebody looks.
     view: OnceCell<Option<Page>>,
     deck_view: RefCell<Option<Rc<Page>>>,
@@ -91,6 +93,7 @@ pub fn fresh_pages(pages: &[Page]) -> Vec<Page> {
         for show in &mut page.shows {
             show.id = new_id();
         }
+        renew_blocks(&mut page.blocks);
         for item in page.items_mut() {
             *item = copy_of(item);
             with_parts(item, &|item| {
@@ -105,6 +108,15 @@ pub fn fresh_pages(pages: &[Page]) -> Vec<Page> {
     pages.iter().map(copy).collect()
 }
 
+fn renew_blocks(blocks: &mut [Block]) {
+    for block in blocks {
+        block.id = new_id();
+        for test in block.tests_mut() {
+            test.id = new_id();
+        }
+    }
+}
+
 fn make_fresh(profile: &mut Profile) {
     profile.pages = fresh_pages(&profile.pages);
     for item in profile.pinned.items_mut() {
@@ -113,6 +125,7 @@ fn make_fresh(profile: &mut Profile) {
     for show in &mut profile.pinned.shows {
         show.id = new_id();
     }
+    renew_blocks(&mut profile.pinned.blocks);
 }
 
 /// Also for extras and the buttons of menus, like `items`.
@@ -131,6 +144,27 @@ fn for_all_items(profile: &mut Profile, change: impl Fn(&mut Item)) {
 fn items(profile: &Profile) -> impl Iterator<Item = &Item> {
     let pages = profile.all_pages();
     pages.flat_map(Page::items).flat_map(Item::with_extras)
+}
+
+pub fn tests(profile: &Profile) -> impl Iterator<Item = &Test> {
+    let blocks = profile.all_pages().flat_map(|page| &page.blocks);
+    blocks.flat_map(Block::tests)
+}
+
+/// The actions of tests start with it. Those of items never have a space.
+pub const TEST: &str = "test ";
+
+/// So its settings are drawn, changed and allowed like those of an item.
+pub fn item_of_test(test: &Test) -> Item {
+    Item {
+        id: test.id.clone(),
+        action: format!("{TEST}{}", test.kind),
+        settings: test.settings.clone(),
+        look: Look::default(),
+        extras: Vec::new(),
+        menu: None,
+        links: Vec::new(),
+    }
 }
 
 impl Document {
@@ -206,10 +240,16 @@ impl Document {
         all
     }
 
-    /// Of any profile, also in extras.
-    pub fn item(&self, id: &str) -> Option<&Item> {
+    /// Of any profile, also in extras. A test of a block looks like an item.
+    pub fn item(&self, id: &str) -> Option<Cow<'_, Item>> {
         let mut profiles = self.now.profiles.iter();
-        profiles.find_map(|profile| items(profile).find(|item| item.id == id))
+        profiles.find_map(|profile| {
+            let item = items(profile).find(|item| item.id == id).map(Cow::Borrowed);
+            item.or_else(|| {
+                let test = tests(profile).find(|test| test.id == id)?;
+                Some(Cow::Owned(item_of_test(test)))
+            })
+        })
     }
 
     /// Of any profile, wherever it is. Returns whether something is different now.
@@ -221,8 +261,22 @@ impl Document {
     ) -> bool {
         self.step(field, |state| {
             let mut profiles = state.profiles.iter_mut();
-            let profile = profiles.find(|profile| items(profile).any(|item| item.id == id));
+            let has_test = |profile: &Profile| tests(profile).any(|test| test.id == id);
+            let profile = profiles
+                .find(|profile| items(profile).any(|item| item.id == id) || has_test(profile));
             let Some(profile) = profile else { return };
+            if has_test(profile) {
+                let pages = Arc::make_mut(profile).all_pages_mut();
+                let mut tests = pages
+                    .flat_map(|page| &mut page.blocks)
+                    .flat_map(Block::tests_mut);
+                if let Some(test) = tests.find(|test| test.id == id) {
+                    let mut item = item_of_test(test);
+                    change(&mut item);
+                    test.settings = item.settings;
+                }
+                return;
+            }
             let mut pages = Arc::make_mut(profile).all_pages_mut();
             if let Some(item) = pages.find_map(|page| page.find_mut(id)) {
                 change(item);
@@ -248,9 +302,7 @@ impl Document {
     pub fn page(&self) -> Option<&Page> {
         let view = self.view.get_or_init(|| {
             let page = self.raw_page()?;
-            Some(shown::fold(self.profile()?, page, &|show| {
-                self.open_slide(&show.id)
-            }))
+            Some(shown::fold(self.profile()?, page, &self.open))
         });
         view.as_ref()
     }
@@ -262,25 +314,59 @@ impl Document {
             return Some(known);
         }
         let profile = self.saved.get(profile)?;
-        let open = |show: &Show| self.deck_slides.get(&show.id).copied().unwrap_or(0);
-        let view = Rc::new(shown::fold(profile, profile.page(page)?, &open));
+        let view = shown::fold(profile, profile.page(page)?, &self.deck_open);
+        let view = Rc::new(view);
         *self.deck_view.borrow_mut() = Some(Rc::clone(&view));
         Some(view)
     }
 
     pub fn open_slide(&self, show: &str) -> usize {
-        self.slides.get(show).copied().unwrap_or(0)
+        self.open.slide(show)
     }
 
     pub fn go_to_slide(&mut self, show: &str, index: usize) {
-        self.slides.insert(show.into(), index);
+        self.open.slides.insert(show.into(), index);
         self.last = None;
         self.view.take();
     }
 
     pub fn deck_has_slide(&mut self, show: &str, index: usize) {
-        self.deck_slides.insert(show.into(), index);
+        self.deck_open.slides.insert(show.into(), index);
         self.deck_view.take();
+    }
+
+    /// None: nothing fits.
+    pub fn open_branch(&self, block: &Block) -> Option<usize> {
+        self.open.branch(block)
+    }
+
+    pub fn go_to_branch(&mut self, block: &str, open: Option<usize>) {
+        self.open.branches.insert(block.into(), open);
+        self.last = None;
+        self.view.take();
+    }
+
+    pub fn deck_has_branch(&mut self, block: &str, open: Option<usize>) {
+        self.deck_open.branches.insert(block.into(), open);
+        self.deck_view.take();
+    }
+
+    /// A block with its branches, on the open page or pinned.
+    pub fn block(&self, id: &str) -> Option<&Block> {
+        let pinned = self.profile().and_then(|profile| profile.pinned.block(id));
+        self.raw_page()?.block(id).or(pinned)
+    }
+
+    pub fn change_block(&mut self, field: Option<&str>, id: &str, change: impl FnOnce(&mut Block)) {
+        let open = self.now.page.clone();
+        self.change_profile(field, |profile| {
+            let page = profile.pages.iter_mut().filter(|page| page.id == open);
+            let pages = page.chain([&mut profile.pinned]);
+            let mut blocks = pages.flat_map(|page| &mut page.blocks);
+            if let Some(block) = blocks.find(|block| block.id == id) {
+                change(block);
+            }
+        });
     }
 
     /// A slideshow with its slides, on the open page or pinned.
@@ -370,15 +456,46 @@ impl Document {
         if !shown::keeps_edges(&after) {
             return None;
         }
-        let slides = self.slides.clone();
-        let open = |show: &Show| slides.get(&show.id).copied().unwrap_or(0);
+        // Where nothing fits, what is put there needs a branch of its own.
+        let is_full = |view: &Block| {
+            let Some(block) = self.block(&view.id) else {
+                return false;
+            };
+            let has_new = view.keys.iter().any(|key| after.keys.contains_key(key))
+                || after.strip.iter().any(|widget| {
+                    let part = view.strip.map(Stretch::range);
+                    part.is_some_and(|part| part.contains(&widget.x))
+                        && !before.strip.contains(widget)
+                });
+            let is_closed = self.open.branch(block).is_none();
+            is_closed && has_new && block.branches.len() >= MOST_BRANCHES
+        };
+        if after != before && after.blocks.iter().any(is_full) {
+            return None;
+        }
+        let open = self.open.clone();
         let page = self.now.page.clone();
         self.change_profile(field, |profile| {
             if after != before {
                 shown::unfold(profile, &page, &before, after, &open);
             }
         });
+        self.open_new_branches();
         Some(result)
+    }
+
+    /// Something was put where nothing fits, and is in the last branch now.
+    fn open_new_branches(&mut self) {
+        let blocks = self.raw_page().map_or(&[][..], |page| &page.blocks);
+        let new: Vec<_> = blocks
+            .iter()
+            .filter(|block| self.open.branch(block).is_none())
+            .filter_map(|block| Some((block.id.clone(), block.otherwise()?)))
+            .collect();
+        for (block, open) in new {
+            self.open.branches.insert(block, Some(open));
+            self.view.take();
+        }
     }
 
     /// Changes the page itself, with all slides and without what is pinned.

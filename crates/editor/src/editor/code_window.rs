@@ -62,6 +62,8 @@ pub struct CodeWindow {
     name: SharedString,
     /// The item was deleted. Undo can bring it back.
     is_gone: bool,
+    /// Code of a condition, which has no picture.
+    is_condition: bool,
     parts: Vec<Part>,
     /// The number of a part. The one behind the last is the page with the permissions.
     open: usize,
@@ -156,6 +158,7 @@ impl CodeWindow {
             item,
             name: SharedString::default(),
             is_gone: true,
+            is_condition: false,
             parts: Vec::new(),
             open: 0,
             applies: true,
@@ -234,10 +237,12 @@ impl CodeWindow {
                     ))
                 })
                 .collect();
-            Some((editor.name_of(item), code))
+            let is_condition = item.action.starts_with(crate::document::TEST);
+            Some((editor.name_of(&item), code, is_condition))
         });
         self.is_gone = known.is_none();
-        if let Some((name, code)) = known {
+        if let Some((name, code, is_condition)) = known {
+            self.is_condition = is_condition;
             self.name = name.into();
             for (key, label, language, text) in code {
                 if let Some(part) = self.parts.iter_mut().find(|part| part.key == key) {
@@ -854,6 +859,8 @@ impl CodeWindow {
                     .rounded(px(if height == width { 12. } else { 4. }))
                     .into_any_element()
             }
+            // A condition has none.
+            None if self.is_condition => div().into_any_element(),
             None => div()
                 .w(px(130.))
                 .text_size(px(12.))

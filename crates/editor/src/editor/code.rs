@@ -92,6 +92,18 @@ impl Editor {
         };
         let mut before = Profile::clone(before);
         let mut changed = Vec::new();
+        for test in crate::document::tests(profile) {
+            let is_code = self.has_code(&crate::document::item_of_test(test));
+            let pages = before.all_pages_mut();
+            let mut old = pages
+                .flat_map(|page| &mut page.blocks)
+                .flat_map(usrdeck_core::block::Block::tests_mut);
+            let old = old.find(|old| old.id == test.id);
+            if let Some(old) = old.filter(|old| is_code && old.settings != test.settings) {
+                old.settings = test.settings.clone();
+                changed.push((test.id.clone(), test.settings.clone()));
+            }
+        }
         for page in profile.all_pages() {
             for item in page.items().flat_map(Item::with_extras) {
                 if !self.has_code(item) {
@@ -286,7 +298,12 @@ impl Editor {
                 this.changed(cx);
             }),
         );
-        let row = row("Code", "HTML, CSS and JavaScript", theme);
+        let what = if self.is_test(&item.id) {
+            "JavaScript"
+        } else {
+            "HTML, CSS and JavaScript"
+        };
+        let row = row("Code", what, theme);
         Some(row.child(edit).child(reset).into_any_element())
     }
 }

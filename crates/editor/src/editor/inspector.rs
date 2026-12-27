@@ -182,7 +182,7 @@ fn value_of(item: &Item, field: &Field) -> Value {
     value.unwrap_or(&field.default).clone()
 }
 
-fn value_text(value: &Value) -> String {
+pub(super) fn value_text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
         Value::Number(number) => number.as_f64().map(number_text).unwrap_or_default(),
@@ -275,6 +275,10 @@ impl Editor {
 
     /// The item that has the setting.
     fn owner(&self, extra: Option<&str>) -> Option<&Item> {
+        let mut tests = self.test_items.iter();
+        if let Some(test) = tests.find(|test| Some(test.id.as_str()) == extra) {
+            return Some(test);
+        }
         if let Some(plugin) = extra.filter(|id| id.starts_with(PLUGIN)) {
             let mut plugins = self.plugin_items.iter();
             return Some(&plugins.find(|(item, _)| item.id == plugin)?.0);
@@ -299,11 +303,26 @@ impl Editor {
             return self.set_option(&id, &key.key, value, cx);
         }
         let name = Key::Setting(key.clone()).name();
-        self.document.change_page(Some(&name), |page| {
-            if let Some(item) = page.find_mut(&id) {
-                set_setting(item, &key.key, value);
-            }
-        });
+        self.change_owner(&name, &id, |item| set_setting(item, &key.key, value), cx);
+    }
+
+    /// `id` can also be that of a test in the open branch.
+    fn change_owner(
+        &mut self,
+        field: &str,
+        id: &str,
+        change: impl FnOnce(&mut Item),
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_test(id) {
+            self.document.change_item(Some(field), id, change);
+        } else {
+            self.document.change_page(Some(field), |page| {
+                if let Some(item) = page.find_mut(id) {
+                    change(item);
+                }
+            });
+        }
         self.changed(cx);
     }
 
@@ -396,7 +415,12 @@ impl Editor {
 
     /// Makes new fields for another item, and shows changes from elsewhere, such as undo.
     pub(super) fn refresh_fields(&mut self, cx: &mut Context<Self>) {
+        self.test_items = self.open_tests();
         let mut keys = Vec::new();
+        for test in &self.test_items {
+            let info = self.info(&test.action).into_iter();
+            keys.extend(info.flat_map(|info| text_keys(&info.fields, Some(test.id.clone()))));
+        }
         if self.items().next().is_some() {
             keys.extend([Key::Accent, Key::Color, Key::Background]);
         }
@@ -582,13 +606,12 @@ impl Editor {
             let default = self.field_of(key).map(|field| field.default.clone());
             return self.set_option(&id, &key.key, default.unwrap_or_default(), cx);
         }
-        self.document.change_page(Some(name), |page| {
-            let settings = page.find_mut(&id).map(|item| &mut item.settings);
-            if let Some(settings) = settings.and_then(Value::as_object_mut) {
+        let unset = |item: &mut Item| {
+            if let Some(settings) = item.settings.as_object_mut() {
                 settings.remove(&key.key);
             }
-        });
-        self.changed(cx);
+        };
+        self.change_owner(name, &id, unset, cx);
     }
 
     /// At the end of a control.
@@ -992,17 +1015,15 @@ impl Editor {
             .as_ref()
             .is_some_and(|last| old == last.name && before == json!(last.command));
         self.document.end_field();
-        self.document.change_page(Some("program"), |page| {
-            if let Some(item) = page.find_mut(&id) {
-                set_setting(item, &key.key, json!(program.command));
-                if has_name && (old.trim().is_empty() || is_of_last) {
-                    set_setting(item, "name", json!(program.name));
-                }
+        let take = |item: &mut Item| {
+            set_setting(item, &key.key, json!(program.command));
+            if has_name && (old.trim().is_empty() || is_of_last) {
+                set_setting(item, "name", json!(program.name));
             }
-        });
+        };
+        self.change_owner("program", &id, take, cx);
         self.document.end_field();
         self.last_program = Some(program.clone());
-        self.changed(cx);
         self.refresh_fields(cx);
     }
 
@@ -1177,7 +1198,9 @@ impl Editor {
             .flex()
             .flex_col()
             .gap(px(16.));
-        let body = body.children(self.slide_bar(theme, window, cx));
+        let body = body
+            .children(self.slide_bar(theme, window, cx))
+            .children(self.block_bar(theme, window, cx));
         let count = self.items().count();
         if count == 0 {
             let text = match self.selected.as_slice() {
@@ -1707,12 +1730,9 @@ impl Editor {
             .map(|option| option.label.chars().count())
             .sum();
         // Extras have less room.
-        let is_plugin = key.extra.as_ref().is_some_and(|id| id.starts_with(PLUGIN));
-        let most = if key.extra.is_some() && !is_plugin {
-            14
-        } else {
-            22
-        };
+        let mut extra = key.extra.iter();
+        let is_narrow = extra.any(|id| !id.starts_with(PLUGIN) && !self.is_test(id));
+        let most = if is_narrow { 14 } else { 22 };
         if options.len() <= 3 && letters <= most {
             let segments_of = options.iter().map(|option| {
                 let (key, new) = (key.clone(), option.value.clone());
@@ -1976,15 +1996,15 @@ pub(super) fn font_button(
 
 /// Shows what is chosen, and opens a list.
 pub(super) fn drop_button(
-    id: &'static str,
+    id: impl Into<SharedString>,
     text: impl Into<SharedString>,
     font: Option<String>,
     theme: Theme,
 ) -> Stateful<Div> {
-    let text: SharedString = text.into();
+    let (id, text): (SharedString, SharedString) = (id.into(), text.into());
     let button = div()
+        .debug_selector(|| id.to_string())
         .id(id)
-        .debug_selector(|| id.into())
         .h(px(ROW))
         .min_w(px(138.))
         .max_w(px(240.))

@@ -83,7 +83,9 @@ impl Editor {
         if granted.is_some_and(|granted| granted.len() == state.wants.len()) {
             return None;
         }
-        let text = if granted.is_none() {
+        let text = if granted.is_none() && self.is_test(&item.id) {
+            "This condition has its own code. It does not run until you allow it."
+        } else if granted.is_none() {
             "This item brings its own code. It does not run until you allow it."
         } else {
             "The code runs, but without something that it asks for."

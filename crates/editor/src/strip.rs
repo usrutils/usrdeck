@@ -45,9 +45,8 @@ pub fn gaps(page: &Page, strip: Strip, except: Option<&str>) -> Vec<(u32, u32)> 
     if start < strip.width {
         gaps.push((start, strip.width));
     }
-    // Widgets are either inside of a slideshow or outside.
-    let shows = page.shows.iter().filter_map(|show| show.strip);
-    for wall in shows.flat_map(|part| [part.range().start, part.range().end]) {
+    // Widgets are either inside of a slideshow or a block, or outside.
+    for wall in crate::shown::parts(page).flat_map(|part| [part.range().start, part.range().end]) {
         let cut = |(from, to): (u32, u32)| {
             if from < wall && wall < to {
                 vec![(from, wall), (wall, to)]
@@ -157,7 +156,9 @@ pub fn place(page: &mut Page, strip: Strip, id: &str, (x, width): (u32, u32)) {
     let follows = same(&widget.dials, &dials_below(strip, widget.x, widget.width));
     if follows {
         let others = page.strip.iter().filter(|widget| widget.item.id != id);
-        let taken: Vec<_> = others.flat_map(|widget| widget.dials.clone()).collect();
+        let taken = others.flat_map(|widget| widget.dials.clone());
+        let blocks = page.blocks.iter().filter_map(|block| block.dial);
+        let taken: Vec<_> = taken.chain(blocks).collect();
         let mut dials = dials_below(strip, x, width);
         dials.retain(|dial| !taken.contains(dial));
         page.strip[ix].dials = dials;
@@ -173,6 +174,10 @@ fn same(one: &[u8], other: &[u8]) -> bool {
 
 /// Links a dial to a widget, or takes the link away. A dial belongs to one widget only.
 pub fn toggle_link(page: &mut Page, id: &str, dial: u8) {
+    // The widget would win over all branches.
+    if page.block_on_dial(dial).is_some() {
+        return;
+    }
     for widget in &mut page.strip {
         let linked = widget.dials.contains(&dial);
         widget.dials.retain(|other| *other != dial);
