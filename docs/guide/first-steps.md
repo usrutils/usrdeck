@@ -44,7 +44,7 @@ You can drop a PNG, JPEG, WebP or SVG file from your file manager onto a key tha
 
 **Run a command** hands its line to `sh`. With "Show the result" the key shows whether the command worked.
 
-**Several actions** does up to eight steps, one after the other, with waits between them if you like.
+**Several actions** does up to eight steps, one after the other. A step can press keys, type a text, run a command, open something, press a media key, change the page, the profile or the brightness, or wait.
 
 **Text** is saved as plain text in the profile, so do not use it for passwords.
 
