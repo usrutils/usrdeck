@@ -21,6 +21,7 @@ mod link;
 mod menu;
 mod motion;
 mod pack;
+mod programs;
 mod quick;
 mod settings;
 mod shown;

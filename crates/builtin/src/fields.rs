@@ -51,6 +51,13 @@ pub fn text(key: &str, label: &str, placeholder: &str) -> Field {
     field(key, label, json!(""), FieldKind::Text { placeholder })
 }
 
+/// With `files` it can also be a file, a folder or an address.
+pub fn program(key: &str, label: &str, placeholder: &str, files: bool) -> Field {
+    let placeholder = placeholder.into();
+    let kind = FieldKind::Program { placeholder, files };
+    field(key, label, json!(""), kind)
+}
+
 pub fn number(key: &str, label: &str, default: u32, (min, max, step): (u32, u32, u32)) -> Field {
     let kind = FieldKind::Number {
         min: min.into(),

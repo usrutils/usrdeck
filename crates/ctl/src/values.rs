@@ -130,6 +130,8 @@ pub fn allowed(field: &Field) -> String {
         FieldKind::File { extensions } => format!("a file: {}", extensions.join(", ")),
         FieldKind::Code { .. } => "code".into(),
         FieldKind::Folder => "a folder".into(),
+        FieldKind::Program { files: true, .. } => "a program, file, folder or address".into(),
+        FieldKind::Program { .. } => "a command".into(),
         FieldKind::Shortcut => "keys such as ctrl+shift+m".into(),
     }
 }
@@ -137,7 +139,9 @@ pub fn allowed(field: &Field) -> String {
 pub fn value(field: &Field, text: &str) -> Result<Value, String> {
     let wrong = || format!("{} takes {}, not {text}", field.key, allowed(field));
     match &field.kind {
-        FieldKind::Text { .. } | FieldKind::Code { .. } => Ok(text.into()),
+        FieldKind::Text { .. } | FieldKind::Code { .. } | FieldKind::Program { .. } => {
+            Ok(text.into())
+        }
         FieldKind::Number { min, max, .. } => {
             let value: f64 = text.parse().map_err(|_| wrong())?;
             let is_inside = (*min..=*max).contains(&value);

@@ -33,7 +33,7 @@ You can drop a PNG, JPEG, WebP or SVG file from your file manager onto a key tha
 | Group | Actions |
 |---|---|
 | Time | [Clock](clock.md), timer, stopwatch |
-| System | Run a command, open a file or address, several actions, system monitor |
+| System | Run a command, open a program, file or address, several actions, system monitor |
 | Keyboard | Shortcut, text, media key |
 | Deck | Page, profile, brightness |
 | Sound | Volume of a device, volume of an app |
@@ -41,6 +41,8 @@ You can drop a PNG, JPEG, WebP or SVG file from your file manager onto a key tha
 | [OpenXLR](openxlr.md) | Channel, mix, microphone gain, output, soundboard |
 | [Discord](discord.md) | Mute, deafen, volumes, join and leave, who is in the channel |
 | [Weather](weather.md) | Now, the next hours and the next days |
+
+**Open** and **Run a command** have an arrow in their field with a list of your programs. Choosing one fills in its command, and its name if there is none yet. Open also has a button for files and folders. An item can have the icon of a program, too: click its icon, then **From a program…**.
 
 **Shortcut** holds the keys for as long as you hold the key of the deck. On a dial it can press one shortcut for each direction.
 

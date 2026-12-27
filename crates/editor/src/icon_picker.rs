@@ -32,6 +32,8 @@ const FIRST_PACK: &str = "ph-bold";
 pub enum Chosen {
     /// None: the one of the action.
     Icon(Option<String>),
+    /// The user wants the one of a program and has to choose it.
+    OfProgram,
     Nothing,
 }
 
@@ -584,6 +586,11 @@ impl Render for IconPicker {
             .child(
                 keyboard(button("Picture from a file…", theme), theme)
                     .on_click(cx.listener(|this, _, _, cx| this.choose_file(cx))),
+            )
+            .child(
+                keyboard(button("From a program…", theme), theme)
+                    .debug_selector(|| "icon of program".into())
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Chosen::OfProgram))),
             )
             .child(
                 keyboard(button("Use the one of the action", theme), theme)

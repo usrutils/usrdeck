@@ -732,10 +732,10 @@ impl Editor {
                     .line_height(px(19.))
                     .children(lines),
             )
-            .children(notice.folder.clone().map(|folder| {
+            .children(notice.file.clone().map(|file| {
                 keyboard(button("Open folder", theme), theme)
                     .flex_none()
-                    .on_click(move |_, _, cx| cx.open_with_system(&folder))
+                    .on_click(move |_, _, cx| cx.reveal_path(&file))
             }))
             .child(
                 tool("close notice", Icon::X, theme)
@@ -804,7 +804,7 @@ impl Editor {
                         this.settings_open = None;
                         this.add(&Rc::clone(info), None, cx);
                     }
-                    Some(Goal::Font(_)) | None => {}
+                    Some(Goal::Font(_) | Goal::Program(_)) | None => {}
                 }
                 cx.notify();
             },

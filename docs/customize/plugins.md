@@ -132,6 +132,7 @@ usrdeck shows the settings, so they look the same everywhere. Every field has a 
 | `color` | | `"#rrggbb"` |
 | `file` | `extensions`, such as `["wav", "ogg"]` | Path |
 | `folder` | | Path |
+| `program` | `placeholder`, `files` | A line for the shell, with a list of the installed programs beside it. With `files = true` it can also be a path or an address |
 | `shortcut` | | Text such as `"ctrl+shift+m"` |
 
 The plugin gets only what the user has changed. Use your own default when a key is missing. Settings can be `null` when nothing was changed yet.

@@ -113,6 +113,14 @@ pub enum FieldKind {
         extensions: Vec<String>,
     },
     Folder,
+    /// A line for the shell, with a list of the installed programs.
+    Program {
+        #[serde(default)]
+        placeholder: String,
+        /// It can also be a file, a folder or an address.
+        #[serde(default)]
+        files: bool,
+    },
     /// A key combination, written like `ctrl+shift+m`.
     Shortcut,
     /// Many lines of code, a string. An action with such a field is run only after the user

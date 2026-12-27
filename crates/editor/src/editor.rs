@@ -36,6 +36,7 @@ use crate::keys::*;
 use crate::link::{Link, News};
 use crate::menu::{self, Menu};
 use crate::pack::Icons;
+use crate::programs::Program;
 use crate::quick::Quick;
 use crate::settings::{self, Settings};
 use crate::spot::{self, Copied, Shape, Spot};
@@ -83,8 +84,8 @@ enum Connection {
 struct Notice {
     text: SharedString,
     is_problem: bool,
-    /// Where the files are that it is about.
-    folder: Option<PathBuf>,
+    /// A file that was written, for a button that shows it in its folder.
+    file: Option<PathBuf>,
 }
 
 /// What the deck shows for an item.
@@ -140,6 +141,10 @@ pub struct Editor {
     daemon: Option<DaemonSettings>,
     /// The families that are installed.
     fonts: Vec<String>,
+    /// For tests and pictures. None: the ones of this computer.
+    programs: Option<Vec<Program>>,
+    /// The one that was chosen last. Its name makes room for the next one.
+    last_program: Option<Program>,
     decks: Vec<DeckStatus>,
     details: Option<Box<DeckDetails>>,
     /// The item whose panel lies over the whole strip of the deck.
@@ -317,6 +322,8 @@ impl Editor {
             unused: unused::Unused::default(),
             daemon: None,
             fonts: Vec::new(),
+            programs: None,
+            last_program: None,
             decks: Vec::new(),
             details: None,
             panel: None,
@@ -687,17 +694,30 @@ impl Editor {
         self.notice = Some(Notice {
             text: text.into(),
             is_problem,
-            folder: None,
+            file: None,
         });
+        self.end_notice_after(NOTICE_SHOWN, cx);
+        cx.notify();
+    }
+
+    /// Stays longer, because there is something to click.
+    fn tell_saved(&mut self, text: String, file: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.tell(text, false, cx);
+        if let Some(notice) = self.notice.as_mut().filter(|_| file.is_some()) {
+            notice.file = file;
+            self.end_notice_after(NOTICE_SHOWN * 2, cx);
+        }
+    }
+
+    fn end_notice_after(&mut self, time: Duration, cx: &mut Context<Self>) {
         self.notice_ends = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(NOTICE_SHOWN).await;
+            cx.background_executor().timer(time).await;
             this.update(cx, |this, cx| {
                 this.notice = None;
                 cx.notify();
             })
             .ok();
         }));
-        cx.notify();
     }
 
     fn tell_problem(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {

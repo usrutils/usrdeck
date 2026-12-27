@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui::{
     Context, Entity, EventEmitter, Focusable, MouseButton, ScrollHandle, SharedString,
-    Subscription, Window, deferred, div, prelude::*, px,
+    Subscription, Window, deferred, div, img, prelude::*, px,
 };
 use usrdeck_core::action::ActionInfo;
 
@@ -15,6 +15,7 @@ use crate::icon::Icon;
 use crate::input::{Input, InputEvent};
 use crate::motion::drop_in;
 use crate::pack::Drawn;
+use crate::programs::Program;
 use crate::theme::Theme;
 use crate::widgets::{mono, place_icons, places_in_words, tip};
 
@@ -34,6 +35,7 @@ pub enum Goal {
     },
     Settings,
     Font(String),
+    Program(Program),
     Action {
         info: Rc<ActionInfo>,
         icon: Drawn,
@@ -48,6 +50,7 @@ impl Goal {
             Self::Profile { name, .. } => (name, "Profile".into()),
             Self::Settings => ("Settings", "Page".into()),
             Self::Font(name) => (name, String::new()),
+            Self::Program(program) => (&program.name, program.command.clone()),
             Self::Action { info, .. } => (&info.name, info.category.clone()),
         }
     }
@@ -160,6 +163,10 @@ impl Render for Quick {
                 Goal::Settings => Icon::GearSix.draw(16., color).into_any_element(),
                 Goal::Font(_) => Icon::TextAa.draw(16., color).into_any_element(),
                 Goal::Action { icon, .. } => icon(16., color),
+                Goal::Program(program) => match &program.icon {
+                    Some(path) => img(path.clone()).size(px(20.)).into_any_element(),
+                    None => Icon::Browsers.draw(20., color).into_any_element(),
+                },
             };
             div()
                 .id(("goal", row))
@@ -186,7 +193,8 @@ impl Render for Quick {
                 )
                 .child(
                     div()
-                        .flex_none()
+                        .max_w(px(260.))
+                        .truncate()
                         .text_size(px(12.))
                         .text_color(theme.muted)
                         .child(more),

@@ -230,8 +230,26 @@ impl Editor {
                         .text_color(theme.muted)
                         .child("Behind the touch strip"),
                 )
-                .child(keyboard(button, theme)),
+                .child(keyboard(button, theme))
+                .when(!is_empty, |row| {
+                    row.child(self.background_remover(theme, cx))
+                }),
         )
+    }
+
+    fn background_remover(&self, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let button = button("Remove", theme)
+            .debug_selector(|| "remove background".into())
+            .on_click(cx.listener(|this, _, _, cx| this.remove_background(cx)));
+        keyboard(button, theme)
+    }
+
+    pub(super) fn remove_background(&mut self, cx: &mut Context<Self>) {
+        self.document.change_page(None, |page| {
+            spot::remove(page, &Spot::Background);
+        });
+        self.selected.retain(|spot| *spot != Spot::Background);
+        self.changed(cx);
     }
 
     pub(super) fn find_background(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -448,7 +466,9 @@ impl Editor {
             Key::Accent | Key::Color | Key::Background => "Automatic".into(),
             Key::Setting(key) => match self.field_of(key) {
                 Some(field) => match &field.kind {
-                    FieldKind::Text { placeholder } => placeholder.clone().into(),
+                    FieldKind::Text { placeholder } | FieldKind::Program { placeholder, .. } => {
+                        placeholder.clone().into()
+                    }
                     FieldKind::Color if value_text(&field.default).is_empty() => {
                         self.empty_color(key).into()
                     }
@@ -855,20 +875,199 @@ impl Editor {
             window,
             move |this, _, event: &crate::icon_picker::Chosen, window, cx| {
                 use crate::icon_picker::Chosen;
-                if let Chosen::Icon(icon) = event {
-                    this.document.end_field();
-                    if let Some(id) = &button {
-                        this.change_button("icon", id, |look| look.icon.clone_from(icon), cx);
-                    } else {
-                        this.change_item("icon", |item| item.look.icon.clone_from(icon), cx);
-                    }
-                    this.document.end_field();
-                }
                 this.close_popups(window, cx);
+                match event {
+                    Chosen::Icon(icon) => this.take_icon(button.as_deref(), icon, cx),
+                    Chosen::OfProgram => this.pick_icon_of_program(button.clone(), window, cx),
+                    Chosen::Nothing => {}
+                }
             },
         )];
         self.icon_picker = Some(picker);
         cx.notify();
+    }
+
+    fn take_icon(&mut self, button: Option<&str>, icon: &Option<String>, cx: &mut Context<Self>) {
+        self.document.end_field();
+        if let Some(id) = button {
+            self.change_button("icon", id, |look| look.icon.clone_from(icon), cx);
+        } else {
+            self.change_item("icon", |item| item.look.icon.clone_from(icon), cx);
+        }
+        self.document.end_field();
+    }
+
+    fn pick_icon_of_program(
+        &mut self,
+        button: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let take = move |this: &mut Self, program: &Program, cx: &mut Context<Self>| {
+            let Some(path) = program.icon.clone() else {
+                return this.tell_problem(format!("{} has no icon.", program.name), cx);
+            };
+            let (ids, button) = (this.fields.of.clone(), button.clone());
+            cx.spawn(async move |this, cx| {
+                let kept = cx.background_spawn(async move {
+                    usrdeck_pictures::Store::default().add_file(&path)
+                });
+                let kept = kept.await;
+                this.update(cx, |this, cx| match kept {
+                    // Something else can be selected by now.
+                    Ok(_) if this.fields.of != ids => {}
+                    Ok(name) => this.take_icon(button.as_deref(), &Some(name), cx),
+                    Err(error) => this.tell_problem(error, cx),
+                })
+                .ok();
+            })
+            .detach();
+        };
+        self.pick_program(true, take, window, cx);
+    }
+
+    /// Shows the installed programs. `with_icon`: only those that have one.
+    fn pick_program(
+        &mut self,
+        with_icon: bool,
+        take: impl Fn(&mut Self, &Program, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::quick::{Goal, Quick};
+        let (ids, programs) = (self.fields.of.clone(), self.programs.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            let programs = match programs {
+                Some(programs) => programs,
+                None => cx.background_spawn(async { crate::programs::list() }).await,
+            };
+            this.update_in(cx, |this, window, cx| {
+                if this.fields.of != ids {
+                    return;
+                }
+                this.close_popups(window, cx);
+                let programs = programs.into_iter();
+                let programs = programs.filter(|program| !with_icon || program.icon.is_some());
+                let goals = programs.map(Goal::Program).collect();
+                let quick = cx.new(|cx| Quick::new(goals, "Programs", window, cx));
+                this.popup = vec![cx.subscribe_in(
+                    &quick,
+                    window,
+                    move |this, _, goal: &Option<Goal>, window, cx| {
+                        this.close_popups(window, cx);
+                        if let Some(Goal::Program(program)) = goal {
+                            take(this, program, cx);
+                        }
+                        cx.notify();
+                    },
+                )];
+                this.quick = Some(quick);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The command, and the name if there is none or it is the one of the program before.
+    fn take_program(&mut self, key: &SettingKey, program: &Program, cx: &mut Context<Self>) {
+        let Some(owner) = self.owner(key.extra.as_deref()) else {
+            return;
+        };
+        let (id, before) = (owner.id.clone(), owner.settings[&key.key].clone());
+        if id.starts_with(PLUGIN) {
+            self.set_once(key, json!(program.command), cx);
+            return self.refresh_fields(cx);
+        }
+        let name = SettingKey {
+            extra: key.extra.clone(),
+            key: "name".into(),
+        };
+        let has_name = self
+            .field_of(&name)
+            .is_some_and(|field| matches!(field.kind, FieldKind::Text { .. }));
+        let old = value_text(&owner.settings["name"]);
+        let is_of_last = self
+            .last_program
+            .as_ref()
+            .is_some_and(|last| old == last.name && before == json!(last.command));
+        self.document.end_field();
+        self.document.change_page(Some("program"), |page| {
+            if let Some(item) = page.find_mut(&id) {
+                set_setting(item, &key.key, json!(program.command));
+                if has_name && (old.trim().is_empty() || is_of_last) {
+                    set_setting(item, "name", json!(program.name));
+                }
+            }
+        });
+        self.document.end_field();
+        self.last_program = Some(program.clone());
+        self.changed(cx);
+        self.refresh_fields(cx);
+    }
+
+    /// A field with a list of programs, and with files if it can be one.
+    fn program_box(
+        &self,
+        key: SettingKey,
+        files: bool,
+        theme: Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let name = key.name();
+        let small = |what: &str, icon: Icon, size: f32, hover| {
+            let id = format!("{what} {name}");
+            let button = div()
+                .id(SharedString::from(id.clone()))
+                .debug_selector(|| id)
+                .size(px(24.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded(px(5.))
+                .cursor_pointer()
+                .hover(move |button| button.bg(hover))
+                .child(icon.draw(size, theme.muted));
+            keyboard(button, theme)
+        };
+        let of_files = files.then(|| {
+            let key = key.clone();
+            small("files", Icon::FolderOpen, 14., theme.hover)
+                .tooltip(tip("Choose a file or folder"))
+                .on_click(
+                    cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        let editor = cx.entity();
+                        let entry = |label: &'static str, is_folder: bool| {
+                            let (editor, key) = (editor.clone(), key.clone());
+                            menu::Item::action(label, move |_, cx| {
+                                editor.update(cx, |this, cx| {
+                                    this.choose_path(key.clone(), is_folder, cx);
+                                });
+                            })
+                        };
+                        let entries = vec![entry("File…", false), entry("Folder…", true)];
+                        this.show_menu(entries, event.position(), window, cx);
+                    }),
+                )
+        });
+        let text_key = Key::Setting(key.clone());
+        let programs = small("programs", Icon::CaretDown, 11., theme.track)
+            .bg(theme.hover)
+            .tooltip(tip("Choose a program"))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let key = key.clone();
+                let take = move |this: &mut Self, program: &Program, cx: &mut Context<Self>| {
+                    this.take_program(&key, program, cx);
+                };
+                this.pick_program(false, take, window, cx);
+            }));
+        self.text_box(&text_key, theme, window, cx)
+            .pr(px(5.))
+            .gap(px(4.))
+            .children(of_files)
+            .child(programs)
     }
 
     pub(super) fn pick_color(
@@ -1022,6 +1221,13 @@ impl Editor {
         let help = info.and_then(|info| info.help.clone());
         let help = help.filter(|address| is_web(address));
         let help = help.map(|address| web_link("help", "Help", address, theme));
+        let is_behind = self.selected.as_slice() == [Spot::Background];
+        let remover = is_behind.then(|| self.background_remover(theme, cx));
+        let note = if is_behind {
+            format!("Lies behind the whole touch strip. {note}")
+        } else {
+            note
+        };
         let title = div()
             .flex()
             .flex_col()
@@ -1033,7 +1239,14 @@ impl Editor {
                     .justify_between()
                     .gap(px(16.))
                     .child(heading(name.to_string()))
-                    .children(help),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(16.))
+                            .children(help)
+                            .children(remover),
+                    ),
             )
             .when(!note.is_empty(), |title| {
                 title.child(
@@ -1431,6 +1644,10 @@ impl Editor {
         match &field.kind {
             FieldKind::Text { .. } => self
                 .text_box(&text_key, theme, window, cx)
+                .flex_1()
+                .into_any_element(),
+            FieldKind::Program { files, .. } => self
+                .program_box(key, *files, theme, window, cx)
                 .flex_1()
                 .into_any_element(),
             FieldKind::Number { .. } => self

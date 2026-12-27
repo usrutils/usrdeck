@@ -1765,6 +1765,14 @@ fn the_strip_has_a_background(cx: &mut TestAppContext) {
     assert_eq!(test.page().strip_background, None);
     test.keys("ctrl-z");
     assert!(test.page().strip_background.is_some());
+    // The same with the mouse, from its settings and from those of the empty strip.
+    test.click("remove background");
+    assert_eq!(test.page().strip_background, None);
+    assert!(test.selected().is_empty());
+    test.keys("ctrl-z");
+    test.cx.simulate_click(at, NONE);
+    test.click("remove background");
+    assert_eq!(test.page().strip_background, None);
 }
 
 fn plugin(id: &str, kind: usrdeck_core::ipc::PluginKind) -> PluginInfo {
@@ -2046,4 +2054,87 @@ fn no_dials_to_link_without_dials(cx: &mut TestAppContext) {
     test.tell(News::Status(small));
     test.click("key 0");
     assert!(!test.is_drawn("link places"));
+}
+
+#[gpui::test]
+fn programs_fill_in_their_command(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    let text = FieldKind::Text {
+        placeholder: String::new(),
+    };
+    let target = FieldKind::Program {
+        placeholder: "https://usrutils.org".into(),
+        files: true,
+    };
+    let mut all = actions();
+    all[2].fields = vec![
+        field("target", json!(""), target),
+        field("name", json!(""), text),
+    ];
+    test.tell(News::Actions(all));
+    let program = |name: &str, command: &str| Program {
+        name: name.into(),
+        command: command.into(),
+        icon: None,
+    };
+    test.editor.update(test.cx, |editor, _| {
+        editor.programs = Some(vec![program("Files", "files --new"), program("Web", "web")]);
+    });
+    test.drag_to("action builtin/open", "key 2", NONE);
+    let settings = |test: &mut Test| test.page().keys[&2].settings.clone();
+    test.click("programs target");
+    test.cx.run_until_parked();
+    test.cx.simulate_input("we");
+    test.keys("enter");
+    let web = json!({"target": "web", "name": "Web"});
+    assert_eq!(settings(&mut test), web);
+
+    // The name of the last program makes room, one that somebody typed stays.
+    test.click("programs target");
+    test.cx.run_until_parked();
+    test.keys("enter");
+    let files = json!({"target": "files --new", "name": "Files"});
+    assert_eq!(settings(&mut test), files);
+    test.keys("ctrl-z");
+    assert_eq!(settings(&mut test), web);
+    test.click("field setting name");
+    test.keys("ctrl-a");
+    test.cx.simulate_input("Mine");
+    test.click("programs target");
+    test.cx.run_until_parked();
+    test.keys("enter");
+    let own = json!({"target": "files --new", "name": "Mine"});
+    assert_eq!(settings(&mut test), own);
+
+    // Only programs with an icon can give one.
+    test.editor
+        .update_in(test.cx, |editor, window, cx| editor.pick_icon(window, cx));
+    test.click("icon of program");
+    test.cx.run_until_parked();
+    assert!(test.is_drawn("quick") && !test.is_drawn("goal 0"));
+}
+
+#[gpui::test]
+fn an_exported_profile_can_be_shown_in_its_folder(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    let folder = test.file.parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(&folder).unwrap();
+    test.editor.update(test.cx, |editor, cx| {
+        editor.export(usrdeck_convert::Format::Usrdeck, cx);
+    });
+    let path = folder.join("mine.usrdeck");
+    let answer = path.clone();
+    test.cx
+        .simulate_new_path_selection(move |_| Some(answer.clone()));
+    test.cx.run_until_parked();
+    assert!(path.exists());
+    assert!(test.is_drawn("button Open folder"));
+    test.editor.update(test.cx, |editor, cx| {
+        let notice = editor.notice.as_ref().unwrap();
+        assert_eq!(notice.file.as_deref(), Some(path.as_path()));
+        // Other messages have no file.
+        editor.tell("Copied.", false, cx);
+    });
+    test.cx.run_until_parked();
+    assert!(!test.is_drawn("button Open folder"));
 }

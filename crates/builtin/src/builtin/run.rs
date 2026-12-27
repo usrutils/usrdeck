@@ -3,6 +3,7 @@
 
 //! Runs commands and opens files and addresses.
 
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -24,7 +25,7 @@ pub fn run_info() -> ActionInfo {
         fields::ALL,
         "Starts a program or a line for the shell",
         vec![
-            fields::text("command", "Command", "firefox --private-window"),
+            fields::program("command", "Command", "firefox --private-window", false),
             fields::folder("folder", "Folder"),
             fields::text("name", "Name", ""),
             fields::note(
@@ -42,9 +43,14 @@ pub fn open_info() -> ActionInfo {
         "System",
         "arrow-square-out",
         fields::ALL,
-        "Opens a file, a folder or an address with its usual app",
+        "Opens a program, or a file, a folder or an address with its usual app",
         vec![
-            fields::text("target", "File or address", "https://usrutils.org"),
+            fields::program(
+                "target",
+                "Program, file or address",
+                "https://usrutils.org",
+                true,
+            ),
             fields::text("name", "Name", ""),
         ],
     )
@@ -112,7 +118,11 @@ pub fn run(line: &str, folder: &str, report: bool, item: &str, out: &Out) {
 
 pub fn open(target: &str, item: &str, out: &Out) {
     if target.is_empty() {
-        out.failed(item, "No file or address is set");
+        out.failed(item, "No program, file or address is set");
+        return;
+    }
+    if is_command(target) {
+        run(target, "", false, item, out);
         return;
     }
     let mut command = Command::new("xdg-open");
@@ -127,6 +137,29 @@ pub fn open(target: &str, item: &str, out: &Out) {
         command.arg(path);
     }
     start(command, false, item, out);
+}
+
+/// A program, maybe with more behind it. What exists as a file is opened and not started.
+fn is_command(target: &str) -> bool {
+    if is_address(target) || home(target).exists() {
+        return false;
+    }
+    let quoted = target
+        .strip_prefix('"')
+        .and_then(|rest| rest.split_once('"'));
+    let first = match quoted {
+        Some((first, _)) => first,
+        None => target.split_whitespace().next().unwrap_or_default(),
+    };
+    let is_program = |path: PathBuf| {
+        let info = path.metadata();
+        info.is_ok_and(|info| info.is_file() && info.permissions().mode() & 0o111 != 0)
+    };
+    if first.contains('/') {
+        return is_program(home(first));
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path).any(|folder| is_program(folder.join(first)))
 }
 
 /// Such as `https://usrutils.org`, `mailto:me` and `spotify:`.
@@ -208,6 +241,28 @@ mod tests {
     fn addresses_are_told_from_files() {
         assert!(is_address("https://usrutils.org") && is_address("spotify:"));
         assert!(!is_address("/tmp/a:b") && !is_address("notes.txt") && !is_address("a b: c"));
+    }
+
+    #[test]
+    fn programs_are_told_from_files() {
+        for command in [
+            "true",
+            "env A=b:c true",
+            "/bin/sh -c true",
+            "\"/bin/sh\" -c true",
+        ] {
+            assert!(is_command(command), "{command}");
+        }
+        for other in [
+            "/bin/sh",
+            "/tmp",
+            "/no/such/file",
+            "no-such-program-here --now",
+            "https://usrutils.org",
+            "mailto:me",
+        ] {
+            assert!(!is_command(other), "{other}");
+        }
     }
 
     #[test]

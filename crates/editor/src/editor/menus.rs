@@ -164,6 +164,15 @@ impl Editor {
                 )
                 .icon(Icon::Rectangle),
             );
+            if has_background {
+                items.push(
+                    Entry::action(
+                        "Remove what is behind the strip",
+                        with(this, |this, _, cx| this.remove_background(cx)),
+                    )
+                    .icon(Icon::Trash),
+                );
+            }
         }
         if !items.is_empty() {
             items.push(Entry::Separator);
@@ -554,7 +563,7 @@ impl Editor {
         self.tell(lines.join("\n"), is_problem, cx);
     }
 
-    fn export(&mut self, format: Format, cx: &mut Context<Self>) {
+    pub(super) fn export(&mut self, format: Format, cx: &mut Context<Self>) {
         let Some(profile) = self.document.profile().cloned() else {
             return;
         };
@@ -583,13 +592,8 @@ impl Editor {
                     let files: Vec<_> = files.collect();
                     let mut lines = vec![format!("Saved {}", files.join(", "))];
                     lines.extend(report.notes);
-                    let first = report.files.first();
-                    let folder = first.and_then(|file| file.parent());
-                    let folder = folder.map(std::path::Path::to_path_buf);
-                    this.tell(lines.join("\n"), false, cx);
-                    if let Some(notice) = &mut this.notice {
-                        notice.folder = folder;
-                    }
+                    let file = report.files.into_iter().next();
+                    this.tell_saved(lines.join("\n"), file, cx);
                 }
                 Err(error) => this.tell_problem(format!("Cannot export: {error}"), cx),
             })
