@@ -5,6 +5,7 @@
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
+use std::time::Duration;
 
 use serde_json::Value;
 use usrdeck_core::ipc::{Call, Event, Message, Outcome, Request};
@@ -28,6 +29,16 @@ impl Client {
             reader: BufReader::new(stream),
             last: 0,
         })
+    }
+
+    /// For completions. A shell must not hang when the daemon is busy.
+    pub fn connect_shortly() -> Result<Self, Problem> {
+        let client = Self::connect()?;
+        let patience = Some(Duration::from_millis(700));
+        let stream = client.reader.get_ref();
+        stream.set_read_timeout(patience).map_err(lost)?;
+        stream.set_write_timeout(patience).map_err(lost)?;
+        Ok(client)
     }
 
     /// The answer to one call.

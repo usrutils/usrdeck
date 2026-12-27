@@ -14,6 +14,10 @@ publish.workspace = true
 serde_json.workspace = true
 usrdeck-convert.workspace = true
 usrdeck-core.workspace = true
+usrdeck-pictures.workspace = true
+usrdeck-render.workspace = true
 clap = { version = "4.6.10", features = ["derive"] }
-clap_complete = "4.6"
+# The engine that asks this program for completions is still called unstable. Cargo.lock keeps its
+# version, and the scripts only start the program.
+clap_complete = { version = "4.6", features = ["unstable-dynamic"] }
 serde.workspace = true

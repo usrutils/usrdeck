@@ -3,6 +3,16 @@
 
 mod cli;
 mod client;
+mod complete;
+mod items;
+mod pages;
+mod parts;
+mod pictures;
+mod session;
+mod settings;
+mod shows;
+mod spot;
+mod values;
 mod words;
 
 use std::io::{self, Write};
@@ -11,15 +21,23 @@ use std::process::ExitCode;
 use std::thread;
 use std::time::Duration;
 
-use clap::{CommandFactory, Parser, ValueEnum};
+use clap::{Parser, ValueEnum};
 use serde_json::{Value, json};
 use usrdeck_convert::Format;
+use usrdeck_core::action::{ActionInfo, Place};
+use usrdeck_core::crash;
+use usrdeck_core::deck::{DeckDetails, DeckStatus};
 use usrdeck_core::ipc::{Call, Event, Input, PluginInfo, Status};
-use usrdeck_core::model::{Page, Profile};
+use usrdeck_core::model::Profile;
 use usrdeck_core::provider::Command as Order;
+use usrdeck_core::stats::Statistics;
 
-use cli::{Brightness, Cli, Command, ExportFormat, PageCommand, PluginCommand, ProfileCommand};
+use cli::{
+    ActionCommand, Brightness, Cli, Command, DeckCommand, ExportFormat, PluginCommand,
+    StatisticsCommand,
+};
 use client::Client;
+use session::find;
 
 /// Why a command did not work.
 #[derive(Debug)]
@@ -28,12 +46,27 @@ pub enum Problem {
     /// The daemon ended in the middle of it.
     Lost,
     Failed(String),
+    /// Somebody else saved the profile while this command worked on it.
+    Changed,
     /// Nobody reads the output any more, as in `usrdeckctl watch | head`.
     Closed,
 }
 
+impl From<String> for Problem {
+    fn from(text: String) -> Self {
+        Self::Failed(text)
+    }
+}
+
+impl From<&str> for Problem {
+    fn from(text: &str) -> Self {
+        Self::Failed(text.into())
+    }
+}
+
 fn main() -> ExitCode {
     usrdeck_core::crash::catch("usrdeckctl", env!("CARGO_PKG_VERSION"));
+    complete::answer();
     let cli = Cli::parse();
     let problem = match run(&cli) {
         Ok(()) | Err(Problem::Closed) => return ExitCode::SUCCESS,
@@ -43,6 +76,7 @@ fn main() -> ExitCode {
         Problem::NotRunning => ("usrdeckd is not running".to_owned(), 3),
         Problem::Lost => ("usrdeckd has ended".to_owned(), 3),
         Problem::Failed(text) => (text, 1),
+        Problem::Changed => ("somebody else changed the profile".to_owned(), 1),
         Problem::Closed => return ExitCode::SUCCESS,
     };
     if cli.json {
@@ -71,19 +105,77 @@ fn json(value: impl serde::Serialize) -> Result<Value, Problem> {
 }
 
 fn run(cli: &Cli) -> Result<(), Problem> {
-    if let Command::Completions { shell } = &cli.command {
-        return completions(*shell);
+    match &cli.command {
+        Command::Completions { shell } => return completions(*shell),
+        Command::Crashes => return crashes(cli),
+        Command::Picture(command) => return pictures::picture(cli, command),
+        Command::Icons(command) => return pictures::icons(cli, command).map(drop),
+        _ => {}
     }
     let mut client = Client::connect()?;
-    let client = &mut client;
+    if let Some(deck) = &cli.deck {
+        use_deck(&mut client, deck)?;
+    }
+    // Somebody else can change the same profile. Then the command starts again with the new one.
+    for _ in 0..5 {
+        match answer(cli, &mut client) {
+            Err(Problem::Changed) => {}
+            result => return result,
+        }
+    }
+    Err("the profile changes all the time, try again later".into())
+}
+
+/// All later calls are about this deck.
+fn use_deck(client: &mut Client, wanted: &str) -> Result<(), Problem> {
+    let decks: Vec<DeckStatus> = client.get(Call::Decks)?;
+    let found = find(&decks, wanted, "deck", |status| {
+        (&status.deck.id, &status.deck.name)
+    })?;
+    let deck = Some(found.deck.id.clone());
+    client.call(Call::UseDeck { deck })?;
+    Ok(())
+}
+
+fn deck(cli: &Cli, client: &mut Client, command: &DeckCommand) -> Result<(), Problem> {
+    match command {
+        DeckCommand::List => {
+            let decks: Vec<DeckStatus> = client.get(Call::Decks)?;
+            print(cli, &json(&decks)?, &words::decks(&decks))
+        }
+        DeckCommand::Info => {
+            let details: Option<DeckDetails> = client.get(Call::DeckDetails)?;
+            let details = details.ok_or("no deck is connected")?;
+            print(cli, &json(&details)?, &words::deck(&details))
+        }
+    }
+}
+
+fn answer(cli: &Cli, client: &mut Client) -> Result<(), Problem> {
     match &cli.command {
         Command::Status => {
             let status: Status = client.get(Call::Status)?;
             let profiles: Vec<Profile> = client.get(Call::Profiles)?;
             print(cli, &json(&status)?, &words::status(&status, &profiles))
         }
-        Command::Profile(command) => profile(cli, client, command),
-        Command::Page(command) => page(cli, client, command),
+        Command::Profile(command) => pages::profile(cli, client, command),
+        Command::Page(command) => pages::page(cli, client, command),
+        Command::Deck(command) => deck(cli, client, command),
+        Command::Fonts => {
+            let fonts: Vec<String> = client.get(Call::Fonts)?;
+            print(cli, &json(&fonts)?, &fonts.join("\n"))
+        }
+        Command::Item(command) => items::item(cli, client, command),
+        Command::Action(command) => action(cli, client, command),
+        Command::Slideshow(command) => shows::slideshow(cli, client, command),
+        Command::Slide(command) => shows::slide(cli, client, command),
+        Command::Settings(command) => settings::settings(cli, client, command),
+        Command::Statistics(StatisticsCommand::Show { year }) => {
+            let year = *year;
+            let statistics: Statistics = client.get(Call::Statistics { year })?;
+            print(cli, &json(&statistics)?, &words::statistics(&statistics))
+        }
+        Command::Statistics(StatisticsCommand::Delete) => done(cli, client, Call::DeleteStatistics),
         Command::Brightness { value: None } => {
             let status: Status = client.get(Call::Status)?;
             let value = status.brightness;
@@ -127,6 +219,9 @@ fn run(cli: &Cli) -> Result<(), Problem> {
             print(cli, &json(&plugins)?, &words::plugins(&plugins))
         }
         Command::Plugin(PluginCommand::Reload) => done(cli, client, Call::ReloadPlugins),
+        Command::Plugin(PluginCommand::Settings { place, at }) => {
+            items::settings_page(cli, client, place, at)
+        }
         Command::Export {
             profile,
             file,
@@ -135,7 +230,10 @@ fn run(cli: &Cli) -> Result<(), Problem> {
         Command::Import { path } => import(cli, client, path),
         Command::Watch { pictures } => watch(cli, client, *pictures),
         Command::Quit => done(cli, client, Call::Quit),
-        Command::Completions { .. } => Ok(()),
+        Command::Crashes
+        | Command::Picture(_)
+        | Command::Icons(_)
+        | Command::Completions { .. } => Ok(()),
     }
 }
 
@@ -145,107 +243,50 @@ fn done(cli: &Cli, client: &mut Client, call: Call) -> Result<(), Problem> {
 }
 
 fn completions(shell: cli::Shell) -> Result<(), Problem> {
-    use clap_complete::{Shell, generate};
-    let shell = match shell {
-        cli::Shell::Bash => Shell::Bash,
-        cli::Shell::Zsh => Shell::Zsh,
-        cli::Shell::Fish => Shell::Fish,
-    };
-    let mut text = Vec::new();
-    generate(shell, &mut Cli::command(), "usrdeckctl", &mut text);
-    io::stdout().write_all(&text).map_err(|_| Problem::Closed)
-}
-
-/// The id wins, then the exact name, then the name in any case.
-fn find<'a, T>(
-    entries: &'a [T],
-    wanted: &str,
-    what: &str,
-    keys: impl Fn(&T) -> (&str, &str),
-) -> Result<&'a T, Problem> {
-    let lower = wanted.to_lowercase();
-    let by_id = entries.iter().find(|entry| keys(entry).0 == wanted);
-    let by_name = || {
-        let exact: Vec<_> = entries.iter().filter(|e| keys(e).1 == wanted).collect();
-        if exact.is_empty() {
-            let is_like = |entry: &&T| keys(entry).1.to_lowercase() == lower;
-            entries.iter().filter(is_like).collect()
-        } else {
-            exact
-        }
-    };
-    let found = by_id.map_or_else(by_name, |entry| vec![entry]);
-    match found[..] {
-        [entry] => Ok(entry),
-        [] => Err(Problem::Failed(format!("there is no {what} {wanted}"))),
-        _ => Err(Problem::Failed(format!(
-            "there are several called {wanted}, use the id"
-        ))),
-    }
-}
-
-fn find_profile<'a>(profiles: &'a [Profile], wanted: &str) -> Result<&'a Profile, Problem> {
-    find(profiles, wanted, "profile", |profile| {
-        (&profile.id, &profile.name)
+    complete::script(match shell {
+        cli::Shell::Bash => "bash",
+        cli::Shell::Zsh => "zsh",
+        cli::Shell::Fish => "fish",
     })
 }
 
-fn profile(cli: &Cli, client: &mut Client, command: &ProfileCommand) -> Result<(), Problem> {
-    let profiles: Vec<Profile> = client.get(Call::Profiles)?;
-    let status: Status = client.get(Call::Status)?;
+fn wanted(all: &[ActionInfo], search: Option<&str>, place: Option<Place>) -> Vec<ActionInfo> {
+    let search = search.unwrap_or_default().to_lowercase();
+    let is_wanted = |info: &&ActionInfo| {
+        let mut texts = [&info.id, &info.name, &info.category].into_iter();
+        texts.any(|text| text.to_lowercase().contains(&search))
+            && place.is_none_or(|place| info.places.contains(&place))
+    };
+    all.iter().filter(is_wanted).cloned().collect()
+}
+
+fn action(cli: &Cli, client: &mut Client, command: &ActionCommand) -> Result<(), Problem> {
+    let actions: Vec<ActionInfo> = client.get(Call::Actions)?;
     match command {
-        ProfileCommand::List => {
-            let short = profiles.iter().map(|profile| {
-                json!({
-                    "id": profile.id,
-                    "name": profile.name,
-                    "pages": profile.pages.len(),
-                    "open": profile.id == status.profile,
-                })
-            });
-            let names = profiles.iter().map(|p| (p.id.as_str(), p.name.as_str()));
-            let text = words::list(names, &status.profile);
-            print(cli, &short.collect(), &text)
+        ActionCommand::List { search, place } => {
+            let found = wanted(&actions, search.as_deref(), place.map(Into::into));
+            print(cli, &json(&found)?, &words::actions(found.iter()))
         }
-        ProfileCommand::Show { profile } => {
-            let wanted = profile.as_ref().unwrap_or(&status.profile);
-            let profile = find_profile(&profiles, wanted)?;
-            print(cli, &json(profile)?, &words::profile(profile))
-        }
-        ProfileCommand::Switch { profile } => {
-            let id = find_profile(&profiles, profile)?.id.clone();
-            done(cli, client, Call::Command(Order::Profile { id }))
+        ActionCommand::Show { action } => {
+            let info = find(&actions, action, "action", |info| (&info.id, &info.name))?;
+            print(cli, &json(info)?, &words::action(info))
         }
     }
 }
 
-fn page(cli: &Cli, client: &mut Client, command: &PageCommand) -> Result<(), Problem> {
-    let order = match command {
-        PageCommand::Next => Order::NextPage,
-        PageCommand::Previous => Order::PreviousPage,
-        PageCommand::List | PageCommand::Switch { .. } => {
-            let status: Status = client.get(Call::Status)?;
-            let profiles: Vec<Profile> = client.get(Call::Profiles)?;
-            let pages: &[Page] = &find_profile(&profiles, &status.profile)?.pages;
-            let PageCommand::Switch { page } = command else {
-                let short = pages.iter().map(|page| {
-                    json!({
-                        "id": page.id,
-                        "name": page.name,
-                        "open": page.id == status.page,
-                    })
-                });
-                let names = pages.iter().map(|p| (p.id.as_str(), p.name.as_str()));
-                let text = words::list(names, &status.page);
-                return print(cli, &short.collect(), &text);
-            };
-            let page = find(pages, page, "page", |page| (&page.id, &page.name))?;
-            Order::Page {
-                id: page.id.clone(),
-            }
-        }
+fn crashes(cli: &Cli) -> Result<(), Problem> {
+    let reports = crash::reports();
+    let text: Vec<_> = reports
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    let text = if text.is_empty() {
+        "There are no crash reports.".into()
+    } else {
+        text.join("\n")
     };
-    done(cli, client, Call::Command(order))
+    let value = json!({ "folder": crash::folder(), "reports": reports });
+    print(cli, &value, &text)
 }
 
 fn export(
@@ -267,7 +308,7 @@ fn export(
         })?,
     };
     let profiles: Vec<Profile> = client.get(Call::Profiles)?;
-    let profile = find_profile(&profiles, profile)?;
+    let profile = find(&profiles, profile, "profile", |p| (&p.id, &p.name))?;
     let report = usrdeck_convert::export(profile, format, file).map_err(Problem::Failed)?;
     notes(cli, &report.notes);
     let files: Vec<_> = report.files.iter().map(|file| file.display()).collect();
@@ -329,17 +370,6 @@ fn watch(cli: &Cli, client: &mut Client, pictures: bool) -> Result<(), Problem> 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn finds_by_id_or_name() {
-        let entries = [("a", "Games"), ("b", "games"), ("c", "OBS"), ("Games", "x")];
-        let get = |wanted| find(&entries, wanted, "profile", |entry| *entry).map(|entry| entry.0);
-        assert_eq!(get("Games").unwrap(), "Games");
-        assert_eq!(get("games").unwrap(), "b");
-        assert_eq!(get("obs").unwrap(), "c");
-        assert!(get("GAMES").is_err());
-        assert!(get("nothing").is_err());
-    }
 
     #[test]
     fn guesses_only_what_is_clear() {

@@ -1,0 +1,195 @@
+// SPDX-FileCopyrightText: 2026 Arne K.
+// SPDX-License-Identifier: EUPL-1.2
+
+//! The settings of the daemon by name. The names come from the settings themselves, so new ones
+//! are here without a change.
+
+use serde_json::{Map, Value};
+use usrdeck_core::ipc::{Call, RATES, Settings};
+
+use crate::cli::{Cli, SettingsCommand};
+use crate::client::Client;
+use crate::values::{color, plain, switch};
+use crate::{Problem, json, print};
+
+/// Names such as `units.temperature` with their values, sorted.
+fn flat(settings: &Value) -> Vec<(String, Value)> {
+    fn walk(value: &Value, path: &str, all: &mut Vec<(String, Value)>) {
+        match value {
+            Value::Object(fields) if !fields.is_empty() => {
+                for (name, value) in fields {
+                    let dot = if path.is_empty() { "" } else { "." };
+                    walk(value, &format!("{path}{dot}{name}"), all);
+                }
+            }
+            value => all.push((path.into(), value.clone())),
+        }
+    }
+    let mut all = Vec::new();
+    walk(settings, "", &mut all);
+    all.sort_by(|one, other| one.0.cmp(&other.0));
+    all
+}
+
+pub fn names() -> Vec<String> {
+    let default = serde_json::to_value(Settings::default()).unwrap_or_default();
+    flat(&default).into_iter().map(|(name, _)| name).collect()
+}
+
+fn put(settings: &mut Value, name: &str, value: Value) {
+    let mut place = settings;
+    for part in name.split('.') {
+        if !place.is_object() {
+            *place = Value::Object(Map::new());
+        }
+        place = &mut place[part];
+    }
+    *place = value;
+}
+
+/// As the font is called on this computer, in any case.
+pub fn font_name(client: &mut Client, wanted: &str) -> Result<String, Problem> {
+    let fonts: Vec<String> = client.get(Call::Fonts)?;
+    let mut all = fonts.into_iter();
+    all.find(|font| font.to_lowercase() == wanted.to_lowercase())
+        .ok_or_else(|| format!("there is no font {wanted}, see usrdeckctl fonts").into())
+}
+
+/// Limits that the types do not have.
+fn check(settings: &Settings) -> Result<(), String> {
+    if !RATES.contains(&settings.pictures_per_second) {
+        let rates = RATES.map(|rate| rate.to_string()).join(", ");
+        return Err(format!("pictures_per_second takes {rates}"));
+    }
+    if !(20..=100).contains(&settings.busy_limit) {
+        return Err("busy_limit takes 20 to 100".into());
+    }
+    Ok(())
+}
+
+fn known(name: &str) -> Result<String, String> {
+    // Settings of one deck, by its serial number.
+    if name.starts_with("decks.") && name.ends_with(".font") && name.split('.').count() == 3 {
+        return Ok(name.into());
+    }
+    let plain = |name: &str| name.to_lowercase().replace('-', "_");
+    let names = names();
+    let found = names.iter().find(|known| plain(known) == plain(name));
+    found
+        .cloned()
+        .ok_or_else(|| format!("there is no setting {name}. There are {}", names.join(", ")))
+}
+
+/// The first reading of the text that the settings accept.
+fn set(settings: &Settings, name: &str, text: &str) -> Result<Settings, String> {
+    let default = serde_json::to_value(Settings::default()).unwrap_or_default();
+    let default = flat(&default).into_iter().find(|(known, _)| known == name);
+    let is_switch = default.is_some_and(|(_, value)| value.is_boolean());
+    let is_color = name.ends_with("accent") || name.ends_with("color");
+    let values = if is_switch {
+        let value = switch(text).ok_or_else(|| format!("{name} takes on or off, not {text}"))?;
+        vec![value.into()]
+    } else if is_color {
+        let color = color(text);
+        vec![
+            color
+                .ok_or_else(|| format!("{name} takes a color such as #3fd15f, not {text}"))?
+                .into(),
+        ]
+    } else {
+        let number = serde_json::from_str::<Value>(text).ok();
+        let text = Value::from(text);
+        number
+            .filter(Value::is_number)
+            .into_iter()
+            .chain([text])
+            .collect()
+    };
+    let mut problem = String::new();
+    for value in values {
+        let mut changed = serde_json::to_value(settings).map_err(|error| error.to_string())?;
+        put(&mut changed, name, value);
+        match serde_json::from_value(changed) {
+            Ok(settings) => return check(&settings).map(|()| settings),
+            // serde lists the allowed values.
+            Err(error) => problem = format!("{name}: {error}"),
+        }
+    }
+    Err(problem)
+}
+
+pub fn settings(cli: &Cli, client: &mut Client, command: &SettingsCommand) -> Result<(), Problem> {
+    let settings: Settings = client.get(Call::Settings)?;
+    let value = json(&settings)?;
+    let all = flat(&value);
+    match command {
+        SettingsCommand::List => {
+            let width = all.iter().map(|(name, _)| name.len()).max().unwrap_or(0);
+            let lines = all
+                .iter()
+                .map(|(name, value)| format!("{name:<width$}  {}", plain(value)));
+            let text: Vec<_> = lines.collect();
+            print(cli, &value, &text.join("\n"))
+        }
+        SettingsCommand::Get { name } => {
+            let name = known(name)?;
+            let value = all.iter().find(|(own, _)| *own == name);
+            let value = value.map_or(Value::Null, |(_, value)| value.clone());
+            print(cli, &json!({ (name.as_str()): value }), &plain(&value))
+        }
+        SettingsCommand::Set { name, value } => {
+            let name = known(name)?;
+            let is_font = name == "font" || name.ends_with(".font");
+            let value = if is_font {
+                &font_name(client, value)?
+            } else {
+                value
+            };
+            let settings = set(&settings, &name, value)?;
+            crate::done(cli, client, Call::SaveSettings(settings))
+        }
+        SettingsCommand::Reset { name } => {
+            let name = known(name)?;
+            let default = flat(&json(Settings::default())?);
+            let default = default.into_iter().find(|(own, _)| *own == name);
+            let mut changed = value;
+            put(
+                &mut changed,
+                &name,
+                default.map_or(Value::Null, |(_, value)| value),
+            );
+            let settings: Settings = serde_json::from_value(changed)
+                .map_err(|error| Problem::Failed(error.to_string()))?;
+            crate::done(cli, client, Call::SaveSettings(settings))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_are_checked() {
+        let settings = Settings::default();
+        let set = |name: &str, text: &str| set(&settings, &known(name).unwrap(), text);
+        assert!(!set("tray", "off").unwrap().tray);
+        assert!(set("tray", "maybe").is_err());
+        let accent = set("accent", "#F0A").unwrap().accent;
+        assert_eq!(accent.as_deref(), Some("#ff00aa"));
+        assert!(set("accent", "red").is_err());
+        let changed = set("units.temperature", "celsius").unwrap();
+        assert_eq!(json(&changed).unwrap()["units"]["temperature"], "celsius");
+        let error = set("units.temperature", "kelvin").unwrap_err();
+        assert!(error.contains("fahrenheit"), "{error}");
+        assert!(set("slow-when-busy", "on").unwrap().slow_when_busy);
+        assert!(set("pictures_per_second", "17").is_err());
+        assert_eq!(set("busy_limit", "70").unwrap().busy_limit, 70);
+        assert!(set("busy_limit", "5").is_err());
+        assert!(set("busy_limit", "x").is_err());
+        let decks = set("decks.AB1.font", "Inter").unwrap().decks;
+        assert_eq!(decks["AB1"].font.as_deref(), Some("Inter"));
+        assert!(known("nothing").is_err());
+        assert_eq!(known("Units.Data").unwrap(), "units.data");
+    }
+}

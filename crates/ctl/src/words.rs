@@ -3,10 +3,20 @@
 
 //! Answers and events for people. Keys and dials count from 1.
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
+use serde_json::Value;
+use usrdeck_core::action::{ActionInfo, Place};
+use usrdeck_core::deck::{DeckDetails, DeckStatus};
 use usrdeck_core::ipc::{Event, Input, PluginInfo, Status};
-use usrdeck_core::model::{Item, Profile};
+use usrdeck_core::model::{Gesture, Item, Page, Profile, Widget};
+use usrdeck_core::show::Show;
+use usrdeck_core::stats::{Statistics, meters};
+
+use crate::cli::ChangeName;
+use crate::spot::{Spot, name_of};
+use crate::values::{allowed, plain};
 
 fn count(index: u8) -> u32 {
     u32::from(index) + 1
@@ -34,8 +44,92 @@ pub fn status(status: &Status, profiles: &[Profile]) -> String {
     text
 }
 
+/// A star marks the one that the other commands are about.
+pub fn decks(decks: &[DeckStatus]) -> String {
+    if decks.is_empty() {
+        return "No deck is connected.".into();
+    }
+    let lines = decks.iter().map(|status| {
+        let mark = if status.is_chosen { '*' } else { ' ' };
+        let problem = status.problem.as_ref();
+        let problem = problem.map_or(String::new(), |problem| format!(": {problem}"));
+        format!("{mark} {}  {}{problem}", status.deck.name, status.deck.id)
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+pub fn deck(details: &DeckDetails) -> String {
+    let (deck, facts, traffic) = (&details.deck, &details.facts, &details.traffic);
+    let mut lines = Vec::new();
+    let mut add = |name: &str, value: String| lines.push(format!("{name:<14}  {value}"));
+    add("Name", deck.name.clone());
+    add("Serial number", deck.id.clone());
+    if let Some(firmware) = &facts.firmware {
+        add("Firmware", firmware.clone());
+    }
+    let size = format!("{} x {}, {} pixels", deck.columns, deck.rows, deck.key_size);
+    add("Keys", size);
+    if deck.touch_keys > 0 {
+        add("Touch keys", deck.touch_keys.to_string());
+    }
+    add("Dials", deck.dials.to_string());
+    if let Some((width, height)) = deck.strip {
+        add("Touch strip", format!("{width} x {height} pixels"));
+    }
+    let formats = [
+        ("Key pictures", &facts.key_format),
+        ("Strip pictures", &facts.strip_format),
+    ];
+    for (name, format) in formats {
+        if let Some(format) = format {
+            add(name, format.to_string());
+        }
+    }
+    if let Some(usb) = &facts.usb {
+        add("USB id", format!("{:04x}:{:04x}", usb.vendor, usb.product));
+        add("USB name", format!("{} {}", usb.manufacturer, usb.name));
+        add(
+            "USB device",
+            format!("{}, interface {}", usb.device, usb.interface),
+        );
+        if let Some(port) = &usb.port {
+            add("USB port", port.clone());
+        }
+        if let Some(speed) = usb.speed {
+            add("USB speed", format!("{speed} Mbit/s"));
+        }
+    }
+    let slowed = if details.is_slowed {
+        ", because the computer is busy"
+    } else {
+        ""
+    };
+    let (now, limit) = (traffic.pictures_per_second, details.limit);
+    add(
+        "Pictures",
+        format!("{now} a second, at most {limit} of a part{slowed}"),
+    );
+    if let Some(processor) = details.processor {
+        add("Processor", format!("{processor} % busy"));
+    }
+    let (pictures, size, dropped) = (traffic.pictures, traffic.bytes / 1024, traffic.dropped);
+    add(
+        "Sent",
+        format!("{pictures} pictures, {size} KiB, {dropped} replaced before their turn"),
+    );
+    let (average, longest) = (traffic.average_ms, traffic.longest_ms);
+    add(
+        "Time for one",
+        format!("{average:.1} ms, at most {longest:.1} ms"),
+    );
+    if let Some(error) = &traffic.last_error {
+        add("Last problem", error.clone());
+    }
+    lines.join("\n")
+}
+
 /// A star marks the open one.
-pub fn list<'a>(entries: impl IntoIterator<Item = (&'a str, &'a str)>, open: &str) -> String {
+pub fn list<'a>(entries: impl IntoIterator<Item = (&'a str, String)>, open: &str) -> String {
     let entries: Vec<_> = entries.into_iter().collect();
     let width = entries.iter().map(|(_, name)| name.chars().count()).max();
     let width = width.unwrap_or_default();
@@ -46,38 +140,289 @@ pub fn list<'a>(entries: impl IntoIterator<Item = (&'a str, &'a str)>, open: &st
     lines.collect::<Vec<_>>().join("\n")
 }
 
-pub fn profile(profile: &Profile) -> String {
-    let title = |item: &Item| match &item.look.title {
+/// Keys or dials as people count them.
+pub fn counted(indexes: &[u8]) -> Vec<u32> {
+    indexes.iter().map(|index| count(*index)).collect()
+}
+
+fn joined(indexes: &[u8]) -> String {
+    let numbers = counted(indexes).into_iter();
+    numbers
+        .map(|number| number.to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub fn place(place: Place) -> &'static str {
+    match place {
+        Place::Key => "a key",
+        Place::Dial => "a dial",
+        Place::Strip => "the strip",
+    }
+}
+
+fn title(item: &Item) -> String {
+    match &item.look.title {
         Some(title) => format!("{} ({})", item.action, title.replace('\n', " ")),
         None => item.action.clone(),
-    };
+    }
+}
+
+fn dials(widget: &Widget) -> String {
+    match widget.dials.len() {
+        0 => String::new(),
+        1 => format!(", dial {}", joined(&widget.dials)),
+        _ => format!(", dials {}", joined(&widget.dials)),
+    }
+}
+
+fn row(place: &str, item: &Item, more: &str) -> String {
+    format!("{place:<10}  {}{more}", title(item))
+}
+
+pub fn items(items: &[(Spot, &Item)]) -> String {
+    let lines = items.iter().map(|(spot, item)| {
+        let place = spot.to_string();
+        format!("{}  {}", row(&place, item, ""), item.id)
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+fn places(
+    keys: &BTreeMap<u8, Item>,
+    dials_of: &BTreeMap<u8, Item>,
+    strip: &[Widget],
+) -> Vec<String> {
+    let keys = keys.iter();
+    let keys = keys.map(|(key, item)| row(&Spot::Key(*key).to_string(), item, ""));
+    let own = dials_of.iter();
+    let own = own.map(|(dial, item)| row(&Spot::Dial(*dial).to_string(), item, ""));
+    let widgets = strip.iter().map(|widget| {
+        let more = format!(", {} pixels{}", widget.width, dials(widget));
+        row(&Spot::Strip(widget.x).to_string(), &widget.item, &more)
+    });
+    keys.chain(own).chain(widgets).collect()
+}
+
+fn on_page(page: &Page) -> Vec<String> {
+    let mut lines = places(&page.keys, &page.dials, &page.strip);
+    let background = page.strip_background.iter();
+    lines.extend(background.map(|item| row("background", item, "")));
+    for show in &page.shows {
+        lines.push(format!("Slideshow {}", show_line(show)));
+        lines.extend(slides(show).into_iter().map(|line| format!("  {line}")));
+    }
+    lines
+}
+
+fn slides(show: &Show) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (ix, slide) in show.slides.iter().enumerate() {
+        let picture = slide.picture.as_ref();
+        let picture = picture.map_or(String::new(), |picture| format!(", picture {picture}"));
+        lines.push(format!("Slide {}{picture}", ix + 1));
+        let places = places(&slide.keys, &BTreeMap::new(), &slide.strip).into_iter();
+        lines.extend(places.map(|line| format!("  {line}")));
+    }
+    lines
+}
+
+/// One line about a slideshow.
+pub fn show_line(show: &Show) -> String {
+    let mut parts = Vec::new();
+    if !show.keys.is_empty() {
+        parts.push(format!("keys {}", joined(&show.keys)));
+    }
+    if let Some(strip) = show.strip {
+        parts.push(format!("strip {} to {}", strip.x, strip.range().end));
+    }
+    parts.push(format!("{} slides", show.slides.len()));
+    parts.push(match show.every {
+        Some(every) => format!("every {every} s"),
+        None => "changes by hand".into(),
+    });
+    parts.push(format!(
+        "{} {} ms",
+        ChangeName(show.change.kind).name(),
+        show.change.ms
+    ));
+    format!("{} ({}): {}", name_of(show), show.id, parts.join(", "))
+}
+
+pub fn show(show: &Show) -> String {
+    let lines = [show_line(show)].into_iter().chain(slides(show));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+pub fn profile(profile: &Profile) -> String {
     let mut lines = vec![format!("{} ({})", profile.name, profile.id)];
+    let mut add = |heading: String, page: &Page| {
+        lines.push(format!("\n{heading}"));
+        lines.extend(on_page(page).into_iter().map(|line| format!("  {line}")));
+    };
     for page in &profile.pages {
-        lines.push(format!("\n{} ({})", page.name, page.id));
-        for (key, item) in &page.keys {
-            lines.push(format!("  Key {:<10} {}", count(*key), title(item)));
+        let path = profile.path(&page.id);
+        let names: Vec<_> = path.iter().map(|page| page.name.as_str()).collect();
+        add(format!("{} ({})", names.join(" / "), page.id), page);
+    }
+    if !profile.pinned.is_empty() {
+        add("Pinned to all pages".into(), &profile.pinned);
+    }
+    lines.join("\n")
+}
+
+/// Everything about one item.
+pub fn item(heading: &str, item: &Item, widget: Option<&Widget>, actions: &[ActionInfo]) -> String {
+    let mut lines = vec![heading.to_owned()];
+    if let Some(widget) = widget {
+        let end = widget.x.saturating_add(widget.width);
+        lines.push(format!(
+            "Strip       {} to {end}{}",
+            widget.x,
+            dials(widget)
+        ));
+    }
+    about(item, actions, &mut lines);
+    let gesture = |when: Gesture| match when {
+        Gesture::Press => "Press",
+        Gesture::Turn => "Turn",
+        Gesture::Tap => "Tap",
+        Gesture::Swipe => "Swipe",
+    };
+    let mut part = |heading: String, item: &Item| {
+        let mut own = Vec::new();
+        about(item, actions, &mut own);
+        lines.push(format!("\n{heading}"));
+        lines.extend(own.into_iter().map(|line| format!("  {line}")));
+    };
+    for extra in &item.extras {
+        part(
+            format!("Extra action: {}", gesture(extra.when)),
+            &extra.item,
+        );
+    }
+    if let Some(menu) = &item.menu {
+        for (side, button) in [("left", &menu.left), ("right", &menu.right)] {
+            if let Some(button) = button {
+                part(format!("Menu: {side} button"), button);
+            }
         }
-        for (dial, item) in &page.dials {
-            lines.push(format!("  Dial {:<9} {}", count(*dial), title(item)));
+    }
+    lines.join("\n")
+}
+
+fn about(item: &Item, actions: &[ActionInfo], lines: &mut Vec<String>) {
+    let info = actions.iter().find(|info| info.id == item.action);
+    let name = info.map_or("no running plugin has it", |info| info.name.as_str());
+    lines.push(format!("Action      {} ({name})", item.action));
+    lines.push(format!("Id          {}", item.id));
+    let look = &item.look;
+    let looks = [
+        ("Title", &look.title),
+        ("Icon", &look.icon),
+        ("Color", &look.color),
+        ("Background", &look.background),
+        ("Accent", &look.accent),
+        ("Font", &look.font),
+    ];
+    for (name, value) in looks {
+        if let Some(value) = value {
+            lines.push(format!("{name:<10}  {}", value.replace('\n', "\\n")));
         }
-        for widget in &page.strip {
-            let end = widget.x.saturating_add(widget.width);
-            let place = format!("{} to {end}", widget.x);
-            let dials: Vec<_> = widget.dials.iter().map(|dial| count(*dial)).collect();
-            let dials = match &dials[..] {
-                [] => String::new(),
-                [dial] => format!(", dial {dial}"),
-                dials => format!(
-                    ", dials {}",
-                    dials
-                        .iter()
-                        .map(u32::to_string)
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                ),
-            };
-            lines.push(format!("  Strip {place:<8} {}{dials}", title(&widget.item)));
+    }
+    if look.hide_title {
+        lines.push("Title       hidden".into());
+    }
+    if let Value::Object(settings) = &item.settings {
+        for (name, value) in settings {
+            lines.push(format!("Setting     {name}={}", plain(value)));
         }
+    }
+}
+
+pub fn actions<'a>(actions: impl Iterator<Item = &'a ActionInfo>) -> String {
+    let actions: Vec<_> = actions.collect();
+    let width = actions.iter().map(|info| info.id.len()).max().unwrap_or(0);
+    let lines = actions
+        .iter()
+        .map(|info| format!("{:<width$}  {}: {}", info.id, info.category, info.name));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+pub fn action(info: &ActionInfo) -> String {
+    let places = info.places.iter().map(|own| place(*own));
+    let mut lines = vec![format!("{} ({})", info.name, info.id)];
+    if !info.note.is_empty() {
+        lines.push(info.note.clone());
+    }
+    let places = places.collect::<Vec<_>>().join(", ");
+    lines.push(format!("Fits on {places}"));
+    if info.menu.is_some() {
+        lines.push("Suggests buttons for item menu suggested".into());
+    }
+    if info.settings_page.is_some() {
+        lines.push("Has a settings page, see plugin settings".into());
+    }
+    let width = info.fields.iter().map(|field| field.key.len()).max();
+    let width = width.unwrap_or(0);
+    for field in &info.fields {
+        let default = match &field.default {
+            Value::Null => String::new(),
+            Value::String(text) if text.is_empty() => String::new(),
+            value => format!(", {} by default", plain(value)),
+        };
+        lines.push(format!(
+            "  {:<width$}  {}: {}{default}",
+            field.key,
+            field.label,
+            allowed(field)
+        ));
+    }
+    lines.join("\n")
+}
+
+pub fn statistics(statistics: &Statistics) -> String {
+    let total = statistics.year.total();
+    let mut lines = Vec::new();
+    if !statistics.is_on {
+        lines.push("It does not count now. usrdeckctl settings set statistics on".to_owned());
+    }
+    if statistics.year.days.is_empty() {
+        lines.push(format!("There is nothing from {}.", statistics.year.year));
+        return lines.join("\n");
+    }
+    let (hours, minutes) = (total.on / 3600, total.on / 60 % 60);
+    lines.push(format!(
+        "Year           {}, {} days",
+        statistics.year.year,
+        statistics.year.days.len()
+    ));
+    lines.push(format!("Connected      {hours} h {minutes} min"));
+    lines.push(format!("Key presses    {}", total.key_presses()));
+    lines.push(format!(
+        "Dials          {} steps, about {:.1} m",
+        total.steps(),
+        meters(total.steps())
+    ));
+    lines.push(format!("Taps           {}", total.all_taps()));
+    lines.push(format!("Swipes         {}", total.swipes));
+    let mut keys: Vec<_> = total.keys.iter().collect();
+    keys.sort_by_key(|(_, presses)| std::cmp::Reverse(**presses));
+    for (key, presses) in keys.into_iter().take(5) {
+        lines.push(format!("{:<13}  {presses}", Spot::Key(*key).to_string()));
+    }
+    for (dial, used) in &total.dials {
+        lines.push(format!(
+            "{:<13}  {} turns, {} presses",
+            Spot::Dial(*dial).to_string(),
+            used.turns,
+            used.presses
+        ));
+    }
+    let mut actions: Vec<_> = total.actions.iter().collect();
+    actions.sort_by_key(|(_, uses)| std::cmp::Reverse(**uses));
+    for (action, uses) in actions.into_iter().take(10) {
+        lines.push(format!("{action}  {uses}"));
     }
     lines.join("\n")
 }
@@ -119,6 +464,9 @@ pub fn event(event: &Event) -> Option<String> {
         Event::Actions(actions) => format!("{} actions available", actions.len()),
         Event::Picture { .. } => return None,
         Event::Input(input) => words(*input),
+        Event::Decks(decks) => format!("{} decks connected", decks.len()),
+        Event::Settings(_) => "Settings saved".into(),
+        Event::Slide { show, index } => format!("Slide {} of {show}", index + 1),
         Event::Failed { item, message } => format!("Failed: {message} ({item})"),
     })
 }
@@ -144,7 +492,7 @@ mod tests {
 
     #[test]
     fn marks_the_open_one() {
-        let text = list([("a", "Games"), ("b", "OBS")], "b");
+        let text = list([("a", "Games".into()), ("b", "OBS".into())], "b");
         assert_eq!(text, "  Games  a\n* OBS    b");
     }
 

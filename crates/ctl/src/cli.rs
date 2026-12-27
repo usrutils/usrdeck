@@ -4,10 +4,18 @@
 //! What usrdeckctl understands.
 
 use std::path::PathBuf;
+use std::str::FromStr;
 use std::sync::LazyLock;
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::builder::PossibleValue;
+use clap::{Args, Parser, Subcommand, ValueEnum, ValueHint};
 use usrdeck_convert::Format;
+use usrdeck_core::action::Place;
+use usrdeck_core::model;
+use usrdeck_core::show::ChangeKind;
+
+use crate::complete;
+use crate::spot::Spot;
 
 fn version() -> &'static str {
     static VERSION: LazyLock<String> =
@@ -34,6 +42,9 @@ pub struct Cli {
     /// Print JSON for other programs, also for errors
     #[arg(long, global = true)]
     pub json: bool,
+    /// Another deck than the first one, by name or serial number
+    #[arg(long, global = true, add = complete::decks())]
+    pub deck: Option<String>,
     #[command(subcommand)]
     pub command: Command,
 }
@@ -42,12 +53,41 @@ pub struct Cli {
 pub enum Command {
     /// Show the deck, the open profile and the brightness
     Status,
-    /// List, show or switch profiles
+    /// List the decks, or show everything about one
+    #[command(subcommand)]
+    Deck(DeckCommand),
+    /// List, show, switch and change profiles
     #[command(subcommand)]
     Profile(ProfileCommand),
-    /// List or switch pages of the open profile
+    /// List, switch and change pages
     #[command(subcommand)]
     Page(PageCommand),
+    /// Put actions on keys, dials and the touch strip, and change them
+    #[command(subcommand, after_help = PLACES)]
+    Item(ItemCommand),
+    /// List the actions that can be on the deck, and show their settings
+    #[command(subcommand)]
+    Action(ActionCommand),
+    /// Places of the deck that take turns in showing several things
+    #[command(subcommand)]
+    Slideshow(SlideshowCommand),
+    /// Switch and change the slides of a slideshow
+    #[command(subcommand)]
+    Slide(SlideCommand),
+    /// Add, list and clean up your own pictures
+    #[command(subcommand)]
+    Picture(PictureCommand),
+    /// Add and remove icon packs, and find icons
+    #[command(subcommand)]
+    Icons(IconsCommand),
+    /// List the fonts for looks and settings
+    Fonts,
+    /// Show or change the settings of the daemon
+    #[command(subcommand)]
+    Settings(SettingsCommand),
+    /// Show how the deck was used. It counts only when the setting "statistics" is on
+    #[command(subcommand)]
+    Statistics(StatisticsCommand),
     /// Show or change the brightness
     Brightness {
         /// Percent, or a change such as +10 or -10
@@ -96,20 +136,27 @@ pub enum Command {
     Plugin(PluginCommand),
     /// Write a profile to a file
     Export {
+        #[arg(add = complete::profiles())]
         profile: String,
+        #[arg(value_hint = ValueHint::FilePath)]
         file: PathBuf,
         /// Guessed from the ending of the file when it is left out
         #[arg(long, short, value_enum)]
         format: Option<ExportFormat>,
     },
     /// Add the profiles of a file or folder: usrdeck, OpenDeck, mandoDeck or .streamDeckProfile
-    Import { path: PathBuf },
+    Import {
+        #[arg(value_hint = ValueHint::AnyPath)]
+        path: PathBuf,
+    },
     /// Print what happens until Ctrl+C
     Watch {
         /// With --json, also print the pictures as PNG in Base64
         #[arg(long)]
         pictures: bool,
     },
+    /// List the crash reports of all usrdeck programs. This works without the daemon
+    Crashes,
     /// Stop the daemon
     Quit,
     /// Print the completions for a shell
@@ -119,26 +166,605 @@ pub enum Command {
     },
 }
 
+const PLACES: &str = "\
+Places are written like this:
+  key3      The third key, from the top left
+  dial2     The second dial
+  strip200  The widget at 200 pixels from the left of the touch strip. A new widget starts there
+  background
+            Behind the whole strip
+An id works too, wherever the item is. Extra actions and menu buttons have only an id.
+
+Without --profile and --page it is the page that is open.";
+
+#[derive(Debug, Subcommand)]
+pub enum PictureCommand {
+    /// Keep a copy of a picture and print its name for looks and slides
+    Add { file: PathBuf },
+    /// List the pictures that usrdeck keeps
+    List,
+    /// Count the pictures that no profile uses. New ones stay for an hour
+    Clean {
+        /// Delete them
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum IconsCommand {
+    /// Add a folder, a ZIP file or an Iconify set
+    Add {
+        source: PathBuf,
+        /// If there is a pack with this name already
+        #[arg(long)]
+        replace: bool,
+    },
+    /// List the packs that you added
+    List,
+    /// Delete a pack that you added
+    Remove {
+        /// The first word of its line in the list
+        family: String,
+    },
+    /// List the icons of a pack
+    Find {
+        /// Such as ph-bold
+        pack: String,
+        /// Only names with these words
+        search: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DeckCommand {
+    /// List the decks that are plugged in
+    List,
+    /// Show the size, the connection and the speed of the deck
+    Info,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum ProfileCommand {
     /// List all profiles
     List,
     /// Show what is on the pages of a profile, or of the open one
-    Show { profile: Option<String> },
+    Show {
+        #[arg(add = complete::profiles())]
+        profile: Option<String>,
+    },
     /// Open a profile
-    Switch { profile: String },
+    Switch {
+        #[arg(add = complete::profiles())]
+        profile: String,
+    },
+    /// Add a profile with one empty page, and print its id
+    New { name: String },
+    /// Give a profile another name
+    Rename {
+        #[arg(add = complete::profiles())]
+        profile: String,
+        name: String,
+    },
+    /// Copy a profile with everything in it, and print the id of the copy
+    Duplicate {
+        #[arg(add = complete::profiles())]
+        profile: String,
+        /// The name of the copy
+        name: Option<String>,
+    },
+    /// Delete a profile. The last one stays
+    Delete {
+        #[arg(add = complete::profiles())]
+        profile: String,
+    },
+}
+
+#[derive(Args, Debug, Default)]
+pub struct InProfile {
+    /// Another profile than the open one
+    #[arg(long, value_name = "PROFILE", add = complete::profiles())]
+    pub profile: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum PageCommand {
-    /// List the pages of the open profile
-    List,
-    /// Open a page
-    Switch { page: String },
+    /// List the pages
+    List {
+        #[command(flatten)]
+        at: InProfile,
+    },
+    /// Open a page of the open profile
+    Switch {
+        #[arg(add = complete::pages())]
+        page: String,
+    },
     /// Open the next page. After the last one comes the first
     Next,
     /// Open the page before this one
     Previous,
+    /// Go out of a folder, to the page that it is on
+    Parent,
+    /// Add an empty page, and print its id
+    New {
+        name: Option<String>,
+        /// Make it a folder on this page
+        #[arg(long = "in", value_name = "PAGE", add = complete::pages())]
+        inside: Option<String>,
+        #[command(flatten)]
+        at: InProfile,
+    },
+    /// Give a page another name
+    Rename {
+        #[arg(add = complete::pages())]
+        page: String,
+        name: String,
+        #[command(flatten)]
+        at: InProfile,
+    },
+    /// Copy a page with everything on it, and print the id of the copy
+    Duplicate {
+        #[arg(add = complete::pages())]
+        page: String,
+        /// The name of the copy
+        name: Option<String>,
+        #[command(flatten)]
+        at: InProfile,
+    },
+    /// Move a page to another position or folder
+    Move {
+        #[arg(add = complete::pages())]
+        page: String,
+        /// Among the pages next to it, from 1. Without it the page goes to the end
+        #[arg(value_parser = clap::value_parser!(u16).range(1..))]
+        position: Option<u16>,
+        /// Make it a folder on this page
+        #[arg(long = "in", value_name = "PAGE", add = complete::pages(), conflicts_with = "out")]
+        inside: Option<String>,
+        /// Take it out of all folders
+        #[arg(long)]
+        out: bool,
+        #[command(flatten)]
+        at: InProfile,
+    },
+    /// Delete a page. The last one stays
+    Delete {
+        #[arg(add = complete::pages())]
+        page: String,
+        /// Also delete the folders on it
+        #[arg(long)]
+        with_folders: bool,
+        #[command(flatten)]
+        at: InProfile,
+    },
+}
+
+#[derive(Args, Clone, Debug, Default)]
+pub struct OnPage {
+    /// Another profile than the open one
+    #[arg(long, value_name = "PROFILE", add = complete::profiles())]
+    pub profile: Option<String>,
+    /// Another page than the open one
+    #[arg(long, value_name = "PAGE", add = complete::pages(), conflicts_with = "pinned")]
+    pub page: Option<String>,
+    /// What is pinned to all pages
+    #[arg(long)]
+    pub pinned: bool,
+}
+
+/// Where a place such as `key3` is.
+#[derive(Args, Clone, Debug, Default)]
+pub struct Where {
+    #[command(flatten)]
+    pub page: OnPage,
+    /// In a slideshow of the page
+    #[arg(long, value_name = "SLIDESHOW", add = complete::slideshows(), requires = "slide")]
+    pub slideshow: Option<String>,
+    /// The number of the slide, from 1
+    #[arg(long, value_name = "NUMBER", requires = "slideshow",
+          value_parser = clap::value_parser!(u16).range(1..))]
+    pub slide: Option<u16>,
+}
+
+/// Where a moved or copied item goes. Without all of this it stays on its page or slide.
+#[derive(Args, Clone, Debug, Default)]
+pub struct Target {
+    /// To another page of the profile
+    #[arg(long, value_name = "PAGE", add = complete::pages(), conflicts_with = "to_pinned")]
+    pub to_page: Option<String>,
+    /// Pin it to all pages
+    #[arg(long)]
+    pub to_pinned: bool,
+    /// Into a slideshow
+    #[arg(long, value_name = "SLIDESHOW", add = complete::slideshows(), requires = "to_slide")]
+    pub to_slideshow: Option<String>,
+    /// The number of the slide, from 1
+    #[arg(long, value_name = "NUMBER", requires = "to_slideshow",
+          value_parser = clap::value_parser!(u16).range(1..))]
+    pub to_slide: Option<u16>,
+}
+
+/// How a new action is set up.
+#[derive(Args, Clone, Debug, Default)]
+pub struct New {
+    /// Its settings, such as step=5. `action show` lists them
+    #[arg(value_name = "NAME=VALUE", value_parser = pair, add = complete::fields())]
+    pub settings: Vec<Pair>,
+    /// Its look, such as title=Hello. Can be used several times
+    #[arg(long, value_name = "NAME=VALUE", value_parser = pair, add = complete::looks())]
+    pub look: Vec<Pair>,
+    /// Take settings and actions that no running plugin has. Values are JSON or text
+    #[arg(long)]
+    pub unchecked: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ItemCommand {
+    /// List what is on the page
+    List {
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Show one item with its settings, look, extra actions and menu
+    Show {
+        #[arg(add = complete::places())]
+        place: Spot,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Put an action on a key, a dial or the touch strip, and print its id
+    Add {
+        #[arg(add = complete::places())]
+        place: Spot,
+        #[arg(add = complete::actions())]
+        action: String,
+        #[command(flatten)]
+        new: New,
+        /// Width on the strip
+        #[arg(long, value_name = "PIXELS")]
+        width: Option<u32>,
+        /// The dials that belong to the widget, such as 1,2, or none. Without this it gets the
+        /// free ones below it
+        #[arg(long)]
+        dials: Option<Numbers>,
+        /// Take away what is there
+        #[arg(long)]
+        replace: bool,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Move an item. Two items change places
+    Move {
+        #[arg(add = complete::places())]
+        from: Spot,
+        #[arg(add = complete::places())]
+        to: Spot,
+        #[command(flatten)]
+        target: Target,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Copy an item, and print the id of the copy
+    Copy {
+        #[arg(add = complete::places())]
+        from: Spot,
+        #[arg(add = complete::places())]
+        to: Spot,
+        /// Take away what is there
+        #[arg(long)]
+        replace: bool,
+        #[command(flatten)]
+        target: Target,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Take items off the deck
+    Remove {
+        #[arg(required = true, add = complete::places())]
+        places: Vec<Spot>,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Change settings, such as step=5. `action show` lists them
+    Set {
+        #[arg(add = complete::places())]
+        place: Spot,
+        #[arg(value_name = "NAME=VALUE", value_parser = pair, add = complete::fields())]
+        settings: Vec<Pair>,
+        /// Put a setting back to its default. Can be used several times
+        #[arg(long, value_name = "NAME")]
+        reset: Vec<String>,
+        /// Take settings that the action does not name. Values are JSON or text
+        #[arg(long)]
+        unchecked: bool,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Change the title, the icon and the colors, such as title=Hello
+    ///
+    /// The names are title, icon, color, background, accent, font and hide-title. An icon is
+    /// pack:name, such as ph-bold:play, or a picture file. Colors are #rrggbb.
+    Look {
+        #[arg(add = complete::places())]
+        place: Spot,
+        #[arg(value_name = "NAME=VALUE", value_parser = pair, add = complete::looks())]
+        looks: Vec<Pair>,
+        /// Leave this to the action again. Can be used several times
+        #[arg(long, value_name = "NAME")]
+        reset: Vec<String>,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Change the left edge, the width and the dials of a widget
+    Resize {
+        #[arg(add = complete::places())]
+        place: Spot,
+        /// Left edge
+        #[arg(long, value_name = "PIXELS")]
+        x: Option<u32>,
+        #[arg(long, value_name = "PIXELS")]
+        width: Option<u32>,
+        /// Such as 1,2, or none
+        #[arg(long)]
+        dials: Option<Numbers>,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Own actions for pressing, turning, tapping and swiping
+    #[command(subcommand)]
+    Extra(ExtraCommand),
+    /// The buttons that come up when somebody holds a finger on a widget
+    #[command(subcommand)]
+    Menu(MenuCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ExtraCommand {
+    /// Add an action to a dial or widget, and print its id
+    ///
+    /// It replaces what the item itself does with this gesture. Several actions for one gesture
+    /// all run. Change them later with `item set` and the id.
+    Add {
+        #[arg(add = complete::places())]
+        place: Spot,
+        gesture: Gesture,
+        #[arg(add = complete::actions())]
+        action: String,
+        #[command(flatten)]
+        new: New,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Change the order of the actions for one gesture
+    Move {
+        id: String,
+        /// From 1
+        #[arg(value_parser = clap::value_parser!(u16).range(1..))]
+        position: u16,
+    },
+    /// Remove an extra action
+    Remove { id: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MenuCommand {
+    /// Put an action on a button, and print its id. The button in the middle closes the menu
+    ///
+    /// Give it an icon and a title with --look, or later with `item look` and the id.
+    Set {
+        #[arg(add = complete::places())]
+        place: Spot,
+        side: Side,
+        #[arg(add = complete::actions())]
+        action: String,
+        #[command(flatten)]
+        new: New,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Use the buttons that the action of the widget suggests
+    Suggested {
+        #[arg(add = complete::places())]
+        place: Spot,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Remove one button, or the whole menu
+    Remove {
+        #[arg(add = complete::places())]
+        place: Spot,
+        side: Option<Side>,
+        #[command(flatten)]
+        at: Where,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ActionCommand {
+    /// List all actions, or those with a text in their name, id or category
+    List {
+        search: Option<String>,
+        /// Only those that fit there
+        #[arg(long)]
+        place: Option<Kind>,
+    },
+    /// Show the settings of an action and their values
+    Show {
+        #[arg(add = complete::actions())]
+        action: String,
+    },
+}
+
+/// What a slideshow is like.
+#[derive(Args, Clone, Debug, Default)]
+pub struct ShowOptions {
+    /// Its keys, such as 1,2,5, or none
+    #[arg(long)]
+    pub keys: Option<Numbers>,
+    /// Its part of the strip. A width of 0 is none
+    #[arg(long, num_args = 2, value_names = ["X", "WIDTH"])]
+    pub strip: Option<Vec<u32>>,
+    /// Seconds until the next slide. With 0 it changes only by hand
+    #[arg(long, value_name = "SECONDS")]
+    pub every: Option<u32>,
+    /// How one slide becomes the next
+    #[arg(long)]
+    pub change: Option<ChangeName>,
+    /// How long that takes, in milliseconds
+    #[arg(long, value_name = "MS", value_parser = clap::value_parser!(u32).range(0..=2000))]
+    pub ms: Option<u32>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SlideshowCommand {
+    /// List the slideshows of the page
+    List {
+        #[command(flatten)]
+        at: OnPage,
+    },
+    /// Show what is on the slides
+    Show {
+        #[arg(add = complete::slideshows())]
+        slideshow: String,
+        #[command(flatten)]
+        at: OnPage,
+    },
+    /// Make a slideshow, and print its id. What is in its places goes on the first slide
+    New {
+        name: Option<String>,
+        #[command(flatten)]
+        options: ShowOptions,
+        /// How many slides it starts with
+        #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u16).range(1..=100))]
+        slides: u16,
+        #[command(flatten)]
+        at: OnPage,
+    },
+    /// Change a slideshow
+    Set {
+        #[arg(add = complete::slideshows())]
+        slideshow: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[command(flatten)]
+        options: ShowOptions,
+        #[command(flatten)]
+        at: OnPage,
+    },
+    /// Delete a slideshow with its slides
+    Delete {
+        #[arg(add = complete::slideshows())]
+        slideshow: String,
+        /// Leave what is on this slide on the page
+        #[arg(long, value_name = "SLIDE", value_parser = clap::value_parser!(u16).range(1..))]
+        keep: Option<u16>,
+        #[command(flatten)]
+        at: OnPage,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SlideCommand {
+    /// Show the next slide on the deck, of one slideshow or of all on the open page
+    Next {
+        #[arg(add = complete::slideshows())]
+        slideshow: Option<String>,
+    },
+    /// Show the slide before this one
+    Previous {
+        #[arg(add = complete::slideshows())]
+        slideshow: Option<String>,
+    },
+    /// Show the slide with this number, from 1
+    Switch {
+        #[arg(value_parser = clap::value_parser!(u32).range(1..))]
+        slide: u32,
+        #[arg(add = complete::slideshows())]
+        slideshow: Option<String>,
+    },
+    /// Add a slide at the end
+    New {
+        #[arg(add = complete::slideshows())]
+        slideshow: String,
+        /// One picture over all places of the slideshow
+        #[arg(long, value_hint = ValueHint::FilePath)]
+        picture: Option<PathBuf>,
+        #[command(flatten)]
+        at: OnPage,
+    },
+    /// Copy a slide. The copy comes after it
+    Duplicate {
+        #[arg(add = complete::slideshows())]
+        slideshow: String,
+        #[arg(value_parser = clap::value_parser!(u16).range(1..))]
+        slide: u16,
+        #[command(flatten)]
+        at: OnPage,
+    },
+    /// Move a slide to another position
+    Move {
+        #[arg(add = complete::slideshows())]
+        slideshow: String,
+        #[arg(value_parser = clap::value_parser!(u16).range(1..))]
+        slide: u16,
+        #[arg(value_parser = clap::value_parser!(u16).range(1..))]
+        position: u16,
+        #[command(flatten)]
+        at: OnPage,
+    },
+    /// Set the picture of a slide. Without a file it is taken away
+    Picture {
+        #[arg(add = complete::slideshows())]
+        slideshow: String,
+        #[arg(value_parser = clap::value_parser!(u16).range(1..))]
+        slide: u16,
+        #[arg(value_hint = ValueHint::FilePath)]
+        picture: Option<PathBuf>,
+        #[command(flatten)]
+        at: OnPage,
+    },
+    /// Delete a slide. The last one stays
+    Delete {
+        #[arg(add = complete::slideshows())]
+        slideshow: String,
+        #[arg(value_parser = clap::value_parser!(u16).range(1..))]
+        slide: u16,
+        #[command(flatten)]
+        at: OnPage,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SettingsCommand {
+    /// List all settings and their values
+    List,
+    /// Print one setting
+    Get {
+        #[arg(add = complete::settings())]
+        name: String,
+    },
+    /// Change a setting. Switches take on and off
+    Set {
+        #[arg(add = complete::settings())]
+        name: String,
+        value: String,
+    },
+    /// Put a setting back to its default
+    Reset {
+        #[arg(add = complete::settings())]
+        name: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum StatisticsCommand {
+    /// Show the numbers of a year
+    Show {
+        /// Without it this year
+        year: Option<i16>,
+    },
+    /// Delete the statistics of all years
+    Delete,
 }
 
 #[derive(Debug, Subcommand)]
@@ -147,6 +773,122 @@ pub enum PluginCommand {
     List,
     /// Stop all plugins and start the ones that are installed now
     Reload,
+    /// Open the settings page that a plugin has for an item
+    Settings {
+        #[arg(add = complete::places())]
+        place: Spot,
+        #[command(flatten)]
+        at: Where,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Gesture {
+    Press,
+    Turn,
+    Tap,
+    Swipe,
+}
+
+impl From<Gesture> for model::Gesture {
+    fn from(gesture: Gesture) -> Self {
+        match gesture {
+            Gesture::Press => Self::Press,
+            Gesture::Turn => Self::Turn,
+            Gesture::Tap => Self::Tap,
+            Gesture::Swipe => Self::Swipe,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Kind {
+    Key,
+    Dial,
+    Strip,
+}
+
+impl From<Kind> for Place {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Key => Self::Key,
+            Kind::Dial => Self::Dial,
+            Kind::Strip => Self::Strip,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChangeName(pub ChangeKind);
+
+impl ChangeName {
+    /// As in the profile files.
+    pub fn name(self) -> &'static str {
+        match self.0 {
+            ChangeKind::None => "none",
+            ChangeKind::Fade => "fade",
+            ChangeKind::SlideLeft => "slide-left",
+            ChangeKind::SlideRight => "slide-right",
+            ChangeKind::SlideUp => "slide-up",
+            ChangeKind::SlideDown => "slide-down",
+            ChangeKind::Cover => "cover",
+            ChangeKind::KeyByKey => "key-by-key",
+        }
+    }
+}
+
+impl ValueEnum for ChangeName {
+    fn value_variants<'a>() -> &'a [Self] {
+        const ALL: [ChangeName; 8] = [
+            ChangeName(ChangeKind::None),
+            ChangeName(ChangeKind::Fade),
+            ChangeName(ChangeKind::SlideLeft),
+            ChangeName(ChangeKind::SlideRight),
+            ChangeName(ChangeKind::SlideUp),
+            ChangeName(ChangeKind::SlideDown),
+            ChangeName(ChangeKind::Cover),
+            ChangeName(ChangeKind::KeyByKey),
+        ];
+        &ALL
+    }
+
+    fn to_possible_value(&self) -> Option<PossibleValue> {
+        Some(PossibleValue::new(self.name()))
+    }
+}
+
+/// Numbers of keys or dials. In here they count from 0.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Numbers(pub Vec<u8>);
+
+impl FromStr for Numbers {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        if text == "none" {
+            return Ok(Self(Vec::new()));
+        }
+        let number = |part: &str| part.trim().parse::<u8>().ok()?.checked_sub(1);
+        let numbers: Option<Vec<_>> = text.split(',').map(number).collect();
+        let mut numbers = numbers.ok_or("use numbers from 1 such as 1,2, or none")?;
+        numbers.sort_unstable();
+        numbers.dedup();
+        Ok(Self(numbers))
+    }
+}
+
+/// `name=value`
+pub type Pair = (String, String);
+
+fn pair(text: &str) -> Result<Pair, String> {
+    let (name, value) = text.split_once('=').ok_or("write it as NAME=VALUE")?;
+    Ok((name.trim().into(), value.into()))
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -170,8 +912,8 @@ impl ValueEnum for ExportFormat {
         &ALL
     }
 
-    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
-        Some(clap::builder::PossibleValue::new(self.0.id()).help(self.0.name()))
+    fn to_possible_value(&self) -> Option<PossibleValue> {
+        Some(PossibleValue::new(self.0.id()).help(self.0.name()))
     }
 }
 
@@ -233,5 +975,16 @@ mod tests {
         ));
         assert!(read(&["status", "--json"]).unwrap().json);
         assert!(read(&["press", "0"]).is_err());
+        assert!(read(&["item", "set", "key1", "step"]).is_err());
+        assert!(read(&["item", "list", "--slide", "1"]).is_err());
+    }
+
+    #[test]
+    fn reads_numbers() {
+        assert_eq!("2,1,2".parse(), Ok(Numbers(vec![0, 1])));
+        assert_eq!("none".parse(), Ok(Numbers(vec![])));
+        for wrong in ["", "0", "1,,2", "1-2"] {
+            assert!(wrong.parse::<Numbers>().is_err(), "{wrong}");
+        }
     }
 }

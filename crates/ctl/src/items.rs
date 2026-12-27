@@ -1,0 +1,412 @@
+// SPDX-FileCopyrightText: 2026 Arne K.
+// SPDX-License-Identifier: EUPL-1.2
+
+//! What is on the keys, the dials and the strip.
+
+use serde_json::Value;
+use usrdeck_core::action::{ActionInfo, Place};
+use usrdeck_core::ipc::Call;
+use usrdeck_core::model::{Item, Profile, Widget};
+
+use crate::cli::{Cli, ItemCommand, New, Numbers, Pair, Target, Where};
+use crate::client::Client;
+use crate::pages::print_new;
+use crate::parts;
+use crate::session::{
+    Found, PageAt, Session, Site, board, find, items, page_of, page_position, site_name,
+};
+use crate::settings::font_name;
+use crate::spot::{Spot, Width, range_of, renew};
+use crate::values::{change_look, change_settings, new_item, suggested};
+use crate::{Problem, done, json, print, words};
+
+pub fn item(cli: &Cli, client: &mut Client, command: &ItemCommand) -> Result<(), Problem> {
+    let mut session = Session::open(client)?;
+    let session = &mut session;
+    match command {
+        ItemCommand::List { at } => {
+            let (profile, site) = session.site(at)?;
+            let all = items(&session.profiles[profile], site);
+            let short = all.iter().map(|(spot, item)| {
+                json!({
+                    "place": spot.to_string(),
+                    "id": item.id,
+                    "action": item.action,
+                    "title": item.look.title,
+                })
+            });
+            return print(cli, &short.collect(), &words::items(&all));
+        }
+        ItemCommand::Show { place, at } => return show(cli, session, place, at),
+        ItemCommand::Add {
+            place,
+            action,
+            new,
+            width,
+            dials,
+            replace,
+            at,
+        } => {
+            let size = (*width, dials.as_ref());
+            let id = add(session, place, action, new, size, *replace, at)?;
+            return print_new(cli, &id);
+        }
+        ItemCommand::Copy {
+            from,
+            to,
+            replace,
+            target,
+            at,
+        } => {
+            let id = copy_item(session, from, to, *replace, target, at)?;
+            return print_new(cli, &id);
+        }
+        ItemCommand::Move {
+            from,
+            to,
+            target,
+            at,
+        } => move_item(session, from, to, target, at)?,
+        ItemCommand::Remove { places, at } => remove(session, places, at)?,
+        ItemCommand::Set {
+            place,
+            settings,
+            reset,
+            unchecked,
+            at,
+        } => {
+            needs_one(settings, reset)?;
+            let found = session.locate(place, at)?;
+            let actions = session.actions()?;
+            session.change_item(&found, |item| {
+                let info = actions.iter().find(|info| info.id == item.action);
+                change_settings(item, info, settings, reset, *unchecked)
+            })?;
+        }
+        ItemCommand::Look {
+            place,
+            looks,
+            reset,
+            at,
+        } => {
+            needs_one(looks, reset)?;
+            let looks = &with_font(session, looks)?;
+            let found = session.locate(place, at)?;
+            session.change_item(&found, |item| change_look(&mut item.look, looks, reset))?;
+        }
+        ItemCommand::Resize {
+            place,
+            x,
+            width,
+            dials,
+            at,
+        } => {
+            if x.is_none() && width.is_none() && dials.is_none() {
+                return Err("say what to change: --x, --width or --dials".into());
+            }
+            let found = session.locate_whole(place, at)?;
+            let mut profile = session.profiles[found.profile].clone();
+            let mut board = board(&mut profile, found.site, &session.shape)?;
+            let old = board.find_widget(&found.spot)?.x;
+            board.resize(&found.spot, *x, *width)?;
+            if let Some(Numbers(dials)) = dials {
+                board.link(&Spot::Strip(x.unwrap_or(old)), dials)?;
+            }
+            session.save(profile)?;
+        }
+        ItemCommand::Extra(command) => return parts::extra(cli, session, command),
+        ItemCommand::Menu(command) => return parts::menu(cli, session, command),
+    }
+    print(cli, &Value::Null, "")
+}
+
+pub fn settings_page(
+    cli: &Cli,
+    client: &mut Client,
+    place: &Spot,
+    at: &Where,
+) -> Result<(), Problem> {
+    let session = Session::open(client)?;
+    let found = session.locate(place, at)?;
+    let item = item_at(&session.profiles[found.profile], &found)?
+        .id
+        .clone();
+    done(cli, session.client, Call::OpenSettingsPage { item })
+}
+
+fn with_font(session: &mut Session, looks: &[Pair]) -> Result<Vec<Pair>, Problem> {
+    let mut looks = looks.to_vec();
+    for (_, font) in looks.iter_mut().filter(|(name, _)| name == "font") {
+        *font = font_name(session.client, font)?;
+    }
+    Ok(looks)
+}
+
+fn needs_one(pairs: &[Pair], reset: &[String]) -> Result<(), Problem> {
+    if pairs.is_empty() && reset.is_empty() {
+        return Err("say what to change, as NAME=VALUE or --reset NAME".into());
+    }
+    Ok(())
+}
+
+fn widget_at(profile: &Profile, site: Site, spot: &Spot) -> Option<Widget> {
+    let Spot::Strip(x) = spot else { return None };
+    let page = page_of(profile, site.page);
+    let strip = match site.slide {
+        None => &page.strip,
+        Some((show, slide)) => &page.shows[show].slides[slide].strip,
+    };
+    let mut strip = strip.iter();
+    strip.find(|widget| range_of(widget).contains(x)).cloned()
+}
+
+fn item_at<'a>(profile: &'a Profile, found: &Found) -> Result<&'a Item, Problem> {
+    // A widget is found at any of its pixels.
+    let widget = widget_at(profile, found.site, &found.spot);
+    let spot = widget.map_or_else(|| found.spot.clone(), |widget| Spot::Strip(widget.x));
+    let mut all = items(profile, found.site).into_iter();
+    let item = all.find(|(own, _)| *own == spot);
+    let (_, item) = item.ok_or_else(|| format!("there is nothing on {}", found.spot))?;
+    Ok(match &found.part {
+        None => item,
+        Some(id) => item.parts().find(|part| part.id == *id).unwrap_or(item),
+    })
+}
+
+fn show(cli: &Cli, session: &mut Session, place: &Spot, at: &Where) -> Result<(), Problem> {
+    let found = session.locate(place, at)?;
+    let actions = session.actions()?;
+    let profile = &session.profiles[found.profile];
+    let item = item_at(profile, &found)?;
+    let widget = widget_at(profile, found.site, &found.spot).filter(|_| found.part.is_none());
+    let page = match found.site.page {
+        PageAt::Page(ix) => Some(&profile.pages[ix].id),
+        PageAt::Pinned => None,
+    };
+    let mut value = json!({
+        "profile": profile.id,
+        "page": page,
+        "place": found.spot.to_string(),
+        "item": json(item)?,
+    });
+    if let Some(widget) = &widget {
+        value["x"] = widget.x.into();
+        value["width"] = widget.width.into();
+        value["dials"] = words::counted(&widget.dials).into();
+    }
+    let site = site_name(profile, found.site);
+    let heading = format!("{} on {site} of {}", found.spot, profile.name);
+    let text = words::item(&heading, item, widget.as_ref(), &actions);
+    print(cli, &value, &text)
+}
+
+/// By id or name. With `--unchecked` it can be one that nobody knows.
+pub fn action<'a>(
+    actions: &'a [ActionInfo],
+    wanted: &str,
+    new: &New,
+) -> Result<Option<&'a ActionInfo>, Problem> {
+    match find(actions, wanted, "action", |info| (&info.id, &info.name)) {
+        Ok(info) => Ok(Some(info)),
+        Err(_) if new.unchecked && wanted.contains('/') => Ok(None),
+        Err(problem) => Err(problem),
+    }
+}
+
+pub fn fits(info: Option<&ActionInfo>, place: Place) -> Result<(), String> {
+    let Some(info) = info.filter(|info| !info.places.contains(&place)) else {
+        return Ok(());
+    };
+    let places = info.places.iter().map(|place| words::place(*place));
+    Err(format!(
+        "{} does not fit on {}, only on {}",
+        info.name,
+        words::place(place),
+        places.collect::<Vec<_>>().join(" and ")
+    ))
+}
+
+fn taken(spot: &Spot) -> Problem {
+    format!("there is something on {spot} already, --replace takes it away").into()
+}
+
+fn add(
+    session: &mut Session,
+    place: &Spot,
+    wanted: &str,
+    new: &New,
+    (width, dials): (Option<u32>, Option<&Numbers>),
+    replace: bool,
+    at: &Where,
+) -> Result<String, Problem> {
+    let found = session.locate_whole(place, at)?;
+    let spot = &found.spot;
+    let is_strip = matches!(spot, Spot::Strip(_));
+    if !is_strip && (width.is_some() || dials.is_some()) {
+        return Err("only widgets on the strip have a width and dials".into());
+    }
+    let actions = session.actions()?;
+    let info = action(&actions, wanted, new)?;
+    if let Some(place) = spot.kind() {
+        fits(info, place)?;
+    }
+    let mut item = new_item(info, wanted, new)?;
+    if let Some(font) = &item.look.font {
+        item.look.font = Some(font_name(session.client, font)?);
+    }
+    let hint = info.and_then(|info| info.menu.as_ref());
+    if let Some(hint) = hint.filter(|hint| is_strip && hint.is_on) {
+        item.menu = Some(suggested(hint, &actions));
+    }
+    let id = item.id.clone();
+    let mut profile = session.profiles[found.profile].clone();
+    let mut board = board(&mut profile, found.site, &session.shape)?;
+    if board.is_empty(spot) {
+        let usual = info.map_or(200, |info| info.width);
+        board.put(
+            spot,
+            item,
+            width.map_or(Width::About(usual), Width::Exactly),
+        )?;
+    } else if replace {
+        // A new widget gets the size and the dials of the old one.
+        *board.find(spot)? = item;
+        if width.is_some() {
+            board.resize(spot, None, width)?;
+        }
+    } else {
+        return Err(taken(spot));
+    }
+    if let Some(Numbers(dials)) = dials {
+        board.link(spot, dials)?;
+    }
+    session.save(profile)?;
+    Ok(id)
+}
+
+/// Where the moved or copied item goes. It is always in the same profile.
+fn goal(session: &Session, from: &Found, to: &Spot, target: &Target) -> Result<Found, Problem> {
+    if matches!(to, Spot::Id(_)) {
+        return Err(format!("{to} is not a place such as key3, dial2 or strip200").into());
+    }
+    let profile = &session.profiles[from.profile];
+    let page = match &target.to_page {
+        _ if target.to_pinned => PageAt::Pinned,
+        Some(page) => PageAt::Page(page_position(profile, page)?),
+        None => from.site.page,
+    };
+    let named = target.to_slideshow.as_deref();
+    let slide = session.slide(from.profile, page, named, target.to_slide)?;
+    let is_same_page = target.to_page.is_none() && !target.to_pinned;
+    Ok(Found {
+        profile: from.profile,
+        site: Site {
+            page,
+            slide: slide.or(from.site.slide.filter(|_| is_same_page)),
+        },
+        spot: to.clone(),
+        part: None,
+    })
+}
+
+/// Somewhere on the same kind of place an item always fits.
+fn check_kind(actions: &[ActionInfo], item: &Item, from: &Spot, to: &Spot) -> Result<(), Problem> {
+    let info = actions.iter().find(|info| info.id == item.action);
+    if let Some(place) = to.kind().filter(|_| from.kind() != to.kind()) {
+        fits(info, place)?;
+    }
+    Ok(())
+}
+
+/// The width that it had, or the one that the action wants.
+fn width_of(actions: &[ActionInfo], item: &Item, old: Option<u32>) -> Width {
+    let info = actions.iter().find(|info| info.id == item.action);
+    Width::About(old.unwrap_or_else(|| info.map_or(200, |info| info.width)))
+}
+
+fn move_item(
+    session: &mut Session,
+    from: &Spot,
+    to: &Spot,
+    target: &Target,
+    at: &Where,
+) -> Result<(), Problem> {
+    let from = session.locate_whole(from, at)?;
+    let to = goal(session, &from, to, target)?;
+    let actions = session.actions()?;
+    let mut profile = session.profiles[from.profile].clone();
+    let shape = &session.shape;
+    let moved = board(&mut profile, from.site, shape)?
+        .find(&from.spot)?
+        .clone();
+    check_kind(&actions, &moved, &from.spot, &to.spot)?;
+    let mut goal = board(&mut profile, to.site, shape)?;
+    let is_free = goal.is_empty(&to.spot);
+    if let (Spot::Strip(_), Spot::Strip(x)) = (&from.spot, &to.spot)
+        && from.site == to.site
+        && (is_free || goal.find(&to.spot)?.id == moved.id)
+    {
+        // A widget that only goes along the strip keeps its width and its own dials.
+        goal.resize(&from.spot, Some(*x), None)?;
+    } else if is_free {
+        let taken = board(&mut profile, from.site, shape)?.take(&from.spot)?;
+        let width = width_of(&actions, &taken.item, taken.width);
+        board(&mut profile, to.site, shape)?.put(&to.spot, taken.item, width)?;
+    } else {
+        // Both get the size of the place where they go, so this always fits.
+        let place = goal.find(&to.spot)?;
+        check_kind(&actions, place, &to.spot, &from.spot)?;
+        let other = std::mem::replace(place, moved);
+        *board(&mut profile, from.site, shape)?.find(&from.spot)? = other;
+    }
+    session.save(profile)
+}
+
+fn copy_item(
+    session: &mut Session,
+    from: &Spot,
+    to: &Spot,
+    replace: bool,
+    target: &Target,
+    at: &Where,
+) -> Result<String, Problem> {
+    let from = session.locate_whole(from, at)?;
+    let to = goal(session, &from, to, target)?;
+    let actions = session.actions()?;
+    let mut profile = session.profiles[from.profile].clone();
+    let old = widget_at(&profile, from.site, &from.spot).map(|widget| widget.width);
+    let shape = &session.shape;
+    let mut item = board(&mut profile, from.site, shape)?
+        .find(&from.spot)?
+        .clone();
+    check_kind(&actions, &item, &from.spot, &to.spot)?;
+    renew(&mut item);
+    let id = item.id.clone();
+    let mut goal = board(&mut profile, to.site, shape)?;
+    if goal.is_empty(&to.spot) {
+        let width = width_of(&actions, &item, old);
+        goal.put(&to.spot, item, width)?;
+    } else if replace {
+        *goal.find(&to.spot)? = item;
+    } else {
+        return Err(taken(&to.spot));
+    }
+    session.save(profile)?;
+    Ok(id)
+}
+
+fn remove(session: &mut Session, places: &[Spot], at: &Where) -> Result<(), Problem> {
+    let found = places.iter().map(|place| session.locate_whole(place, at));
+    let found = found.collect::<Result<Vec<_>, _>>()?;
+    let mut changed = session.profiles.clone();
+    for found in &found {
+        let profile = &mut changed[found.profile];
+        board(profile, found.site, &session.shape)?.take(&found.spot)?;
+    }
+    for (ix, profile) in changed.into_iter().enumerate() {
+        if profile != session.profiles[ix] {
+            session.save(profile)?;
+        }
+    }
+    Ok(())
+}

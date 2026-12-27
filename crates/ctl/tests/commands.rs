@@ -1,0 +1,355 @@
+// SPDX-FileCopyrightText: 2026 Arne K.
+// SPDX-License-Identifier: EUPL-1.2
+
+//! Runs the program against a small daemon that only keeps profiles and settings.
+
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use serde_json::{Value, json};
+use usrdeck_core::ipc::{Call, Message, Outcome, Request, Settings};
+use usrdeck_core::model::Profile;
+
+#[derive(Default)]
+struct Store {
+    profiles: Vec<Profile>,
+    settings: Settings,
+    /// Calls that a real daemon would act on.
+    orders: Vec<Value>,
+    /// Changes the profile between reading and saving, once.
+    disturb: bool,
+}
+
+struct Daemon {
+    home: PathBuf,
+    store: Arc<Mutex<Store>>,
+}
+
+fn actions() -> Value {
+    json!([
+        {"id": "test/count", "name": "Count", "category": "Test", "icon": "", "width": 150,
+         "places": ["key", "strip"], "fields": [
+            {"type": "number", "key": "step", "label": "Step", "default": 1,
+             "min": 1, "max": 9, "step": 1},
+            {"type": "choice", "key": "mode", "label": "Mode", "options": [
+                {"value": "up", "label": "Up"}, {"value": "down", "label": "Down"}]}]},
+        {"id": "test/volume", "name": "Volume", "category": "Sound", "icon": "",
+         "places": ["dial", "strip"], "menu": {
+            "left": {"action": "test/mute", "title": "Mute", "icon": "ph-bold:x"},
+            "right": {"action": "test/mute", "title": "Loud", "icon": "ph-bold:x"}}},
+        {"id": "test/mute", "name": "Mute", "category": "Sound", "icon": "",
+         "places": ["key", "dial"]}
+    ])
+}
+
+fn answer(store: &mut Store, call: Call) -> Value {
+    match call {
+        Call::Status => {
+            return json!({"version": "1", "deck": null, "problem": null,
+                "profile": "main", "page": "p1", "brightness": 50});
+        }
+        Call::Profiles => {
+            let all = serde_json::to_value(&store.profiles).unwrap();
+            if std::mem::take(&mut store.disturb) {
+                store.profiles[0].name = "Changed".into();
+            }
+            return all;
+        }
+        Call::Actions => return actions(),
+        Call::Fonts => return json!(["Inter"]),
+        Call::Settings => return serde_json::to_value(&store.settings).unwrap(),
+        Call::SaveSettings(settings) => store.settings = settings,
+        Call::SaveProfile(profile) => {
+            let own = store.profiles.iter_mut().find(|own| own.id == profile.id);
+            match own {
+                Some(own) => *own = profile,
+                None => store.profiles.push(profile),
+            }
+        }
+        Call::DeleteProfile { id } => store.profiles.retain(|profile| profile.id != id),
+        call => store.orders.push(serde_json::to_value(call).unwrap()),
+    }
+    Value::Null
+}
+
+fn serve(stream: UnixStream, store: &Mutex<Store>) {
+    let mut output = stream.try_clone().unwrap();
+    for line in BufReader::new(stream).lines() {
+        let Ok(line) = line else { return };
+        let request: Request = serde_json::from_str(&line).unwrap();
+        let value = answer(&mut store.lock().unwrap(), request.call);
+        let reply = Message::Reply {
+            id: request.id,
+            result: Outcome::Ok(value),
+        };
+        let mut text = serde_json::to_string(&reply).unwrap();
+        text.push('\n');
+        if output.write_all(text.as_bytes()).is_err() {
+            return;
+        }
+    }
+}
+
+impl Daemon {
+    fn start(name: &str) -> Self {
+        let home = std::env::temp_dir().join(format!("usrdeckctl-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        // The program itself says where its socket is.
+        let socket = home.join("run/usrdeckd.sock");
+        fs::create_dir_all(socket.parent().unwrap()).unwrap();
+        let profile = json!({"format": 1, "id": "main", "name": "Main",
+            "pages": [{"id": "p1", "name": "First"}, {"id": "p2", "name": "Second"}]});
+        let store = Arc::new(Mutex::new(Store {
+            profiles: vec![serde_json::from_value(profile).unwrap()],
+            ..Store::default()
+        }));
+        let listener = UnixListener::bind(&socket).unwrap();
+        let shared = Arc::clone(&store);
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let store = Arc::clone(&shared);
+                thread::spawn(move || serve(stream, &store));
+            }
+        });
+        Self { home, store }
+    }
+
+    fn output(&self, words: &str) -> Output {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_usrdeckctl"));
+        command.args(words.split_whitespace());
+        command.env("USRDECK_HOME", &self.home).output().unwrap()
+    }
+
+    /// What it prints. It has to work.
+    fn run(&self, words: &str) -> String {
+        let output = self.output(words);
+        let problem = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{words}: {problem}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    /// What it complains about. It must not work.
+    fn fail(&self, words: &str) -> String {
+        let output = self.output(words);
+        assert_eq!(output.status.code(), Some(1), "{words}");
+        String::from_utf8(output.stderr).unwrap().trim().to_owned()
+    }
+
+    fn page(&self, page: usize) -> Value {
+        let store = self.store.lock().unwrap();
+        serde_json::to_value(&store.profiles[0].pages[page]).unwrap()
+    }
+
+    /// The words for fish, without the options that are always there too.
+    fn complete(&self, words: &str) -> Vec<String> {
+        let output = Command::new(env!("CARGO_BIN_EXE_usrdeckctl"))
+            .arg("--")
+            .args(words.split(' '))
+            .env("USRDECK_HOME", &self.home)
+            .env("USRDECKCTL_COMPLETE", "fish")
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        let lines = text.lines();
+        lines
+            .map(|line| line.split('\t').next().unwrap().to_owned())
+            .filter(|word| !word.starts_with("--"))
+            .collect()
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.home);
+    }
+}
+
+#[test]
+fn items_come_change_and_go() {
+    let daemon = Daemon::start("items");
+    let id = daemon.run("item add key3 test/count step=5 --look title=Hello");
+    let page = daemon.page(0);
+    assert_eq!(page["keys"]["2"]["id"], id.as_str());
+    assert_eq!(page["keys"]["2"]["settings"], json!({"step": 5}));
+    assert_eq!(page["keys"]["2"]["look"]["title"], "Hello");
+    daemon.run("item set key3 mode=down --reset step");
+    let expected = json!({"step": 1, "mode": "down"});
+    assert_eq!(daemon.page(0)["keys"]["2"]["settings"], expected);
+    daemon.run(&format!("item look {id} color=#fff --reset title"));
+    let shown = daemon.run("item show key3");
+    assert!(
+        shown.contains("mode=down") && shown.contains("#ffffff"),
+        "{shown}"
+    );
+
+    let copy = daemon.run("item copy key3 key3 --to-page Second");
+    assert_eq!(daemon.page(1)["keys"]["2"]["id"], copy.as_str());
+    assert_ne!(copy, id);
+    // Two items change places, also between a key and the strip.
+    daemon.run("item add strip200 Count --dials 1,4");
+    daemon.run("item move key3 strip250");
+    let page = daemon.page(0);
+    assert_eq!(page["strip"][0]["id"], id.as_str());
+    assert_eq!(page["strip"][0]["width"], 150);
+    assert_eq!(page["strip"][0]["dials"], json!([0, 3]));
+    daemon.run("item resize strip200 --x 0 --width 400");
+    assert_eq!(daemon.page(0)["strip"][0]["width"], 400);
+    daemon.run("item remove strip0 key3");
+    let page = daemon.page(0);
+    assert_eq!((&page["strip"], &page["keys"]), (&json!([]), &json!({})));
+}
+
+#[test]
+fn problems_say_what_is_allowed() {
+    let daemon = Daemon::start("problems");
+    daemon.run("item add key1 test/count");
+    let before = daemon.page(0);
+    for (words, part) in [
+        ("item set key1 mode=side", "mode takes up, down, not side"),
+        ("item set key1 speed=1", "It has step, mode"),
+        ("item set key1 step=10", "step takes 1 to 9"),
+        ("item set key2 step=1", "nothing on key2"),
+        ("item add key1 test/mute", "--replace"),
+        ("item add key9 test/count", "only 8 keys"),
+        ("item add key2 test/volume", "only on a dial and the strip"),
+        ("item add key2 nothing", "no action nothing"),
+        ("item look key1 font=Nothing", "no font Nothing"),
+        ("item move key1 dial1", "does not fit on a dial"),
+        ("item set 123 step=1", "no item 123"),
+        ("page delete Third", "no page Third"),
+        ("profile delete Main", "the last profile stays"),
+        ("settings set units.temperature x", "fahrenheit"),
+    ] {
+        let problem = daemon.fail(words);
+        assert!(problem.contains(part), "{words}: {problem}");
+    }
+    assert_eq!(daemon.page(0), before);
+    let problem = daemon.fail("--json item show key2");
+    let problem: Value = serde_json::from_str(&problem).unwrap();
+    assert_eq!(problem["error"], "there is nothing on key2");
+}
+
+#[test]
+fn widgets_have_extras_and_menus() {
+    let daemon = Daemon::start("extras");
+    daemon.run("item add strip0 test/volume");
+    let first = daemon.run("item extra add strip0 press test/mute");
+    let second = daemon.run("item extra add strip0 press test/mute");
+    daemon.run(&format!("item extra move {second} 1"));
+    daemon.run("item menu suggested strip0");
+    let widget = &daemon.page(0)["strip"][0];
+    assert_eq!(widget["extras"][0]["id"], second.as_str());
+    assert_eq!(widget["menu"]["left"]["look"]["title"], "Mute");
+    daemon.run(&format!("item look {first} title=Later"));
+    assert_eq!(
+        daemon.page(0)["strip"][0]["extras"][1]["look"]["title"],
+        "Later"
+    );
+    daemon.run(&format!("item extra remove {first}"));
+    daemon.run("item menu remove strip0 left");
+    let widget = &daemon.page(0)["strip"][0];
+    assert_eq!(widget["extras"].as_array().unwrap().len(), 1);
+    assert_eq!(widget["menu"]["left"], Value::Null);
+    daemon.run("item menu remove strip0");
+    assert_eq!(daemon.page(0)["strip"][0]["menu"], Value::Null);
+    let problem = daemon.fail("item extra add strip0 tap test/count");
+    assert!(problem.contains("does not fit on a dial"), "{problem}");
+}
+
+#[test]
+fn slideshows_take_turns() {
+    let daemon = Daemon::start("shows");
+    daemon.run("item add key1 test/count");
+    let id = daemon.run("slideshow new Photos --keys 1,2 --strip 0 400 --every 5 --change cover");
+    let page = daemon.page(0);
+    assert_eq!(page["keys"], json!({}));
+    assert_eq!(
+        page["shows"][0]["slides"][0]["keys"]["0"]["action"],
+        "test/count"
+    );
+    daemon.run("item add strip100 test/count --slideshow Photos --slide 2");
+    daemon.run("slide duplicate Photos 2");
+    daemon.run("slide move Photos 1 3");
+    let slides = &daemon.page(0)["shows"][0]["slides"];
+    assert_eq!(slides[0]["strip"][0]["x"], 100);
+    assert_ne!(slides[0]["strip"][0]["id"], slides[1]["strip"][0]["id"]);
+    assert_eq!(slides[2]["keys"]["0"]["action"], "test/count");
+    let problem = daemon.fail("item add key1 test/count");
+    assert!(problem.contains("--slideshow"), "{problem}");
+    daemon.run("slide next Photos");
+    let orders = daemon.store.lock().unwrap().orders.clone();
+    let next = json!({"call": "command", "with": {"name": "next-slide", "show": id}});
+    assert_eq!(orders, [next]);
+    daemon.run("slideshow delete Photos --keep 3");
+    let page = daemon.page(0);
+    assert_eq!(page["keys"]["0"]["action"], "test/count");
+    assert_eq!(page["shows"], Value::Null);
+}
+
+#[test]
+fn profiles_pages_and_settings() {
+    let daemon = Daemon::start("pages");
+    let new = daemon.run("page new Inner --in Second");
+    let list: Value = serde_json::from_str(&daemon.run("--json page list")).unwrap();
+    assert_eq!(list[2]["id"], new.as_str());
+    assert_eq!(list[2]["parent"], "p2");
+    daemon.run("page move First");
+    daemon.run("item add key1 test/count --page Inner");
+    let copy = daemon.run("profile duplicate Main Other");
+    let store = daemon.store.lock().unwrap();
+    let ids = |ix: usize| store.profiles[ix].pages.iter().map(|page| page.id.clone());
+    assert_eq!(store.profiles[1].id, copy);
+    assert!(ids(0).eq(ids(1)), "pages keep their ids");
+    let item = |ix: usize| store.profiles[ix].pages[1].keys[&0].id.clone();
+    assert_ne!(item(0), item(1));
+    drop(store);
+    daemon.run("profile rename Other Third");
+    daemon.run("profile delete third");
+    assert_eq!(daemon.store.lock().unwrap().profiles.len(), 1);
+
+    daemon.run("settings set tray off");
+    daemon.run("settings set units.temperature celsius");
+    assert_eq!(daemon.run("settings get units.temperature"), "celsius");
+    daemon.run("settings reset tray");
+    assert!(daemon.store.lock().unwrap().settings.tray);
+}
+
+#[test]
+fn a_change_from_somebody_else_stays() {
+    let daemon = Daemon::start("both");
+    daemon.store.lock().unwrap().disturb = true;
+    daemon.run("item add key1 test/count");
+    let store = daemon.store.lock().unwrap();
+    assert_eq!(store.profiles[0].name, "Changed");
+    assert_eq!(store.profiles[0].pages[0].keys.len(), 1);
+}
+
+#[test]
+fn the_shell_gets_names() {
+    let daemon = Daemon::start("shell");
+    let words = |words: &str| daemon.complete(&format!("usrdeckctl {words}"));
+    assert_eq!(words("page switch "), ["First", "Second"]);
+    assert_eq!(words("profile switch m"), ["Main"]);
+    assert_eq!(
+        words("item add key1 test/"),
+        ["test/count", "test/volume", "test/mute"]
+    );
+    assert_eq!(words("item add key1 test/count mo"), ["mode="]);
+    assert_eq!(
+        words("item add key1 test/count mode="),
+        ["mode=up", "mode=down"]
+    );
+    daemon.run("item add key2 test/count");
+    assert_eq!(words("item set key2 s"), ["step="]);
+    assert_eq!(
+        words("item look key2 hide-title=o"),
+        ["hide-title=on", "hide-title=off"]
+    );
+    assert!(words("item add key").contains(&"key8".to_owned()));
+    assert!(words("settings set un").contains(&"units.data".to_owned()));
+}
