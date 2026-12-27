@@ -133,6 +133,23 @@ fn plugins_in_the_format_of_elgato() {
     assert_eq!(appeared["context"], "key");
     assert_eq!(appeared["action"], "com.example.fake.key");
     assert_eq!(appeared["payload"]["settings"], json!({"a": 1}));
+
+    // The plugin does not hear that the user gave the key another look. The plugin answers in
+    // order, so a second key shows that nothing came before it.
+    bench.show("key", KEY, json!({"a": 1}), Place::Key);
+    bench.show("second", KEY, json!({}), Place::Key);
+    until("willAppear", || heard(&bench, "willAppear").len() == 2);
+    assert_eq!(heard(&bench, "willAppear")[1]["context"], "second");
+    assert!(heard(&bench, "willDisappear").is_empty());
+    bench.tell(
+        ID,
+        ToProvider::Hide {
+            item: "second".into(),
+        },
+    );
+    until("willDisappear", || {
+        heard(&bench, "willDisappear").len() == 1
+    });
     assert_eq!(appeared["payload"]["controller"], "Keypad");
     assert_eq!(appeared["payload"]["state"], 0);
 
@@ -236,7 +253,7 @@ fn plugins_in_the_format_of_elgato() {
 
     bench.tell(ID, ToProvider::Hide { item: "key".into() });
     until("willDisappear", || {
-        heard(&bench, "willDisappear").len() == 1
+        heard(&bench, "willDisappear").len() == 2
     });
     assert!(
         bench

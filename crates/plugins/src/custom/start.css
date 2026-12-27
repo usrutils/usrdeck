@@ -1,0 +1,9 @@
+body {
+  margin: 0;
+  height: 100vh;
+  display: grid;
+  place-items: center;
+  background: black;
+  color: white;
+  font: bold 30px sans-serif;
+}

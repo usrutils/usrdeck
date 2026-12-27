@@ -11,6 +11,8 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use usrdeck_core::action::{ActionInfo, Field, Place};
+use usrdeck_core::api::Api;
+use usrdeck_core::grant::Permission;
 
 use crate::folder::check_id;
 use crate::plugin::{inside, installed, is_program, web_helper};
@@ -18,6 +20,8 @@ use crate::program::Launch;
 
 const MAX_FILE: u64 = 256 * 1024;
 pub const MAX_ACTIONS: usize = 200;
+/// The provider of the widget "Custom".
+pub const CUSTOM: &str = "web";
 const PLAIN_ICON: &str = "ph-bold:puzzle-piece";
 
 /// A native plugin or an HTML widget, ready to run.
@@ -30,6 +34,10 @@ pub struct Plugin {
     pub launch: Launch,
     /// Runs also while nothing of it is on the deck.
     pub is_always_on: bool,
+    /// The program is `usrdeck-web`, which says truthfully which page asks for something.
+    pub is_web: bool,
+    pub wants: Vec<Permission>,
+    pub apis: Vec<Api>,
 }
 
 #[derive(Deserialize)]
@@ -49,6 +57,11 @@ struct PluginFile {
     start: Start,
     #[serde(default)]
     actions: Vec<ActionFile>,
+    #[serde(default)]
+    wants: Vec<Permission>,
+    /// What it offers to pages and other plugins.
+    #[serde(default, rename = "api")]
+    apis: Vec<Api>,
 }
 
 #[derive(Default, PartialEq, Deserialize)]
@@ -93,9 +106,10 @@ struct WidgetFile {
     width: u32,
     #[serde(default = "usual_rate")]
     frames_per_second: u32,
-    /// Servers that the page may talk to.
     #[serde(default)]
-    network: Vec<String>,
+    wants: Vec<Permission>,
+    /// From before there was `wants`.
+    network: Option<Vec<String>>,
     #[serde(default)]
     fields: Vec<Field>,
 }
@@ -174,7 +188,34 @@ pub fn plugin(folder: &Path, id: &str) -> Result<Plugin, String> {
             ..Launch::default()
         },
         is_always_on: file.start == Start::Always,
+        is_web: false,
+        wants: in_order(file.wants),
+        apis: check_apis(file.apis)?,
     })
+}
+
+fn in_order(mut wants: Vec<Permission>) -> Vec<Permission> {
+    wants.sort();
+    wants.dedup();
+    wants
+}
+
+fn check_apis(apis: Vec<Api>) -> Result<Vec<Api>, String> {
+    let mut seen = HashSet::new();
+    for api in &apis {
+        check_id(&api.name)?;
+        // Pages have `usrdeck.plugins.<id>.on` for events.
+        if api.name == "on" || api.name == "off" || !seen.insert(&api.name) {
+            return Err(format!(
+                "plugin.toml: the API cannot be called {:?}",
+                api.name
+            ));
+        }
+        if api.note.is_empty() {
+            return Err(format!("plugin.toml: the API {} needs a note", api.name));
+        }
+    }
+    Ok(apis)
 }
 
 /// Adds the name of the plugin to ids without one. Actions of others are refused.
@@ -211,8 +252,8 @@ pub fn widget(folder: &Path, id: &str) -> Result<Plugin, String> {
     if !(1..=60).contains(&file.frames_per_second) {
         return Err("widget.toml: frames_per_second goes from 1 to 60".into());
     }
-    for server in &file.network {
-        check_server(server)?;
+    if file.network.is_some() {
+        return Err("widget.toml: write servers into wants, as in \"network:example.org\"".into());
     }
     let defaults: Map<String, Value> = file
         .fields
@@ -239,7 +280,6 @@ pub fn widget(folder: &Path, id: &str) -> Result<Plugin, String> {
         "id": id,
         "folder": folder,
         "frames_per_second": file.frames_per_second,
-        "network": file.network,
         "defaults": defaults,
     });
     Ok(Plugin {
@@ -256,6 +296,55 @@ pub fn widget(folder: &Path, id: &str) -> Result<Plugin, String> {
             ..Launch::default()
         },
         is_always_on: false,
+        is_web: true,
+        wants: in_order(file.wants),
+        apis: Vec::new(),
+    })
+}
+
+/// The widget with code in its settings. It is always there and needs no folder.
+pub fn custom(folder: &Path) -> Result<Plugin, String> {
+    let code = |key: &str, label: &str, language: &str, default: &str| {
+        json!({
+            "key": key, "label": label, "default": default,
+            "type": "code", "language": language,
+        })
+    };
+    let action = json!({
+        "id": "custom",
+        "name": "Custom",
+        "category": "HTML widgets",
+        "note": "Your own HTML, CSS and JavaScript",
+        "icon": "ph-bold:code",
+        "places": ["key", "strip", "dial"],
+        "width": 200,
+        "fields": [
+            code("html", "HTML", "html", include_str!("custom/start.html")),
+            code("css", "CSS", "css", include_str!("custom/start.css")),
+            code("js", "JavaScript", "js", include_str!("custom/start.js")),
+        ],
+    });
+    let action = serde_json::from_value(action).map_err(|error| error.to_string())?;
+    // It runs in there, although it reads nothing from it.
+    fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
+    let start = json!({"mode": "custom"});
+    Ok(Plugin {
+        name: "Custom".into(),
+        version: String::new(),
+        author: String::new(),
+        actions: check_actions(CUSTOM, vec![action])?,
+        launch: Launch {
+            program: web_helper()?,
+            folder: folder.into(),
+            environment: offscreen(),
+            is_talking: true,
+            first_line: Some(start.to_string()),
+            ..Launch::default()
+        },
+        is_always_on: false,
+        is_web: true,
+        wants: Vec::new(),
+        apis: Vec::new(),
     })
 }
 
@@ -267,23 +356,6 @@ pub fn offscreen() -> Vec<(&'static str, String)> {
         ("GDK_DISABLE", "gl,egl,glx,vulkan,dmabuf".into()),
         ("__EGL_VENDOR_LIBRARY_FILENAMES", "/dev/null".into()),
     ]
-}
-
-/// It goes into a rule for the browser engine, so it can only be a name.
-fn check_server(server: &str) -> Result<(), String> {
-    let name = server.strip_prefix("*.").unwrap_or(server);
-    let (name, port) = name.split_once(':').unwrap_or((name, "443"));
-    let is_name = !name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
-    if server == "*" || (is_name && port.parse::<u16>().is_ok()) {
-        Ok(())
-    } else {
-        Err(format!(
-            "widget.toml: {server:?} is not the name of a server"
-        ))
-    }
 }
 
 #[cfg(test)]
@@ -307,20 +379,21 @@ mod tests {
     }
 
     #[test]
-    fn servers_are_names() {
-        for good in ["*", "example.org", "*.example.org", "localhost:8080"] {
-            assert!(check_server(good).is_ok(), "{good}");
-        }
-        for bad in [
-            "",
-            "a b",
-            "a; script-src *",
-            "https://a.org",
-            "a:b",
-            "'self'",
-        ] {
-            assert!(check_server(bad).is_err(), "{bad}");
-        }
+    fn an_api_says_what_it_does() {
+        let api = |name: &str, note: &str| Api {
+            name: name.into(),
+            note: note.into(),
+        };
+        assert!(check_apis(vec![api("set", "Sets"), api("get", "Gets")]).is_ok());
+        assert!(check_apis(vec![api("set", "")]).is_err());
+        assert!(check_apis(vec![api("on", "Turns it on")]).is_err());
+        assert!(check_apis(vec![api("set", "Sets"), api("set", "Sets")]).is_err());
+    }
+
+    #[test]
+    fn unknown_wishes_are_a_typing_error() {
+        let error = toml::from_str::<PluginFile>("name = 'A'\ncommand = ['a']\nwants = ['sytem']");
+        assert!(error.err().unwrap().to_string().contains("sytem"));
     }
 
     #[test]

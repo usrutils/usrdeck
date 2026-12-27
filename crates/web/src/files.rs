@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use webkit6::glib::{self, Bytes};
+use webkit6::soup::{MessageHeaders, MessageHeadersType};
 use webkit6::{URISchemeRequest, URISchemeResponse, WebContext, gio};
 
 pub const SCHEME: &str = "usrdeck";
@@ -14,20 +15,32 @@ pub const START: &str = "usrdeck://widget/index.html";
 pub const ROOT: &str = "usrdeck://widget/";
 const MAX_FILE: u64 = 64 * 1024 * 1024;
 
-pub fn serve(context: &WebContext, folder: &Path) {
-    let folder = folder.to_owned();
+pub enum Files {
+    Folder(PathBuf),
+    /// The three texts of a widget without a folder.
+    Code {
+        html: String,
+        css: String,
+        js: String,
+    },
+}
+
+/// `rules` is a Content-Security-Policy. The page has it already, but workers only look at the
+/// headers of their own file.
+pub fn serve(context: &WebContext, files: Files, rules: String) {
     context.register_uri_scheme(SCHEME, move |request| {
         let path = request.path().unwrap_or_default();
-        match read(&folder, &path) {
-            Some((bytes, kind)) => {
-                let length = bytes.len() as i64;
-                let stream = gio::MemoryInputStream::from_bytes(&Bytes::from_owned(bytes));
-                let response = URISchemeResponse::new(&stream, length);
-                response.set_content_type(kind);
-                request.finish_with_response(&response);
-            }
-            None => refuse(request, &path),
-        }
+        let Some((bytes, kind)) = files.read(&path) else {
+            return refuse(request, &path);
+        };
+        let length = bytes.len() as i64;
+        let stream = gio::MemoryInputStream::from_bytes(&Bytes::from_owned(bytes));
+        let response = URISchemeResponse::new(&stream, length);
+        response.set_content_type(kind);
+        let headers = MessageHeaders::new(MessageHeadersType::Response);
+        headers.append("Content-Security-Policy", &rules);
+        response.set_http_headers(headers);
+        request.finish_with_response(&response);
     });
     if let Some(security) = context.security_manager() {
         // Lets the page use fetch() for its own files.
@@ -39,6 +52,41 @@ fn refuse(request: &URISchemeRequest, path: &str) {
     eprintln!("there is no file {path}");
     let mut error = glib::Error::new(gio::IOErrorEnum::NotFound, "There is no such file");
     request.finish_error(&mut error);
+}
+
+impl Files {
+    fn read(&self, path: &str) -> Option<(Vec<u8>, &'static str)> {
+        match self {
+            Self::Folder(folder) => read(folder, path),
+            Self::Code { html, css, js } => {
+                let name = path.trim_start_matches('/');
+                let text = match name {
+                    "index.html" => page(html),
+                    "style.css" => css.clone(),
+                    "script.js" => js.clone(),
+                    _ => return None,
+                };
+                Some((text.into_bytes(), kind(Path::new(name))))
+            }
+        }
+    }
+}
+
+/// Adds the style and the script. Nothing before the text of the user gets a line of its own, so
+/// that the lines in errors are right.
+fn page(html: &str) -> String {
+    const STYLE: &str = r#"<meta charset="utf-8"><link rel="stylesheet" href="style.css">"#;
+    const RUN: &str = r#"<script src="script.js"></script>"#;
+    let start = "<!doctype html>";
+    let has_start = html
+        .get(..start.len())
+        .is_some_and(|own| own.eq_ignore_ascii_case(start));
+    let rest = if has_start {
+        &html[start.len()..]
+    } else {
+        html
+    };
+    format!("{start}{STYLE}{rest}\n{RUN}")
 }
 
 fn read(folder: &Path, path: &str) -> Option<(Vec<u8>, &'static str)> {
@@ -84,6 +132,15 @@ fn kind(path: &Path) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_line_of_the_user_stays_the_first_line() {
+        let own = page("<!DOCTYPE html>\n<p>");
+        assert!(own.starts_with("<!doctype html><meta"));
+        assert_eq!(own.lines().nth(1), Some("<p>"));
+        assert!(page("<p>ü").lines().next().unwrap().ends_with("<p>ü"));
+        assert!(page("").contains("script.js"));
+    }
 
     #[test]
     fn files_stay_in_the_folder() {

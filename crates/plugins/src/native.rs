@@ -10,16 +10,20 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use usrdeck_core::draw::{Drawing, Shape};
+use usrdeck_core::ipc::Outcome;
 use usrdeck_core::provider::{FromProvider, ToProvider};
 
 use crate::limits::Pauses;
-use crate::manifest::{Plugin, check_actions, icon};
+use crate::manifest::{CUSTOM, Plugin, check_actions, icon};
 use crate::plugin::{Event, Handle, Shared};
 use crate::program::{Heard, Launch, Program, reason};
 
 /// A program ends when nothing of it was on the deck for this long.
 pub const IDLE: Duration = Duration::from_secs(5 * 60);
 const MAX_TEXT: usize = 300;
+/// Letters in one line of a console.
+const MAX_LINE: usize = 4000;
+const MAX_WAITING: usize = 64;
 
 pub fn start(plugin: Plugin, shared: Shared) -> (Handle, Sender<Event>) {
     let (events, inbox) = channel();
@@ -28,6 +32,10 @@ pub fn start(plugin: Plugin, shared: Shared) -> (Handle, Sender<Event>) {
         shared,
         launch: plugin.launch,
         is_always_on: plugin.is_always_on,
+        is_web: plugin.is_web,
+        has_api: !plugin.apis.is_empty(),
+        first: First::default(),
+        waiting: Vec::new(),
         shown: BTreeMap::new(),
         program: None,
         run: 0,
@@ -40,10 +48,40 @@ pub fn start(plugin: Plugin, shared: Shared) -> (Handle, Sender<Event>) {
     (Handle::new(id, events.clone(), thread), events)
 }
 
+/// What a program has to know before its items. It gets this again after every start.
+#[derive(Default)]
+struct First {
+    units: Option<ToProvider>,
+    /// What the plugin itself may do.
+    own: Option<ToProvider>,
+    /// What the pages of items may do.
+    items: BTreeMap<String, ToProvider>,
+}
+
+impl First {
+    /// False: it is something else.
+    fn keep(&mut self, message: &ToProvider) -> bool {
+        match message {
+            ToProvider::Units(_) => self.units = Some(message.clone()),
+            ToProvider::Granted { item: None, .. } => self.own = Some(message.clone()),
+            ToProvider::Granted { item: Some(id), .. } => {
+                self.items.insert(id.clone(), message.clone());
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
 struct Native {
     shared: Shared,
     launch: Launch,
     is_always_on: bool,
+    is_web: bool,
+    has_api: bool,
+    first: First,
+    /// Questions of others that a program gets as soon as it runs.
+    waiting: Vec<ToProvider>,
     /// The `Show` of every item on the deck, with its newest settings. A program that starts
     /// again gets all of them.
     shown: BTreeMap<String, ToProvider>,
@@ -97,8 +135,15 @@ impl Native {
             Ok(program) => {
                 self.program = Some(program);
                 self.shared.set_running(true);
-                for show in self.shown.values().cloned().collect::<Vec<_>>() {
-                    self.write(&show);
+                let first = [&self.first.units, &self.first.own].into_iter().flatten();
+                let mut messages: Vec<_> = first.cloned().collect();
+                for (id, show) in &self.shown {
+                    messages.extend(self.first.items.get(id).cloned());
+                    messages.push(show.clone());
+                }
+                messages.append(&mut self.waiting);
+                for message in messages {
+                    self.write(&message);
                 }
             }
             Err(error) => {
@@ -124,7 +169,7 @@ impl Native {
         self.shared.set_running(false);
         self.shared.set_problem(Some(problem.into()));
         let pause = self.pauses.next(ran);
-        if self.is_always_on || !self.shown.is_empty() {
+        if self.is_always_on || !self.shown.is_empty() || !self.waiting.is_empty() {
             self.retry_at = Some(Instant::now() + pause);
         }
     }
@@ -148,7 +193,27 @@ impl Native {
     }
 
     fn tell(&mut self, message: ToProvider) {
+        if self.first.keep(&message) && self.program.is_none() {
+            return;
+        }
         match &message {
+            ToProvider::Ask { id, .. } => {
+                if self.shown.is_empty() && !self.is_always_on {
+                    self.idle_at = Some(Instant::now() + IDLE);
+                }
+                if self.program.is_none() {
+                    if self.waiting.len() < MAX_WAITING && self.has_api {
+                        self.waiting.push(message);
+                        if self.retry_at.is_none() {
+                            self.start();
+                        }
+                    } else {
+                        let result = Outcome::Error("The plugin does not answer".into());
+                        self.shared.send(FromProvider::Answer { id: *id, result });
+                    }
+                    return;
+                }
+            }
             ToProvider::Show { item, .. } => {
                 self.shown.insert(item.clone(), message.clone());
                 self.idle_at = None;
@@ -164,6 +229,7 @@ impl Native {
                 if self.shown.remove(item).is_none() {
                     return;
                 }
+                self.first.items.remove(item);
                 if self.shown.is_empty() && !self.is_always_on {
                     self.retry_at = None;
                     self.idle_at = self.program.is_some().then(|| Instant::now() + IDLE);
@@ -206,12 +272,22 @@ impl Native {
 
     fn receive(&mut self, mut message: FromProvider) {
         let folder = &self.launch.folder;
+        // A program can only speak for itself, but the helper knows which page asked.
+        if let FromProvider::Call { item, .. } = &mut message
+            && !self.is_web
+        {
+            *item = None;
+        }
         let item = match &message {
             FromProvider::Draw { item, .. }
             | FromProvider::Settings { item, .. }
             | FromProvider::Done { item }
             | FromProvider::Failed { item, .. }
-            | FromProvider::Page { item, .. } => Some(item),
+            | FromProvider::Page { item, .. }
+            | FromProvider::Call {
+                item: Some(item), ..
+            } => Some(item),
+            FromProvider::Console(line) => Some(&line.item),
             _ => None,
         };
         // It may still draw something that was hidden a moment ago.
@@ -242,9 +318,19 @@ impl Native {
                 *message = message.chars().take(MAX_TEXT).collect();
             }
             FromProvider::Log { message } => return self.shared.log.add(message),
+            FromProvider::Call { .. } => {}
+            FromProvider::Answer { .. } | FromProvider::Emit { .. } if self.has_api => {}
+            FromProvider::Console(line) if self.is_web => {
+                line.text = line.text.chars().take(MAX_LINE).collect();
+                // The code of an item is written by the user, who sees this in the editor.
+                if self.shared.id != CUSTOM {
+                    self.shared
+                        .log
+                        .add(&format!("{}: {}", line.item, line.text));
+                }
+            }
             FromProvider::Page { .. }
             | FromProvider::Options(_)
-            | FromProvider::Call { .. }
             | FromProvider::Answer { .. }
             | FromProvider::Emit { .. }
             | FromProvider::Console(_) => return,

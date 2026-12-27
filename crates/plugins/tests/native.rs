@@ -42,6 +42,23 @@ for line in sys.stdin:
         print("x" * 9_000_000, flush=True)
 "##;
 
+/// Offers something, and tries to speak for an item.
+const LIGHTS: &str = r##"#!/usr/bin/env python3
+import json, sys
+
+def send(**message):
+    print(json.dumps(message), flush=True)
+
+kinds = []
+for line in sys.stdin:
+    message = json.loads(line)
+    kinds.append(message["type"])
+    if message["type"] == "ask":
+        send(type="answer", id=message["id"], result={"ok": [kinds, message["with"]]})
+        send(type="emit", name="changed", **{"with": 1})
+        send(type="call", id=1, item="victim", call={"call": "system"})
+"##;
+
 const MANIFEST: &str = r#"
 name = "Fake"
 version = "2.0"
@@ -72,11 +89,15 @@ fn native_plugins() {
     let broken = MANIFEST.replace("./run", "./missing");
     write(plugins.join("broken.usrdeck/plugin.toml"), &broken);
     write(plugins.join("builtin.usrdeck/plugin.toml"), MANIFEST);
+    let api = "name = 'Lights'\ncommand = ['./run']\nwants = ['system']\n\
+        [[api]]\nname = 'set'\nnote = 'Turns them on'\n";
+    write(plugins.join("lights.usrdeck/plugin.toml"), api);
+    write(plugins.join("lights.usrdeck/run"), LIGHTS);
     let mut bench = Bench::start(home);
 
     let list = bench.host.list();
     let ids: Vec<_> = list.iter().map(|plugin| plugin.id.as_str()).collect();
-    assert_eq!(ids, ["broken", "builtin", "fake"]);
+    assert_eq!(ids, ["broken", "builtin", "fake", "lights"]);
     assert!(list[0].problem.as_ref().unwrap().contains("./missing"));
     assert!(list[1].problem.as_ref().unwrap().contains("taken"));
     assert_eq!((list[2].kind, list[2].running), (PluginKind::Native, false));
@@ -86,6 +107,38 @@ fn native_plugins() {
     });
     assert_eq!(actions[0].id, "fake/one");
     assert_eq!(actions[0].fields[0].default, json!(5));
+
+    // A question starts it, and it knows the grant and the units before that.
+    assert_eq!((list[3].apis.len(), list[3].wants.len()), (1, 1));
+    assert!(!list[3].hash.is_empty());
+    for message in [
+        json!({"type": "granted", "item": null, "hash": "1", "permissions": ["system"]}),
+        json!({"type": "ask", "id": 9, "from": "a", "from_name": "A", "name": "set", "with": 5}),
+    ] {
+        assert!(!bench.host.list()[3].running);
+        bench.tell("lights", serde_json::from_value(message).unwrap());
+    }
+    let mut told = Vec::new();
+    bench.wait("a call", |name, message| {
+        if name == "lights" {
+            told.push(serde_json::to_value(message).unwrap());
+        }
+        (told.len() == 4).then_some(())
+    });
+    assert_eq!(told[0]["type"], "actions");
+    assert_eq!(told[1]["result"]["ok"], json!([["granted", "ask"], 5]));
+    assert_eq!(told[2]["name"], "changed");
+    assert_eq!(told[3]["item"], json!(null));
+
+    // One that offers nothing says so.
+    let nothing = json!({"type": "ask", "id": 3, "from": "a", "from_name": "A", "name": "x"});
+    bench.tell("fake", serde_json::from_value(nothing).unwrap());
+    bench.wait("an answer", |_, message| match message {
+        FromProvider::Answer { id: 3, result } => {
+            matches!(result, usrdeck_core::ipc::Outcome::Error(_)).then_some(())
+        }
+        _ => None,
+    });
 
     // It starts with the first item. Pictures are found in its folder, and items of others are
     // left alone.

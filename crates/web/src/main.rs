@@ -5,25 +5,36 @@
 //! settings pages. The plugin host starts it when something needs a browser engine, tells it what
 //! to do in the first line of its standard input, and closes the input when it can go.
 
+mod fetch;
 mod files;
 mod frame;
 mod offscreen;
 mod page;
+mod storage;
+mod view;
 mod widget;
 
+use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::rc::Rc;
 use std::thread;
 
+use async_channel::Receiver;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use webkit6::{glib, gtk};
+
+/// Seconds between two looks for pages that nobody needs.
+const CLEAN: u32 = 30;
 
 #[derive(Deserialize)]
 #[serde(tag = "mode", rename_all = "kebab-case")]
 enum Start {
     Widget(WidgetStart),
+    /// The widget "Custom", with code in the settings of its items.
+    Custom,
     Plugin(PageStart),
     Settings(PageStart),
 }
@@ -32,8 +43,6 @@ enum Start {
 struct WidgetStart {
     folder: PathBuf,
     frames_per_second: u32,
-    /// Servers that the page may talk to.
-    network: Vec<String>,
     /// Settings that nobody changed yet.
     defaults: Map<String, Value>,
 }
@@ -94,21 +103,15 @@ fn main() -> ExitCode {
             }
         }
     });
+    let storage = usrdeck_core::paths::state().join("web");
     let main_loop = glib::MainLoop::new(None, false);
     let ending = main_loop.clone();
     match start {
         Start::Widget(start) => {
-            let mut widgets = widget::Widgets::new(start);
-            glib::spawn_future_local(async move {
-                while let Ok(line) = lines.recv().await {
-                    match serde_json::from_str(&line) {
-                        Ok(message) => widgets.tell(message),
-                        Err(error) => eprintln!("not a message: {error}"),
-                    }
-                }
-                ending.quit();
-            });
+            let widgets = widget::Widgets::folder(start, storage);
+            run_widgets(widgets, lines, ending);
         }
+        Start::Custom => run_widgets(widget::Widgets::code(storage), lines, ending),
         Start::Plugin(start) => {
             let page = page::Plugin::open(&start);
             glib::spawn_future_local(async move {
@@ -130,4 +133,25 @@ fn main() -> ExitCode {
     }
     main_loop.run();
     ExitCode::SUCCESS
+}
+
+fn run_widgets(widgets: widget::Widgets, lines: Receiver<String>, ending: glib::MainLoop) {
+    let widgets = Rc::new(RefCell::new(widgets));
+    let weak = Rc::downgrade(&widgets);
+    glib::timeout_add_seconds_local(CLEAN, move || {
+        let Some(widgets) = weak.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        widgets.borrow_mut().close_old();
+        glib::ControlFlow::Continue
+    });
+    glib::spawn_future_local(async move {
+        while let Ok(line) = lines.recv().await {
+            match serde_json::from_str(&line) {
+                Ok(message) => widgets.borrow_mut().tell(message),
+                Err(error) => eprintln!("not a message: {error}"),
+            }
+        }
+        ending.quit();
+    });
 }

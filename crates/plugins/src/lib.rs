@@ -21,6 +21,7 @@ use std::sync::mpsc::Sender;
 
 use serde_json::Value;
 use usrdeck_core::action::ActionInfo;
+use usrdeck_core::grant::hash_files;
 use usrdeck_core::ipc::{PluginInfo, PluginKind};
 use usrdeck_core::model::DeckInfo;
 use usrdeck_core::paths;
@@ -36,6 +37,8 @@ pub struct Host {
     plugins: Vec<Plugin>,
     /// Plugins in the format of Elgato connect to it. There is none without such plugins.
     server: Option<Arc<Server>>,
+    /// Why the widget "Custom" is not there.
+    custom_problem: Option<PluginInfo>,
 }
 
 struct Plugin {
@@ -54,12 +57,30 @@ impl Host {
             deck,
             plugins: Vec::new(),
             server: None,
+            custom_problem: None,
         };
         host.load();
         host
     }
 
     fn load(&mut self) {
+        self.custom_problem = None;
+        let info = PluginInfo {
+            name: "Custom".into(),
+            ..new_info(manifest::CUSTOM, PluginKind::Web)
+        };
+        match manifest::custom(&paths::state()) {
+            Ok(plugin) => {
+                let opened = self.open_plugin(plugin, info);
+                self.plugins.push(started(opened));
+            }
+            Err(problem) => {
+                self.custom_problem = Some(PluginInfo {
+                    problem: Some(problem),
+                    ..info
+                });
+            }
+        }
         for found in folder::find(&paths::data().join("plugins")) {
             let plugin = self.open(found);
             self.plugins.push(plugin);
@@ -67,34 +88,13 @@ impl Host {
     }
 
     fn open(&mut self, found: Found) -> Plugin {
-        let mut info = PluginInfo {
-            id: found.id.clone(),
-            name: found.id.clone(),
-            version: String::new(),
-            author: String::new(),
-            kind: found.kind,
-            running: false,
-            problem: None,
-            removed: false,
-            options: None,
-            wants: Vec::new(),
-            granted: None,
-            hash: String::new(),
-            apis: Vec::new(),
-        };
+        let mut info = new_info(&found.id, found.kind);
         let opened = match found.problem {
             Some(problem) => Err(problem),
             None => self.open_kind(&mut info, &found.folder),
         };
         match opened {
-            Ok((shared, (handle, events), actions)) => {
-                shared.send(FromProvider::Actions { actions });
-                Plugin {
-                    shared,
-                    events: Some(events),
-                    provider: Some(handle),
-                }
-            }
+            Ok(opened) => started(opened),
             Err(problem) => {
                 info.problem = Some(problem);
                 Plugin {
@@ -118,9 +118,21 @@ impl Host {
         info.name.clone_from(&plugin.name);
         info.version.clone_from(&plugin.version);
         info.author.clone_from(&plugin.author);
-        let shared = Shared::new(info.clone(), self.outbox.clone());
+        info.wants.clone_from(&plugin.wants);
+        info.apis.clone_from(&plugin.apis);
+        if !info.wants.is_empty() {
+            match hash_files(&info.id, folder) {
+                Ok(hash) => info.hash = hash,
+                Err(error) => return Err(format!("It cannot ask for permissions: {error}")),
+            }
+        }
+        Ok(self.open_plugin(plugin, info.clone()))
+    }
+
+    fn open_plugin(&self, plugin: manifest::Plugin, info: PluginInfo) -> Opened {
+        let shared = Shared::new(info, self.outbox.clone());
         let actions = plugin.actions.clone();
-        Ok((shared.clone(), native::start(plugin, shared), actions))
+        (shared.clone(), native::start(plugin, shared), actions)
     }
 
     fn open_elgato(&mut self, info: &mut PluginInfo, folder: &Path) -> Result<Opened, String> {
@@ -150,8 +162,13 @@ impl Host {
     }
 
     pub fn list(&self) -> Vec<PluginInfo> {
+        // The widget "Custom" is no plugin for people, unless it cannot work.
+        let others = |info: &PluginInfo| info.id != manifest::CUSTOM || info.problem.is_some();
         let infos = self.plugins.iter().map(|plugin| plugin.shared.info());
-        infos.collect()
+        infos
+            .filter(others)
+            .chain(self.custom_problem.clone())
+            .collect()
     }
 
     /// Each provider once. After `reload` there are new ones, and the old ones are dead.
@@ -232,6 +249,33 @@ impl Host {
 impl Drop for Host {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+fn new_info(id: &str, kind: PluginKind) -> PluginInfo {
+    PluginInfo {
+        id: id.into(),
+        name: id.into(),
+        version: String::new(),
+        author: String::new(),
+        kind,
+        running: false,
+        problem: None,
+        removed: false,
+        options: None,
+        wants: Vec::new(),
+        granted: None,
+        hash: String::new(),
+        apis: Vec::new(),
+    }
+}
+
+fn started((shared, (handle, events), actions): Opened) -> Plugin {
+    shared.send(FromProvider::Actions { actions });
+    Plugin {
+        shared,
+        events: Some(events),
+        provider: Some(handle),
     }
 }
 

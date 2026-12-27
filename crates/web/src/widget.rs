@@ -2,27 +2,31 @@
 // SPDX-License-Identifier: EUPL-1.2
 
 //! HTML widgets: one page for each item, drawn offscreen and sent when it changed.
+//!
+//! The pages of one widget with a folder share a process. The code of an item has a process, a
+//! network session and files of its own, because every item can have another author.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::path::PathBuf;
+use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
+use usrdeck_core::api::MOST_PROFILE;
+use usrdeck_core::grant::{DATA, Permission};
+use usrdeck_core::ipc::Outcome;
 use usrdeck_core::provider::ToProvider;
 use webkit6::prelude::*;
-use webkit6::{
-    HardwareAccelerationPolicy, LoadEvent, NavigationPolicyDecision, NetworkProxyMode,
-    NetworkProxySettings, NetworkSession, PolicyDecisionType, Settings, UserContentInjectedFrames,
-    UserContentManager, UserScript, UserScriptInjectionTime, WebContext, WebView, gdk, glib,
-};
+use webkit6::{LoadEvent, WebProcessTerminationReason, WebView, glib};
 
-use crate::files;
+use crate::files::{self, Files};
 use crate::frame::Frames;
 use crate::offscreen::Offscreen;
-use crate::{WidgetStart, say};
+use crate::storage::Storage;
+use crate::view::Room;
+use crate::{WidgetStart, fetch, say};
 
-const SCRIPT: &str = include_str!("widget.js");
 /// A page that did not change for this long is looked at less often.
 const CALM: Duration = Duration::from_secs(1);
 const LOOK_WHEN_CALM: Duration = Duration::from_millis(100);
@@ -30,108 +34,143 @@ const LOOK_WHEN_CALM: Duration = Duration::from_millis(100);
 const KEEP: Duration = Duration::from_secs(60);
 /// Events for a page that is still loading.
 const MAX_EARLY: usize = 100;
+/// Bytes of one message of a page. Larger ones are not even read.
+const MOST_BYTES: usize = MOST_PROFILE + 1024;
+/// Messages of one page in a second.
+const MOST_MESSAGES: u32 = 200;
+/// Letters of the three texts together.
+const MOST_CODE: usize = 512 * 1024;
+/// A page that does not run anything for this long hangs.
+const HANGS: Duration = Duration::from_secs(10);
+const PING: Duration = Duration::from_secs(2);
 
 pub struct Widgets {
-    start: WidgetStart,
-    context: WebContext,
-    session: NetworkSession,
-    items: HashMap<String, Rc<RefCell<Item>>>,
+    source: Source,
+    storage: PathBuf,
+    items: HashMap<String, Known>,
+    /// The `Show` of what is on the deck.
+    shows: HashMap<String, ToProvider>,
+}
+
+type Known = Rc<RefCell<Item>>;
+
+/// Where the pages come from.
+enum Source {
+    Folder {
+        start: WidgetStart,
+        servers: Vec<String>,
+        room: Room,
+    },
+    /// What the user allowed for the code of an item: its hash and the servers.
+    Code(HashMap<String, (String, Vec<String>)>),
 }
 
 struct Item {
     id: String,
     page: Offscreen,
+    /// The page of an item with code has it for itself.
+    _room: Option<Room>,
+    /// With this hash the user allowed the code. Empty for a widget with a folder.
+    hash: String,
+    /// All settings of an item with code. The page only knows and changes `DATA`.
+    code: Option<Value>,
+    servers: Vec<String>,
+    storage: Rc<RefCell<Storage>>,
     frames: Frames,
     is_shown: bool,
     /// On a dial there is nothing to see.
     is_visible: bool,
     is_loaded: bool,
+    /// It hung or took too much memory. The next `Show` starts it again.
+    is_stopped: bool,
     /// Scripts that wait for the page.
     early: Vec<String>,
     /// The time between two frames.
     pause: Duration,
     last_change: Instant,
+    /// When the page did something that we asked for.
+    answered: Instant,
+    messages: (Instant, u32),
     timer: Option<glib::SourceId>,
 }
 
+fn servers_of(permissions: &[Permission]) -> Vec<String> {
+    let servers = permissions
+        .iter()
+        .filter_map(|permission| match permission {
+            Permission::Network(server) => Some(server.clone()),
+            _ => None,
+        });
+    servers.collect()
+}
+
+fn data_of(settings: &Value) -> Value {
+    settings.get(DATA).cloned().unwrap_or_else(|| json!({}))
+}
+
+fn new_pause(frames: u32) -> Duration {
+    Duration::from_secs(1) / frames.clamp(1, 60)
+}
+
 impl Widgets {
-    pub fn new(start: WidgetStart) -> Self {
-        let context = WebContext::new();
-        files::serve(&context, &start.folder);
-        let session = NetworkSession::new_ephemeral();
-        if start.network.is_empty() {
-            // The rules below refuse everything already. This also stops what they do not cover,
-            // such as looking up names ahead of time: there is nothing at port 1.
-            let nowhere = NetworkProxySettings::new(Some("socks5://127.0.0.1:1"), &[]);
-            session.set_proxy_settings(NetworkProxyMode::Custom, Some(&nowhere));
-        }
-        session.connect_download_started(|_, download| download.cancel());
+    pub fn folder(start: WidgetStart, storage: PathBuf) -> Self {
+        let room = Room::new(Files::Folder(start.folder.clone()), &[]);
+        Self::new(
+            Source::Folder {
+                start,
+                servers: Vec::new(),
+                room,
+            },
+            storage,
+        )
+    }
+
+    pub fn code(storage: PathBuf) -> Self {
+        Self::new(Source::Code(HashMap::new()), storage)
+    }
+
+    fn new(source: Source, storage: PathBuf) -> Self {
         // The size of a widget is in pixels of the deck, whatever the desktop uses.
         if let Some(settings) = webkit6::gtk::Settings::default() {
             settings.set_gtk_xft_dpi(96 * 1024);
         }
         Self {
-            start,
-            context,
-            session,
+            source,
+            storage,
             items: HashMap::new(),
+            shows: HashMap::new(),
         }
     }
 
     pub fn tell(&mut self, message: ToProvider) {
         match message {
-            ToProvider::Show {
+            ToProvider::Granted {
                 item,
-                settings,
-                place,
-                width,
-                height,
-                ..
-            } => {
-                let settings = self.with_defaults(settings);
-                let is_visible = width > 0 && height > 0;
-                if let Some(known) = self.items.get(&item) {
-                    let mut open = known.borrow_mut();
-                    open.page.resize(width, height);
-                    open.is_visible = is_visible;
-                    open.run("size", &json!({"width": width, "height": height}));
-                    open.run("settings", &settings);
-                    open.show(true);
-                    drop(open);
-                    look_again(known);
-                    return;
-                }
-                let about = json!({
-                    "place": place,
-                    "width": width,
-                    "height": height,
-                    "settings": settings,
-                });
-                let page = Offscreen::new(self.view(&item, &about), width, height);
-                let known = Rc::new(RefCell::new(Item {
-                    id: item.clone(),
-                    page,
-                    frames: Frames::default(),
-                    is_shown: true,
-                    is_visible,
-                    is_loaded: false,
-                    early: Vec::new(),
-                    pause: Duration::from_secs(1) / self.start.frames_per_second.clamp(1, 60),
-                    last_change: Instant::now(),
-                    timer: None,
-                }));
-                follow_loading(&known);
-                known.borrow().page.view.load_uri(files::START);
-                self.items.insert(item, known);
+                hash,
+                permissions,
+            } => self.granted(item, hash, &permissions),
+            ToProvider::Show { ref item, .. } => {
+                self.shows.insert(item.clone(), message.clone());
+                self.show(&message);
             }
             ToProvider::Hide { item } => {
+                self.shows.remove(&item);
                 if let Some(known) = self.items.get(&item) {
                     known.borrow_mut().show(false);
                 }
             }
             ToProvider::Settings { item, settings } => {
-                let settings = self.with_defaults(settings);
-                self.event(&item, "settings", &settings);
+                if let Some(ToProvider::Show { settings: old, .. }) = self.shows.get_mut(&item) {
+                    old.clone_from(&settings);
+                }
+                let shown = self.for_page(&settings);
+                if let Some(known) = self.items.get(&item) {
+                    let mut open = known.borrow_mut();
+                    if let Some(code) = &mut open.code {
+                        *code = settings;
+                    }
+                }
+                self.event(&item, "settings", &shown);
             }
             ToProvider::KeyDown { item } => self.event(&item, "keydown", &json!({})),
             ToProvider::KeyUp { item } => self.event(&item, "keyup", &json!({})),
@@ -158,9 +197,173 @@ impl Widgets {
                 let event = json!({"from": place(from), "to": place(to)});
                 self.event(&item, "swipe", &event);
             }
+            ToProvider::Reply {
+                id,
+                item: Some(item),
+                result,
+            } => {
+                let result = match result {
+                    Outcome::Ok(value) => Ok(value),
+                    Outcome::Error(error) => Err(error),
+                };
+                if let Some(known) = self.items.get(&item) {
+                    known.borrow_mut().reply(id, result);
+                }
+            }
+            ToProvider::Event {
+                item: Some(item),
+                topic,
+                event,
+            } => {
+                let event = json!({"topic": topic, "event": event});
+                self.event(&item, "topic", &event);
+            }
             _ => {}
         }
         self.close_old();
+    }
+
+    fn granted(&mut self, item: Option<String>, hash: String, permissions: &[Permission]) {
+        let new = servers_of(permissions);
+        match (&mut self.source, item) {
+            (Source::Code(granted), Some(item)) => {
+                let is_same = |known: &Known| {
+                    let known = known.borrow();
+                    known.hash == hash && known.servers == new
+                };
+                // Other code, or other rules for it, means another page. `Show` comes after this.
+                if self.items.get(&item).is_some_and(|known| !is_same(known)) {
+                    self.items.remove(&item);
+                }
+                granted.insert(item, (hash, new));
+            }
+            (
+                Source::Folder {
+                    start,
+                    servers,
+                    room,
+                },
+                None,
+            ) if *servers != new => {
+                *room = Room::new(Files::Folder(start.folder.clone()), &new);
+                *servers = new;
+                self.items.clear();
+                for show in self.shows.values().cloned().collect::<Vec<_>>() {
+                    self.show(&show);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn show(&mut self, message: &ToProvider) {
+        let ToProvider::Show {
+            item,
+            settings,
+            place,
+            width,
+            height,
+            ..
+        } = message
+        else {
+            return;
+        };
+        let (width, height) = (*width, *height);
+        let shown = self.for_page(settings);
+        let is_visible = width > 0 && height > 0;
+        if self
+            .items
+            .get(item)
+            .is_some_and(|known| known.borrow().is_stopped)
+        {
+            self.items.remove(item);
+        }
+        if let Some(known) = self.items.get(item) {
+            let mut open = known.borrow_mut();
+            open.page.resize(width, height);
+            open.is_visible = is_visible;
+            if let Some(code) = &mut open.code {
+                code.clone_from(settings);
+            }
+            open.run("size", &json!({"width": width, "height": height}));
+            open.run("settings", &shown);
+            open.show(true);
+            drop(open);
+            look_again(known);
+            return;
+        }
+        let about = json!({"place": place, "width": width, "height": height, "settings": shown});
+        let slot: Rc<RefCell<Weak<RefCell<Item>>>> = Rc::default();
+        let own = slot.clone();
+        let hear = move |text: &str| {
+            let item = own.borrow().upgrade();
+            if let Some(item) = item {
+                receive(&item, text);
+            }
+        };
+        let (room, view, servers, hash, code, frames) = match &self.source {
+            Source::Folder {
+                start,
+                servers,
+                room,
+            } => {
+                let mut others = self
+                    .items
+                    .values()
+                    .filter(|other| !other.borrow().is_stopped);
+                let other = others.next().map(|other| other.borrow().page.view.clone());
+                let view = room.open(&about, other.as_ref(), hear);
+                let frames = start.frames_per_second;
+                (None, view, servers.clone(), String::new(), None, frames)
+            }
+            Source::Code(granted) => {
+                // The daemon never shows code without it, but this must not depend on that.
+                let Some((hash, servers)) = granted.get(item).cloned() else {
+                    eprintln!("{item} is not allowed to run");
+                    return;
+                };
+                let text = |key: &str| {
+                    let text = settings.get(key).and_then(Value::as_str);
+                    text.unwrap_or_default().to_owned()
+                };
+                let (html, css, js) = (text("html"), text("css"), text("js"));
+                if html.len() + css.len() + js.len() > MOST_CODE {
+                    fail(item, "The code is longer than 512 KiB");
+                    return;
+                }
+                let room = Room::new(Files::Code { html, css, js }, &servers);
+                let view = room.open(&about, None, hear);
+                let code = Some(settings.clone());
+                (Some(room), view, servers, hash, code, 30)
+            }
+        };
+        let page = Offscreen::new(view, width, height);
+        let now = Instant::now();
+        let known = Rc::new(RefCell::new(Item {
+            id: item.clone(),
+            page,
+            _room: room,
+            hash,
+            code,
+            servers,
+            storage: Rc::new(RefCell::new(Storage::new(&self.storage, item))),
+            frames: Frames::default(),
+            is_shown: true,
+            is_visible,
+            is_loaded: false,
+            is_stopped: false,
+            early: Vec::new(),
+            pause: new_pause(frames),
+            last_change: now,
+            answered: now,
+            messages: (now, 0),
+            timer: None,
+        }));
+        *slot.borrow_mut() = Rc::downgrade(&known);
+        follow(&known);
+        watch(&known);
+        known.borrow().page.view.load_uri(files::START);
+        self.items.insert(item.clone(), known);
     }
 
     fn event(&self, item: &str, name: &str, event: &Value) {
@@ -170,125 +373,141 @@ impl Widgets {
         }
     }
 
-    fn with_defaults(&self, settings: Value) -> Value {
-        let mut all: Map<String, Value> = self.start.defaults.clone();
-        if let Value::Object(settings) = settings {
-            all.extend(settings);
+    /// What `usrdeck.settings` is: with the defaults, or only the part that belongs to the page.
+    fn for_page(&self, settings: &Value) -> Value {
+        match &self.source {
+            Source::Folder { start, .. } => {
+                let mut all: Map<String, Value> = start.defaults.clone();
+                if let Value::Object(settings) = settings {
+                    all.extend(settings.clone());
+                }
+                Value::Object(all)
+            }
+            Source::Code(_) => data_of(settings),
         }
-        Value::Object(all)
     }
 
-    /// Closes pages that were hidden long ago. Hiding something else is a good time for it.
-    fn close_old(&mut self) {
-        self.items.retain(|_, item| {
+    /// Closes pages that were hidden long ago.
+    pub fn close_old(&mut self) {
+        let is_needed = |item: &Known| {
             let item = item.borrow();
             item.is_shown || item.last_change.elapsed() < KEEP
-        });
-    }
-
-    fn view(&self, id: &str, about: &Value) -> WebView {
-        let settings = Settings::new();
-        // The pictures are small, and copying them from the graphics card costs more than it saves.
-        settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
-        settings.set_enable_webrtc(false);
-        settings.set_enable_page_cache(false);
-        settings.set_enable_back_forward_navigation_gestures(false);
-        settings.set_javascript_can_open_windows_automatically(false);
-        let scripts = UserContentManager::new();
-        scripts.add_script(&UserScript::new(
-            &SCRIPT.replacen("START;", &format!("{about};"), 1),
-            UserContentInjectedFrames::TopFrame,
-            UserScriptInjectionTime::Start,
-            &[],
-            &[],
-        ));
-        scripts.register_script_message_handler("usrdeck", None);
-        let item = id.to_owned();
-        scripts.connect_script_message_received(Some("usrdeck"), move |_, value| {
-            receive(&item, &value.to_str());
-        });
-        let builder = WebView::builder()
-            .settings(&settings)
-            .user_content_manager(&scripts)
-            .default_content_security_policy(rules(&self.start.network));
-        // Items of one widget share a process.
-        let view = match self.items.values().next() {
-            Some(other) => builder.related_view(&other.borrow().page.view),
-            None => builder
-                .web_context(&self.context)
-                .network_session(&self.session),
-        }
-        .build();
-        // With a transparent one, WebKit leaves out what did not change since the last frame.
-        view.set_background_color(&gdk::RGBA::BLACK);
-        view.connect_decide_policy(|_, decision, kind| {
-            let is_answer = kind == PolicyDecisionType::Response;
-            if is_answer || is_own_page(decision.downcast_ref()) {
-                return false;
+        };
+        let old = self.items.iter().filter(|(_, item)| !is_needed(item));
+        for id in old.map(|(id, _)| id.clone()).collect::<Vec<_>>() {
+            self.items.remove(&id);
+            // The daemon sends it again before the next `Show`.
+            if let Source::Code(granted) = &mut self.source {
+                granted.remove(&id);
             }
-            decision.ignore();
-            true
-        });
-        view.connect_permission_request(|_, request| {
-            request.deny();
-            true
-        });
-        // alert() and the like would open a window.
-        view.connect_script_dialog(|_, _| true);
-        view.connect_web_process_terminated(|_, _| {
-            // The plugin host starts all of it again.
-            eprintln!("the page crashed");
-            std::process::exit(1);
-        });
-        view
-    }
-}
-
-fn is_own_page(decision: Option<&NavigationPolicyDecision>) -> bool {
-    let request = decision
-        .and_then(|decision| decision.navigation_action())
-        .and_then(|action| action.request());
-    let address = request.and_then(|request| request.uri());
-    address.is_some_and(|address| address.starts_with(files::ROOT))
-}
-
-/// What the page may load, as a Content-Security-Policy.
-fn rules(servers: &[String]) -> String {
-    let mut from = String::from("usrdeck: data: blob:");
-    for server in servers {
-        // Without a port, a rule means only the usual one.
-        let server = if server == "*" { "*:*" } else { server };
-        for scheme in ["https", "http", "wss", "ws"] {
-            from += &format!(" {scheme}://{server}");
         }
     }
-    format!(
-        "default-src 'unsafe-inline' 'unsafe-eval' {from}; \
-         frame-src 'none'; object-src 'none'; form-action 'none'"
-    )
 }
 
-/// A message of the script in the page.
-fn receive(item: &str, text: &str) {
+fn fail(item: &str, message: &str) {
+    say(&json!({"type": "failed", "item": item, "message": message}));
+    say(&json!({"type": "console", "item": item, "level": "error", "text": message}));
+}
+
+/// A message of the script in the page. The page can send anything here, so nothing in it is
+/// trusted, and who sent it comes from us.
+fn receive(item: &Known, text: &str) {
+    let id = item.borrow().id.clone();
+    {
+        let mut open = item.borrow_mut();
+        if open.messages.0.elapsed() >= Duration::from_secs(1) {
+            open.messages = (Instant::now(), 0);
+        }
+        open.messages.1 += 1;
+        if open.messages.1 > MOST_MESSAGES {
+            if open.messages.1 == MOST_MESSAGES + 1 {
+                let text = "The page sends too much, some of it is left out";
+                say(&json!({"type": "console", "item": id, "level": "warning", "text": text}));
+            }
+            return;
+        }
+    }
+    if text.len() > MOST_BYTES {
+        let text = "A message of the page was larger than 1 MiB and is left out";
+        say(&json!({"type": "console", "item": id, "level": "error", "text": text}));
+        return;
+    }
     let Ok(Value::Object(mut message)) = serde_json::from_str::<Value>(text) else {
         return;
     };
-    match message.get("type").and_then(Value::as_str) {
-        Some("log") => {
-            let text = message.get("message").and_then(Value::as_str);
-            eprintln!("{item}: {}", text.unwrap_or_default());
+    let number = message.get("id").and_then(Value::as_u64);
+    let kind = message.remove("type");
+    match (kind.as_ref().and_then(Value::as_str), number) {
+        (Some("console"), _) => {
+            let level = message.get("level").and_then(Value::as_str);
+            let level = level
+                .filter(|level| ["warning", "error"].contains(level))
+                .unwrap_or("log");
+            let text = message.get("text").and_then(Value::as_str);
+            let mut text = text.unwrap_or_default().to_owned();
+            // The other two files have lines as well.
+            if let Some(file) = message.get("file").and_then(Value::as_str)
+                && !["", "script.js"].contains(&file)
+            {
+                text = format!("{file}: {text}");
+            }
+            let place = |key: &str| {
+                let number = message.get(key).and_then(Value::as_u64);
+                number.and_then(|number| u32::try_from(number).ok())
+            };
+            say(&json!({
+                "type": "console", "item": id, "level": level, "text": text,
+                "line": place("line"), "column": place("column"),
+            }));
         }
-        Some("settings" | "done" | "failed") => {
-            message.insert("item".into(), item.into());
-            say(&Value::Object(message));
+        (Some("settings"), _) => {
+            let new = message.remove("settings").unwrap_or_default();
+            let mut open = item.borrow_mut();
+            let settings = match &mut open.code {
+                // Never the code, whatever the page calls it.
+                Some(code) => {
+                    if !code.is_object() {
+                        return;
+                    }
+                    code[DATA] = new;
+                    code.clone()
+                }
+                None => new,
+            };
+            say(&json!({"type": "settings", "item": id, "settings": settings}));
+        }
+        (Some("done"), _) => say(&json!({"type": "done", "item": id})),
+        (Some("failed"), _) => {
+            let text = message.get("message").and_then(Value::as_str);
+            let text = text.unwrap_or_default();
+            say(&json!({"type": "failed", "item": id, "message": text}));
+        }
+        (Some("call"), Some(number)) => {
+            let call = message.remove("call").unwrap_or_default();
+            say(&json!({"type": "call", "id": number, "item": id, "call": call}));
+        }
+        (Some("storage"), Some(number)) => {
+            let storage = item.borrow().storage.clone();
+            let result = storage.borrow_mut().answer(&message);
+            item.borrow_mut().reply(number, result);
+        }
+        (Some("fetch"), Some(number)) => {
+            let servers = item.borrow().servers.clone();
+            let weak = Rc::downgrade(item);
+            glib::spawn_future_local(async move {
+                let result = fetch::answer(message, servers).await;
+                if let Some(item) = weak.upgrade() {
+                    item.borrow_mut().reply(number, result);
+                }
+            });
         }
         _ => {}
     }
 }
 
-fn follow_loading(item: &Rc<RefCell<Item>>) {
-    let weak = Rc::downgrade(item);
+fn follow(item: &Known) {
     let view = item.borrow().page.view.clone();
+    let weak = Rc::downgrade(item);
     view.connect_load_changed(move |_, event| {
         let Some(item) = weak.upgrade() else {
             return;
@@ -303,10 +522,80 @@ fn follow_loading(item: &Rc<RefCell<Item>>) {
             look_again(&item);
         }
     });
+    let weak = Rc::downgrade(item);
+    view.connect_web_process_terminated(move |_, reason| {
+        let Some(item) = weak.upgrade() else {
+            return;
+        };
+        let is_folder = item.borrow().code.is_none();
+        match reason {
+            WebProcessTerminationReason::TerminatedByApi => {}
+            WebProcessTerminationReason::ExceededMemoryLimit => {
+                stop(&item, "The page took too much memory and was stopped");
+            }
+            _ if is_folder => {
+                // The plugin host starts all of it again.
+                eprintln!("the page crashed");
+                std::process::exit(1);
+            }
+            _ => stop(&item, "The page crashed"),
+        }
+    });
+}
+
+/// Asks the page again and again whether it still runs.
+fn watch(item: &Known) {
+    let weak = Rc::downgrade(item);
+    glib::timeout_add_local(PING, move || {
+        let Some(item) = weak.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        if item.borrow().is_stopped {
+            return glib::ControlFlow::Break;
+        }
+        if item.borrow().answered.elapsed() > HANGS {
+            let view = item.borrow().page.view.clone();
+            stop(
+                &item,
+                "The page did not respond for 10 seconds and was stopped",
+            );
+            view.terminate_web_process();
+            return glib::ControlFlow::Break;
+        }
+        let weak = weak.clone();
+        let view: WebView = item.borrow().page.view.clone();
+        let cancel = webkit6::gio::Cancellable::NONE;
+        view.evaluate_javascript("0", None, None, cancel, move |_| {
+            if let Some(item) = weak.upgrade() {
+                item.borrow_mut().answered = Instant::now();
+            }
+        });
+        glib::ControlFlow::Continue
+    });
+}
+
+/// Ends a page that cannot go on, and says so on the deck.
+fn stop(item: &Known, why: &str) {
+    let mut open = item.borrow_mut();
+    if std::mem::replace(&mut open.is_stopped, true) {
+        return;
+    }
+    if let Some(timer) = open.timer.take() {
+        timer.remove();
+    }
+    let (width, height) = open.page.size();
+    let area = json!({"x": 4, "y": 0, "width": width - 8, "height": height});
+    say(
+        &json!({"type": "draw", "item": open.id, "drawing": {"shapes": [{
+            "type": "text", "area": area, "text": "Stopped", "size": 22,
+            "color": "#ff6b6b", "align": "center",
+        }]}}),
+    );
+    fail(&open.id, why);
 }
 
 /// Looks for a new frame soon, and goes on with it.
-fn look_again(item: &Rc<RefCell<Item>>) {
+fn look_again(item: &Known) {
     let mut open = item.borrow_mut();
     open.last_change = Instant::now();
     if let Some(timer) = open.timer.take() {
@@ -315,8 +604,8 @@ fn look_again(item: &Rc<RefCell<Item>>) {
     plan(item, &mut open);
 }
 
-fn plan(item: &Rc<RefCell<Item>>, open: &mut Item) {
-    if !open.is_shown || !open.is_visible || !open.is_loaded {
+fn plan(item: &Known, open: &mut Item) {
+    if !open.is_shown || !open.is_visible || !open.is_loaded || open.is_stopped {
         return;
     }
     let is_calm = open.last_change.elapsed() > CALM;
@@ -345,6 +634,15 @@ impl Item {
         } else if self.early.len() < MAX_EARLY {
             self.early.push(script);
         }
+    }
+
+    /// The answer to a question with this number.
+    fn reply(&mut self, id: u64, result: Result<Value, String>) {
+        let reply = match result {
+            Ok(value) => json!({"id": id, "ok": value}),
+            Err(error) => json!({"id": id, "error": error}),
+        };
+        self.evaluate(&format!("__usrdeck(\"reply\", {reply})"));
     }
 
     fn evaluate(&self, script: &str) {
@@ -392,23 +690,5 @@ impl Drop for Item {
         if let Some(timer) = self.timer.take() {
             timer.remove();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_network_is_closed_unless_somebody_asks() {
-        assert!(!rules(&[]).contains("http"));
-        let some = rules(&["example.org".into()]);
-        assert!(some.contains(" https://example.org "));
-        assert!(!some.contains('*'));
-    }
-
-    #[test]
-    fn the_script_gets_its_start() {
-        assert_eq!(SCRIPT.matches("START;").count(), 1);
     }
 }

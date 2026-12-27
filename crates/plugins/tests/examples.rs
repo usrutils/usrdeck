@@ -28,6 +28,7 @@ fn the_counter_counts() {
 
     let mut bench = Bench::start(home);
     let item = || String::from("a");
+    bench.tell("counter", ToProvider::Units(Default::default()));
     bench.show("a", "counter/count", json!({"step": 3}), Place::Key);
     bench.drawing("a", |text| text.contains(r#""text":"0""#));
     bench.tell("counter", ToProvider::KeyDown { item: item() });

@@ -43,7 +43,9 @@ def change(item, count):
 
 
 def handle(message):
-    kind, item = message["type"], message["item"]
+    kind, item = message["type"], message.get("item")
+    if item is None:
+        return None  # About everything, such as the units. This plugin has no use for it.
     if kind == "show":
         shown[item] = {**message, "settings": message["settings"] or {}}
         return draw(item)

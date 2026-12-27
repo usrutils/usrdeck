@@ -535,6 +535,18 @@ impl Plugin {
                     self.shared.log.add(&format!("usrdeck: {problem}"));
                     return;
                 };
+                // A title or icon of the user is nothing that the plugin has to know.
+                let is_known = |known: &Item| {
+                    known.is_shown
+                        && known.action == action
+                        && known.place == place
+                        && known.position == position
+                        && known.size == (width, height)
+                        && known.settings == object(settings.clone())
+                };
+                if self.items.get(&item).is_some_and(is_known) {
+                    return;
+                }
                 // It moved, and plugins only learn the new place when it appears again.
                 if self.items.get(&item).is_some_and(|known| known.is_shown) {
                     self.full_event("willDisappear", &item, json!({}));

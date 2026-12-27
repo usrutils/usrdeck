@@ -118,20 +118,6 @@ fn html() {
     let mut copy = Command::new("cp");
     copy.arg("-r").arg(examples.join("seconds.usrdeckweb"));
     assert!(copy.arg(&plugins).status().unwrap().success());
-    for (name, network) in [("nosy", "[]"), ("open", "['*']")] {
-        let folder = plugins.join(format!("{name}.usrdeckweb"));
-        let text = format!("name = '{name}'\nnetwork = {network}\n");
-        write(folder.join("widget.toml"), &text);
-        write(folder.join("index.html"), NOSY);
-        write(folder.join("own.json"), "{}");
-        std::os::unix::fs::symlink("../secret", folder.join("link")).unwrap();
-    }
-    write(plugins.join("secret"), "secret");
-    let html = plugins.join("com.example.html.sdPlugin");
-    write(html.join("manifest.json"), MANIFEST);
-    write(html.join("plugin.html"), HIDDEN);
-    write(html.join("page.html"), PAGE);
-
     // Counts who comes to the network.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let server = format!("http://{}/", listener.local_addr().unwrap());
@@ -145,6 +131,25 @@ fn html() {
             }
         }
     });
+
+    let host = server.trim_start_matches("http://").trim_end_matches('/');
+    let allowed = format!("['network:{host}']");
+    for (name, wants) in [("nosy", "[]"), ("open", &allowed)] {
+        let folder = plugins.join(format!("{name}.usrdeckweb"));
+        let text = format!("name = '{name}'\nwants = {wants}\n");
+        write(folder.join("widget.toml"), &text);
+        write(folder.join("index.html"), NOSY);
+        write(folder.join("own.json"), "{}");
+        // With links in it, a widget cannot ask for permissions.
+        if name == "nosy" {
+            std::os::unix::fs::symlink("../secret", folder.join("link")).unwrap();
+        }
+    }
+    write(plugins.join("secret"), "secret");
+    let html = plugins.join("com.example.html.sdPlugin");
+    write(html.join("manifest.json"), MANIFEST);
+    write(html.join("plugin.html"), HIDDEN);
+    write(html.join("page.html"), PAGE);
 
     let secret = plugins.join("secret");
     let mut bench = Bench::start(home);
@@ -179,7 +184,14 @@ fn html() {
     let found = bench.settings("nosy");
     assert_eq!(found, json!({"works": ["own"], "size": [120, 120]}));
     assert_eq!(visits.load(Ordering::Relaxed), 0);
+    // Asking for a server is not enough, the user has to allow it.
     bench.show("open", "open/widget", about, Place::Key);
+    assert_eq!(bench.settings("open")["works"], json!(["own"]));
+    assert_eq!(visits.load(Ordering::Relaxed), 0);
+    let granted = json!({
+        "type": "granted", "item": null, "hash": "1", "permissions": [format!("network:{host}")],
+    });
+    bench.tell("open", serde_json::from_value(granted).unwrap());
     let found = bench.settings("open");
     assert!(!found["works"].as_array().unwrap().contains(&json!("file")));
     assert!(

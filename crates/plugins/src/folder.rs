@@ -11,7 +11,7 @@ use usrdeck_core::ipc::PluginKind;
 
 const MAX_ID: usize = 100;
 /// Names of the providers that belong to usrdeck.
-const TAKEN: [&str; 5] = ["builtin", "discord", "openxlr", "spotify", "usrdeck"];
+const TAKEN: [&str; 6] = ["builtin", "discord", "openxlr", "spotify", "usrdeck", "web"];
 
 pub struct Found {
     pub id: String,
