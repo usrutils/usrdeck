@@ -1390,8 +1390,11 @@ fn the_look_goes_back_too(cx: &mut TestAppContext) {
         title: Some("Now".into()),
         accent: Some("#ff8800".into()),
         font: Some("Noto Sans".into()),
+        effect: Some(usrdeck_core::effect::Effect::Off),
         ..Look::default()
     };
+    test.click("select effect");
+    test.keys("down down enter");
     assert_eq!(look(&mut test), changed);
     test.click("reset all");
     let expected = Look {
@@ -1405,6 +1408,8 @@ fn the_look_goes_back_too(cx: &mut TestAppContext) {
     assert_eq!(look(&mut test), changed);
     test.click("reset font");
     assert_eq!(look(&mut test).font, None);
+    test.click("reset effect");
+    assert_eq!(look(&mut test).effect, None);
 }
 
 fn open_page(test: &mut Test<'_>, name: &str) {
@@ -1495,6 +1500,35 @@ fn the_time_is_announced_and_shown_at_once(cx: &mut TestAppContext) {
     test.click("reset Change of the digits");
     test.click("reset Announce the time");
     assert_eq!(saved(&mut test).pop(), Some(DaemonSettings::default()));
+}
+
+#[gpui::test]
+fn effects_of_the_deck_and_of_an_item(cx: &mut TestAppContext) {
+    use usrdeck_core::effect::Effect;
+    let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(1800.)));
+    test.tell(News::Settings(DaemonSettings::default()));
+    open_page(&mut test, "Deck");
+    assert!(!test.is_drawn("samples of effects"));
+    test.click("Effect of keys Push");
+    test.click("Effect of dials and touch Glow");
+    let expected = DaemonSettings {
+        key_effect: Effect::Push,
+        dial_effect: Effect::Glow,
+        ..DaemonSettings::default()
+    };
+    assert_eq!(saved(&mut test).last(), Some(&expected));
+    assert!(test.is_drawn("samples of effects"));
+    let colored = DaemonSettings {
+        effect_color: Some("#ff8800".into()),
+        ..expected
+    };
+    test.tell(News::Settings(colored));
+    test.click("reset color of effects");
+    test.click("reset Effect of keys");
+    test.click("reset Effect of dials and touch");
+    assert_eq!(saved(&mut test).pop(), Some(DaemonSettings::default()));
+    assert!(!test.is_drawn("samples of effects"));
 }
 
 #[gpui::test]

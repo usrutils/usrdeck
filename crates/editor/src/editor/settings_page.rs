@@ -110,7 +110,7 @@ fn with_reset(control: impl IntoElement, back: Stateful<Div>, narrow: bool) -> D
 }
 
 /// The first of the options is the usual one.
-fn choice_row<T: Clone + std::marker::Copy + PartialEq + 'static, const N: usize>(
+pub(super) fn choice_row<T: Clone + std::marker::Copy + PartialEq + 'static, const N: usize>(
     title: &'static str,
     note: &'static str,
     options: [(&'static str, T); N],
@@ -694,6 +694,7 @@ impl Editor {
                     .into_any_element(),
             );
             parts.push(self.picture_rates(daemon, narrow, theme, cx));
+            parts.push(self.effects(daemon, narrow, theme, cx));
             parts.push(self.time_signal(daemon, narrow, theme, cx));
             parts.push(self.fonts(daemon, theme, cx));
             parts.push(self.units(daemon, narrow, theme, cx));

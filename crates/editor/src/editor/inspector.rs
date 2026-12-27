@@ -269,7 +269,7 @@ impl Editor {
         crate::folders::page_of(self.only_item()?)
     }
 
-    fn items(&self) -> impl Iterator<Item = &Item> {
+    pub(super) fn items(&self) -> impl Iterator<Item = &Item> {
         self.selected.iter().filter_map(|spot| self.item(spot))
     }
 
@@ -650,6 +650,7 @@ impl Editor {
                 item.look.color = None;
                 item.look.background = None;
                 item.look.font = None;
+                item.look.effect = None;
                 for key in &keys {
                     if let (Key::Setting(key), Some(settings)) =
                         (key, item.settings.as_object_mut())
@@ -1395,9 +1396,10 @@ impl Editor {
                 }
                 cx.notify();
             }));
-        let has_font = self.items().any(|item| item.look.font.is_some());
+        let has_own = |item: &Item| item.look.font.is_some() || item.look.effect.is_some();
+        let has_own = self.items().any(has_own);
         let mut keys = self.advanced_keys().into_iter();
-        let can_reset = is_open && (has_font || keys.any(|key| self.reset_goal(&key).is_some()));
+        let can_reset = is_open && (has_own || keys.any(|key| self.reset_goal(&key).is_some()));
         let all = is_open.then(|| {
             // Stays without its text, because it still has the focus after a click.
             let all = div()
@@ -1464,12 +1466,22 @@ impl Editor {
                     this.change_item("font", |item| item.look.font = None, cx);
                 }),
             ));
+        let own_effect = self.items().any(|item| item.look.effect.is_some());
+        let effect = row("Effect", "When you press, turn or touch it", theme)
+            .child(self.item_effect(theme, cx))
+            .child(reset_slot(
+                "reset effect",
+                own_effect.then(|| "As in the settings".into()),
+                theme,
+                cx.listener(|this, _, _, cx| this.set_item_effect(None, cx)),
+            ));
         let colors = div()
             .flex()
             .flex_col()
             .gap(px(8.))
             .children(colors)
-            .child(font);
+            .child(font)
+            .child(effect);
         let place =
             self.chosen_widget().map(|_| {
                 div()

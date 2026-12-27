@@ -50,6 +50,7 @@ mod code_window;
 mod deck;
 mod deck_details;
 mod drag;
+mod effects;
 mod gestures;
 mod grants;
 mod hearing;
@@ -224,6 +225,7 @@ pub struct Editor {
     shortcuts: Entity<KeymapPage>,
     accent: Entity<Input>,
     accent_seen: String,
+    samples: effects::Samples,
     autostart: Option<bool>,
     brightness: Option<u8>,
     brightness_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -390,6 +392,7 @@ impl Editor {
             shortcuts,
             accent,
             accent_seen: accent_text,
+            samples: effects::Samples::default(),
             autostart: None,
             brightness: None,
             brightness_bounds: Rc::default(),
