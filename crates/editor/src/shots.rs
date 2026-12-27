@@ -712,3 +712,114 @@ fn shortcut_shots() {
         shots.take("changed");
     }
 }
+
+/// Places with conditions: the branches, a group, a widget on the strip and the menu.
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn block_shots() {
+    use serde_json::json;
+    use usrdeck_core::block::{Block, Condition, ConditionInfo, Test};
+    let test = |kind: &str, settings: serde_json::Value| {
+        Condition::Test(Test {
+            id: spot::new_id(),
+            kind: kind.into(),
+            settings,
+        })
+    };
+    for (theme, width, height) in [
+        ("dark", 1180., 1100.),
+        ("light", 1180., 1100.),
+        ("light", 760., 1000.),
+    ] {
+        let mut shots = Shots::new(theme, width, height);
+        shots.name += "-if";
+        shots.act(|this, window, cx| {
+            // Those of the daemon, and one with a list of programs.
+            let mut all = this.conditions.clone();
+            if !all.iter().any(|info| info.id == "when/program") {
+                all.push(ConditionInfo {
+                    id: "when/program".into(),
+                    name: "Program is open".into(),
+                    category: "Computer".into(),
+                    note: String::new(),
+                    icon: "ph-bold:app-window".into(),
+                    sentence: "{program} is open".into(),
+                    fields: vec![usrdeck_core::action::Field {
+                        key: "program".into(),
+                        label: "Program".into(),
+                        note: String::new(),
+                        default: "".into(),
+                        advanced: false,
+                        help: None,
+                        kind: usrdeck_core::action::FieldKind::Program {
+                            placeholder: "firefox".into(),
+                            files: false,
+                        },
+                    }],
+                    help: None,
+                });
+                this.hear_conditions(all, cx);
+            }
+            this.select(vec![Spot::Key(0)], cx);
+            this.item_menu(Spot::Key(0), point(px(200.), px(150.)), window, cx);
+        });
+        shots.take("menu");
+        shots.act(|this, window, cx| {
+            this.close_popups(window, cx);
+            this.make_block("when/program", cx);
+            let volume = this.actions.iter().find(|info| info.id == "builtin/open");
+            let volume = Rc::new(volume.cloned().unwrap());
+            this.add(&volume, Some(Spot::Key(0)), cx);
+            let change = |block: &mut Block| {
+                let mut second = block.branches[0].clone();
+                second.id = spot::new_id();
+                for item in second.items_mut() {
+                    *item = spot::copy_of(item);
+                }
+                let program = |name: &str| test("when/program", json!({ "program": name }));
+                block.branches[0].when = Some(program("firefox"));
+                second.when = Some(Condition::Any {
+                    any: vec![
+                        program("obs"),
+                        Condition::Not {
+                            not: Box::new(test("when/page", json!({}))),
+                        },
+                    ],
+                });
+                block.branches.insert(1, second);
+            };
+            this.change_block(None, change, cx);
+            this.save_now(cx);
+        });
+        shots.settle(60);
+        shots.take("one");
+        shots.act(|this, _, cx| {
+            let id = this.chosen_block().unwrap().id.clone();
+            this.go_to_branch(&id, Some(1), cx);
+        });
+        shots.settle(40);
+        shots.take("group");
+        shots.act(|this, _, cx| {
+            let id = this.chosen_block().unwrap().id.clone();
+            this.go_to_branch(&id, Some(2), cx);
+            this.block_open = true;
+        });
+        shots.settle(40);
+        shots.take("otherwise");
+        shots.act(|this, _, cx| {
+            this.block_open = false;
+            let widget = first_widget(this);
+            this.select(vec![widget], cx);
+            this.make_block("when/page", cx);
+        });
+        shots.settle(40);
+        shots.take("strip");
+        shots.act(|this, window, cx| {
+            for _ in 0..8 {
+                this.undo(&Undo, window, cx);
+            }
+            this.save_now(cx);
+        });
+        shots.settle(20);
+    }
+}

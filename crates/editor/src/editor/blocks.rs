@@ -25,7 +25,7 @@ use crate::widgets::{button, heading, keyboard, segment, segments, tip};
 /// The column of the mark in front of each branch.
 const NOW: f32 = 8.;
 /// Room for "Otherwise if".
-const WORD: f32 = 78.;
+const WORD: f32 = 88.;
 
 type Choose = Rc<dyn Fn(&mut Editor, &str, &mut Context<Editor>)>;
 
@@ -219,7 +219,15 @@ impl Editor {
         if info.sentence.is_empty() {
             return info.name.clone();
         }
+        // It follows "If". Names, such as CPU, stay as they are.
         let mut text = info.sentence.clone();
+        let mut start = text.chars();
+        if let (Some(first), Some(second)) = (start.next(), start.next())
+            && first.is_uppercase()
+            && !second.is_uppercase()
+        {
+            text = first.to_lowercase().chain(text.chars().skip(1)).collect();
+        }
         for field in &info.fields {
             let value = test.settings.get(&field.key).unwrap_or(&field.default);
             text = text.replace(&format!("{{{}}}", field.key), &words_of_value(field, value));
@@ -808,6 +816,7 @@ impl Editor {
                 div()
                     .w(px(WORD))
                     .flex_none()
+                    .whitespace_nowrap()
                     .text_color(theme.muted)
                     .child(word),
             )
@@ -852,7 +861,7 @@ impl Editor {
         let name: String = path.iter().map(|step| format!(" {}", step + 1)).collect();
         let is_true = segments(format!("true{name}"), theme).children([false, true].map(|not| {
             let path = path.to_vec();
-            let text = if not { "Is not true" } else { "Is true" };
+            let text = if not { "Not true" } else { "True" };
             segment(text, not == is_not, theme).on_click(cx.listener(move |this, _, _, cx| {
                 let change = |when: &mut Condition| {
                     if let Some(one) = at_path(when, &path) {
@@ -892,7 +901,7 @@ impl Editor {
         let is_any = matches!(inner, Condition::Any { .. });
         let kinds = segments(format!("group{name}"), theme).children([false, true].map(|any| {
             let path = path.to_vec();
-            let text = if any { "Any of these" } else { "All of these" };
+            let text = if any { "Any of" } else { "All of" };
             segment(text, any == is_any, theme).on_click(cx.listener(move |this, _, _, cx| {
                 let change = |when: &mut Condition| {
                     let group = at_path(when, &path).map(bare_mut);

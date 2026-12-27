@@ -33,7 +33,7 @@ fn conditions() -> Vec<ConditionInfo> {
             "{name} is open",
             vec![field("name", json!(""), text)],
         ),
-        info("mute", "Muted", "", Vec::new()),
+        info("mute", "Muted", "The microphone is off", Vec::new()),
         info(
             "code",
             "JavaScript",
@@ -146,22 +146,25 @@ fn conditions_have_settings(cx: &mut TestAppContext) {
     test.keys("ctrl-z");
     assert_eq!(words(&mut test), "Firefox is open");
 
-    test.click("choice Is not true");
+    test.click("choice Not true");
     assert_eq!(words(&mut test), "not (Firefox is open)");
     test.click("combine");
     test.click("menu Or");
     test.click("menu Muted");
-    assert_eq!(words(&mut test), "not (Firefox is open) or Muted");
-    test.click("choice All of these");
+    assert_eq!(
+        words(&mut test),
+        "not (Firefox is open) or the microphone is off"
+    );
+    test.click("choice All of");
     test.click("add condition");
     test.click("menu Muted");
     assert_eq!(
         words(&mut test),
-        "not (Firefox is open) and Muted and Muted"
+        "not (Firefox is open) and the microphone is off and the microphone is off"
     );
     test.click("remove condition 3");
     test.click("remove condition 1");
-    assert_eq!(words(&mut test), "Muted");
+    assert_eq!(words(&mut test), "the microphone is off");
     test.click("condition");
     test.click("menu Program");
     assert_eq!(first(&mut test).kind, "when/program");

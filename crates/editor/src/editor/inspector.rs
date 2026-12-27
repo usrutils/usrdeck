@@ -1745,6 +1745,8 @@ impl Editor {
         }
         let current = options.iter().find(|option| option.value == *value);
         let label = current.map_or_else(|| value_text(value), |option| option.label.clone());
+        let is_empty = label.trim().is_empty();
+        let label = if is_empty { "Choose…".into() } else { label };
         let options = options.to_vec();
         let current = value.clone();
         let select = div()
@@ -1767,6 +1769,7 @@ impl Editor {
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .when(is_empty, |label| label.text_color(theme.muted))
                     .child(SharedString::from(label)),
             )
             .child(Icon::CaretDown.draw(11., theme.muted))
