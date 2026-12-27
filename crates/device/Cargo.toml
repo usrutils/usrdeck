@@ -12,3 +12,7 @@ publish.workspace = true
 
 [dependencies]
 usrdeck-core.workspace = true
+elgato-streamdeck = "0.14.0"
+hidapi = "2.6.7"
+image = { version = "0.25.10", default-features = false }
+rustix = { version = "1.1.7", features = ["fs"] }
