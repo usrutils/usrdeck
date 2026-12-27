@@ -8,6 +8,7 @@ pub mod api;
 pub mod crash;
 pub mod deck;
 pub mod draw;
+pub mod file;
 pub mod folder;
 pub mod grant;
 pub mod ipc;

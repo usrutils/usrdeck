@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "id": "games",
+  "name": "Games",
+  "pages": [
+    {
+      "id": "one",
+      "name": "One",
+      "keys": {
+        "0": {
+          "id": "k1",
+          "action": "system.page",
+          "settings": { "page": "two" },
+          "look": { "title": "Hello", "icon": "ph-bold:play" }
+        }
+      },
+      "dials": {},
+      "strip": []
+    }
+  ]
+}
