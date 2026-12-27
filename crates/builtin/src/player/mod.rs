@@ -14,7 +14,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use usrdeck_core::action::{ActionInfo, Field, Place};
+use usrdeck_core::action::{ActionInfo, Field, MenuHint, Place, Suggestion};
 use usrdeck_core::provider::{Outbox, Provider, ToProvider};
 
 use crate::builtin::run;
@@ -79,6 +79,17 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
         ],
     );
     now.width = 400;
+    let button = |id: &str, title: &str, icon: &str| Suggestion {
+        action: format!("{NAME}/{id}"),
+        settings: Value::Null,
+        title: title.into(),
+        icon: format!("ph-bold:{icon}"),
+    };
+    now.menu = Some(MenuHint {
+        left: button("previous", "Previous", "skip-back"),
+        right: button("next", "Next", "skip-forward"),
+        is_on: true,
+    });
     let presses = [("up", "Louder"), ("down", "Quieter")];
     vec![
         now,
@@ -353,7 +364,10 @@ impl Engine {
                     self.order(&item, Order::Previous, now);
                 }
             }
-            ToProvider::KeyUp { .. } | ToProvider::DialUp { .. } | ToProvider::Page { .. } => {}
+            ToProvider::KeyUp { .. }
+            | ToProvider::DialUp { .. }
+            | ToProvider::Page { .. }
+            | ToProvider::Units(_) => {}
         }
     }
 
@@ -636,6 +650,7 @@ mod tests {
     use state::{Repeat, Status};
     use std::sync::mpsc::channel;
     use usrdeck_core::draw::{Drawing, Shape};
+    use usrdeck_core::model::Look;
     use usrdeck_core::provider::FromProvider;
 
     struct Stage {
@@ -663,6 +678,7 @@ mod tests {
                     position: 0,
                     width,
                     height,
+                    look: Look::default(),
                 },
                 now,
             );
@@ -729,6 +745,20 @@ mod tests {
             let mut stage = Stage::new(action, Place::Key, (120, 120));
             check(&stage.last_drawing().unwrap(), 120, 120);
             assert_eq!(stage.does(ToProvider::KeyDown { item: item() }), [expected]);
+        }
+    }
+
+    /// The menu of the widget starts them there, right after they are shown.
+    #[test]
+    fn next_and_previous_work_without_a_picture() {
+        for (action, expected) in [("next", Order::Next), ("previous", Order::Previous)] {
+            let mut stage = Stage::new(action, Place::Dial, (0, 0));
+            let down = ToProvider::DialDown {
+                item: item(),
+                dial: 0,
+            };
+            assert_eq!(stage.does(down), [expected]);
+            assert!(stage.last_drawing().is_none());
         }
     }
 
@@ -987,6 +1017,7 @@ mod tests {
                 position: 0,
                 width,
                 height: 100,
+                look: Look::default(),
             });
         }
         let end = Instant::now() + Duration::from_secs(5);

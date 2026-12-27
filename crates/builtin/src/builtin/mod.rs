@@ -116,6 +116,9 @@ fn create(action: &str) -> Option<Box<dyn Action>> {
         "page" => Box::new(deck::Page::default()),
         "profile" => Box::new(deck::Profile::default()),
         "brightness" => Box::new(deck::Brightness::default()),
+        "slideshow" => Box::new(deck::Slideshow::default()),
+        "folder" => Box::new(deck::Folder::default()),
+        "folder-back" => Box::new(deck::Back),
         "volume" => Box::new(volume::Volume::device()),
         "app-volume" => Box::new(volume::Volume::app()),
         "monitor" => Box::new(monitor::Monitor::new()),
@@ -138,6 +141,9 @@ fn infos(apps: &Known) -> Vec<ActionInfo> {
         multi::info(),
         deck::page_info(&profiles),
         deck::profile_info(&profiles),
+        deck::slideshow_info(),
+        deck::folder_info(&profiles),
+        deck::back_info(),
         deck::brightness_info(),
         volume::device_info(),
         volume::app_info(apps),
@@ -274,7 +280,7 @@ impl Engine {
             ToProvider::Tap { item, long, .. } => {
                 self.act(&item, |action, cx| action.tap(long, cx));
             }
-            ToProvider::Swipe { .. } | ToProvider::Page { .. } => {}
+            ToProvider::Swipe { .. } | ToProvider::Page { .. } | ToProvider::Units(_) => {}
         }
     }
 
@@ -386,6 +392,7 @@ mod tests {
     use serde_json::json;
     use std::sync::mpsc::channel;
     use std::time::Instant;
+    use usrdeck_core::model::Look;
     use usrdeck_core::provider::FromProvider;
 
     #[test]
@@ -401,6 +408,7 @@ mod tests {
             position: 0,
             width: 400,
             height: 100,
+            look: Look::default(),
         });
         let end = Instant::now() + Duration::from_millis(2300);
         let mut pictures = 0;

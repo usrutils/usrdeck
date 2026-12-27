@@ -81,6 +81,65 @@ pub fn brightness_info() -> ActionInfo {
     )
 }
 
+pub fn slideshow_info() -> ActionInfo {
+    let options = [
+        ("next", "Next slide"),
+        ("previous", "Previous slide"),
+        ("slide", "A certain slide"),
+    ];
+    fields::action(
+        "builtin/slideshow",
+        "Change slideshow",
+        CATEGORY,
+        "slideshow",
+        &[Place::Key, Place::Dial],
+        "Shows another slide of a slideshow on this page. A dial goes forward and back.",
+        vec![
+            fields::choice("do", "Show", &options),
+            fields::note(
+                fields::number("slide", "Slide", 1, (1, 100, 1)),
+                "Only for a certain slide",
+            ),
+            fields::advanced(fields::note(
+                fields::text("show", "Slideshow", ""),
+                "Empty for all slideshows on the page",
+            )),
+        ],
+    )
+}
+
+pub fn folder_info(profiles: &[model::Profile]) -> ActionInfo {
+    let mut options = vec![(String::new(), "None".to_string())];
+    for profile in profiles {
+        for (number, page) in profile.pages.iter().enumerate() {
+            if page.parent.is_some() {
+                options.push((page.id.clone(), page_name(page, number)));
+            }
+        }
+    }
+    fields::action(
+        "builtin/folder",
+        "Folder",
+        CATEGORY,
+        "folder",
+        fields::ALL,
+        "Opens a page inside of this one",
+        vec![fields::choice("page", "Folder", &options)],
+    )
+}
+
+pub fn back_info() -> ActionInfo {
+    fields::action(
+        "builtin/folder-back",
+        "Back",
+        CATEGORY,
+        "arrow-bend-up-left",
+        fields::ALL,
+        "Leaves the folder",
+        vec![],
+    )
+}
+
 fn page_name(page: &model::Page, number: usize) -> String {
     if page.name.is_empty() {
         format!("Page {}", number + 1)
@@ -245,5 +304,174 @@ impl Action for Brightness {
             "down" => pen.button("sun-dim", YELLOW, "Darker"),
             _ => pen.button("sun", YELLOW, &format!("{}%", self.value)),
         }
+    }
+}
+
+#[derive(Default)]
+pub struct Slideshow {
+    what: String,
+    slide: u32,
+    show: Option<String>,
+}
+
+impl Slideshow {
+    fn step(&self, forward: bool) -> Command {
+        let show = self.show.clone();
+        if forward {
+            Command::NextSlide { show }
+        } else {
+            Command::PreviousSlide { show }
+        }
+    }
+}
+
+impl Action for Slideshow {
+    fn settings(&mut self, settings: &Value) {
+        self.what = text(settings, "do", "next").into();
+        self.slide = number(settings, "slide", 1.0).clamp(1.0, 1000.0) as u32;
+        let show = text(settings, "show", "").trim();
+        self.show = (!show.is_empty()).then(|| show.into());
+    }
+
+    fn press(&mut self, cx: &Context) {
+        cx.out.command(match self.what.as_str() {
+            "previous" => self.step(false),
+            "slide" => Command::Slide {
+                show: self.show.clone(),
+                index: self.slide - 1,
+            },
+            _ => self.step(true),
+        });
+    }
+
+    fn turn(&mut self, steps: i32, _pressed: bool, cx: &Context) {
+        for _ in 0..steps.unsigned_abs().min(20) {
+            cx.out.command(self.step(steps > 0));
+        }
+    }
+
+    fn draw(&mut self, pen: &mut Pen, _now: Now) {
+        match self.what.as_str() {
+            "previous" => pen.button("caret-circle-left", TEXT, ""),
+            "slide" => pen.button("slideshow", TEXT, &format!("Slide {}", self.slide)),
+            _ => pen.button("caret-circle-right", TEXT, ""),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Folder {
+    page: String,
+    name: String,
+}
+
+impl Action for Folder {
+    fn settings(&mut self, settings: &Value) {
+        self.page = text(settings, "page", "").into();
+        self.name.clear();
+        if self.page.is_empty() {
+            return;
+        }
+        for profile in read_profiles() {
+            let mut pages = profile.pages.iter().enumerate();
+            if let Some((number, page)) = pages.find(|(_, page)| page.id == self.page) {
+                self.name = page_name(page, number);
+            }
+        }
+    }
+
+    fn press(&mut self, cx: &Context) {
+        if self.page.is_empty() {
+            cx.out.failed(cx.item, "No folder is set");
+        } else {
+            let id = self.page.clone();
+            cx.out.command(Command::Page { id });
+        }
+    }
+
+    fn draw(&mut self, pen: &mut Pen, _now: Now) {
+        pen.button("folder", TEXT, &self.name);
+    }
+}
+
+#[derive(Default)]
+pub struct Back;
+
+impl Action for Back {
+    fn settings(&mut self, _settings: &Value) {}
+
+    fn press(&mut self, cx: &Context) {
+        cx.out.command(Command::ParentPage);
+    }
+
+    fn draw(&mut self, pen: &mut Pen, _now: Now) {
+        pen.button("arrow-bend-up-left", TEXT, "");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::builtin::keyboard::Keyboard;
+    use crate::worker::Out;
+    use serde_json::json;
+    use std::sync::mpsc::channel;
+    use usrdeck_core::provider::FromProvider;
+
+    /// What a press sends, and then two steps back of a dial.
+    fn sent(action: &mut dyn Action, settings: Value) -> Vec<FromProvider> {
+        let (outbox, inbox) = channel();
+        let out = Out::new("test", outbox);
+        let keyboard = Keyboard::start(out.clone());
+        let cx = Context {
+            item: "a",
+            now: Now::get(),
+            out: &out,
+            keyboard: &keyboard,
+            link: None,
+            sound: None,
+        };
+        action.settings(&settings);
+        action.press(&cx);
+        action.turn(-2, false, &cx);
+        inbox.try_iter().map(|(_, message)| message).collect()
+    }
+
+    #[test]
+    fn slides() {
+        let command = |command| FromProvider::Command { command };
+        let show = || Some("s".to_string());
+        let mut action = Slideshow::default();
+        let all = sent(&mut action, json!({}));
+        let back = Command::PreviousSlide { show: None };
+        let expected = [Command::NextSlide { show: None }, back.clone(), back];
+        assert_eq!(all, expected.map(command));
+        let first = |action: &mut Slideshow, settings| sent(action, settings).remove(0);
+        assert_eq!(
+            first(&mut action, json!({"do": "slide", "slide": 3, "show": "s"})),
+            command(Command::Slide {
+                show: show(),
+                index: 2
+            })
+        );
+        assert_eq!(
+            first(&mut action, json!({"do": "previous", "show": " s "})),
+            command(Command::PreviousSlide { show: show() })
+        );
+    }
+
+    #[test]
+    fn folders() {
+        let page = |id: &str| FromProvider::Command {
+            command: Command::Page { id: id.into() },
+        };
+        let mut folder = Folder::default();
+        assert_eq!(sent(&mut folder, json!({"page": "p"})), [page("p")]);
+        let failed = sent(&mut folder, json!({}));
+        assert!(matches!(&failed[..], [FromProvider::Failed { .. }]));
+        let back = FromProvider::Command {
+            command: Command::ParentPage,
+        };
+        assert_eq!(sent(&mut Back, json!({})), [back]);
     }
 }

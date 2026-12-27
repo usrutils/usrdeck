@@ -345,7 +345,7 @@ impl Engine {
                 self.act(&item, Press::Up, now);
             }
             ToProvider::DialTurn { item, steps, .. } => self.act(&item, Press::Turn(steps), now),
-            ToProvider::Swipe { .. } | ToProvider::Page { .. } => {}
+            ToProvider::Swipe { .. } | ToProvider::Page { .. } | ToProvider::Units(_) => {}
         }
     }
 
@@ -428,6 +428,7 @@ mod tests {
     use std::io::Write;
     use std::sync::mpsc::channel;
     use std::sync::{Arc, Mutex};
+    use usrdeck_core::model::Look;
     use usrdeck_core::provider::FromProvider;
 
     /// Keeps what would go to OpenXLR.
@@ -468,6 +469,7 @@ mod tests {
                 position: 0,
                 width: 200,
                 height: 100,
+                look: Look::default(),
             };
             engine.host(show, now);
             let state = State::read(&state::tests::example());
@@ -722,6 +724,7 @@ mod tests {
                 position: 0,
                 width,
                 height: 100,
+                look: Look::default(),
             });
         }
         let end = Instant::now() + Duration::from_secs(4);

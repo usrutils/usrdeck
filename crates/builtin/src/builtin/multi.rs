@@ -31,11 +31,12 @@ pub fn info() -> ActionInfo {
         ("media", "Media key"),
         ("page", "Open a page"),
         ("profile", "Open a profile"),
+        ("slide", "Change the slideshows"),
         ("brightness", "Set the brightness"),
         ("wait", "Wait"),
     ];
     let help = "Keys such as ctrl+c, a text, a command, play-pause, next, a page or profile id, \
-                percent, or milliseconds";
+                the number of a slide, percent, or milliseconds";
     let mut settings = vec![fields::text("name", "Name", "")];
     for step in 1..=STEPS {
         let (what, label) = (format!("do{step}"), format!("Step {step}"));
@@ -132,6 +133,14 @@ fn take(step: &Step, item: &str, out: &Out, keyboard: &Keyboard) -> Result<(), S
             "" | "next" => Command::NextPage,
             "previous" => Command::PreviousPage,
             id => Command::Page { id: id.into() },
+        }),
+        "slide" => out.command(match with {
+            "" | "next" => Command::NextSlide { show: None },
+            "previous" => Command::PreviousSlide { show: None },
+            _ => Command::Slide {
+                show: None,
+                index: (number()?.clamp(1, 1000) - 1) as u32,
+            },
         }),
         "profile" => out.command(Command::Profile { id: with.into() }),
         "brightness" => out.command(Command::Brightness {
