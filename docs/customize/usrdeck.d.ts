@@ -103,6 +103,107 @@ declare namespace Usrdeck {
     on(event: string, run: (value: any) => void): () => void;
   } & Record<string, (value?: any) => Promise<any>>;
 
+  interface SpotifyState {
+    title: string;
+    artist: string;
+    album: string;
+    is_playing: boolean;
+    /** Seconds. */
+    position: number;
+    /** Seconds. */
+    length: number;
+    /** From 0 to 1. */
+    volume: number | null;
+    shuffle: boolean;
+    repeat: "off" | "all" | "one";
+  }
+  /** Needs `plugin:spotify`. */
+  interface Spotify {
+    /** `null` when Spotify is not running. */
+    state(): Promise<SpotifyState | null>;
+    /** A `data:` address. */
+    cover(): Promise<string | null>;
+    play(): Promise<null>;
+    pause(): Promise<null>;
+    toggle(): Promise<null>;
+    next(): Promise<null>;
+    previous(): Promise<null>;
+    /** Seconds from the start. */
+    seek(to: number): Promise<null>;
+    shuffle(on: boolean): Promise<null>;
+    repeat(what: "off" | "all" | "one"): Promise<null>;
+    /** From 0 to 1. */
+    volume(level: number): Promise<null>;
+    on(event: "change", run: (state: SpotifyState | null) => void): () => void;
+  }
+
+  interface OpenXLRState {
+    channels: {
+      id: string;
+      name: string;
+      volume: number;
+      /** How much of it goes into each mix, by the id of the mix. */
+      mixes: Record<string, number>;
+      /** Ids of mixes. */
+      muted_in: string[];
+    }[];
+    mixes: { id: string; name: string; volume: number; muted: boolean; is_heard: boolean }[];
+    output: {
+      volume: number;
+      muted: boolean;
+      devices: { id: string; name: string; is_on: boolean }[];
+    };
+    clips: { id: string; name: string; is_ready: boolean; is_playing: boolean }[];
+  }
+  /** Needs `plugin:openxlr`. All volumes go from 0 to 1. */
+  interface OpenXLR {
+    /** `null` when OpenXLR is not running. */
+    state(): Promise<OpenXLRState | null>;
+    /** Left and right, by id. */
+    levels(): Promise<{
+      channels: Record<string, [number, number]>;
+      mixes: Record<string, [number, number]>;
+    }>;
+    /** Without `mix`, `muted` is for the mix that the user hears. */
+    set_channel(change: { id: string; mix?: string; volume?: number; muted?: boolean }): Promise<null>;
+    set_mix(change: { id: string; volume?: number; muted?: boolean }): Promise<null>;
+    set_output(change: { volume?: number; muted?: boolean; devices?: string[] }): Promise<null>;
+    play_clip(id: string): Promise<null>;
+    release_clip(id: string): Promise<null>;
+    stop_clips(): Promise<null>;
+    on(event: "change", run: (state: OpenXLRState | null) => void): () => void;
+  }
+
+  interface DiscordState {
+    connected: boolean;
+    /** Why it is not connected, for people. */
+    problem: string | null;
+    muted: boolean | null;
+    deafened: boolean | null;
+    channel: {
+      id: string;
+      name: string;
+      people: {
+        name: string;
+        is_me: boolean;
+        muted: boolean;
+        deafened: boolean;
+        /** `null` unless somebody listens to `change`. */
+        speaks: boolean | null;
+      }[];
+    } | null;
+  }
+  /** Needs `plugin:discord`. It shows the names of people in the call, so be careful with them. */
+  interface Discord {
+    state(): Promise<DiscordState>;
+    mute(on: boolean): Promise<null>;
+    deafen(on: boolean): Promise<null>;
+    /** The id of a voice channel. `move` leaves another one for it. */
+    join(channel: string | { id: string; move?: boolean }): Promise<null>;
+    leave(): Promise<null>;
+    on(event: "change", run: (state: DiscordState) => void): () => void;
+  }
+
   interface Api {
     readonly place: "key" | "dial" | "strip";
     /** Pixels of the deck. */
@@ -179,7 +280,11 @@ declare namespace Usrdeck {
     /** Needs `network:<server>`. Works like `fetch`, also with servers that do not allow pages. */
     fetch(address: string | URL, options?: RequestInit): Promise<Response>;
     /** `usrdeck.plugins.lights.set(…)` needs `plugin:lights`. */
-    readonly plugins: Record<string, Plugin>;
+    readonly plugins: {
+      readonly spotify: Spotify;
+      readonly openxlr: OpenXLR;
+      readonly discord: Discord;
+    } & Record<string, Plugin>;
   }
 }
 

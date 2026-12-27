@@ -61,6 +61,33 @@ Discord also lets only one program change the voice settings at a time. After us
 
 The list has the voice channels of your servers while Discord is connected. If you are in another channel, a press does nothing but show an error. Turn on **Leave the other channel** if a press should move you.
 
+## In your own widgets
+
+A page in the widget Custom, an [HTML widget](../customize/html-widgets.md) or a plugin can use Discord with the permission `plugin:discord`.
+
+!!! warning "A page sees the names of people"
+
+    With `plugin:discord` a page sees who is in your call and who speaks. If you also allow it `network:…`, it can send that to the server named there. Think of the others in the call before you allow both.
+
+```js
+const { discord } = usrdeck.plugins;
+const show = (state) => (text.textContent = state.connected ? (state.muted ? "Muted" : "On") : state.problem);
+show(await discord.state());
+discord.on("change", show);
+```
+
+| | |
+|---|---|
+| `state()` | `connected`, `problem` as a text, `muted`, `deafened`, and `channel` with `id`, `name` and `people`. `null` stands for something that Discord has not told |
+| `mute(true)`, `deafen(true)` | `false` turns it off again |
+| `join(id)` | Goes into a voice channel. `join({ id, move: true })` leaves another one for it. In Discord, turn on the developer mode to copy the id of a channel |
+| `leave()` | |
+| `on("change", run)` | Gets the state after a change |
+
+Each of the `people` has `name`, `is_me`, `muted`, `deafened` and `speaks`. `speaks` is `null` unless a page listens to `change` or the widget Voice channel is shown.
+
+Pages never get your sign-in, the Application ID or the ids of people, and they cannot sign you in or out. What is said under [Muted from the deck](#muted-from-the-deck) counts for them too.
+
 ## What is saved
 
 - Your sign-in is in `discord.json` in the [state folder](../reference/settings.md). Only your user can read the file. It is not in profiles, exports, logs, crash reports or the output of `usrdeckctl`.

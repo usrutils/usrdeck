@@ -57,9 +57,32 @@ Only the bar can be tapped to go to a place in the track. With the background, a
 
 Every action has the setting **Player**. Choose "The one that plays" or another player from the list. A player is in the list once usrdeck has seen it. All players with MPRIS work, and that includes most music apps and browsers.
 
+## In your own widgets
+
+A page in the widget Custom, an [HTML widget](../customize/html-widgets.md) or a plugin can use Spotify with the permission `plugin:spotify`. This is only about Spotify. For any player there is `usrdeck.player`.
+
+```js
+const { spotify } = usrdeck.plugins;
+const show = (state) => (title.textContent = state?.title ?? "Nothing");
+show(await spotify.state());
+spotify.on("change", show);
+usrdeck.on("keydown", () => spotify.toggle());
+```
+
+| | |
+|---|---|
+| `state()` | `title`, `artist`, `album`, `is_playing`, `position` and `length` in seconds, `volume` from 0 to 1, `shuffle`, `repeat` (`off`, `all` or `one`). `null` when Spotify is not running |
+| `cover()` | A `data:` address, or `null` |
+| `play()`, `pause()`, `toggle()`, `next()`, `previous()` | They fail when Spotify is not running. They do not start it |
+| `seek(30)` | Seconds from the start |
+| `volume(0.5)`, `shuffle(true)`, `repeat("all")` | |
+| `on("change", run)` | Gets the state after a change or a jump, but not every second |
+
+usrdeck is connected to Spotify only while something is shown, a page listens, or up to 10 seconds after a question.
+
 ## Covers
 
-Players often give a web address for the cover. usrdeck loads that picture from the internet over HTTPS and keeps the last 200 in `~/.local/state/usrutils/usrdeck/covers/`. This happens only while an action from this page is on the deck.
+Players often give a web address for the cover. usrdeck loads that picture from the internet over HTTPS and keeps the last 200 in `~/.local/state/usrutils/usrdeck/covers/`. This happens only while an action from this page is on the deck, or when a page asks for the cover.
 
 When Spotify's DJ speaks between the songs ("Up Next" or DJ Ben), usrdeck shows a cover of its own and loads nothing.
 

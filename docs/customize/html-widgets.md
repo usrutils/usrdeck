@@ -151,7 +151,7 @@ What comes back is described in [calls](permissions.md#calls).
 | `look` | The colors, font or units have changed |
 | `system`, `player`, `sound`, `deck`, `input`, `profiles` | See [events](permissions.md#events). They need the permission named there |
 
-`usrdeck.plugins.lights.on("changed", run)` listens to a plugin.
+`usrdeck.plugins.lights.on("changed", run)` listens to a plugin. [Spotify](../guide/spotify.md#in-your-own-widgets), [OpenXLR](../guide/openxlr.md#in-your-own-widgets) and [Discord](../guide/discord.md#in-your-own-widgets) come with usrdeck and can be used like this too.
 
 These are events of usrdeck. Mouse events of the page do not happen on the deck.
 

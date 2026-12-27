@@ -32,6 +32,7 @@ What you have allowed is in `~/.local/state/usrutils/usrdeck/grants.json`. Only 
 | `open` | Opening pages in your browser. Data can leave your computer in the address |
 | `network:example.org` | Talking to this server. `*.example.org` and `localhost:8080` work too |
 | `plugin:lights` | Everything that the plugin with the id `lights` offers |
+| `plugin:discord` | Muting you in Discord and moving you between voice channels, and the names of the people in your call. Together with `network:…` a page could send those names away |
 | `profiles` | Reading and changing all profiles and settings |
 | `commands` | Running any program |
 

@@ -171,6 +171,8 @@ Commands are `{"name": "next-page"}`, `{"name": "previous-page"}`, `{"name": "pa
 
 Spotify, OpenXLR and Discord are plugins too, but they are part of usrdeck and have no folder. You can remove them in the list of plugins, or with `usrdeckctl plugin remove discord`. A removed plugin does not run, connects to nothing and is not in the action list, also after an update. Its items stay in your profiles and work again when you add it back.
 
+Pages and other plugins can use them like any plugin that [offers an API](#offer-an-api), with `plugin:spotify`, `plugin:openxlr` or `plugin:discord`. What they offer is described for [Spotify](../guide/spotify.md#in-your-own-widgets), [OpenXLR](../guide/openxlr.md#in-your-own-widgets) and [Discord](../guide/discord.md#in-your-own-widgets). A question to a removed plugin fails.
+
 ## Control usrdeck
 
 A plugin can do most of what the editor can do, such as saving a profile, changing a volume or running an action. It names the permissions in `wants` and sends `call`:
