@@ -1,21 +1,16 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! Starts the editor.
+//! Starts the editor. If it is open already, it brings its window to the front and ends.
 
 use std::ffi::OsString;
-use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
 
 const EDITOR: &str = "usrdeck";
 
 pub fn editor(token: Option<String>) {
-    if is_open() {
-        return;
-    }
     let mut command = Command::new(program());
     command
         .stdin(Stdio::null())
@@ -38,22 +33,4 @@ fn program() -> OsString {
         Ok(path) if path.is_file() => path.into(),
         _ => EDITOR.into(),
     }
-}
-
-/// Looks for a running editor of this user.
-fn is_open() -> bool {
-    let user = rustix::process::geteuid().as_raw();
-    let is_editor = |folder: &Path| {
-        let program = folder.join("exe").read_link();
-        folder.metadata().is_ok_and(|data| data.uid() == user)
-            && program.is_ok_and(|path| {
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                // After an update, the program of the old version has no file any more.
-                name.strip_suffix(" (deleted)").unwrap_or(&name) == EDITOR
-            })
-    };
-    let Ok(processes) = std::fs::read_dir("/proc") else {
-        return false;
-    };
-    processes.flatten().any(|entry| is_editor(&entry.path()))
 }
