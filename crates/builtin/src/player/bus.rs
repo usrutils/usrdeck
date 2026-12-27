@@ -37,6 +37,8 @@ pub enum Order {
     Seek {
         track: String,
         to: i64,
+        /// The same as a way from where it plays now, for players that know only that.
+        by: i64,
     },
     /// Tell the position again.
     Position,
@@ -50,6 +52,7 @@ pub struct Change {
     pub repeat: Option<Repeat>,
     pub volume: Option<f64>,
     pub rate: Option<f64>,
+    pub can_seek: Option<bool>,
     pub track: Option<Track>,
 }
 
@@ -275,7 +278,7 @@ async fn tell_position(bus: &Connection, player: &str, tell: &impl Fn(News) -> b
     }
 }
 
-/// Without waiting for an answer. What it did comes back as a change.
+/// Without waiting for an answer, except for `seek`. What it did comes back as a change.
 async fn obey(bus: &Connection, player: &str, order: Order) -> zbus::Result<()> {
     let set = |name: &'static str, value: Variant<'static>| {
         message(player, PROPERTIES, "Set", &(PLAYER, name, value))
@@ -289,13 +292,41 @@ async fn obey(bus: &Connection, player: &str, order: Order) -> zbus::Result<()> 
         Order::Shuffle(on) => set("Shuffle", on.into()),
         Order::Repeat(repeat) => set("LoopStatus", repeat.name().into()),
         Order::Volume(volume) => set("Volume", volume.into()),
-        Order::Seek { track, to } => match ObjectPath::try_from(track) {
-            Ok(track) => message(player, PLAYER, "SetPosition", &(track, to)),
-            Err(_) => return Ok(()),
-        },
+        Order::Seek { track, to, by } => {
+            seek(bus, player, &track, (to, by)).await;
+            return Ok(());
+        }
         Order::Position => return Ok(()),
     };
     bus.send(&message?).await
+}
+
+/// `SetPosition` does nothing when the track has changed meanwhile, so it is the better one. Players
+/// without it, or without a name for the track, get `Seek`.
+async fn seek(bus: &Connection, player: &str, track: &str, (to, by): (i64, i64)) {
+    if let Some(track) = track_path(track) {
+        let name = format!("{PREFIX}{player}");
+        let reply = ask(bus, &name, PATH, PLAYER, "SetPosition", &(track, to)).await;
+        if !reply.is_err_and(|error| is_unknown(&error)) {
+            return;
+        }
+    }
+    if let Ok(message) = message(player, PLAYER, "Seek", &by) {
+        let _ = bus.send(&message).await;
+    }
+}
+
+fn track_path(track: &str) -> Option<ObjectPath<'_>> {
+    let path = ObjectPath::try_from(track).ok()?;
+    (track != "/" && !track.ends_with("/TrackList/NoTrack")).then_some(path)
+}
+
+fn is_unknown(error: &zbus::Error) -> bool {
+    use zbus::fdo::Error::{NotSupported, UnknownMethod};
+    let zbus::Error::FDO(error) = error else {
+        return false;
+    };
+    matches!(**error, UnknownMethod(_) | NotSupported(_))
 }
 
 fn message<B: zbus::export::serde::Serialize + zbus::zvariant::Type>(
@@ -378,6 +409,10 @@ fn change(values: Properties) -> Change {
         repeat: text("LoopStatus").map(|name| Repeat::from_name(&name)),
         volume: real("Volume"),
         rate: real("Rate"),
+        can_seek: match get("CanSeek") {
+            Some(Variant::Bool(can)) => Some(*can),
+            _ => None,
+        },
         track,
     }
 }
@@ -409,6 +444,19 @@ mod tests {
         assert_eq!(change.status, Some(Status::Plays));
         assert_eq!(change.volume, Some(0.5));
         assert_eq!(change.shuffle, None);
+    }
+
+    #[test]
+    fn tracks_without_a_name() {
+        assert!(track_path("/com/spotify/track/1").is_some());
+        for none in [
+            "",
+            "/",
+            "spotify:track:1",
+            "/org/mpris/MediaPlayer2/TrackList/NoTrack",
+        ] {
+            assert!(track_path(none).is_none(), "{none}");
+        }
     }
 
     #[test]

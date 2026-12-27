@@ -434,11 +434,11 @@ impl Desk {
                 if player.track.length <= 0 || !to.is_finite() {
                     return Err("The length of this track is unknown".into());
                 }
-                let to = (to.max(0.0) * 1e6) as i64;
-                Order::Seek {
-                    track: player.track.id.clone(),
-                    to: to.min(player.track.length),
+                if !player.can_seek() {
+                    return Err("One cannot move in what plays now".into());
                 }
+                let to = (to.max(0.0) * 1e6) as i64;
+                player.seek(to.min(player.track.length), now)
             }
         };
         let name = self.players.order("any", &order, now);

@@ -17,6 +17,8 @@ pub const ANIMATION: Duration = Duration::from_millis(450);
 pub const STAY: Duration = Duration::from_secs(3);
 /// From the volume back to the track.
 pub const FADE: Duration = Duration::from_millis(300);
+/// Long enough to notice that nothing happens.
+const SHORT: Duration = Duration::from_millis(1200);
 const APPEAR: Duration = Duration::from_millis(130);
 /// For so long the cover of the last track stands in for one that is still loading.
 const PATIENCE: Duration = Duration::from_secs(3);
@@ -53,8 +55,28 @@ pub fn between(from: f32, to: f32, part: f32) -> f32 {
     from + (to - from) * part
 }
 
+/// What a dial shows in place of the track.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    Volume,
+    /// The place in the track where it goes.
+    Place,
+    /// One cannot move in this track.
+    Stuck,
+}
+
+impl Shown {
+    fn stay(self) -> Duration {
+        match self {
+            Self::Stuck => SHORT,
+            _ => STAY,
+        }
+    }
+}
+
 struct Turn {
-    /// How much of the volume was visible at the last turn.
+    what: Shown,
+    /// How much of it was visible at the last turn.
     from: f32,
     at: Instant,
 }
@@ -152,22 +174,27 @@ impl Scene {
         }
     }
 
-    pub fn turn(&mut self, now: Instant) {
-        let from = self.volume(now);
-        self.turn = Some(Turn { from, at: now });
+    pub fn turn(&mut self, what: Shown, now: Instant) {
+        let from = self.shown(now).1;
+        self.turn = Some(Turn {
+            what,
+            from,
+            at: now,
+        });
     }
 
-    /// How much of the volume is to be seen instead of the position, from 0 to 1.
-    pub fn volume(&self, now: Instant) -> f32 {
+    /// What a dial shows, and how much of it is to be seen instead of the track, from 0 to 1.
+    pub fn shown(&self, now: Instant) -> (Shown, f32) {
         let Some(turn) = &self.turn else {
-            return 0.0;
+            return (Shown::Volume, 0.0);
         };
-        let end = turn.at + STAY;
-        if now < end {
+        let end = turn.at + turn.what.stay();
+        let seen = if now < end {
             between(turn.from, 1.0, soft_end(part(turn.at, APPEAR, now)))
         } else {
             1.0 - soft(part(end, FADE, now))
-        }
+        };
+        (turn.what, seen)
     }
 
     /// Takes over what the player says.
@@ -175,7 +202,7 @@ impl Scene {
         if self
             .turn
             .as_ref()
-            .is_some_and(|turn| now >= turn.at + STAY + FADE)
+            .is_some_and(|turn| now >= turn.at + turn.what.stay() + FADE)
         {
             self.turn = None;
         }
@@ -284,10 +311,10 @@ impl Scene {
             return Some(FRAME);
         }
         let turn = self.turn.as_ref()?;
-        let end = turn.at + STAY;
-        match self.volume(now) {
+        let end = turn.at + turn.what.stay();
+        match self.shown(now).1 {
             _ if now >= end + FADE => None,
-            volume if volume > 0.999 && now < end => Some(end - now + FRAME),
+            seen if seen > 0.999 && now < end => Some(end - now + FRAME),
             _ => Some(FRAME),
         }
     }

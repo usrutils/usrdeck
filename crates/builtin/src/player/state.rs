@@ -55,6 +55,37 @@ const SETTLE: Duration = Duration::from_millis(600);
 /// Some players tell no position for a new track, or one from before. It is asked for once
 /// when the track has settled.
 const CHECK: Duration = Duration::from_millis(1500);
+/// While somebody turns quickly, the player gets one call in this time.
+const PACE: Duration = Duration::from_millis(250);
+/// Steps that follow each other faster than this are meant to go far.
+const QUICK: Duration = Duration::from_millis(100);
+/// So much of the track is left at least, in microseconds. At its very end the next one would start.
+const END: i64 = 3_000_000;
+
+/// The steps of a dial through the track.
+#[derive(Clone, Debug)]
+struct Steps {
+    last: Instant,
+    is_forward: bool,
+    /// Quick steps in a row.
+    run: u32,
+    /// In microseconds, not sent yet.
+    by: i64,
+    sent: Option<Instant>,
+}
+
+impl Steps {
+    /// When to send them. None when the player knows everything.
+    fn due(&self) -> Option<Instant> {
+        let due = self.sent.map_or(self.last, |sent| sent + PACE);
+        (self.by != 0).then_some(due)
+    }
+
+    /// The player may still tell a position from before them.
+    fn is_ahead(&self, now: Instant) -> bool {
+        self.by != 0 || self.sent.is_some_and(|sent| now < sent + SETTLE)
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Player {
@@ -69,6 +100,8 @@ pub struct Player {
     rate: f64,
     pub track: Track,
     position: (i64, Instant),
+    can_seek: bool,
+    steps: Option<Steps>,
     check: Option<Instant>,
     /// When it last started or changed something, to find the one that matters.
     active: Instant,
@@ -86,6 +119,8 @@ impl Player {
             rate: 1.0,
             track: Track::default(),
             position: (0, now),
+            can_seek: true,
+            steps: None,
             check: None,
             active: now,
         }
@@ -116,6 +151,48 @@ impl Player {
         self.wanted.map(|(volume, _)| volume).or(self.volume)
     }
 
+    /// False for ads and live streams, for example.
+    pub fn can_seek(&self) -> bool {
+        self.can_seek && self.track.length > 0
+    }
+
+    /// To a place in microseconds.
+    pub fn seek(&self, to: i64, now: Instant) -> Order {
+        Order::Seek {
+            track: self.track.id.clone(),
+            to,
+            by: to - self.position(now),
+        }
+    }
+
+    /// Shows the new place at once. The player hears of it from `Players::sent`.
+    fn step(&mut self, steps: i32, size: i64, now: Instant) {
+        let from = self.position(now);
+        let is_forward = steps > 0;
+        let old = self.steps.take();
+        let is_quick = old.as_ref().is_some_and(|old| {
+            old.is_forward == is_forward && now.saturating_duration_since(old.last) < QUICK
+        });
+        let old = old.map(|old| (old.run, old.by, old.sent));
+        let (run, by, sent) = old.unwrap_or_default();
+        let run = if is_quick {
+            run.saturating_add(steps.unsigned_abs())
+        } else {
+            0
+        };
+        let size = size * i64::from(1 + (run / 3).min(5));
+        let last = (self.track.length - END).max(from);
+        let to = (from + i64::from(steps) * size).clamp(0, last);
+        self.position = (to, now);
+        self.steps = Some(Steps {
+            last: now,
+            is_forward,
+            run,
+            by: by + to - from,
+            sent,
+        });
+    }
+
     fn change(&mut self, change: Change, now: Instant) {
         // Before the status changes, because the position runs only while it plays.
         let position = self.position(now);
@@ -131,6 +208,7 @@ impl Player {
         if let Some(track) = change.track.filter(|track| *track != self.track) {
             if track.id != self.track.id || track.title != self.track.title {
                 self.position = (0, now);
+                self.steps = None;
                 self.check = Some(now + CHECK);
             }
             self.track = track;
@@ -139,6 +217,7 @@ impl Player {
         self.shuffle = change.shuffle.unwrap_or(self.shuffle);
         self.repeat = change.repeat.unwrap_or(self.repeat);
         self.volume = change.volume.or(self.volume);
+        self.can_seek = change.can_seek.unwrap_or(self.can_seek);
     }
 }
 
@@ -152,7 +231,14 @@ impl Players {
         match news {
             News::Changed(name, change) => self.entry(&name, now).change(change, now),
             News::Position(name, position) => {
-                self.entry(&name, now).position = (position, now);
+                let player = self.entry(&name, now);
+                if !player
+                    .steps
+                    .as_ref()
+                    .is_some_and(|steps| steps.is_ahead(now))
+                {
+                    player.position = (position, now);
+                }
             }
             News::Gone(name) => self.list.retain(|player| player.name != name),
             News::Lost => self.list.clear(),
@@ -184,11 +270,37 @@ impl Players {
             Order::Volume(volume) => player.wanted = Some((*volume, now + SETTLE)),
             Order::Seek { to, .. } => {
                 player.position = (*to, now);
+                player.steps = None;
                 player.check = Some(now + CHECK);
             }
             _ => {}
         }
         Some(name)
+    }
+
+    /// Moves in the track of a player, `size` microseconds for each step.
+    pub fn step(&mut self, name: &str, steps: i32, size: i64, now: Instant) {
+        self.entry(name, now).step(steps, size, now);
+    }
+
+    /// What the players have to hear about these steps now. Quick ones are sent together.
+    pub fn sent(&mut self, now: Instant) -> Vec<(String, Order)> {
+        let mut orders = Vec::new();
+        for player in &mut self.list {
+            let to = player.position(now);
+            let Some(steps) = &mut player.steps else {
+                continue;
+            };
+            if steps.due().is_none_or(|due| now < due) {
+                continue;
+            }
+            let by = std::mem::take(&mut steps.by);
+            steps.sent = Some(now);
+            player.check = Some(now + CHECK);
+            let track = player.track.id.clone();
+            orders.push((player.name.clone(), Order::Seek { track, to, by }));
+        }
+        orders
     }
 
     /// Players whose position has to be asked for now.
@@ -209,7 +321,11 @@ impl Players {
     pub fn next(&self) -> Option<Instant> {
         let volumes = self.list.iter().filter_map(|player| Some(player.wanted?.1));
         let checks = self.list.iter().filter_map(|player| player.check);
-        volumes.chain(checks).min()
+        let steps = self
+            .list
+            .iter()
+            .filter_map(|player| player.steps.as_ref()?.due());
+        volumes.chain(checks).chain(steps).min()
     }
 
     /// For the choices in the settings.
@@ -293,6 +409,94 @@ mod tests {
         assert!(players.find("spotify").is_none());
         players.hear(News::Gone("a".into()), start);
         assert_eq!(players.find("any").unwrap().name, name);
+    }
+
+    /// Ten seconds into a track of 100, which pauses.
+    fn paused() -> (Players, Instant) {
+        let start = Instant::now();
+        let mut players = Players::default();
+        let change = Change {
+            status: Some(Status::Paused),
+            ..plays("/one")
+        };
+        players.hear(News::Changed("a".into(), change), start);
+        players.hear(News::Position("a".into(), 10_000_000), start);
+        (players, start)
+    }
+
+    const FIVE: i64 = 5_000_000;
+
+    fn place(players: &Players, at: Instant) -> i64 {
+        players.find("a").unwrap().position(at) / 1_000_000
+    }
+
+    #[test]
+    fn steps_are_shown_at_once_and_sent_together() {
+        let (mut players, start) = paused();
+        players.step("a", 1, FIVE, start);
+        assert_eq!(place(&players, start), 15);
+        let seek = |to: i64, by: i64| {
+            let track = "/one".into();
+            let (to, by) = (to * 1_000_000, by * 1_000_000);
+            [("a".to_string(), Order::Seek { track, to, by })]
+        };
+        assert_eq!(players.sent(start), seek(15, 5));
+        let mut now = start;
+        for _ in 0..2 {
+            now += QUICK;
+            players.step("a", 1, FIVE, now);
+            assert!(players.sent(now).is_empty());
+        }
+        assert_eq!(place(&players, now), 25);
+        // The answer to the first call comes late.
+        players.hear(News::Position("a".into(), 15_000_000), now);
+        assert_eq!(place(&players, now), 25);
+        assert_eq!(players.next(), Some(start + PACE));
+        assert_eq!(players.sent(start + PACE), seek(25, 10));
+        assert!(players.sent(start + PACE * 2).is_empty());
+        // Later the player is right again.
+        let later = start + PACE + SETTLE;
+        players.hear(News::Position("a".into(), 24_000_000), later);
+        assert_eq!(place(&players, later), 24);
+    }
+
+    #[test]
+    fn quick_steps_go_further() {
+        let (mut players, start) = paused();
+        let mut now = start;
+        for _ in 0..6 {
+            players.step("a", 1, 1_000_000, now);
+            now += Duration::from_millis(30);
+        }
+        // 3 of one second, 3 of two.
+        assert_eq!(place(&players, now), 19);
+        players.step("a", -1, 1_000_000, now);
+        assert_eq!(place(&players, now), 18, "the other way starts slowly");
+    }
+
+    #[test]
+    fn steps_stay_in_the_track() {
+        let (mut players, start) = paused();
+        players.step("a", -9, FIVE, start);
+        assert_eq!(place(&players, start), 0);
+        players.step("a", 90, FIVE, start);
+        assert_eq!(place(&players, start), 97);
+        // Someone who is already closer to the end does not go back.
+        let later = start + seconds(9);
+        players.sent(start);
+        players.hear(News::Position("a".into(), 99_000_000), later);
+        players.step("a", 1, FIVE, later);
+        assert_eq!(place(&players, later), 99);
+        assert!(players.sent(later).is_empty());
+    }
+
+    #[test]
+    fn a_new_track_forgets_the_steps() {
+        let (mut players, start) = paused();
+        players.step("a", 3, FIVE, start);
+        players.hear(News::Changed("a".into(), plays("/two")), start);
+        assert!(players.sent(start + PACE).is_empty());
+        assert_eq!(place(&players, start), 0);
     }
 
     #[test]

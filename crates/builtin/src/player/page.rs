@@ -160,10 +160,10 @@ impl Engine {
                 if player.track.length <= 0 {
                     return Err("The length of this track is unknown".into());
                 }
-                Order::Seek {
-                    track: player.track.id.clone(),
-                    to: ((to.max(0.0) * 1e6) as i64).min(player.track.length),
+                if !player.can_seek() {
+                    return Err("One cannot move in what plays now".into());
                 }
+                player.seek(((to.max(0.0) * 1e6) as i64).min(player.track.length), now)
             }
             "shuffle" => Order::Shuffle(with.as_bool().ok_or("shuffle takes true or false")?),
             "repeat" => Order::Repeat(match with.as_str() {

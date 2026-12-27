@@ -33,7 +33,7 @@ use crate::worker::{Event, Out, Worker, number, spawn, switch, text};
 use bus::{Bus, News, Order};
 use page::Pages;
 pub use scene::Scene as Song;
-use scene::{Art, Change, Scene};
+use scene::{Art, Change, Scene, Shown};
 use state::{Player, Players};
 use view::Touch;
 pub use view::cover_behind;
@@ -82,11 +82,12 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
             "In percent, for each step of the dial",
         )
     };
-    let mut settings = vec![
+    let mut settings = dial_fields();
+    settings.extend([
         fields::switch("animate", "Animate song changes", false),
         fields::switch("left", "Show time left", false),
         dress::scrolling_field(),
-    ];
+    ]);
     let behind = [
         ("none", "None"),
         ("cover", "Cover"),
@@ -106,7 +107,7 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
         "Now playing",
         "music-notes",
         &[Place::Strip, Place::Dial],
-        "Tap to pause, swipe for another track, tap the bar to seek. A dial changes the volume.",
+        "Tap to pause, swipe for another track, tap the bar to seek. A dial changes the volume. Turned while pressed, it moves in the track.",
         settings,
     );
     now.width = 400;
@@ -121,6 +122,8 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
         right: button("next", "Next", "skip-forward"),
         is_on: true,
     });
+    let mut cover = dial_fields();
+    cover.push(drift());
     let presses = [("up", "Louder"), ("down", "Quieter")];
     vec![
         now,
@@ -180,10 +183,40 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
             "Cover",
             "vinyl-record",
             fields::PICTURES,
-            "Shows the cover. Press to play or pause. A dial changes the volume.",
-            vec![drift()],
+            "Shows the cover. Press to play or pause. A dial changes the volume. Turned while pressed, it moves in the track.",
+            cover,
         ),
     ]
+}
+
+/// What a dial does, for the actions that show the track.
+fn dial_fields() -> Vec<Field> {
+    let turns = [
+        ("volume", "Volume"),
+        ("track", "Next or previous track"),
+        ("seek", "Place in the track"),
+    ];
+    let pressed = [
+        ("seek", "Place in the track"),
+        ("same", "The same as without pressing"),
+    ];
+    vec![
+        fields::choice("turn", "Turning the dial", &turns),
+        fields::advanced(fields::choice(
+            "pressed",
+            "Turning it while pressed",
+            &pressed,
+        )),
+        fields::advanced(fields::note(
+            fields::number("seconds", "Seconds for each step", 5, (1, 60, 1)),
+            "For the place in the track. Quick turns go further",
+        )),
+    ]
+}
+
+/// The dial below an item is down.
+struct Held {
+    is_turned: bool,
 }
 
 struct Item {
@@ -196,6 +229,7 @@ struct Item {
     /// What it showed before, and how it moves on from there.
     scene: Scene,
     ear: Option<Hearing>,
+    held: Option<Held>,
     look: Look,
     /// Shown, or changed by the user.
     since: Instant,
@@ -222,6 +256,11 @@ impl Item {
 }
 
 impl Item {
+    /// A dial can turn while it is pressed, so its press counts when it is let go.
+    fn waits_for_release(&self) -> bool {
+        matches!(self.action.as_str(), "now" | "cover")
+    }
+
     fn shows_cover(&self) -> bool {
         self.place != Place::Dial
             && match self.action.as_str() {
@@ -329,6 +368,7 @@ impl Engine {
     }
 
     fn wake(&mut self, now: Instant) {
+        self.send_steps(now);
         for name in self.players.due(now) {
             if let Some(bus) = &self.bus {
                 bus.order(&name, Order::Position);
@@ -422,6 +462,7 @@ impl Engine {
                     height,
                     scene: Scene::default(),
                     ear: None,
+                    held: None,
                     look,
                     since: now,
                     due: None,
@@ -445,10 +486,32 @@ impl Engine {
                     self.draw(&item, now);
                 }
             }
-            ToProvider::KeyDown { item } | ToProvider::DialDown { item, .. } => {
-                self.press(&item, now);
+            ToProvider::KeyDown { item } => self.press(&item, now),
+            ToProvider::DialDown { item, .. } => match self.items.get_mut(&item) {
+                Some(shown) if shown.waits_for_release() => {
+                    shown.held = Some(Held { is_turned: false });
+                }
+                _ => self.press(&item, now),
+            },
+            ToProvider::DialUp { item, .. } => {
+                let held = self.items.get_mut(&item).and_then(|item| item.held.take());
+                if held.is_some_and(|held| !held.is_turned) {
+                    self.press(&item, now);
+                }
             }
-            ToProvider::DialTurn { item, steps, .. } => self.turn(&item, steps, now),
+            ToProvider::DialTurn {
+                item,
+                steps,
+                pressed,
+                ..
+            } => {
+                if let Some(shown) = self.items.get_mut(&item)
+                    && let Some(held) = &mut shown.held
+                {
+                    held.is_turned = true;
+                }
+                self.turn(&item, steps, pressed, now);
+            }
             ToProvider::Tap { item, x, y, .. } => self.tap(&item, x, y, now),
             ToProvider::Swipe { item, from, to } => {
                 if from.0.abs_diff(to.0) < SWIPE {
@@ -481,7 +544,7 @@ impl Engine {
             ("repeat", Some(player)) => Order::Repeat(player.repeat.next()),
             ("volume", _) => {
                 let up = text(&item.settings, "press", "up") != "down";
-                self.turn(id, if up { 1 } else { -1 }, now);
+                self.turn(id, if up { 1 } else { -1 }, false, now);
                 return;
             }
             _ => Order::PlayPause,
@@ -489,12 +552,24 @@ impl Engine {
         self.order(id, order, now);
     }
 
-    fn turn(&mut self, id: &str, steps: i32, now: Instant) {
+    fn turn(&mut self, id: &str, steps: i32, pressed: bool, now: Instant) {
         let Some(item) = self.items.get(id) else {
             return;
         };
-        match item.action.as_str() {
-            "next" | "previous" | "play" => {
+        let what = match item.action.as_str() {
+            "next" | "previous" | "play" => "track",
+            "volume" => "volume",
+            "now" | "cover" => {
+                if pressed && text(&item.settings, "pressed", "seek") == "seek" {
+                    "seek"
+                } else {
+                    text(&item.settings, "turn", "volume")
+                }
+            }
+            _ => return,
+        };
+        match what {
+            "track" => {
                 let order = if steps > 0 {
                     Order::Next
                 } else {
@@ -503,8 +578,11 @@ impl Engine {
                 self.order(id, order, now);
                 return;
             }
-            "volume" | "now" | "cover" => {}
-            _ => return,
+            "seek" => {
+                self.seek(id, steps, now);
+                return;
+            }
+            _ => {}
         }
         let step = (number(&item.settings, "step", 5.0) / 100.0).clamp(0.01, 0.25);
         let Some(player) = self.players.find(item.player()) else {
@@ -518,15 +596,51 @@ impl Engine {
         let to = stepped(volume as f32, steps, step as f32, 1.0);
         // Not 0.45000002, which some players would show.
         let to = (f64::from(to) * 1000.0).round() / 1000.0;
-        // Every widget of this player shows it, whichever dial was turned.
         let name = player.name.clone();
+        self.show(&name, Shown::Volume, now);
+        self.order(id, Order::Volume(to), now);
+    }
+
+    /// Every widget of this player shows it, whichever dial was turned.
+    fn show(&mut self, name: &str, what: Shown, now: Instant) {
         for item in self.items.values_mut() {
             let player = self.players.find(item.player());
             if player.is_some_and(|player| player.name == name) {
-                item.scene.turn(now);
+                item.scene.turn(what, now);
             }
         }
-        self.order(id, Order::Volume(to), now);
+    }
+
+    /// Moves in the track with a dial.
+    fn seek(&mut self, id: &str, steps: i32, now: Instant) {
+        let Some(item) = self.items.get(id) else {
+            return;
+        };
+        let size = number(&item.settings, "seconds", 5.0).clamp(1.0, 60.0);
+        let Some(player) = self.players.find(item.player()) else {
+            self.missing(id);
+            return;
+        };
+        let name = player.name.clone();
+        if player.can_seek() {
+            self.players.step(&name, steps, (size * 1e6) as i64, now);
+            self.show(&name, Shown::Place, now);
+            self.send_steps(now);
+        } else {
+            self.show(&name, Shown::Stuck, now);
+        }
+        self.draw_all(now);
+    }
+
+    fn send_steps(&mut self, now: Instant) {
+        let orders = self.players.sent(now);
+        let Some(bus) = self.bus.as_ref().filter(|_| !orders.is_empty()) else {
+            return;
+        };
+        for (name, order) in orders {
+            bus.order(&name, order);
+        }
+        self.tell_pages(now);
     }
 
     fn tap(&mut self, id: &str, x: u32, y: u32, now: Instant) {
@@ -549,13 +663,13 @@ impl Engine {
                     self.missing(id);
                     return;
                 };
-                if player.track.length <= 0 {
-                    self.out.failed(id, "The length of this track is unknown");
+                if !player.can_seek() {
+                    let name = player.name.clone();
+                    self.show(&name, Shown::Stuck, now);
+                    self.draw_all(now);
                     return;
                 }
-                let track = player.track.id.clone();
-                let to = (player.track.length as f64 * f64::from(part)) as i64;
-                Order::Seek { track, to }
+                player.seek((player.track.length as f64 * f64::from(part)) as i64, now)
             }
         };
         self.order(id, order, now);
@@ -710,6 +824,14 @@ impl Engine {
                 let side = pen.height.min(pen.width);
                 let place = crate::pen::area((pen.width - side) / 2.0, 0.0, side, side);
                 view::cover_now(&mut pen, place, scene, 0.0, 1.0, now);
+                if let Some(player) = player {
+                    view::on_cover(&mut pen, place, player, scene, now);
+                }
+                // A cover does not show the volume.
+                if scene.shown(now).0 != Shown::Volume {
+                    let next = scene.next(now).map(|after| now + after);
+                    item.due = item.due.into_iter().chain(next).min();
+                }
             }
             ("next", _) => pen.button("skip-forward", color, ""),
             _ => pen.button("skip-back", color, ""),
@@ -950,7 +1072,7 @@ mod tests {
         assert_eq!(stage.does(swipe(500, 300)), [Order::Next]);
         assert_eq!(stage.does(swipe(300, 500)), [Order::Previous]);
         assert_eq!(stage.does(swipe(300, 310)), [Order::PlayPause]);
-        let [Order::Seek { track, to }] = &stage.does(tap(451, 85))[..] else {
+        let [Order::Seek { track, to, .. }] = &stage.does(tap(451, 85))[..] else {
             panic!("it did not seek");
         };
         assert_eq!(track, "/t");
@@ -966,7 +1088,148 @@ mod tests {
             item: item(),
             dial: 0,
         };
-        assert_eq!(stage.does(down), [Order::PlayPause]);
+        assert_eq!(stage.does(down), []);
+        assert_eq!(stage.does(up()), [Order::PlayPause]);
+        assert_eq!(stage.does(up()), []);
+    }
+
+    fn up() -> ToProvider {
+        ToProvider::DialUp {
+            item: item(),
+            dial: 0,
+        }
+    }
+
+    fn down() -> ToProvider {
+        ToProvider::DialDown {
+            item: item(),
+            dial: 0,
+        }
+    }
+
+    fn pressed_turn(steps: i32) -> ToProvider {
+        ToProvider::DialTurn {
+            item: item(),
+            dial: 0,
+            steps,
+            pressed: true,
+        }
+    }
+
+    fn seek(to: i64) -> Order {
+        Order::Seek {
+            track: "/t".into(),
+            to: to * 1_000_000,
+            by: to * 1_000_000,
+        }
+    }
+
+    #[test]
+    fn a_pressed_dial_moves_in_the_track() {
+        for (action, size) in [("now", (400, 100)), ("cover", (120, 120))] {
+            let place = if action == "now" {
+                Place::Strip
+            } else {
+                Place::Key
+            };
+            let mut stage = Stage::new(action, place, size);
+            assert_eq!(stage.does(down()), []);
+            assert_eq!(stage.does(pressed_turn(2)), [seek(10)]);
+            // Nothing else happens when it is let go.
+            assert_eq!(stage.does(up()), []);
+            let at = stage.now + Duration::from_millis(500);
+            stage.engine.draw_all(at);
+            assert!(contains(&stage.last_drawing(), "0:10 / 3:20"), "{action}");
+            stage.engine.draw_all(at + STAY + FADE);
+            assert!(!contains(&stage.last_drawing(), "0:13 / 3:20"), "{action}");
+            // The next press is a press again.
+            stage.does(down());
+            assert_eq!(stage.does(up()), [Order::PlayPause]);
+        }
+    }
+
+    #[test]
+    fn quick_turns_give_few_orders() {
+        let mut stage = Stage::new("now", Place::Strip, (400, 100));
+        stage.does(ToProvider::Settings {
+            item: item(),
+            settings: json!({"seconds": 1}),
+        });
+        stage.does(down());
+        let mut count = 0;
+        for _ in 0..25 {
+            count += stage.does(pressed_turn(1)).len();
+            stage.now += Duration::from_millis(20);
+            stage.engine.wake(stage.now);
+            count += std::iter::from_fn(|| stage.orders.try_recv().ok()).count();
+        }
+        assert!((2..=3).contains(&count), "{count}");
+        // The last steps are not lost.
+        let next = stage.engine.next().unwrap();
+        assert!(next <= stage.now + Duration::from_millis(250));
+    }
+
+    #[test]
+    fn the_settings_choose_what_a_dial_does() {
+        for (settings, plain, pressed) in [
+            (json!({}), Order::Volume(0.45), seek(5)),
+            (json!({"seconds": 10}), Order::Volume(0.45), seek(10)),
+            (json!({"turn": "track"}), Order::Next, seek(5)),
+            (
+                json!({"turn": "track", "pressed": "same"}),
+                Order::Next,
+                Order::Next,
+            ),
+            (json!({"turn": "seek"}), seek(5), seek(5)),
+        ] {
+            for (message, order) in [(turn(1), plain), (pressed_turn(1), pressed)] {
+                let mut stage = Stage::new("now", Place::Dial, (0, 0));
+                stage.does(ToProvider::Settings {
+                    item: item(),
+                    settings: settings.clone(),
+                });
+                stage.does(down());
+                assert_eq!(stage.does(message), [order], "{settings}");
+                assert_eq!(stage.does(up()), [], "{settings}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_sign_where_one_cannot_move() {
+        let live = Track {
+            id: "/live".into(),
+            title: "Live".into(),
+            ..Track::default()
+        };
+        let live = Change {
+            track: Some(live),
+            ..Change::default()
+        };
+        let ad = Change {
+            can_seek: Some(false),
+            ..Change::default()
+        };
+        for change in [live, ad] {
+            for (action, size) in [
+                ("now", (400, 100)),
+                ("now", (100, 100)),
+                ("cover", (100, 100)),
+            ] {
+                let mut stage = Stage::new(action, Place::Strip, size);
+                let news = News::Changed("spotify".into(), change.clone());
+                stage.engine.hear(news, stage.now);
+                assert_eq!(stage.does(pressed_turn(1)), []);
+                let at = stage.now + Duration::from_millis(500);
+                stage.engine.draw_all(at);
+                let messages: Vec<_> = stage.inbox.try_iter().map(|(_, one)| one).collect();
+                let is_error = |one: &FromProvider| matches!(one, FromProvider::Failed { .. });
+                assert!(!messages.iter().any(is_error));
+                assert!(format!("{:?}", messages.last()).contains("prohibit"));
+                stage.engine.draw_all(at + Duration::from_millis(1100));
+                assert!(!contains(&stage.last_drawing(), "prohibit"), "{action}");
+            }
+        }
     }
 
     fn track(name: &str) -> News {
