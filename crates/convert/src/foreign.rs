@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
-use usrdeck_core::model::{Item, Page, Widget};
+use usrdeck_core::model::{Item, Page, Profile, Widget};
 
 /// The part of the strip that belongs to one dial.
 pub const DIAL_WIDTH: u32 = 200;
@@ -72,6 +72,38 @@ pub fn widget(dial: u8, item: Item) -> Widget {
         dials: vec![dial],
         item,
     }
+}
+
+/// The pages without what only usrdeck has: pinned items, slideshows, menus and added actions.
+pub fn plain_pages(profile: &Profile, notes: &mut Vec<String>) -> Vec<Page> {
+    if !profile.pinned.is_empty() {
+        notes.push("What was pinned is now on every page by itself.".into());
+    }
+    for page in profile.all_pages() {
+        if !page.shows.is_empty() {
+            notes.push("Of every slideshow, only the first slide is taken along.".into());
+        }
+        let mut slides = page.shows.iter().flat_map(|show| &show.slides);
+        if slides.any(|slide| slide.picture.is_some()) {
+            notes.push("Pictures behind the slides are left out.".into());
+        }
+    }
+    let mut pages = Vec::new();
+    for page in &profile.pages {
+        let mut page = profile.as_shown(page, |_| 0);
+        for item in page.items_mut() {
+            if !item.extras.is_empty() {
+                notes.push(format!("Left out the added actions of {}.", item.action));
+            }
+            if item.menu.is_some() {
+                notes.push(format!("Left out the menu of {}.", item.action));
+            }
+            item.extras.clear();
+            item.menu = None;
+        }
+        pages.push(page);
+    }
+    pages
 }
 
 /// One item for each dial. Widgets that are larger, elsewhere or without a dial do not fit.

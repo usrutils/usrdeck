@@ -33,7 +33,7 @@ Switch Profile keys keep working if both profiles come in together. OpenDeck has
 
 ## Elgato Stream Deck
 
-Folders become pages, and "Create Folder" and "Parent Folder" become keys that open those pages. The export writes the format of version 7. It has not been tried with Elgato's app yet, so please [tell us](https://github.com/usrutils/usrdeck/issues) how it goes.
+Folders stay folders in both directions, with the keys that open and leave them. The export writes the format of version 7. It has not been tried with Elgato's app yet, so please [tell us](https://github.com/usrutils/usrdeck/issues) how it goes.
 
 ## What happens to the actions
 
@@ -44,8 +44,17 @@ Folders become pages, and "Create Folder" and "Parent Folder" become keys that o
 | Stream Deck: Website, Open with a Linux path | Open |
 | Stream Deck: Text | Text |
 | Stream Deck: Hotkey with one shortcut | Shortcut |
-| Stream Deck: folders, next and previous page | Page |
+| Stream Deck: next and previous page | Page |
+| Stream Deck: Create Folder, Parent Folder | Folder, Back |
 
 All other actions keep their name and settings. They work when a plugin with that name is [installed](../customize/elgato-plugins.md), and go back unchanged in an export. The same is true for the steps of a multi action, which usrdeck keeps but does not run.
+
+Some things exist only in usrdeck. In an export for another program
+
+- pinned items are put on every page
+- a slideshow becomes its first slide, without the picture behind it
+- menus and added actions are left out
+
+A `.usrdeckprofile` file keeps all of them.
 
 Each dial in the other programs has a quarter of the touch strip. An import makes a widget of 200 pixels from it and links the dial. In an export, wider widgets shrink to one dial. Icons from icon packs are left out of exports for other programs. The import and the export list what they had to leave out.

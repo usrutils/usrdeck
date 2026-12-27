@@ -138,6 +138,7 @@ fn profile(
         pictures.note("The order of the pages may be different.");
         order.retain(|id| found.contains_key(id));
     }
+    let listed: BTreeSet<String> = order.iter().cloned().collect();
     // The rest are folders, and an empty page that every profile has.
     for (id, (_, page)) in &found {
         if !order.contains(id) && actions(page).next().is_some() {
@@ -201,13 +202,15 @@ fn profile(
         );
         pictures.note(&note);
     }
-    Ok(Profile {
+    let mut profile = Profile {
         format: FORMAT,
         id: new_id(),
         name: foreign::text(&manifest["Name"]).unwrap_or_else(|| "Imported profile".into()),
         pages,
         pinned: Page::default(),
-    })
+    };
+    known::make_folders(&mut profile, &listed);
+    Ok(profile)
 }
 
 /// Controller, place and action of everything on a page.
@@ -289,12 +292,12 @@ fn item(
         extras: Vec::new(),
         menu: None,
         look: Look {
-            accent: None,
             title: foreign::text(&state["Title"]),
             icon,
             color: foreign::color(&state["TitleColor"], "#ffffff"),
             background: None,
             hide_title: state["ShowTitle"] == false,
+            ..Look::default()
         },
     })
 }
@@ -317,15 +320,12 @@ fn without_pictures(value: &mut Value) {
 
 pub fn write(profile: &Profile, path: &Path) -> Result<Report, String> {
     let mut notes = Vec::new();
+    let plain = foreign::plain_pages(profile, &mut notes);
     let has_dials = |page: &Page| !page.strip.is_empty() || !page.dials.is_empty();
-    let last = profile
-        .pages
-        .iter()
-        .filter_map(|page| page.keys.keys().max())
-        .max();
+    let last = plain.iter().filter_map(|page| page.keys.keys().max()).max();
     let (model, columns) = match last.unwrap_or(&0) {
         0..=7 => ("20GBD9901", 4),
-        _ if profile.pages.iter().any(has_dials) => {
+        _ if plain.iter().any(has_dials) => {
             notes.push("Keys after the eighth are not on a Stream Deck +.".into());
             ("20GBD9901", 4)
         }
@@ -341,7 +341,7 @@ pub fn write(profile: &Profile, path: &Path) -> Result<Report, String> {
     let root = format!("Profiles/{}.sdProfile", folder_name(Uuid::new_v4()));
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut plugins = BTreeSet::new();
-    for page in &profile.pages {
+    for page in &plain {
         let folder = format!("{root}/Profiles/{}", folder_name(page_id(&page.id)));
         let dials = foreign::dials(page, &mut notes);
         let keys = page.keys.iter().map(|(at, item)| {
@@ -379,8 +379,21 @@ pub fn write(profile: &Profile, path: &Path) -> Result<Report, String> {
     });
     let folder = format!("{root}/Profiles/{}", folder_name(empty));
     files.push((folder + MANIFEST, manifest.to_string().into_bytes()));
-    let pages: Vec<String> = profile
-        .pages
+    // A folder is not in the list, only a key opens it.
+    let is_opened = |folder: &Page| {
+        let mut items = plain.iter().flat_map(Page::items);
+        items.any(|item| known::opened(item) == Some(folder.id.as_str()))
+    };
+    let mut listed: Vec<&Page> = Vec::new();
+    for page in &plain {
+        if page.parent.is_none() {
+            listed.push(page);
+        } else if !is_opened(page) {
+            notes.push("Pages in folders that no key opens are now outside of them.".into());
+            listed.push(page);
+        }
+    }
+    let pages: Vec<String> = listed
         .iter()
         .map(|page| page_id(&page.id).to_string())
         .collect();

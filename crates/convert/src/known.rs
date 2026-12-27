@@ -6,13 +6,13 @@
 //! Only settings that fit exactly are taken over. Everything else keeps its id, so that it can go
 //! back to where it came from without a loss.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use serde_json::{Value, json};
 use usrdeck_core::model::{Item, Profile};
 use uuid::Uuid;
 
-use crate::items;
+use crate::each_item;
 
 pub const OPENDECK_PLUGIN: &str = "com.amansprojects.starterpack";
 const OPENDECK_RUN: &str = "com.amansprojects.starterpack.runcommand";
@@ -29,8 +29,10 @@ const ELGATO_PAGES: &str = "com.elgato.streamdeck.page";
 const ELGATO_NEXT: &str = "com.elgato.streamdeck.page.next";
 const ELGATO_PREVIOUS: &str = "com.elgato.streamdeck.page.previous";
 
-/// Stands for the page that opens this one, until `link_pages` knows all of them.
-const PARENT: &str = "parent";
+/// Opens a page that is a folder on this one.
+const FOLDER: &str = "builtin/folder";
+/// Opens the page that the folder is on.
+const BACK: &str = "builtin/folder-back";
 
 /// The code of an entry without a key, in Qt and in Windows.
 const NO_KEY: (u32, i64) = (0x01ff_ffff, -1);
@@ -82,7 +84,7 @@ pub fn from_elgato(id: &str, settings: &Value) -> Option<(String, Value)> {
             let page = settings["ProfileUUID"].as_str()?.to_ascii_lowercase();
             ("page", json!({ "to": page }))
         }
-        ELGATO_BACK => ("page", json!({ "to": PARENT })),
+        ELGATO_BACK => ("folder-back", Value::Null),
         ELGATO_NEXT => ("page", json!({ "to": "next" })),
         ELGATO_PREVIOUS => ("page", json!({ "to": "previous" })),
         _ => return None,
@@ -137,6 +139,12 @@ pub fn to_elgato(
                 json!({ "ProfileUUID": page(id).to_string() }),
             ),
         },
+        "folder" => (
+            ELGATO_FOLDER,
+            ELGATO_FOLDER,
+            json!({ "ProfileUUID": page(text("page")).to_string() }),
+        ),
+        "folder-back" => (ELGATO_BACK, ELGATO_BACK, json!({})),
         _ => return None,
     })
 }
@@ -256,53 +264,93 @@ pub fn link_pages(profile: &mut Profile) {
         .iter()
         .map(|page| (page.id.clone(), crate::new_id()))
         .collect();
-    let mut parents: HashMap<String, String> = HashMap::new();
-    for page in &profile.pages {
-        for item in page.items().filter(|item| item.action == "builtin/page") {
-            let to = item.settings["to"].as_str().unwrap_or_default();
-            if to != page.id && ids.contains_key(to) {
-                parents
-                    .entry(to.to_owned())
-                    .or_insert_with(|| page.id.clone());
-            }
-        }
-    }
-    let first = profile.pages.first().map(|page| page.id.clone());
-    for page in &mut profile.pages {
-        let parent = parents.get(&page.id).or(first.as_ref()).cloned();
-        for item in items(std::slice::from_mut(page)) {
-            let is_multi = item.action == "builtin/multi";
-            if item.action != "builtin/page" && !is_multi {
-                continue;
-            }
-            let Some(settings) = item.settings.as_object_mut() else {
-                continue;
-            };
-            let pages: Vec<String> = if is_multi {
-                let steps = settings.iter().filter(|(_, value)| *value == "page");
+    each_item(profile, |item| {
+        let keys: Vec<String> = match item.action.as_str() {
+            "builtin/page" => vec!["to".into()],
+            FOLDER => vec!["page".into()],
+            "builtin/multi" => {
+                let steps = item.settings.as_object().into_iter().flatten();
+                let steps = steps.filter(|(_, value)| *value == "page");
                 let steps = steps.filter_map(|(key, _)| key.strip_prefix("do"));
                 steps.map(|step| format!("with{step}")).collect()
-            } else {
-                vec!["to".into()]
-            };
-            for key in pages {
-                let Some(Value::String(to)) = settings.get_mut(&key) else {
-                    continue;
-                };
-                if to == PARENT
-                    && let Some(parent) = &parent
-                {
-                    to.clone_from(parent);
-                }
-                if let Some(id) = ids.get(to.trim()) {
-                    to.clone_from(id);
-                }
+            }
+            _ => return,
+        };
+        let Some(settings) = item.settings.as_object_mut() else {
+            return;
+        };
+        for key in keys {
+            if let Some(Value::String(to)) = settings.get_mut(&key)
+                && let Some(id) = ids.get(to.trim())
+            {
+                to.clone_from(id);
             }
         }
-        if let Some(id) = ids.get(&page.id) {
-            page.id.clone_from(id);
+    });
+    for page in &mut profile.pages {
+        for id in [Some(&mut page.id), page.parent.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(new) = ids.get(id.as_str()) {
+                id.clone_from(new);
+            }
         }
     }
+}
+
+/// Makes folders out of pages that a key of Elgato's app opens as one. `listed` are the pages
+/// outside of all folders.
+pub fn make_folders(profile: &mut Profile, listed: &BTreeSet<String>) {
+    let ids: Vec<String> = profile.pages.iter().map(|page| page.id.clone()).collect();
+    for from in &ids {
+        let Some(page) = profile.page(from) else {
+            continue;
+        };
+        let targets: Vec<String> = page.items().filter_map(opened).map(Into::into).collect();
+        for to in targets {
+            // A folder can be on one page only, and not inside of itself.
+            let is_around = profile.path(from).iter().any(|page| page.id == to);
+            let page = profile.pages.iter_mut().find(|page| page.id == to);
+            if let Some(page) = page
+                && !is_around
+                && !listed.contains(&to)
+                && page.parent.is_none()
+            {
+                page.parent = Some(from.clone());
+            }
+        }
+    }
+    let folders: BTreeSet<(String, String)> = profile
+        .pages
+        .iter()
+        .filter_map(|page| Some((page.parent.clone()?, page.id.clone())))
+        .collect();
+    for page in &mut profile.pages {
+        let own = page.id.clone();
+        let is_folder = page.parent.is_some();
+        for item in page.items_mut() {
+            if let Some(to) = opened(item).map(str::to_owned) {
+                if folders.contains(&(own.clone(), to.clone())) {
+                    item.action = FOLDER.into();
+                    item.settings = json!({ "page": to });
+                }
+            } else if item.action == BACK && !is_folder {
+                item.action = "builtin/page".into();
+                item.settings = json!({ "to": ids[0] });
+            }
+        }
+    }
+}
+
+/// The page that a key opens by its id.
+pub fn opened(item: &Item) -> Option<&str> {
+    let key = match item.action.as_str() {
+        "builtin/page" => "to",
+        FOLDER => "page",
+        _ => return None,
+    };
+    item.settings[key].as_str()
 }
 
 /// OpenDeck opens profiles by name. That works when the profile came in at the same time.
@@ -315,17 +363,16 @@ pub fn link_profiles(profiles: &mut [Profile]) {
             .or_insert_with(|| Some(profile.id.clone()));
     }
     let foreign = crate::foreign::action_id(OPENDECK_PLUGIN, OPENDECK_SWITCH);
-    for item in profiles
-        .iter_mut()
-        .flat_map(|profile| items(&mut profile.pages))
-    {
-        let name = item.settings["profile"].as_str().unwrap_or_default();
-        if item.action == foreign
-            && let Some(Some(id)) = ids.get(name)
-        {
-            item.action = "builtin/profile".into();
-            item.settings = json!({ "profile": id });
-        }
+    for profile in profiles {
+        each_item(profile, |item| {
+            let name = item.settings["profile"].as_str().unwrap_or_default();
+            if item.action == foreign
+                && let Some(Some(id)) = ids.get(name)
+            {
+                item.action = "builtin/profile".into();
+                item.settings = json!({ "profile": id });
+            }
+        });
     }
 }
 

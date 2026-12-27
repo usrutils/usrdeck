@@ -4,7 +4,8 @@
 use std::io::Write;
 
 use serde_json::{Value, json};
-use usrdeck_core::model::{FORMAT, Item, Look, Page, Widget};
+use usrdeck_core::model::{Extra, FORMAT, Gesture, Item, Look, Menu, Page, Widget};
+use usrdeck_core::show::{Show, Slide, Stretch};
 use zip::write::SimpleFileOptions;
 
 use super::*;
@@ -65,12 +66,12 @@ fn profile(place: &Place) -> Profile {
         json!({"list": 7}),
     );
     play.look = Look {
-        accent: None,
         title: Some("Play".into()),
         icon: Some(picture.to_string_lossy().into_owned()),
         color: Some("#ff8800".into()),
         background: None,
         hide_title: true,
+        ..Look::default()
     };
     Profile {
         format: FORMAT,
@@ -304,8 +305,10 @@ fn reads_elgato_pages_folders_and_steps() {
     let [main, folder] = &profile.pages[..] else {
         panic!("{:?}", profile.pages);
     };
-    assert_eq!(main.keys[&0].settings["to"], folder.id);
-    assert_eq!(folder.keys[&1].settings["to"], main.id);
+    assert_eq!(main.keys[&0].action, "builtin/folder");
+    assert_eq!(main.keys[&0].settings, json!({"page": folder.id}));
+    assert_eq!(folder.keys[&1].action, "builtin/folder-back");
+    assert_eq!(folder.parent.as_ref(), Some(&main.id));
     let key = &main.keys[&11];
     assert_eq!(key.action, "com.example.a/com.example.a.b");
     assert!(key.look.hide_title && key.look.icon.is_some());
@@ -414,4 +417,157 @@ fn widgets_of_own_files_never_overlap() {
     let after = place.import(&path).unwrap();
     assert_eq!(after.profiles[0].pages[0].strip.len(), 1);
     assert_eq!(after.notes.len(), 1);
+}
+
+/// A folder in a folder, something pinned, a slideshow, a menu and an added action.
+fn rich(place: &Place) -> Profile {
+    let mut profile = profile(place);
+    let picture = place.path("play.png").to_string_lossy().into_owned();
+    let open = |id: &str, page: &str| item(id, "builtin/folder", json!({"page": page}));
+    let page = |id: &str, parent: &str| Page {
+        id: id.into(),
+        parent: Some(parent.into()),
+        keys: [(
+            0,
+            item(&format!("{id}-back"), "builtin/folder-back", Value::Null),
+        )]
+        .into(),
+        ..Page::default()
+    };
+    let mut button = item("m", "builtin/page", json!({"to": "deep"}));
+    button.look.icon = Some(picture.clone());
+    let first = profile.pages[0].id.clone();
+    let mut folder = page("folder", &first);
+    folder.keys.insert(1, open("o2", "deep"));
+    let main = &mut profile.pages[0];
+    main.keys.insert(1, open("o1", "folder"));
+    main.strip[0].item.menu = Some(Menu {
+        left: Some(Box::new(button)),
+        right: None,
+    });
+    main.strip[0].item.extras.push(Extra {
+        when: Gesture::Turn,
+        item: item("e", "builtin/folder", json!({"page": "folder"})),
+    });
+    let slide = |id: &str| Slide {
+        keys: [(3, item(id, "com.example.a/com.example.a.b", Value::Null))].into(),
+        strip: Vec::new(),
+        picture: Some(picture.clone()),
+    };
+    main.shows.push(Show {
+        id: "show".into(),
+        keys: vec![2, 3],
+        strip: Some(Stretch { x: 0, width: 200 }),
+        slides: vec![slide("s1"), slide("s2")],
+        ..Show::default()
+    });
+    profile.pages.extend([folder, page("deep", "folder")]);
+    profile.pinned.keys.insert(7, open("p", "folder"));
+    profile
+}
+
+fn check_ids(profile: &Profile) {
+    let items = profile.all_pages().flat_map(Page::items);
+    let ids: Vec<_> = items.flat_map(Item::with_extras).map(|it| &it.id).collect();
+    assert_eq!(ids.iter().collect::<BTreeSet<_>>().len(), ids.len());
+}
+
+#[test]
+fn own_files_keep_everything() {
+    let place = Place::new();
+    let before = rich(&place);
+    let path = place.path("a.usrdeckprofile");
+    assert_eq!(
+        export(&before, Format::Usrdeck, &path).unwrap().notes,
+        [""; 0]
+    );
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("play.png"));
+    let after = place.import(&path).unwrap();
+    assert_eq!(after.notes, [""; 0]);
+    let after = &after.profiles[0];
+    check_ids(after);
+    let [main, folder, deep] = &after.pages[..] else {
+        panic!("{:?}", after.pages);
+    };
+    assert_ne!(folder.id, "folder");
+    assert_eq!(folder.parent.as_ref(), Some(&main.id));
+    assert_eq!(deep.parent.as_ref(), Some(&folder.id));
+    let to_folder = json!({"page": folder.id});
+    assert_eq!(main.keys[&1].settings, to_folder);
+    assert_eq!(after.pinned.keys[&7].settings, to_folder);
+    let widget = &main.strip[0].item;
+    assert_eq!(widget.extras[0].item.settings, to_folder);
+    let button = widget.menu.as_ref().unwrap().left.as_ref().unwrap();
+    assert_eq!(button.settings, json!({"to": deep.id}));
+    let slide = &main.shows[0].slides[1];
+    for picture in [&button.look.icon, &slide.picture] {
+        assert_eq!(std::fs::read(picture.as_ref().unwrap()).unwrap(), PNG);
+    }
+    assert_eq!(slide.keys.len(), 1);
+}
+
+#[test]
+fn elgato_files_keep_folders() {
+    let place = Place::new();
+    let before = rich(&place);
+    let path = place.path("a.streamDeckProfile");
+    let report = export(&before, Format::Elgato, &path).unwrap();
+    for part in ["pinned", "slideshow", "behind", "menu", "added"] {
+        let found = report.notes.iter().any(|note| note.contains(part));
+        assert!(found, "{part}: {:?}", report.notes);
+    }
+    let after = place.import(&path).unwrap().profiles.remove(0);
+    check_ids(&after);
+    assert_eq!(after.pages.len(), 3);
+    let main = after.pages.iter().find(|page| page.parent.is_none());
+    let main = main.unwrap();
+    let folder = main.keys[&1].settings["page"].as_str().unwrap();
+    let folder = after.page(folder).unwrap();
+    assert_eq!(folder.parent.as_ref(), Some(&main.id));
+    let deep = after.page(folder.keys[&1].settings["page"].as_str().unwrap());
+    let deep = deep.unwrap();
+    assert_eq!(deep.parent.as_ref(), Some(&folder.id));
+    assert_eq!(deep.keys[&0].action, "builtin/folder-back");
+    // The first slide, and the pinned key on every page.
+    assert!(main.keys.contains_key(&3) && !main.keys.contains_key(&2));
+    assert_eq!(main.keys[&7].action, "builtin/folder");
+    assert_eq!(deep.keys[&7].action, "builtin/page");
+}
+
+#[test]
+fn folders_that_no_key_opens_become_pages() {
+    let place = Place::new();
+    let mut profile = rich(&place);
+    for page in &mut profile.pages {
+        page.keys.retain(|_, item| item.action != "builtin/folder");
+    }
+    profile.pinned = Page::default();
+    let path = place.path("a.streamDeckProfile");
+    export(&profile, Format::Elgato, &path).unwrap();
+    let after = place.import(&path).unwrap().profiles.remove(0);
+    assert_eq!(after.pages.len(), 3);
+    assert!(after.pages.iter().all(|page| page.parent.is_none()));
+    let back = &after.pages[1].keys[&0];
+    assert_eq!(back.settings, json!({"to": after.pages[0].id}));
+}
+
+#[test]
+fn folders_of_own_files_are_checked() {
+    let place = Place::new();
+    let mut profile = rich(&place);
+    profile.pages[1].parent = Some("deep".into());
+    profile.pages.push(Page {
+        id: "lost".into(),
+        parent: Some("gone".into()),
+        ..Page::default()
+    });
+    profile.pages[0].shows[0].slides[0].picture = Some("/etc/passwd".into());
+    let file = json!({"usrdeck": 1, "profile": profile});
+    let after = place.import(&place.write("a", file.to_string())).unwrap();
+    let after = &after.profiles[0];
+    assert_eq!(after.pages[1].parent, None);
+    assert_eq!(after.pages[2].parent.as_ref(), Some(&after.pages[1].id));
+    assert_eq!(after.pages[3].parent, None);
+    assert_eq!(after.pages[0].shows[0].slides[0].picture, None);
 }

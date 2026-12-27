@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use usrdeck_core::model::{Item, Page, Profile};
+use usrdeck_core::model::{Item, Profile};
 
 mod elgato;
 mod foreign;
@@ -213,14 +213,12 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
         })
 }
 
-fn items(pages: &mut [Page]) -> impl Iterator<Item = &mut Item> {
-    pages.iter_mut().flat_map(|page| {
-        let widgets = page.strip.iter_mut().map(|widget| &mut widget.item);
-        page.keys
-            .values_mut()
-            .chain(page.dials.values_mut())
-            .chain(widgets)
-    })
+/// Everything with an action, also what is pinned, in slideshows, extras and menus.
+fn each_item(profile: &mut Profile, mut change: impl FnMut(&mut Item)) {
+    for item in profile.all_pages_mut().flat_map(|page| page.items_mut()) {
+        change(item);
+        item.parts_mut().for_each(&mut change);
+    }
 }
 
 fn new_id() -> String {

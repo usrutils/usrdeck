@@ -97,12 +97,12 @@ fn item(slot: &Value, at: usize, folders: &Folders, pictures: &mut Pictures) -> 
         extras: Vec::new(),
         menu: None,
         look: Look {
-            accent: None,
             title,
             icon,
             color: foreign::color(&state["colour"], "#ffffff"),
             background: foreign::color(&state["background_colour"], "#000000"),
             hide_title: state["show"] == false,
+            ..Look::default()
         },
     })
 }
@@ -158,7 +158,8 @@ pub fn write(profile: &Profile, path: &Path) -> Result<Report, String> {
         let note = "A profile has one page there, so every page is a file of its own.";
         report.notes.push(note.into());
     }
-    for (page, path) in profile.pages.iter().zip(&report.files) {
+    let pages = foreign::plain_pages(profile, &mut report.notes);
+    for (page, path) in pages.iter().zip(&report.files) {
         let keys = page.keys.iter().map(|(at, item)| (*at, item));
         let dials = foreign::dials(page, &mut report.notes);
         let value = json!({

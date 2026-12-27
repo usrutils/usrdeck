@@ -7,10 +7,10 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use usrdeck_core::model::{FORMAT, Profile};
+use usrdeck_core::model::{FORMAT, Profile, Widget};
 
 use crate::pictures::{self, Pictures};
-use crate::{Imported, Report, items, new_id, write_file};
+use crate::{Imported, Report, each_item, new_id, write_file};
 
 const VERSION: u32 = 1;
 
@@ -31,54 +31,103 @@ pub fn read(value: Value, pictures: &mut Pictures) -> Result<Imported, String> {
     if profile.pages.is_empty() {
         return Err("this profile has no pages".into());
     }
-    for page in &mut profile.pages {
-        let mut end = 0;
-        page.strip.sort_by_key(|widget| widget.x);
-        page.strip.retain(|widget| {
-            let fits = widget.width > 0 && widget.x >= end;
-            if fits {
-                end = widget.x.saturating_add(widget.width);
-            } else {
-                pictures.note("Left out a widget that lies on top of another one.");
+    for page in profile.all_pages_mut() {
+        page.strip = without_overlaps(std::mem::take(&mut page.strip), pictures);
+        for show in &mut page.shows {
+            for slide in &mut show.slides {
+                slide.strip = without_overlaps(std::mem::take(&mut slide.strip), pictures);
+                slide.picture = slide.picture.take().and_then(|it| picture(it, pictures));
             }
-            fits
-        });
+        }
+        // The spaces of a slideshow belong only to it.
+        for show in std::mem::take(&mut page.shows) {
+            let is_free = show.keys.iter().all(|key| page.show_on_key(*key).is_none())
+                && show
+                    .strip
+                    .is_none_or(|it| page.is_free(it.x, it.width, None));
+            if is_free {
+                page.keys.retain(|key, _| !show.keys.contains(key));
+                page.shows.push(show);
+            } else {
+                pictures.note("Left out a slideshow that lies on top of something else.");
+            }
+        }
     }
+    check_folders(&mut profile, pictures);
     profile.id = new_id();
-    for item in items(&mut profile.pages) {
+    each_item(&mut profile, |item| {
         item.id = new_id();
-        let Some(icon) = item.look.icon.take() else {
-            continue;
-        };
-        item.look.icon = if icon.starts_with("data:") {
-            pictures.add_address(&icon)
-        } else if Path::new(&icon).is_absolute() {
-            // It was missing during the export, and must not show another file here.
-            pictures.note("Left out a picture that is not in the file.");
-            None
-        } else {
-            Some(icon)
-        };
-    }
+        item.look.icon = item.look.icon.take().and_then(|it| picture(it, pictures));
+        // Only one level of these is ever used.
+        for part in item.parts_mut() {
+            part.extras.clear();
+            part.menu = None;
+        }
+    });
     Ok(Imported {
         profiles: vec![profile],
         notes: Vec::new(),
     })
 }
 
+/// The picture in the file, or the name of an icon.
+fn picture(icon: String, pictures: &mut Pictures) -> Option<String> {
+    if icon.starts_with("data:") {
+        pictures.add_address(&icon)
+    } else if Path::new(&icon).is_absolute() {
+        // It was missing during the export, and must not show another file here.
+        pictures.note("Left out a picture that is not in the file.");
+        None
+    } else {
+        Some(icon)
+    }
+}
+
+fn without_overlaps(mut strip: Vec<Widget>, pictures: &mut Pictures) -> Vec<Widget> {
+    let mut end = 0;
+    strip.sort_by_key(|widget| widget.x);
+    strip.retain(|widget| {
+        let fits = widget.width > 0 && widget.x >= end;
+        if fits {
+            end = widget.x.saturating_add(widget.width);
+        } else {
+            pictures.note("Left out a widget that lies on top of another one.");
+        }
+        fits
+    });
+    strip
+}
+
+/// Takes pages out of folders that do not exist or that are inside of themselves.
+fn check_folders(profile: &mut Profile, pictures: &mut Pictures) {
+    for at in 0..profile.pages.len() {
+        let page = &profile.pages[at];
+        let Some(parent) = &page.parent else {
+            continue;
+        };
+        let outermost = profile.path(&page.id)[0];
+        if profile.page(parent).is_none() || outermost.parent.is_some() {
+            pictures.note("Took a page out of a folder that does not work.");
+            profile.pages[at].parent = None;
+        }
+    }
+}
+
 pub fn write(profile: &Profile, path: &Path) -> Result<Report, String> {
     let mut profile = profile.clone();
     let mut notes = Vec::new();
-    for item in items(&mut profile.pages) {
-        let picture = item.look.icon.as_deref().and_then(pictures::load);
-        match picture {
-            None => {}
-            Some(Ok(bytes)) => item.look.icon = pictures::to_address(&bytes),
-            Some(Err(error)) => {
-                notes.push(format!("Left out a picture: {error}"));
-                item.look.icon = None;
-            }
+    let mut embed = |icon: &mut Option<String>| match icon.as_deref().and_then(pictures::load) {
+        None => {}
+        Some(Ok(bytes)) => *icon = pictures::to_address(&bytes),
+        Some(Err(error)) => {
+            notes.push(format!("Left out a picture: {error}"));
+            *icon = None;
         }
+    };
+    each_item(&mut profile, |item| embed(&mut item.look.icon));
+    let shows = profile.all_pages_mut().flat_map(|page| &mut page.shows);
+    for slide in shows.flat_map(|show| &mut show.slides) {
+        embed(&mut slide.picture);
     }
     let file = File {
         usrdeck: VERSION,
