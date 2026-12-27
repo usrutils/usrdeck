@@ -219,7 +219,8 @@ impl Widgets {
                 .network_session(&self.session),
         }
         .build();
-        view.set_background_color(&gdk::RGBA::TRANSPARENT);
+        // With a transparent one, WebKit leaves out what did not change since the last frame.
+        view.set_background_color(&gdk::RGBA::BLACK);
         view.connect_decide_policy(|_, decision, kind| {
             let is_answer = kind == PolicyDecisionType::Response;
             if is_answer || is_own_page(decision.downcast_ref()) {
