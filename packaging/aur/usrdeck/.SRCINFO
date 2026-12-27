@@ -29,7 +29,7 @@ pkgbase = usrdeck
 	options = !strip
 	options = !debug
 	options = !lto
-	source = https://github.com/usrutils/usrdeck/releases/download/@PACKAGE@/usrdeck-@PACKAGE@-source.tar.gz
+	source = https://github.com/usrutils/usrdeck/releases/download/@VERSION@/usrdeck-@VERSION@-source.tar.gz
 	sha256sums = @SHA256_SOURCE@
 
 pkgname = usrdeck

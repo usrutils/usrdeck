@@ -25,9 +25,9 @@ pkgbase = usrdeck-bin
 	conflicts = usrdeck
 	options = !strip
 	options = !debug
-	source_x86_64 = https://github.com/usrutils/usrdeck/releases/download/@PACKAGE@/usrdeck-@PACKAGE@-linux-x86_64.tar.gz
+	source_x86_64 = https://github.com/usrutils/usrdeck/releases/download/@VERSION@/usrdeck-@VERSION@-linux-x86_64.tar.gz
 	sha256sums_x86_64 = @SHA256_LINUX_X86_64@
-	source_aarch64 = https://github.com/usrutils/usrdeck/releases/download/@PACKAGE@/usrdeck-@PACKAGE@-linux-aarch64.tar.gz
+	source_aarch64 = https://github.com/usrutils/usrdeck/releases/download/@VERSION@/usrdeck-@VERSION@-linux-aarch64.tar.gz
 	sha256sums_aarch64 = @SHA256_LINUX_AARCH64@
 
 pkgname = usrdeck-bin
