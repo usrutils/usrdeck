@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 Arne K.
+# SPDX-License-Identifier: EUPL-1.2
+
+[package]
+name = "usrdeck-discord"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+ring = "0.17"
+rustix = { version = "1.1.7", features = ["net", "process"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+serde.workspace = true
+serde_json.workspace = true
+ureq = { version = "3.6.1", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+usrdeck-builtin.workspace = true
+usrdeck-core.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+usrdeck-render.workspace = true
