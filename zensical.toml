@@ -1,0 +1,123 @@
+# SPDX-FileCopyrightText: 2026 Arne K.
+# SPDX-License-Identifier: EUPL-1.2
+
+[project]
+site_name = "usrdeck"
+site_description = "An editor and daemon for the Elgato Stream Deck + on Linux"
+site_author = "Arne K."
+site_url = "https://deck.usrutils.org/"
+repo_url = "https://github.com/usrutils/usrdeck"
+repo_name = "usrutils/usrdeck"
+edit_uri = "edit/main/docs/"
+copyright = """
+Copyright &copy; 2026 Arne K. &middot; Code under the EUPL-1.2 &middot; Docs under <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a>
+"""
+# For maintainers. They are read on GitHub.
+exclude_docs = """
+releasing.md
+"""
+extra_css = ["stylesheets/extra.css"]
+extra_javascript = ["javascripts/site.js"]
+
+nav = [
+  { "Home" = "index.md" },
+  { "Start" = [
+    { "Install" = "guide/install.md" },
+    { "First steps" = "guide/first-steps.md" },
+  ] },
+  { "Your deck" = [
+    { "Pages and profiles" = "guide/pages-and-profiles.md" },
+    { "Touch strip and dials" = "guide/touch-strip.md" },
+    { "Clock" = "guide/clock.md" },
+    { "Spotify" = "guide/spotify.md" },
+    { "OpenXLR" = "guide/openxlr.md" },
+    { "Import and export" = "guide/import-and-export.md" },
+  ] },
+  { "Extend" = [
+    { "Icon packs" = "customize/icon-packs.md" },
+    { "Native plugins" = "customize/plugins.md" },
+    { "Elgato-format plugins" = "customize/elgato-plugins.md" },
+    { "HTML widgets" = "customize/html-widgets.md" },
+  ] },
+  { "Reference" = [
+    { "usrdeckctl" = "reference/usrdeckctl.md" },
+    { "Settings and files" = "reference/settings.md" },
+    { "Versions" = "versions.md" },
+  ] },
+  { "Project" = [
+    { "Build and contribute" = "project/contributing.md" },
+    { "License and trademarks" = "project/license.md" },
+  ] },
+]
+
+[project.theme]
+language = "en"
+custom_dir = "overrides"
+font = false
+logo = "assets/usrdeck-icon-dark.svg"
+favicon = "assets/usrdeck-icon-dark.svg"
+features = [
+  "announce.dismiss",
+  "content.code.annotate",
+  "content.code.copy",
+  "content.code.select",
+  "content.tabs.link",
+  "content.tooltips",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+
+# Dark is the default for everyone. The switch remembers the choice of the reader.
+[[project.theme.palette]]
+scheme = "slate"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+scheme = "default"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/github"
+link = "https://github.com/usrutils/usrdeck"
+
+[project.markdown_extensions.abbr]
+[project.markdown_extensions.admonition]
+[project.markdown_extensions.attr_list]
+[project.markdown_extensions.def_list]
+[project.markdown_extensions.footnotes]
+[project.markdown_extensions.md_in_html]
+[project.markdown_extensions.toc]
+permalink = true
+[project.markdown_extensions.pymdownx.betterem]
+[project.markdown_extensions.pymdownx.details]
+[project.markdown_extensions.pymdownx.emoji]
+emoji_generator = "zensical.extensions.emoji.to_svg"
+emoji_index = "zensical.extensions.emoji.twemoji"
+[project.markdown_extensions.pymdownx.highlight]
+anchor_linenums = true
+line_spans = "__span"
+pygments_lang_class = true
+[project.markdown_extensions.pymdownx.inlinehilite]
+[project.markdown_extensions.pymdownx.keys]
+[project.markdown_extensions.pymdownx.magiclink]
+[project.markdown_extensions.pymdownx.mark]
+[project.markdown_extensions.pymdownx.superfences]
+custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" }
+]
+[project.markdown_extensions.pymdownx.tabbed]
+alternate_style = true
+combine_header_slug = true
+[project.markdown_extensions.pymdownx.tasklist]
+custom_checkbox = true
