@@ -35,3 +35,15 @@ You can also put an action on a dial alone. It then has no picture. If a widget 
 ## Touch
 
 A tap does the same as pressing the dial, for most actions. A swipe over an empty part of the strip changes the [page](pages-and-profiles.md). Widgets get swipes that start on them.
+
+## Menu for holding { #menu }
+
+A widget can have a small menu. Hold a finger on it, and three large buttons come up over the widget. The deck does not say when a finger goes up again, so let go first and then tap a button, or swipe to the left or right for one of the outer buttons.
+
+You choose the actions for the left and the right button. The one in the middle closes the menu. It also closes after 5 seconds without a touch, and when the page changes. The outer buttons leave it open, so you can skip several songs.
+
+The Spotify widget starts with this menu, with the previous and the next song. Others get it when you turn it on. A widget with a menu does not get long taps itself.
+
+## Background
+
+An item can lie behind the whole strip, such as a picture. It shows through widgets without a background color of their own. It has no touch and takes no place, so the strip above it stays free.

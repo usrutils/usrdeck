@@ -28,10 +28,12 @@ nav = [
   { "Your deck" = [
     { "Pages and profiles" = "guide/pages-and-profiles.md" },
     { "Touch strip and dials" = "guide/touch-strip.md" },
+    { "Slideshows" = "guide/slideshows.md" },
     { "Clock" = "guide/clock.md" },
     { "Volume and system monitor" = "guide/levels.md" },
     { "Spotify" = "guide/spotify.md" },
     { "OpenXLR" = "guide/openxlr.md" },
+    { "Statistics" = "guide/statistics.md" },
     { "Import and export" = "guide/import-and-export.md" },
   ] },
   { "Extend" = [

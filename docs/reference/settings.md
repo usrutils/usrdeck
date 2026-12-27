@@ -10,16 +10,18 @@ Everything has a place in the window. The files are plain text, so you can also 
 | Place | What is in it |
 |---|---|
 | `~/.config/usrutils/usrdeck/profiles/` | Your profiles, one JSON file each |
+| `~/.config/usrutils/usrdeck/daemon.json` | Settings of the daemon, such as the accent color, units and the tray icon |
 | `~/.config/usrutils/usrdeck/editor.toml` | Settings of the window |
 | `~/.local/share/usrutils/usrdeck/plugins/` | Plugins and HTML widgets |
 | `~/.local/share/usrutils/usrdeck/icons/` | Your [icon packs](../customize/icon-packs.md) |
 | `~/.local/share/usrutils/usrdeck/pictures/` | Copies of [your own pictures](../customize/icon-packs.md#use-a-single-picture). `index.sqlite` is a list of them. usrdeck makes it again if it is missing |
 | `~/.local/state/usrutils/usrdeck/daemon.json` | The open profile and pages, and the brightness |
+| `~/.local/state/usrutils/usrdeck/stats/` | [Statistics](../guide/statistics.md), if you turned them on |
 | `~/.local/state/usrutils/usrdeck/logs/` | One log for each plugin |
 | `~/.local/state/usrutils/usrdeck/crashes/` | [Crash reports](crash-reports.md) |
 | `~/.local/state/usrutils/usrdeck/covers/` | The last covers |
 
-The state folder also has small lists with names of apps, players and OpenXLR channels, for the choices in the settings. You can delete the whole state folder at any time.
+The state folder also has small lists with names of apps, players and OpenXLR channels, for the choices in the settings. You can delete the state folder while the daemon is not running. Only the statistics are lost for good.
 
 If you have set `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `XDG_STATE_HOME`, usrdeck uses those.
 
@@ -56,4 +58,4 @@ journalctl --user -u usrdeckd
 
 ## Privacy
 
-usrdeck has no account and no telemetry, and it does not look for updates. The daemon itself loads only one thing from the internet: [covers](../guide/spotify.md#covers), and only while a music action is on the deck. Plugins are programs of their own and can use the network. HTML widgets can only reach the servers that their `widget.toml` names.
+usrdeck has no account and no telemetry, and it does not look for updates. [Statistics](../guide/statistics.md) are off at first and stay on your computer. The daemon itself loads only one thing from the internet: [covers](../guide/spotify.md#covers), and only while a music action is on the deck. Plugins are programs of their own and can use the network. HTML widgets can only reach the servers that their `widget.toml` names.

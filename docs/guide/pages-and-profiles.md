@@ -19,6 +19,18 @@ To change pages on the deck:
 
 After the last page comes the first one.
 
+## Folders
+
+A folder is a page inside of another page. The action **Folder** on a key opens it, and **Back** returns to the page before it. A folder can have folders of its own, at any depth.
+
+Swiping and the action **Page** stay on one level: outside of a folder they pass the folders by, and inside they go through the pages next to the open one. If there are none, nothing happens.
+
+## Pinned items
+
+What you pin is on every page and in every folder of the profile, where that page has nothing itself. So a clock can always be on the strip, and a **Back** key in every folder.
+
+A page always comes first. If it has a key, a dial or a widget at the place, the pinned one is not shown there. A pinned widget needs its whole width free. Pinned items keep running while you change pages.
+
 ## Profiles
 
 The menu with the profile name switches between profiles, and it makes, renames, copies and deletes them. ++ctrl+z++ brings a deleted profile back while the window is open.
