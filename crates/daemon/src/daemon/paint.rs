@@ -7,6 +7,7 @@ use image::{GrayImage, Luma};
 use usrdeck_render::Scene;
 
 use super::panel::Panel;
+use super::signal::Signal;
 use super::*;
 use crate::glide::Glide;
 use crate::slides::{Piece, lay_over};
@@ -38,8 +39,9 @@ impl Daemon {
         due.extend(self.desk.menu.as_ref().and_then(OpenMenu::due));
         due.extend(self.desk.panel.as_ref().and_then(Panel::due));
         due.extend(self.desk.flash.due());
+        due.extend(self.desk.signal.as_ref().and_then(Signal::due));
         due.extend(self.due_for_blocks());
-        if self.can_paint() || self.is_moving() {
+        if self.can_paint() || self.is_moving(Instant::now()) {
             due.push(self.desk.next_paint);
         }
         due.into_iter().min()
@@ -66,8 +68,8 @@ impl Daemon {
     }
 
     /// Something needs a new picture all the time.
-    fn is_moving(&self) -> bool {
-        self.desk.shows.is_moving() || self.is_cover_moving()
+    pub(super) fn is_moving(&self, now: Instant) -> bool {
+        self.desk.shows.is_moving() || self.is_cover_moving() || self.is_signal_moving(now)
     }
 
     /// Something that comes up over the strip, or goes away.
@@ -105,7 +107,7 @@ impl Daemon {
         self.on_all(|daemon| daemon.do_what_is_due_here(now));
     }
 
-    fn do_what_is_due_here(&mut self, now: Instant) {
+    pub(super) fn do_what_is_due_here(&mut self, now: Instant) {
         for shown in self.desk.shown.values_mut() {
             if shown.mark.is_some_and(|(_, end)| end <= now) {
                 shown.mark = None;
@@ -119,8 +121,9 @@ impl Daemon {
         self.do_what_is_due_for_menu(now);
         self.do_what_is_due_for_panel(now);
         self.do_what_is_due_for_flash(now);
+        self.do_what_is_due_for_signal(now);
         self.do_what_is_due_for_blocks(now);
-        let is_moving = self.is_moving();
+        let is_moving = self.is_moving(now);
         if (is_moving || self.can_paint()) && self.desk.next_paint <= now {
             let screen = self.desk.screen.as_ref();
             if is_moving && screen.is_some_and(|screen| screen.is_busy()) {
@@ -173,6 +176,9 @@ impl Daemon {
         self.paint_hints(deck.key_size);
         if self.is_cover_moving() {
             self.desk.is_strip_outdated = true;
+        }
+        if self.is_signal_moving(now) {
+            self.redraw_below_signal();
         }
         let turns = self
             .desk
@@ -242,7 +248,8 @@ impl Daemon {
             new.push((Part::Strip, strip));
         }
         self.desk.dirty_keys.clear();
-        for (part, picture) in new {
+        for (part, mut picture) in new {
+            self.lay_signal_over(part, &mut picture, now);
             self.publish(part, picture);
         }
     }
@@ -443,7 +450,12 @@ pub(super) fn paint_scene(painter: &mut dyn Painter, scene: &Scene) -> RgbaImage
 ///
 /// Painters know no transparent pixels. But what is brighter on white than on black is just as
 /// transparent.
-fn clear(painter: &mut dyn Painter, mut drawing: Drawing, width: u32, height: u32) -> RgbaImage {
+pub(super) fn clear(
+    painter: &mut dyn Painter,
+    mut drawing: Drawing,
+    width: u32,
+    height: u32,
+) -> RgbaImage {
     drawing.background = Some("#ffffff".into());
     let white = painter.paint(&drawing, width, height);
     drawing.background = None;

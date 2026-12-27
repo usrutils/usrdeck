@@ -6,6 +6,7 @@
 
 use super::flash::Flash;
 use super::panel::Panel;
+use super::signal::Signal;
 use super::*;
 use crate::state::Open;
 
@@ -33,6 +34,7 @@ pub(super) struct Desk {
     /// panel.
     pub(super) pressed: Option<(String, Instant)>,
     pub(super) flash: Flash,
+    pub(super) signal: Option<Signal>,
     pub(super) shown: BTreeMap<String, Shown>,
     /// The items that providers got to know on this deck, with the provider of each, until
     /// `ToProvider::Away`.
@@ -64,6 +66,7 @@ impl Desk {
             panel: None,
             pressed: None,
             flash: Flash::default(),
+            signal: None,
             shown: BTreeMap::new(),
             known: BTreeMap::new(),
             pictures: HashMap::new(),

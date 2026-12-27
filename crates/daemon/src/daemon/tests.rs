@@ -8,6 +8,7 @@ mod decks;
 mod flash;
 mod links;
 mod panel;
+mod signal;
 mod times;
 
 use std::fs;

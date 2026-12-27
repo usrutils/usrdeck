@@ -23,6 +23,7 @@ mod paint;
 mod panel;
 mod show;
 mod shows;
+mod signal;
 mod tell;
 #[cfg(test)]
 mod tests;
@@ -35,6 +36,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use image::{RgbaImage, imageops};
+use jiff::ZonedDateTime;
 use serde_json::Value;
 use usrdeck_builtin::alarms::{self, Alarm};
 use usrdeck_core::action::ActionInfo;
@@ -59,6 +61,7 @@ use self::desk::{Desk, named};
 use self::menu::OpenMenu;
 use self::paint::{blank, line, size};
 use self::shows::Shows;
+use self::signal::TimeOfDay;
 use crate::busy::Busy;
 use crate::drawings;
 use crate::grants::Grants;
@@ -95,6 +98,8 @@ pub enum Event {
     /// Something that took a while. The connection and the request get the result.
     Answered(u64, u64, Result<Value, String>),
     IconsReloaded,
+    /// The time for an announcement has come, or somebody set the clock.
+    Time,
     /// For a page, see `Services`.
     Answer(Answer),
     Stop,
@@ -254,6 +259,7 @@ pub struct Daemon {
     /// Decks that cannot be used.
     blocked: Vec<Blocked>,
     busy: Busy,
+    time: TimeOfDay,
     /// What the plugins know: the first deck. Without a deck, but with the editor open, it is a
     /// simulated one.
     plugin_deck: Option<DeckInfo>,
@@ -309,6 +315,7 @@ impl Daemon {
             finder: Some(finder),
             blocked: Vec::new(),
             busy: Busy::default(),
+            time: TimeOfDay::default(),
             plugin_deck: None,
             used: paths.pictures.and_then(remember_used),
             unsaved: BTreeSet::new(),
@@ -348,6 +355,7 @@ impl Daemon {
         self.add_plugins();
         self.arrange_all();
         self.show_tray();
+        self.wait_for_mark();
         'run: loop {
             let event = match self.due() {
                 Some(due) => events.recv_timeout(due.saturating_duration_since(Instant::now())),
@@ -444,6 +452,7 @@ impl Daemon {
                 daemon.paint_all();
                 daemon.draw_menu();
             }),
+            Event::Time => self.time_has_come(ZonedDateTime::now(), Instant::now()),
             Event::Answer(answer) => self.service_answers(answer),
             Event::Closed(number) => {
                 self.connections.remove(&number);
@@ -525,6 +534,7 @@ impl Daemon {
                 self.use_deck(number, deck)?;
                 self.end_holds(number);
             }
+            Call::ShowTime => self.show_time()?,
             Call::Settings => return json(&self.settings),
             Call::SaveSettings(settings) => self.save_settings(settings)?,
             Call::Statistics { year } => return json(self.stats.read(year)?),
@@ -569,6 +579,9 @@ impl Daemon {
             .collect();
         self.stats.turn(self.settings.statistics, &decks);
         self.watch_processor();
+        if self.settings.time_signal != old.time_signal {
+            self.wait_for_mark();
+        }
         let units = self.settings.units.resolve();
         if units != old.units.resolve() {
             for worker in &mut self.workers {
