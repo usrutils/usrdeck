@@ -40,6 +40,7 @@ You can drop a PNG, JPEG, WebP or SVG file from your file manager onto a key tha
 | [Spotify](spotify.md) | Now playing, play, next, previous, shuffle, repeat, volume, cover |
 | [OpenXLR](openxlr.md) | Channel, mix, microphone gain, output, soundboard |
 | [Discord](discord.md) | Mute, deafen, volumes, join and leave, who is in the channel |
+| [Weather](weather.md) | Now, the next hours and the next days |
 
 **Shortcut** holds the keys for as long as you hold the key of the deck. On a dial it can press one shortcut for each direction.
 
