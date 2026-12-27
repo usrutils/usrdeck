@@ -7,24 +7,48 @@ SPDX-License-Identifier: CC-BY-NC-4.0
 
 Everything has a place in the window. The files are plain text, so you can also copy or edit them.
 
-| Place | What is in it |
-|---|---|
-| `~/.config/usrutils/usrdeck/profiles/` | Your profiles, one JSON file each |
-| `~/.config/usrutils/usrdeck/daemon.json` | Settings of the daemon, such as the accent color, units and the tray icon |
-| `~/.config/usrutils/usrdeck/editor.toml` | Settings of the window |
-| `~/.local/share/usrutils/usrdeck/plugins/` | Plugins and HTML widgets |
-| `~/.local/share/usrutils/usrdeck/icons/` | Your [icon packs](../customize/icon-packs.md) |
-| `~/.local/share/usrutils/usrdeck/pictures/` | Copies of [your own pictures](../customize/icon-packs.md#use-a-single-picture). `index.sqlite` is a list of them. usrdeck makes it again if it is missing |
-| `~/.local/state/usrutils/usrdeck/daemon.json` | The open profile and pages, and the brightness, of each deck |
-| `~/.local/state/usrutils/usrdeck/grants.json` | What you have [allowed code of others](../customize/permissions.md) to do. Only you can read it |
-| `~/.local/state/usrutils/usrdeck/stats/` | [Statistics](../guide/statistics.md), if you turned them on |
-| `~/.local/state/usrutils/usrdeck/logs/` | One log for each plugin |
-| `~/.local/state/usrutils/usrdeck/crashes/` | [Crash reports](crash-reports.md) |
-| `~/.local/state/usrutils/usrdeck/covers/` | The last covers |
-| `~/.local/state/usrutils/usrdeck/discord.json` | The sign-in of the [Discord plugin](../guide/discord.md#what-is-saved). Do not share it |
-| `~/.local/state/usrutils/usrdeck/discord-names.json` | Names of the channels and people that you chose for an item |
+### In `~/.config/usrutils/usrdeck/`
 
-The state folder also has small lists with names of apps, players and OpenXLR channels, for the choices in the settings. You can delete the state folder while the daemon is not running. Then you are asked again before code of others runs. Only the statistics are lost for good, and you have to sign in to Discord again. Sign out first if you delete it for good, so that the sign-in ends at Discord too.
+| File | What is in it | Format | If you delete it |
+|---|---|---|---|
+| `profiles/*.json` | Your profiles, one file each | 1 | The profile is gone |
+| `daemon.json` | Settings of the daemon, such as the accent color, units and the tray icon | 1 | The settings are the usual ones again |
+| `editor.toml` | Settings of the window | 1 | The same |
+| `plugins.json` | Which plugins that come with usrdeck you removed, and their settings | 1 | Removed plugins come back, and you have to set the others up again |
+| `plugins/*.json` | What plugins for Stream Deck keep for themselves. Only you can read it, because there can be passwords in it | 1 | You have to set the plugin up again |
+
+### In `~/.local/share/usrutils/usrdeck/`
+
+| File | What is in it | Format | If you delete it |
+|---|---|---|---|
+| `plugins/` | Plugins and HTML widgets | Their own | The plugins are gone |
+| `icons/` | Your [icon packs](../customize/icon-packs.md). `pack.json` in each says its name and license | 1 | Their icons are missing on the deck. Without `pack.json` only the names are lost |
+| `pictures/*.webp` | Copies of [your own pictures](../customize/icon-packs.md#use-a-single-picture) | | The pictures are missing on the deck |
+| `pictures/index.sqlite` | A list of them with their old names | 1 | Safe. usrdeck makes a new one, without the old names |
+| `backups/` | Copies of your settings from before an update | | Safe, if you do not need them |
+
+### In `~/.local/state/usrutils/usrdeck/`
+
+Stop the daemon first with `usrdeckctl quit` if you want to delete something here.
+
+| File | What is in it | Format | If you delete it |
+|---|---|---|---|
+| `daemon.json` | The open profile and pages, and the brightness, of each deck | 1 | Safe. usrdeck opens the first page |
+| `grants.json` | What you have [allowed code of others](../customize/permissions.md) to do. Only you can read it | 1 | Safe. You are asked again |
+| `stats/*.json` | [Statistics](../guide/statistics.md) of one year each, if you turned them on | 1 | They are lost for good |
+| `web/*.json` | What widgets with a page keep for themselves | 1 | The widgets start from the beginning |
+| `discord.json` | The sign-in of the [Discord plugin](../guide/discord.md#what-is-saved). Do not share it | 1 | You have to sign in again. Sign out instead, so that the sign-in ends at Discord too |
+| `discord-names.json` | Names of the channels and people that you chose for an item | 1 | Safe |
+| `apps.json`, `players.json`, `openxlr-*.json` | Names of apps, players and OpenXLR channels, for the choices in the settings | 1 | Safe. The lists fill again |
+| `covers/` | The last covers | | Safe |
+| `logs/` | One log for each plugin | | Safe |
+| `crashes/` | [Crash reports](crash-reports.md) | | Safe |
+
+### Formats
+
+`format` in a file says which form it has, and `app` which version of usrdeck wrote it. A `.usrdeckprofile` file has both too, and its format is 1. In `index.sqlite` the format is the `user_version`.
+
+A newer usrdeck reads files of an older one, and writes them in the new form when it saves them the next time. An older usrdeck never replaces a file that has a newer format. It says so in its messages and goes on without the file. If it is about profiles, settings, grants or the sign-in to Discord, you cannot change them until you install the newer version again.
 
 If you have set `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `XDG_STATE_HOME`, usrdeck uses those.
 
@@ -33,6 +57,8 @@ To move to another computer, copy the folder in `~/.config` and the one in `~/.l
 ## editor.toml
 
 ```toml
+format = 1
+app = "1-r"
 theme = "system"
 accent = "#4caf6d"
 select-on-press = false
@@ -40,6 +66,7 @@ select-on-press = false
 
 | Key | |
 |---|---|
+| `format`, `app` | See [Formats](#formats). Leave them as they are |
 | `theme` | `"system"`, `"light"` or `"dark"` |
 | `accent` | A color. Without it the window uses the green of usrdeck |
 | `select-on-press` | A press on the deck selects that key in the window |
