@@ -5,6 +5,12 @@
 
 use serde::{Deserialize, Serialize};
 
+/// The name of the color that the user chose, for progress and what is on. Two digits after it
+/// make it transparent, like in `accent80`.
+pub const ACCENT: &str = "accent";
+/// The accent color when nobody chose another.
+pub const GREEN: &str = "#3fd15f";
+
 /// Things from back to front. The origin is the top left corner of the key or widget.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -12,6 +18,18 @@ pub struct Drawing {
     /// `#rrggbb`. Without it the background is black.
     pub background: Option<String>,
     pub shapes: Vec<Shape>,
+}
+
+impl Drawing {
+    /// Puts a real color, `#rrggbb`, where the drawing says `accent`.
+    pub fn set_accent(&mut self, accent: &str) {
+        let colors = self.shapes.iter_mut().flat_map(Shape::colors_mut);
+        for color in self.background.iter_mut().chain(colors) {
+            if let Some(alpha) = color.strip_prefix(ACCENT) {
+                *color = format!("{accent}{alpha}");
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -35,7 +53,7 @@ fn opaque() -> f32 {
     1.
 }
 
-/// Colors are `#rrggbb` or `#rrggbbaa`.
+/// Colors are `#rrggbb`, `#rrggbbaa` or `accent`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Shape {
@@ -103,9 +121,51 @@ pub enum Shape {
     },
 }
 
+impl Shape {
+    fn colors_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        let (color, track) = match self {
+            Self::Box { color, .. }
+            | Self::Text { color, .. }
+            | Self::MovingText { color, .. }
+            | Self::Icon { color, .. } => (Some(color), None),
+            Self::Bar { color, track, .. } | Self::Ring { color, track, .. } => {
+                (Some(color), Some(track))
+            }
+            Self::Image { .. } => (None, None),
+        };
+        color.into_iter().chain(track)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_accent_becomes_a_color() {
+        let area = Area::default();
+        let mut drawing = Drawing {
+            background: Some("accent20".into()),
+            shapes: vec![
+                Shape::Bar {
+                    area,
+                    part: 0.5,
+                    color: ACCENT.into(),
+                    track: "#112233".into(),
+                },
+                Shape::Box {
+                    area,
+                    color: "accent80".into(),
+                    radius: 0.,
+                },
+            ],
+        };
+        drawing.set_accent("#ff0000");
+        assert_eq!(drawing.background.as_deref(), Some("#ff000020"));
+        let colors = drawing.shapes.iter_mut().flat_map(Shape::colors_mut);
+        let colors: Vec<_> = colors.map(|color| color.as_str()).collect();
+        assert_eq!(colors, ["#ff0000", "#112233", "#ff000080"]);
+    }
 
     #[test]
     fn older_pictures_are_opaque() {
