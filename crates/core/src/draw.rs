@@ -55,6 +55,17 @@ pub enum Shape {
         #[serde(default)]
         align: Align,
     },
+    /// One line for long titles that move. It is cut at the edges of the area, without an
+    /// ellipsis, and starts `offset` pixels left of it.
+    MovingText {
+        area: Area,
+        text: String,
+        size: f32,
+        color: String,
+        #[serde(default)]
+        bold: bool,
+        offset: f32,
+    },
     /// `pack:name`, in one color.
     Icon {
         area: Area,
