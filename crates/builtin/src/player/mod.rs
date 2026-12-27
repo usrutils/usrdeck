@@ -741,7 +741,7 @@ fn behind<W: Fn() + Send + 'static>(
     if let Some(bands) = bands {
         let at = crate::pen::area(0.0, 0.0, pen.width, pen.height);
         let color = pen.dress.tone(ACCENT);
-        Paint::new(&item.settings).draw(pen, at, &bands, &color);
+        Paint::new(&item.settings).draw(pen, at, &bands, &color, true);
         pen.wake(equalizer::FRAME);
     } else if !player.plays() {
         item.ear = None;

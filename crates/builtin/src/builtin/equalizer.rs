@@ -82,7 +82,8 @@ impl Action for Equalizer {
         }
         let color = pen.dress.tone(ACCENT);
         let at = area(0.0, 0.0, pen.width, pen.height);
-        self.paint
-            .draw(pen, at, &bands.unwrap_or([0.0; BANDS]), &color);
+        let behind = equalizer::is_behind(pen.width, pen.height);
+        let bands = bands.unwrap_or([0.0; BANDS]);
+        self.paint.draw(pen, at, &bands, &color, behind);
     }
 }

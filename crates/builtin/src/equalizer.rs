@@ -15,6 +15,16 @@ use crate::worker::{number, text};
 /// 25 pictures in a second.
 pub const FRAME: std::time::Duration = std::time::Duration::from_millis(40);
 
+/// Text over bars of any color has to stay readable, also over white ones.
+const BEHIND: f32 = 0.25;
+const ALONE: f32 = 0.85;
+
+/// A widget as wide as the whole strip. Nobody tells whether something lies over it, but it is
+/// nearly always the background then.
+pub fn is_behind(width: f32, height: f32) -> bool {
+    width >= if height < 90.0 { 4.0 } else { 6.0 } * height
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Style {
     #[default]
@@ -26,8 +36,8 @@ pub enum Style {
 #[derive(Clone, Copy, Debug)]
 pub struct Paint {
     pub style: Style,
-    /// From 0 to 1, how much of the color there is.
-    pub strength: f32,
+    /// From 0 to 1, how much of the color there is. None: what suits the place.
+    strength: Option<f32>,
 }
 
 pub fn fields() -> [Field; 2] {
@@ -36,12 +46,12 @@ pub fn fields() -> [Field; 2] {
         ("mirror", "Mirrored bars"),
         ("wave", "Wave"),
     ];
-    let strength = fields::number("eq_strength", "Strength", 35, (10, 100, 5));
+    let strength = fields::number("eq_strength", "Strength", 0, (0, 100, 5));
     [
         fields::choice("eq_style", "Shape of the equalizer", &styles),
         fields::note(
             strength,
-            "In percent. Text over it is easier to read when it is low",
+            "In percent. 0 chooses it: weak behind something else, strong as a widget of its own",
         ),
     ]
 }
@@ -54,13 +64,17 @@ impl Paint {
                 "wave" => Style::Wave,
                 _ => Style::Bars,
             },
-            strength: (number(settings, "eq_strength", 35.0) / 100.0).clamp(0.1, 1.0) as f32,
+            strength: match number(settings, "eq_strength", 0.0) {
+                0.0 => None,
+                strength => Some((strength / 100.0).clamp(0.05, 1.0) as f32),
+            },
         }
     }
 
     /// Low bars stay when it is quiet, so there is always something to see.
-    pub fn draw(&self, pen: &mut Pen, at: Area, bands: &Bands, color: &str) {
-        let color = faded(color, self.strength);
+    pub fn draw(&self, pen: &mut Pen, at: Area, bands: &Bands, color: &str, behind: bool) {
+        let usual = if behind { BEHIND } else { ALONE };
+        let color = faded(color, self.strength.unwrap_or(usual));
         match self.style {
             Style::Bars | Style::Mirror => {
                 let count = ((at.width / 16.0).round() as usize).clamp(8, BANDS);
@@ -133,7 +147,7 @@ mod tests {
                 ] {
                     let mut pen = Pen::new(width, height);
                     let at = area(0.0, 0.0, pen.width, pen.height);
-                    paint.draw(&mut pen, at, &bands, ACCENT);
+                    paint.draw(&mut pen, at, &bands, ACCENT, false);
                     let drawing = pen.finish();
                     check(&drawing, width, height);
                     assert!(drawing.shapes.len() <= 400);
@@ -141,5 +155,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn it_is_weak_only_behind_something() {
+        assert!(is_behind(800.0, 100.0) && is_behind(248.0, 58.0));
+        assert!(!is_behind(400.0, 100.0) && !is_behind(120.0, 120.0) && !is_behind(124.0, 58.0));
+        let color = |settings: Value, behind| {
+            let mut pen = Pen::new(200, 100);
+            let at = area(0.0, 0.0, 200.0, 100.0);
+            Paint::new(&settings).draw(&mut pen, at, &[1.0; BANDS], "#ffffff", behind);
+            let text = format!("{:?}", pen.finish().shapes[0]);
+            let from = text.find("#ffffff").unwrap() + 7;
+            u8::from_str_radix(&text[from..from + 2], 16).unwrap()
+        };
+        assert!(color(json!({}), true) < 70 && color(json!({}), false) > 200);
+        // What the user chose holds everywhere.
+        let chosen = json!({"eq_strength": 60});
+        assert_eq!(color(chosen.clone(), true), color(chosen, false));
     }
 }

@@ -569,7 +569,8 @@ mod tests {
                     cover_behind(&mut pen, art.into());
                 } else {
                     let at = area(0.0, 0.0, pen.width, pen.height);
-                    crate::equalizer::Paint::new(&settings).draw(&mut pen, at, &bands, ACCENT);
+                    crate::equalizer::Paint::new(&settings)
+                        .draw(&mut pen, at, &bands, ACCENT, true);
                 }
                 let at = start + Duration::from_secs(1);
                 draw(&mut pen, player, &scene, false, at);

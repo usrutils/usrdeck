@@ -18,7 +18,7 @@ You can use it in three places:
 | Listen to | Everything on the default output, or one app. An app is in the list once it has played something |
 | Color | Empty means the accent color |
 | Shape of the equalizer | Bars, mirrored bars or a wave |
-| Strength | How much of the color you see. It is low at first, so text over it stays readable |
+| Strength | How much of the color you see, in percent. 0 chooses it: 25 behind other widgets, so text over it stays readable, and 85 for a widget of its own. A widget as wide as the whole strip counts as a background |
 
 The bars use their whole height for quiet music too. The volume of the player makes little difference.
 
