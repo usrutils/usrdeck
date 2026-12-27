@@ -71,6 +71,7 @@ fn icon_shape(icon: &str, area: Area, color: &str) -> Shape {
             area,
             source: icon.into(),
             radius: 0.,
+            opacity: 1.,
         };
     }
     Shape::Icon {

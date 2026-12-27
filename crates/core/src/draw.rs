@@ -31,6 +31,10 @@ pub enum Align {
     Right,
 }
 
+fn opaque() -> f32 {
+    1.
+}
+
 /// Colors are `#rrggbb` or `#rrggbbaa`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -78,6 +82,9 @@ pub enum Shape {
         source: String,
         #[serde(default)]
         radius: f32,
+        /// From 0, which is not visible, to 1.
+        #[serde(default = "opaque")]
+        opacity: f32,
     },
     /// A level from 0 to 1.
     Bar {
@@ -94,4 +101,16 @@ pub enum Shape {
         color: String,
         track: String,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn older_pictures_are_opaque() {
+        let old = r#"{"type":"image","area":{"x":0,"y":0,"width":9,"height":9},"source":"/a"}"#;
+        let shape: Shape = serde_json::from_str(old).unwrap();
+        assert!(matches!(shape, Shape::Image { opacity: 1., .. }));
+    }
 }

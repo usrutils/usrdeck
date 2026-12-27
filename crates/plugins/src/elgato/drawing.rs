@@ -31,6 +31,7 @@ pub fn key(image: Option<String>, title: &str, state: Option<&State>, size: (u32
             },
             source,
             radius: 0.0,
+            opacity: 1.0,
         });
     }
     let is_shown = state.is_none_or(|state| state.show_title != Some(false));
@@ -118,6 +119,7 @@ pub fn strip(layout: &Layout, background: Option<String>, fit: Fit, folder: &Pat
             area: all,
             source,
             radius: 0.0,
+            opacity: 1.0,
         });
     }
     let mut parts: Vec<&Part> = layout.parts.iter().collect();
@@ -139,7 +141,6 @@ fn draw_part(shapes: &mut Vec<Shape>, part: &Part, fit: Fit, folder: &Path) {
         return;
     }
     let area = fit.area(part.area);
-    let is_dim = opacity < 1.0;
     match get("background").as_str().and_then(Fill::read) {
         Some(Fill::Plain(color)) => shapes.push(Shape::Box {
             area,
@@ -156,6 +157,7 @@ fn draw_part(shapes: &mut Vec<Shape>, part: &Part, fit: Fit, folder: &Path) {
                     h = part.area.height,
                 )),
                 radius: 0.0,
+                opacity: 1.0,
             });
         }
         None => {}
@@ -214,17 +216,8 @@ fn draw_part(shapes: &mut Vec<Shape>, part: &Part, fit: Fit, folder: &Path) {
                 area,
                 source,
                 radius: 0.0,
+                opacity,
             });
-            // Pictures have no opacity of their own. On black this looks the same.
-            if is_dim {
-                shapes.push(Shape::Box {
-                    area,
-                    color: Color::read("black")
-                        .unwrap_or(Color::WHITE)
-                        .with_opacity(1.0 - opacity),
-                    radius: 0.0,
-                });
-            }
         }
     }
 }

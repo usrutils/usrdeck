@@ -47,6 +47,7 @@ fn strip(cover: &str, step: u32) -> Drawing {
             area: area(8., 8., 84., 84.),
             source: cover.into(),
             radius: 8.,
+            opacity: 1.,
         },
         text(
             "Weißes Rauschen im Zimmer nebenan",

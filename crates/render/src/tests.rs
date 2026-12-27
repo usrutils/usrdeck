@@ -242,6 +242,7 @@ fn images_fill_their_area() {
         area: area(10., 0., 60., 40.),
         source: picture([0, 255, 0, 255], 30),
         radius,
+        opacity: 1.,
     };
     let image = draw(vec![shape(0.)], 80, 40);
     assert_eq!(ink(&image), Some((10, 69, 0, 39)));
@@ -253,8 +254,30 @@ fn images_fill_their_area() {
         area: area(0., 0., 8., 8.),
         source: picture([255, 255, 255, 128], 3),
         radius: 0.,
+        opacity: 1.,
     };
     assert_eq!(rgb(&draw(vec![see_through], 8, 8), 4, 4), [128; 3]);
+}
+
+#[test]
+fn images_fade_into_each_other() {
+    let shape = |color, radius, opacity| Shape::Image {
+        area: area(0., 0., 20., 20.),
+        source: picture(color, 3),
+        radius,
+        opacity,
+    };
+    let (red, blue) = ([255, 0, 0, 255], [0, 0, 255, 255]);
+    for radius in [0., 4.] {
+        let both = |opacity| {
+            let shapes = vec![shape(red, radius, 1.), shape(blue, radius, opacity)];
+            rgb(&draw(shapes, 20, 20), 10, 10)
+        };
+        assert_eq!(both(0.), [255, 0, 0]);
+        assert_eq!(both(0.6), [102, 0, 153]);
+        assert_eq!(both(7.), [0, 0, 255]);
+        assert_eq!(both(f32::NAN), [255, 0, 0]);
+    }
 }
 
 #[test]
@@ -271,6 +294,7 @@ fn drawings_as_text_work() {
             area: area(0., 0., 10., 10.),
             source,
             radius: 0.,
+            opacity: 1.,
         };
         assert_eq!(rgb(&draw(vec![shape], 10, 10), 5, 5), [0, 255, 0]);
     }
@@ -286,6 +310,7 @@ fn changed_files_are_read_again() {
             area: area(0., 0., 4., 4.),
             source: path.to_str().unwrap().into(),
             radius: 0.,
+            opacity: 1.,
         }],
     };
     assert_eq!(rgb(&renderer.draw(&drawing, 4, 4), 0, 0), [0; 3]);
@@ -364,11 +389,13 @@ fn nonsense_does_not_stop_the_rest() {
                         area: place,
                         source: "data:image/png;base64,AAAA".into(),
                         radius: a,
+                        opacity: 1.,
                     },
                     Shape::Image {
                         area: place,
                         source: "/nowhere.png".into(),
                         radius: a,
+                        opacity: 1.,
                     },
                 ];
                 shapes.push(Shape::Box {

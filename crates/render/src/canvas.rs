@@ -186,6 +186,7 @@ impl Canvas {
         (left, top): (i32, i32),
         tint: Option<Color>,
         clip: Option<&Rounded>,
+        opacity: u8,
     ) {
         let columns = visible(left, picture.width, self.width);
         for row in visible(top, picture.height, self.height) {
@@ -197,8 +198,9 @@ impl Canvas {
                 if pixel[3] == 0 {
                     continue;
                 }
-                let part = clip.map_or(255, |clip| {
-                    to_alpha(clip.coverage(x as f32 + 0.5, y as f32 + 0.5))
+                let part = clip.map_or(opacity, |clip| {
+                    let part = clip.coverage(x as f32 + 0.5, y as f32 + 0.5);
+                    times(to_alpha(part), opacity)
                 });
                 if let Some(color) = tint {
                     self.mix(x, y, color, times(pixel[3], part));

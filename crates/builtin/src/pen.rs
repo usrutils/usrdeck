@@ -160,6 +160,7 @@ impl Pen {
             area,
             source,
             radius,
+            opacity: 1.0,
         });
     }
 

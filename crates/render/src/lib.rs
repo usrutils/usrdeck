@@ -131,8 +131,14 @@ impl Renderer {
                 self.writer.write_moving(canvas, area, text, style, *offset);
             }
             Shape::Icon { name, color, .. } => self.icon(canvas, area, name, readable(color)),
-            Shape::Image { source, radius, .. } => {
-                self.image(canvas, area, source, positive(*radius));
+            Shape::Image {
+                source,
+                radius,
+                opacity,
+                ..
+            } => {
+                let opacity = (level(*opacity) * 255.).round() as u8;
+                self.image(canvas, area, source, positive(*radius), opacity);
             }
             Shape::Bar {
                 part, color, track, ..
@@ -173,11 +179,11 @@ impl Renderer {
             let x = (area.x + (area.width - side) / 2.).round() as i32;
             let y = (area.y + (area.height - side) / 2.).round() as i32;
             let tint = icon.one_color.then_some(color);
-            canvas.picture(&icon.picture, (x, y), tint, None);
+            canvas.picture(&icon.picture, (x, y), tint, None, 255);
         }
     }
 
-    fn image(&mut self, canvas: &mut Canvas, area: &Area, source: &str, radius: f32) {
+    fn image(&mut self, canvas: &mut Canvas, area: &Area, source: &str, radius: f32, opacity: u8) {
         let (width, height) = (area.width.round(), area.height.round());
         let sides = 1. ..=MAX_PICTURE;
         if !sides.contains(&width) || !sides.contains(&height) {
@@ -194,7 +200,7 @@ impl Renderer {
         };
         let clip = (radius > 0.).then(|| Rounded::new(&area, radius));
         let corner = (area.x as i32, area.y as i32);
-        canvas.picture(&picture, corner, None, clip.as_ref());
+        canvas.picture(&picture, corner, None, clip.as_ref(), opacity);
     }
 }
 
