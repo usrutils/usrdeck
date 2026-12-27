@@ -61,8 +61,9 @@ fn a_plugin_answers_conditions() {
     write(folder.join("run"), DOORS);
     let mut bench = Bench::start(home);
     let ids = |bench: &Bench| {
-        bench.wait("conditions", |_, message| match message {
-            FromProvider::Conditions { conditions } => Some(
+        // The widget Custom has one of its own where `usrdeck-web` is installed.
+        bench.wait("conditions", |name, message| match message {
+            FromProvider::Conditions { conditions } if name == "doors" => Some(
                 conditions
                     .into_iter()
                     .map(|one| (one.id, one.category))

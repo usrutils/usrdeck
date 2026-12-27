@@ -83,6 +83,9 @@ default = 5
 #[test]
 fn native_plugins() {
     let home = home("native");
+    // The widget Custom is only in the list when its helper is missing, and here it never runs.
+    // SAFETY: no thread runs yet.
+    unsafe { std::env::set_var("USRDECK_WEB", "/nowhere/usrdeck-web") };
     let plugins = home.join("data/plugins");
     write(plugins.join("fake.usrdeck/plugin.toml"), MANIFEST);
     write(plugins.join("fake.usrdeck/run"), FAKE);
