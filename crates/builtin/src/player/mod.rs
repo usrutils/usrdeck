@@ -82,6 +82,7 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
         ("none", "None"),
         ("cover", "Cover"),
         ("equalizer", "Equalizer"),
+        ("both", "Cover and equalizer"),
     ];
     settings.push(fields::note(
         fields::choice("behind", "Background", &behind),
@@ -713,13 +714,13 @@ fn behind<W: Fn() + Send + 'static>(
         "now" => text(&item.settings, "behind", "none"),
         _ => "none",
     };
-    let Some(player) = player.filter(|_| kind == "equalizer") else {
+    if matches!(kind, "cover" | "both")
+        && let Some(art) = item.scene.cover.now.clone()
+    {
+        view::cover_behind(pen, art);
+    }
+    let Some(player) = player.filter(|_| matches!(kind, "equalizer" | "both")) else {
         item.ear = None;
-        if kind == "cover"
-            && let Some(art) = item.scene.cover.now.clone()
-        {
-            view::cover_behind(pen, art);
-        }
         return;
     };
     let source = Source::App(state::base(&player.name).into());

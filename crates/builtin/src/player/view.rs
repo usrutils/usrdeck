@@ -555,8 +555,16 @@ mod tests {
         let players = playing(LONG);
         let player = players.find("spotify").unwrap();
         let bands = crate::spectrum::tests::music().bands;
-        for behind in ["bars", "mirror", "wave", "cover"] {
-            let settings = serde_json::json!({"eq_style": behind});
+        for (style, on_cover) in [
+            ("bars", false),
+            ("mirror", false),
+            ("wave", false),
+            ("", true),
+            ("bars", true),
+            ("mirror", true),
+            ("wave", true),
+        ] {
+            let settings = serde_json::json!({"eq_style": style});
             let art = concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../assets/logo/png/usrdeck-icon-light-1024.png"
@@ -565,9 +573,10 @@ mod tests {
             scene.update(player, Art::Ready(art), &HOW, start);
             for width in [100, 200, 400, 800] {
                 let mut pen = Pen::new(width, 100);
-                if behind == "cover" {
+                if on_cover {
                     cover_behind(&mut pen, art.into());
-                } else {
+                }
+                if !style.is_empty() {
                     let at = area(0.0, 0.0, pen.width, pen.height);
                     crate::equalizer::Paint::new(&settings)
                         .draw(&mut pen, at, &bands, ACCENT, true);
@@ -577,7 +586,8 @@ mod tests {
                 let drawing = pen.finish();
                 check(&drawing, width, 100);
                 assert!(drawing.shapes.len() < 450);
-                save(&drawing, &format!("now-over-{behind}"), width, 100);
+                let cover = if on_cover { "cover" } else { "" };
+                save(&drawing, &format!("now-over-{cover}{style}"), width, 100);
             }
         }
     }
