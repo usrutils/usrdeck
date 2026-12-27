@@ -255,6 +255,8 @@ fn is_own_page(decision: Option<&NavigationPolicyDecision>) -> bool {
 fn rules(servers: &[String]) -> String {
     let mut from = String::from("usrdeck: data: blob:");
     for server in servers {
+        // Without a port, a rule means only the usual one.
+        let server = if server == "*" { "*:*" } else { server };
         for scheme in ["https", "http", "wss", "ws"] {
             from += &format!(" {scheme}://{server}");
         }
@@ -400,9 +402,7 @@ mod tests {
     fn the_network_is_closed_unless_somebody_asks() {
         assert!(!rules(&[]).contains("http"));
         let some = rules(&["example.org".into()]);
-        assert!(
-            some.contains(" https://example.org wss") || some.contains(" https://example.org ")
-        );
+        assert!(some.contains(" https://example.org "));
         assert!(!some.contains('*'));
     }
 

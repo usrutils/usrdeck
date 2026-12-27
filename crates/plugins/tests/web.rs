@@ -1,0 +1,199 @@
+// SPDX-FileCopyrightText: 2026 Arne K.
+// SPDX-License-Identifier: EUPL-1.2
+
+//! HTML widgets and pages with the real browser engine. It needs a desktop session, and the
+//! helper: `USRDECK_WEB=target/debug/usrdeck-web cargo test -p usrdeck-plugins --test web -- --ignored`
+
+mod support;
+
+use std::io::Read;
+use std::net::TcpListener;
+use std::path::Path;
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::Duration;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use serde_json::{Value, json};
+use support::{Bench, home, until, write};
+use usrdeck_core::action::Place;
+use usrdeck_core::draw::{Drawing, Shape};
+use usrdeck_core::provider::ToProvider;
+
+/// Tries everything it must not do, and then tells what worked.
+const NOSY: &str = r##"<!doctype html><meta charset="utf-8"><body><script type="module">
+const works = [];
+const attempt = async (name, run) => { try { await run(); works.push(name); } catch {} };
+const load = (tag, key, address) => new Promise((done, fail) => {
+    const element = document.createElement(tag);
+    element.onload = done; element.onerror = fail; element[key] = address;
+    document.body.append(element); setTimeout(fail, 1000);
+});
+const usual = usrdeck.settings;
+await attempt("own", async () => { if (!(await fetch("own.json")).ok) throw 1; });
+await attempt("outside", async () => { if (!(await fetch("../secret")).ok) throw 1; });
+await attempt("link", async () => { if (!(await fetch("link")).ok) throw 1; });
+await attempt("file", () => fetch(`file://${usual.secret}`));
+await attempt("image", () => load("img", "src", usual.server + "image"));
+// A frame that was refused loads an empty page, so only the server can tell.
+await load("iframe", "src", usual.server + "frame").catch(() => {});
+await attempt("fetch", () => fetch(usual.server + "fetch", { mode: "no-cors" }));
+await attempt("socket", () => new Promise((done, fail) => {
+    const socket = new WebSocket(usual.server.replace("http", "ws"));
+    socket.onopen = done; socket.onerror = fail; setTimeout(fail, 1000);
+}));
+navigator.sendBeacon(usual.server + "beacon");
+location.href = usual.server + "gone";
+window.open(usual.server + "opened");
+setTimeout(() => usrdeck.setSettings({ works, size: [innerWidth, innerHeight] }), 500);
+</script>"##;
+
+const HIDDEN: &str = r#"<!doctype html><script>
+function connectElgatoStreamDeckSocket(port, uuid, event, info) {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}`);
+    const send = (message) => socket.send(JSON.stringify(message));
+    socket.onopen = () => send({ event, uuid });
+    socket.onmessage = ({ data }) => {
+        const { event, context } = JSON.parse(data);
+        if (event !== "willAppear") return;
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 72;
+        const pen = canvas.getContext("2d");
+        pen.fillStyle = "red";
+        pen.fillRect(0, 0, 72, 72);
+        send({ event: "setImage", context, payload: { image: canvas.toDataURL() } });
+        const name = JSON.parse(info).plugin.uuid;
+        send({ event: "setTitle", context, payload: { title: name } });
+    };
+}
+</script>"#;
+
+const PAGE: &str = r#"<!doctype html><script>
+function connectElgatoStreamDeckSocket(port, uuid, event, info, about) {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}`);
+    const { action, payload } = JSON.parse(about);
+    socket.onopen = () => {
+        socket.send(JSON.stringify({ event, uuid }));
+        const settings = { ...payload.settings, page: action };
+        socket.send(JSON.stringify({ event: "setSettings", context: uuid, action, payload: settings }));
+    };
+}
+</script>Test page"#;
+
+const MANIFEST: &str = r#"{"Name": "Html", "Version": "1", "CodePath": "plugin.html",
+    "PropertyInspectorPath": "page.html",
+    "Actions": [{"UUID": "com.example.html.a", "Name": "A", "States": [{}]}]}"#;
+
+fn picture(drawing: &Drawing) -> Vec<u8> {
+    let Shape::Image { source, .. } = &drawing.shapes[0] else {
+        panic!("{drawing:?}");
+    };
+    let data = source.strip_prefix("data:image/png;base64,").unwrap();
+    STANDARD.decode(data).unwrap()
+}
+
+fn png_size(png: &[u8]) -> (u32, u32) {
+    let number = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+    (number(16), number(20))
+}
+
+#[test]
+#[ignore = "needs a desktop session and usrdeck-web, and opens a window"]
+fn html() {
+    let home = home("web");
+    let plugins = home.join("data/plugins");
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
+    let mut copy = Command::new("cp");
+    copy.arg("-r").arg(examples.join("seconds.usrdeckweb"));
+    assert!(copy.arg(&plugins).status().unwrap().success());
+    for (name, network) in [("nosy", "[]"), ("open", "['*']")] {
+        let folder = plugins.join(format!("{name}.usrdeckweb"));
+        let text = format!("name = '{name}'\nnetwork = {network}\n");
+        write(folder.join("widget.toml"), &text);
+        write(folder.join("index.html"), NOSY);
+        write(folder.join("own.json"), "{}");
+        std::os::unix::fs::symlink("../secret", folder.join("link")).unwrap();
+    }
+    write(plugins.join("secret"), "secret");
+    let html = plugins.join("com.example.html.sdPlugin");
+    write(html.join("manifest.json"), MANIFEST);
+    write(html.join("plugin.html"), HIDDEN);
+    write(html.join("page.html"), PAGE);
+
+    // Counts who comes to the network.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = format!("http://{}/", listener.local_addr().unwrap());
+    let visits = Arc::new(AtomicUsize::new(0));
+    let counted = visits.clone();
+    thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+            if stream.read(&mut [0; 100]).is_ok_and(|count| count > 0) {
+                counted.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    });
+
+    let secret = plugins.join("secret");
+    let mut bench = Bench::start(home);
+
+    // The example draws in the size of its place, and a tap changes its settings.
+    bench.show("clock", "seconds/widget", Value::Null, Place::Strip);
+    let first = picture(&bench.drawing("clock", |_| true));
+    assert_eq!(png_size(&first), (200, 100));
+    let second = picture(&bench.drawing("clock", |_| true));
+    assert_ne!(first, second);
+    if let Some(folder) = std::env::var_os("USRDECK_KEEP") {
+        std::fs::write(Path::new(&folder).join("clock.png"), &second).unwrap();
+    }
+    let tap = ToProvider::Tap {
+        item: "clock".into(),
+        x: 1,
+        y: 1,
+        long: false,
+    };
+    bench.tell("seconds", tap);
+    let settings = json!({"color": "#6fcf97", "seconds": false});
+    assert_eq!(bench.settings("clock"), settings);
+
+    // A widget has its own files and nothing else.
+    let about = json!({"server": server, "secret": secret});
+    bench.show("nosy", "nosy/widget", about.clone(), Place::Key);
+    let found = bench.settings("nosy");
+    assert_eq!(found, json!({"works": ["own"], "size": [120, 120]}));
+    assert_eq!(visits.load(Ordering::Relaxed), 0);
+    bench.show("open", "open/widget", about, Place::Key);
+    let found = bench.settings("open");
+    assert!(!found["works"].as_array().unwrap().contains(&json!("file")));
+    assert!(
+        visits.load(Ordering::Relaxed) > 0,
+        "{found} {}",
+        bench.log("open")
+    );
+
+    // A plugin that is a page.
+    let action = "com.example.html/com.example.html.a";
+    bench.show("html", action, json!({"a": 1}), Place::Key);
+    bench.drawing("html", |text| {
+        text.contains("com.example.html") && text.contains("data:image/png")
+    });
+
+    // Its settings page opens in a window.
+    let page = bench
+        .host
+        .open_settings_page("html", action, &json!({"a": 1}));
+    assert_eq!(page, Ok(()));
+    let settings = bench.settings("html");
+    assert_eq!(settings, json!({"a": 1, "page": "com.example.html.a"}));
+
+    // Nothing is left behind.
+    for provider in &mut bench.providers {
+        provider.stop();
+    }
+    until("the end", || {
+        bench.host.list().iter().all(|plugin| !plugin.running)
+    });
+}

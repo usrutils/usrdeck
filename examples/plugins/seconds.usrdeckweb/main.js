@@ -8,7 +8,7 @@ function draw() {
   const { color, seconds } = usrdeck.settings;
   const now = new Date();
   document.body.style.setProperty("--color", color);
-  time.textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  time.textContent = now.toLocaleTimeString([], { timeStyle: "short", hourCycle: "h23" });
   ring.style.strokeDasharray = `${seconds ? now.getSeconds() + 1 : 0} 60`;
 }
 
