@@ -13,7 +13,7 @@ The places of a slideshow belong to it alone, so nothing else can be there.
 
 ## When it changes
 
-- **By itself**, after the seconds that you set. The time starts again when you change the slide by hand. It waits while the page is closed or the deck is away.
+- **By itself**, after the seconds that you set. The time starts again when you change the slide by hand. It waits while the page is closed or the deck is away. A slide can have its own time, so an important one stays longer.
 - **By hand**, with the action **Change slideshow** on a key or a dial: next slide, previous slide, or a certain one. On a dial it goes forward and back.
 - **From a script**, with [`usrdeckctl slide next`](../reference/usrdeckctl.md#slideshows).
 
