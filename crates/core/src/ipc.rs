@@ -149,6 +149,7 @@ pub enum Part {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[allow(clippy::large_enum_variant)] // Only a few exist at a time.
 #[serde(tag = "event", content = "with", rename_all = "kebab-case")]
 pub enum Event {
     Status(Status),
