@@ -1,0 +1,235 @@
+// SPDX-FileCopyrightText: 2026 Arne K.
+// SPDX-License-Identifier: EUPL-1.2
+
+//! Slideshows: spaces of a page that take turns in showing several sets of items or pictures.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::{Item, Page, Widget, by_number};
+
+/// These spaces belong to the slideshow. No other item of the page can be there.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Show {
+    /// Unique in the profile.
+    pub id: String,
+    pub name: String,
+    pub keys: Vec<u8>,
+    pub strip: Option<Stretch>,
+    /// Seconds until the next slide. None: only by hand.
+    pub every: Option<u32>,
+    pub change: Change,
+    pub slides: Vec<Slide>,
+}
+
+/// A part of the touch strip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stretch {
+    pub x: u32,
+    pub width: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Slide {
+    /// Only on keys of the slideshow.
+    #[serde(deserialize_with = "by_number")]
+    pub keys: BTreeMap<u8, Item>,
+    /// Only inside its part of the strip. `Widget::x` counts from the start of the whole strip.
+    pub strip: Vec<Widget>,
+    /// The path of one picture for all spaces together. Items cover it.
+    pub picture: Option<String>,
+}
+
+/// How one slide becomes the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Change {
+    pub kind: ChangeKind,
+    /// How long it takes. The daemon takes 2000 at most.
+    pub ms: u32,
+}
+
+impl Default for Change {
+    fn default() -> Self {
+        Self {
+            kind: ChangeKind::Fade,
+            ms: 300,
+        }
+    }
+}
+
+/// Going back turns the directions around.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ChangeKind {
+    None,
+    #[default]
+    Fade,
+    /// The new slide pushes the old one out to the left.
+    SlideLeft,
+    SlideRight,
+    SlideUp,
+    SlideDown,
+    /// The new slide comes from the right and covers the old one.
+    Cover,
+    /// One space after the other fades, from the top left.
+    KeyByKey,
+}
+
+impl Stretch {
+    pub fn range(self) -> Range<u32> {
+        self.x..self.x.saturating_add(self.width)
+    }
+}
+
+impl Show {
+    /// The index can be one from before slides were removed.
+    pub fn slide(&self, index: usize) -> Option<&Slide> {
+        self.slides.get(index).or(self.slides.last())
+    }
+
+    fn overlaps(&self, x: u32, width: u32) -> bool {
+        self.strip
+            .is_some_and(|own| x < own.range().end && own.x < x.saturating_add(width))
+    }
+}
+
+impl Slide {
+    pub fn items(&self) -> impl Iterator<Item = &Item> {
+        let widgets = self.strip.iter().map(|widget| &widget.item);
+        self.keys.values().chain(widgets)
+    }
+
+    pub fn items_mut(&mut self) -> impl Iterator<Item = &mut Item> {
+        let widgets = self.strip.iter_mut().map(|widget| &mut widget.item);
+        self.keys.values_mut().chain(widgets)
+    }
+}
+
+impl Page {
+    pub fn show(&self, id: &str) -> Option<&Show> {
+        self.shows.iter().find(|show| show.id == id)
+    }
+
+    /// The slideshow that has this key.
+    pub fn show_on_key(&self, key: u8) -> Option<&Show> {
+        self.shows.iter().find(|show| show.keys.contains(&key))
+    }
+
+    /// The slideshow at a place on the strip.
+    pub fn show_at(&self, x: u32) -> Option<&Show> {
+        self.shows.iter().find(|show| show.overlaps(x, 1))
+    }
+
+    /// Whether a slideshow has something of these columns. `except` is the one being moved.
+    pub(crate) fn is_shown_on(&self, x: u32, width: u32, except: Option<&str>) -> bool {
+        self.shows
+            .iter()
+            .any(|show| Some(show.id.as_str()) != except && show.overlaps(x, width))
+    }
+
+    /// The page as it looks now, with the items of the open slides in their places and without
+    /// slideshows. `open` tells the index of the slide.
+    #[must_use]
+    pub fn with_slides(&self, open: impl Fn(&Show) -> usize) -> Self {
+        let mut page = Self {
+            shows: Vec::new(),
+            ..self.clone()
+        };
+        for show in &self.shows {
+            page.keys.retain(|key, _| !show.keys.contains(key));
+            page.strip
+                .retain(|widget| !show.overlaps(widget.x, widget.width));
+            if let Some(slide) = show.slide(open(show)) {
+                let keys = slide.keys.iter().filter(|(key, _)| show.keys.contains(key));
+                page.keys
+                    .extend(keys.map(|(key, item)| (*key, item.clone())));
+                // In front, because the first widget with a dial gets it.
+                page.strip.splice(0..0, slide.strip.iter().cloned());
+            }
+        }
+        page
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    use super::*;
+    use crate::model::Look;
+
+    fn item(id: &str) -> Item {
+        Item {
+            id: id.into(),
+            action: "builtin/clock".into(),
+            settings: Value::Null,
+            look: Look::default(),
+            extras: Vec::new(),
+            menu: None,
+        }
+    }
+
+    fn page() -> Page {
+        let slide = |key: &str, widget: &str| Slide {
+            keys: [(1, item(key))].into(),
+            strip: vec![Widget {
+                x: 400,
+                width: 100,
+                dials: vec![2],
+                item: item(widget),
+            }],
+            picture: None,
+        };
+        Page {
+            keys: [(0, item("fixed"))].into(),
+            shows: vec![Show {
+                id: "show".into(),
+                keys: vec![1, 2],
+                strip: Some(Stretch { x: 400, width: 400 }),
+                every: Some(5),
+                slides: vec![slide("a", "b"), slide("c", "d")],
+                ..Show::default()
+            }],
+            ..Page::default()
+        }
+    }
+
+    #[test]
+    fn only_the_open_slide_is_there() {
+        let page = page();
+        let ids = |page: &Page| -> Vec<String> { page.items().map(|i| i.id.clone()).collect() };
+        assert_eq!(ids(&page.with_slides(|_| 0)), ["fixed", "a", "b"]);
+        let second = page.with_slides(|_| 9);
+        assert_eq!(ids(&second), ["fixed", "c", "d"]);
+        assert_eq!(second.dial(2).unwrap().id, "d");
+        assert_eq!(ids(&page), ["fixed", "a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn its_spaces_are_taken() {
+        let page = page();
+        assert!(page.is_free(0, 400, None));
+        assert!(!page.is_free(300, 101, None));
+        assert!(page.is_free(300, 200, Some("show")));
+        assert_eq!(page.show_on_key(2).unwrap().id, "show");
+        assert!(page.show_on_key(0).is_none());
+        assert!(page.show_at(399).is_none() && page.show_at(799).is_some());
+    }
+
+    #[test]
+    fn slides_are_saved_and_found() {
+        let mut page = page();
+        page.find_mut("d").unwrap().settings = Value::Bool(true);
+        assert_eq!(page.find("d").unwrap().settings, Value::Bool(true));
+        // As inside of a socket message, where numbers in keys are difficult.
+        let value = serde_json::to_value(&page).unwrap();
+        assert_eq!(serde_json::from_value::<Page>(value).unwrap(), page);
+        let text = serde_json::to_string(&Page::default()).unwrap();
+        assert!(!text.contains("shows"), "{text}");
+    }
+}

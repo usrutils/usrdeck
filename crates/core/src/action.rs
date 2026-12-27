@@ -37,6 +37,30 @@ pub struct ActionInfo {
     /// The address of a page that explains the settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub help: Option<String>,
+    /// Buttons that fit this action when somebody turns on `Item::menu`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub menu: Option<MenuHint>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MenuHint {
+    pub left: Suggestion,
+    pub right: Suggestion,
+    /// New widgets start with this menu.
+    #[serde(default)]
+    pub is_on: bool,
+}
+
+/// What a new button starts, and how it looks.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Suggestion {
+    /// `provider/action`
+    pub action: String,
+    #[serde(default)]
+    pub settings: Value,
+    pub title: String,
+    /// `pack:name`
+    pub icon: String,
 }
 
 fn default_width() -> u32 {
@@ -53,6 +77,9 @@ pub struct Field {
     pub note: String,
     #[serde(default)]
     pub default: Value,
+    /// Rarely needed. The editor shows it in the section "Advanced", which is closed at first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub advanced: bool,
     #[serde(flatten)]
     pub kind: FieldKind,
 }
@@ -87,4 +114,20 @@ pub enum FieldKind {
 pub struct Choice {
     pub value: Value,
     pub label: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fields_are_advanced_only_when_they_say_so() {
+        let plain = r#"{"key":"a","label":"A","note":"","default":null,"type":"switch"}"#;
+        let mut field: Field = serde_json::from_str(plain).unwrap();
+        assert!(!field.advanced);
+        assert_eq!(serde_json::to_string(&field).unwrap(), plain);
+        field.advanced = true;
+        let text = serde_json::to_string(&field).unwrap();
+        assert_eq!(serde_json::from_str::<Field>(&text).unwrap(), field);
+    }
 }

@@ -124,14 +124,32 @@ pub enum Command {
     Page {
         id: String,
     },
+    /// Inside of a folder, only between the pages there.
     NextPage,
     PreviousPage,
+    /// Out of a folder.
+    ParentPage,
     /// In percent.
     Brightness {
         value: u8,
     },
     ChangeBrightness {
         by: i8,
+    },
+    /// The slideshow with this id on the open page. None: all of them.
+    NextSlide {
+        #[serde(default)]
+        show: Option<String>,
+    },
+    PreviousSlide {
+        #[serde(default)]
+        show: Option<String>,
+    },
+    /// Counted from 0.
+    Slide {
+        #[serde(default)]
+        show: Option<String>,
+        index: u32,
     },
 }
 

@@ -45,6 +45,7 @@ pub fn read(value: &Value, path: &Path, pictures: &mut Pictures) -> Result<Impor
             id: new_id(),
             name: name.into_owned(),
             pages: vec![page],
+            pinned: Page::default(),
         }],
         notes: Vec::new(),
     })
@@ -94,7 +95,9 @@ fn item(slot: &Value, at: usize, folders: &Folders, pictures: &mut Pictures) -> 
         action,
         settings,
         extras: Vec::new(),
+        menu: None,
         look: Look {
+            accent: None,
             title,
             icon,
             color: foreign::color(&state["colour"], "#ffffff"),

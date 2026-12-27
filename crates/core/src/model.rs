@@ -9,6 +9,8 @@ use serde::de::Error;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
+use crate::show::{Show, Slide};
+
 /// The format of the profile files. Goes up when old files need a conversion.
 pub const FORMAT: u32 = 1;
 
@@ -34,6 +36,9 @@ pub struct Profile {
     pub name: String,
     /// Never empty.
     pub pages: Vec<Page>,
+    /// Shown on every page where the page itself has nothing. Its id and name do not matter.
+    #[serde(default, skip_serializing_if = "Page::is_empty")]
+    pub pinned: Page,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -41,6 +46,9 @@ pub struct Profile {
 pub struct Page {
     pub id: String,
     pub name: String,
+    /// The id of the page that this one is a folder on. None: it is outside of all folders.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
     /// By position, from the top left.
     #[serde(deserialize_with = "by_number")]
     pub keys: BTreeMap<u8, Item>,
@@ -49,12 +57,19 @@ pub struct Page {
     pub dials: BTreeMap<u8, Item>,
     /// Widgets on the touch strip. They do not overlap.
     pub strip: Vec<Widget>,
+    /// Spaces that change by themselves or by hand.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shows: Vec<Show>,
 }
 
 /// JSON has only text as keys. Inside of the socket messages, serde does not turn it into numbers
 /// by itself.
-fn by_number<'de, D: Deserializer<'de>>(source: D) -> Result<BTreeMap<u8, Item>, D::Error> {
-    let items = BTreeMap::<String, Item>::deserialize(source)?;
+pub(crate) fn by_number<'de, D, T>(source: D) -> Result<BTreeMap<u8, T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    let items = BTreeMap::<String, T>::deserialize(source)?;
     let items = items.into_iter().map(|(number, item)| {
         let number = number.parse().map_err(D::Error::custom)?;
         Ok((number, item))
@@ -88,6 +103,32 @@ pub struct Item {
     /// Other actions that a dial or the strip starts instead of this one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extras: Vec<Extra>,
+    /// Two buttons that come up over a widget when somebody holds a finger on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub menu: Option<Menu>,
+}
+
+/// The left and the right button. The one in the middle closes the menu. A widget with a menu gets
+/// no long taps. The buttons start an action like the press of a dial, and their look has the
+/// icon and the title.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Menu {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left: Option<Box<Item>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub right: Option<Box<Item>>,
+}
+
+impl Menu {
+    pub fn items(&self) -> impl Iterator<Item = &Item> {
+        self.left.iter().chain(&self.right).map(AsRef::as_ref)
+    }
+
+    pub fn items_mut(&mut self) -> impl Iterator<Item = &mut Item> {
+        let buttons = self.left.iter_mut().chain(&mut self.right);
+        buttons.map(AsMut::as_mut)
+    }
 }
 
 /// What somebody does with a dial or a widget.
@@ -122,6 +163,9 @@ pub struct Look {
     /// `#rrggbb`
     pub color: Option<String>,
     pub background: Option<String>,
+    /// Takes the place of the color `accent` in the drawing. Without it the one of the settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
     pub hide_title: bool,
 }
 
@@ -134,9 +178,20 @@ impl Item {
             .map(|extra| &extra.item)
     }
 
-    /// This one and its extras.
+    /// This one, its extras and the buttons of its menu.
     pub fn with_extras(&self) -> impl Iterator<Item = &Item> {
-        std::iter::once(self).chain(self.extras.iter().map(|extra| &extra.item))
+        std::iter::once(self).chain(self.parts())
+    }
+
+    /// The extras and the buttons of the menu.
+    pub fn parts(&self) -> impl Iterator<Item = &Item> {
+        let extras = self.extras.iter().map(|extra| &extra.item);
+        extras.chain(self.menu.iter().flat_map(Menu::items))
+    }
+
+    pub fn parts_mut(&mut self) -> impl Iterator<Item = &mut Item> {
+        let extras = self.extras.iter_mut().map(|extra| &mut extra.item);
+        extras.chain(self.menu.iter_mut().flat_map(Menu::items_mut))
     }
 }
 
@@ -159,10 +214,11 @@ impl Page {
             .find(|widget| (widget.x..widget.x.saturating_add(widget.width)).contains(&x))
     }
 
-    /// Whether a widget fits there. `except` is the one that is being moved.
+    /// Whether a widget or slideshow fits there. `except` is the one that is being moved.
     pub fn is_free(&self, x: u32, width: u32, except: Option<&str>) -> bool {
         let end = x.saturating_add(width);
         width > 0
+            && !self.is_shown_on(x, width, except)
             && self.strip.iter().all(|other| {
                 Some(other.item.id.as_str()) == except
                     || end <= other.x
@@ -170,21 +226,28 @@ impl Page {
             })
     }
 
-    /// Everything on the page, without the extras.
+    /// Everything on the page and in its slideshows, without the extras.
     pub fn items(&self) -> impl Iterator<Item = &Item> {
         let widgets = self.strip.iter().map(|widget| &widget.item);
-        self.keys.values().chain(self.dials.values()).chain(widgets)
+        let slides = self.shows.iter().flat_map(|show| &show.slides);
+        self.keys
+            .values()
+            .chain(self.dials.values())
+            .chain(widgets)
+            .chain(slides.flat_map(Slide::items))
     }
 
     pub fn items_mut(&mut self) -> impl Iterator<Item = &mut Item> {
         let widgets = self.strip.iter_mut().map(|widget| &mut widget.item);
+        let slides = self.shows.iter_mut().flat_map(|show| &mut show.slides);
         self.keys
             .values_mut()
             .chain(self.dials.values_mut())
             .chain(widgets)
+            .chain(slides.flat_map(Slide::items_mut))
     }
 
-    /// Finds an item or an extra.
+    /// Finds an item, an extra or a button of a menu.
     pub fn find(&self, id: &str) -> Option<&Item> {
         let mut items = self.items().flat_map(Item::with_extras);
         items.find(|item| item.id == id)
@@ -195,9 +258,8 @@ impl Page {
             if item.id == id {
                 return Some(item);
             }
-            let mut extras = item.extras.iter_mut().map(|extra| &mut extra.item);
-            if let Some(extra) = extras.find(|extra| extra.id == id) {
-                return Some(extra);
+            if let Some(part) = item.parts_mut().find(|part| part.id == id) {
+                return Some(part);
             }
         }
         None
@@ -215,6 +277,7 @@ mod tests {
             settings: Value::Null,
             look: Look::default(),
             extras: Vec::new(),
+            menu: None,
         }
     }
 
@@ -257,12 +320,17 @@ mod tests {
             when: Gesture::Turn,
             item: item("extra"),
         });
+        page.strip[0].item.menu = Some(Menu {
+            left: None,
+            right: Some(Box::new(item("button"))),
+        });
         let text = serde_json::to_string(&page).unwrap();
         assert!(text.contains(r#""when":"turn""#), "{text}");
         let mut again: Page = serde_json::from_str(&text).unwrap();
         assert_eq!(again, page);
         again.find_mut("extra").unwrap().action = "test/new".into();
         assert_eq!(again.find("extra").unwrap().action, "test/new");
+        assert_eq!(again.find_mut("button").unwrap().id, "button");
         assert_eq!(again.strip[0].item.extras_for(Gesture::Press).count(), 0);
         assert_eq!(again.items().count(), 3);
     }

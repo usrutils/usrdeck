@@ -340,6 +340,7 @@ mod tests {
             settings,
             look: Default::default(),
             extras: Vec::new(),
+            menu: None,
         }
     }
 
@@ -399,6 +400,7 @@ mod tests {
                 keys: [(0, key)].into(),
                 ..Default::default()
             }],
+            pinned: Default::default(),
         };
         let mut profiles = [
             profile("1", "One", switch("Two")),

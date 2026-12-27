@@ -53,6 +53,7 @@ fn item(id: &str, action: &str, settings: Value) -> Item {
         settings,
         look: Look::default(),
         extras: Vec::new(),
+        menu: None,
     }
 }
 
@@ -64,6 +65,7 @@ fn profile(place: &Place) -> Profile {
         json!({"list": 7}),
     );
     play.look = Look {
+        accent: None,
         title: Some("Play".into()),
         icon: Some(picture.to_string_lossy().into_owned()),
         color: Some("#ff8800".into()),
@@ -91,7 +93,9 @@ fn profile(place: &Place) -> Profile {
                     json!({"to": "mic"}),
                 ),
             )],
+            ..Page::default()
         }],
+        pinned: Page::default(),
     }
 }
 

@@ -206,6 +206,7 @@ fn profile(
         id: new_id(),
         name: foreign::text(&manifest["Name"]).unwrap_or_else(|| "Imported profile".into()),
         pages,
+        pinned: Page::default(),
     })
 }
 
@@ -286,7 +287,9 @@ fn item(
         action,
         settings,
         extras: Vec::new(),
+        menu: None,
         look: Look {
+            accent: None,
             title: foreign::text(&state["Title"]),
             icon,
             color: foreign::color(&state["TitleColor"], "#ffffff"),

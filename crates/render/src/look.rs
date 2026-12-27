@@ -3,7 +3,7 @@
 
 //! The title, icon and colors of the user, on top of what the action drew.
 
-use usrdeck_core::draw::{Align, Area, Drawing, Shape};
+use usrdeck_core::draw::{Align, Area, Drawing, GREEN, Shape};
 use usrdeck_core::model::Look;
 
 use crate::text_width;
@@ -22,6 +22,7 @@ pub fn apply_look(mut drawing: Drawing, look: &Look, width: u32, height: u32) ->
     if width == 0 || height == 0 {
         return drawing;
     }
+    drawing.set_accent(look.accent.as_deref().unwrap_or(GREEN));
     if let Some(background) = &look.background {
         drawing.background = Some(background.clone());
     }

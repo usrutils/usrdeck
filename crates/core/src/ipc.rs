@@ -19,6 +19,7 @@ pub struct Request {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[allow(clippy::large_enum_variant)] // Only a few exist at a time.
 #[serde(tag = "call", content = "with", rename_all = "kebab-case")]
 pub enum Call {
     Status,
@@ -40,6 +41,17 @@ pub enum Call {
         item: String,
     },
     ReloadPlugins,
+    /// The settings of the daemon.
+    Settings,
+    /// Saves them and uses them at once.
+    SaveSettings(Settings),
+    /// Of one year. None: this year.
+    Statistics {
+        #[serde(default)]
+        year: Option<i16>,
+    },
+    /// Deletes the statistics of all years.
+    DeleteStatistics,
     Quit,
 }
 
@@ -56,6 +68,7 @@ pub enum Input {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[allow(clippy::large_enum_variant)] // Only a few exist at a time.
 #[serde(untagged)]
 pub enum Message {
     Reply { id: u64, result: Outcome },
@@ -65,7 +78,8 @@ pub enum Message {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Outcome {
-    /// `Status`, `Vec<Profile>`, `Vec<ActionInfo>`, `Vec<PluginInfo>` or null.
+    /// `Status`, `Vec<Profile>`, `Vec<ActionInfo>`, `Vec<PluginInfo>`, `Settings`,
+    /// `Statistics` or null.
     Ok(Value),
     Error(String),
 }
@@ -80,6 +94,28 @@ pub struct Status {
     pub profile: String,
     pub page: String,
     pub brightness: u8,
+}
+
+/// What the daemon does for all profiles.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// An icon in the system tray.
+    pub tray: bool,
+    /// Counts how the deck is used. Turning it off keeps what was counted.
+    pub statistics: bool,
+    /// `#rrggbb`, for items without a `Look::accent`. None: the green of `core::draw`.
+    pub accent: Option<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            tray: true,
+            statistics: false,
+            accent: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -125,6 +161,14 @@ pub enum Event {
         png: String,
     },
     Input(Input),
+    /// Somebody changed the settings of the daemon.
+    Settings(Settings),
+    /// A slideshow of the open page changed. Also comes for each of them after `Subscribe`.
+    Slide {
+        show: String,
+        /// Counted from 0.
+        index: u32,
+    },
     Failed {
         item: String,
         message: String,

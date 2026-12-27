@@ -29,6 +29,7 @@ pub fn action(
         fields,
         settings_page: None,
         help: None,
+        menu: None,
     }
 }
 
@@ -38,6 +39,7 @@ fn field(key: &str, label: &str, default: Value, kind: FieldKind) -> Field {
         label: label.into(),
         note: String::new(),
         default,
+        advanced: false,
         kind,
     }
 }
@@ -90,4 +92,12 @@ pub fn choice<V: AsRef<str>, L: AsRef<str>>(key: &str, label: &str, options: &[(
 pub fn note(mut field: Field, note: &str) -> Field {
     field.note = note.into();
     field
+}
+
+/// For settings that few people need.
+pub fn advanced(field: Field) -> Field {
+    Field {
+        advanced: true,
+        ..field
+    }
 }

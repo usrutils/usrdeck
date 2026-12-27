@@ -6,8 +6,11 @@
 pub mod action;
 pub mod crash;
 pub mod draw;
+pub mod folder;
 pub mod ipc;
 pub mod model;
 pub mod paths;
 pub mod provider;
+pub mod show;
+pub mod stats;
 pub mod version;
