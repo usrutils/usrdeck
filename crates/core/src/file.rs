@@ -30,6 +30,8 @@ pub struct Kind {
     has_format: bool,
     /// Files without a format had names that others chose, and one of them can be `format`.
     is_free: bool,
+    /// It can be large, and nobody edits it by hand.
+    is_compact: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,6 +90,7 @@ impl Kind {
             is_private: false,
             has_format: false,
             is_free: false,
+            is_compact: false,
         }
     }
 
@@ -103,6 +106,11 @@ impl Kind {
 
     const fn with_free_names(mut self) -> Self {
         self.is_free = true;
+        self
+    }
+
+    const fn compact(mut self) -> Self {
+        self.is_compact = true;
         self
     }
 
@@ -168,8 +176,13 @@ impl Kind {
     }
 
     pub fn to_text(&self, content: &impl Serialize) -> Result<String, String> {
-        let mut text = serde_json::to_string_pretty(&self.stamp(content))
-            .map_err(|error| error.to_string())?;
+        let content = self.stamp(content);
+        let text = if self.is_compact {
+            serde_json::to_string(&content)
+        } else {
+            serde_json::to_string_pretty(&content)
+        };
+        let mut text = text.map_err(|error| error.to_string())?;
         text.push('\n');
         Ok(text)
     }

@@ -20,7 +20,8 @@ pub const EXPORT: Kind = Kind::new(1, &[same]);
 /// One year.
 pub const STATISTICS: Kind = Kind::new(stats::FORMAT, &[same])
     .with_own_format()
-    .private();
+    .private()
+    .compact();
 /// `daemon.json` in the config folder.
 pub const SETTINGS: Kind = Kind::new(1, &[same]);
 /// `editor.toml`
@@ -34,7 +35,7 @@ pub const BUNDLED: Kind = Kind::new(1, &[same]);
 /// What a plugin for Stream Deck keeps for itself, see `Values`. It can have passwords in it.
 pub const PLUGIN: Kind = Kind::new(1, &[into_values]).with_free_names().private();
 /// What the page of a widget keeps for itself, see `Values`.
-pub const PAGE: Kind = Kind::new(1, &[into_values]).with_free_names();
+pub const PAGE: Kind = Kind::new(1, &[into_values]).with_free_names().compact();
 /// The sign-in of Discord.
 pub const SIGN_IN: Kind = Kind::new(1, &[same]).private();
 /// Names for the choices in the settings, see `List`.
