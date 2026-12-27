@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 Arne K.
+# SPDX-License-Identifier: EUPL-1.2
+
+name = "Seconds ring"
+version = "1.0"
+description = "The time, with a ring for the seconds. A tap switches the seconds on and off."
+author = "usrutils"
+homepage = "https://github.com/usrutils/usrdeck"
+icon = "ph-bold:timer"
+places = ["key", "strip"]
+width = 200
+frames_per_second = 30
+
+[[fields]]
+key = "color"
+label = "Color"
+type = "color"
+default = "#6fcf97"
+
+[[fields]]
+key = "seconds"
+label = "Show seconds"
+type = "switch"
+default = true

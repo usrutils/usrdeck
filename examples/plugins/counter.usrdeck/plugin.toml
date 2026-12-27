@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 Arne K.
+# SPDX-License-Identifier: EUPL-1.2
+
+name = "Counter"
+version = "1.0"
+description = "Counts presses on a key, and turns of a dial."
+author = "usrutils"
+homepage = "https://github.com/usrutils/usrdeck"
+command = ["python3", "main.py"]
+
+[[actions]]
+id = "count"
+name = "Count"
+note = "A press or a turn counts. A long tap or a dial press starts at zero again."
+icon = "ph-bold:plus-circle"
+places = ["key", "strip"]
+
+[[actions.fields]]
+key = "step"
+label = "Step"
+type = "number"
+min = 1
+max = 100
+step = 1
+default = 1

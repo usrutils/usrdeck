@@ -1,0 +1,51 @@
+/*
+SPDX-FileCopyrightText: 2026 Arne K.
+SPDX-License-Identifier: EUPL-1.2
+*/
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  align-items: center;
+  background: #101614;
+  color: #fff;
+  display: flex;
+  font: 700 30px sans-serif;
+  font-variant-numeric: tabular-nums;
+  gap: 12px;
+  justify-content: center;
+}
+
+svg {
+  height: 70px;
+  transform: rotate(-90deg);
+}
+
+circle {
+  fill: none;
+  stroke: #ffffff26;
+  stroke-width: 12;
+}
+
+#ring {
+  stroke: var(--color);
+  stroke-dasharray: 0 60;
+  transition: stroke-dasharray 0.25s;
+}
+
+/* A key is a square, so the time goes into the ring. */
+@media (max-aspect-ratio: 3/2) {
+  svg {
+    height: 92vmin;
+  }
+
+  time {
+    font-size: 24px;
+    position: absolute;
+  }
+}
