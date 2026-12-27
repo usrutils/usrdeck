@@ -6,6 +6,7 @@ mod check;
 mod cli;
 mod daemon;
 mod drawings;
+mod glide;
 mod grants;
 mod layout;
 mod mailbox;

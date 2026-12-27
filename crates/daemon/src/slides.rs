@@ -9,6 +9,7 @@
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
+use crate::glide::Glide;
 use image::{RgbaImage, imageops};
 use usrdeck_core::ipc::Part;
 use usrdeck_core::model::DeckInfo;
@@ -143,6 +144,8 @@ pub struct Turn {
     is_back: bool,
     /// None: the new slide is not drawn yet.
     start: Option<Instant>,
+    /// Only for `ChangeKind::Morph`.
+    pub glide: Option<Glide>,
 }
 
 impl Turn {
@@ -169,6 +172,7 @@ impl Turn {
             change,
             is_back,
             start: None,
+            glide: None,
         })
     }
 
@@ -191,11 +195,16 @@ impl Turn {
 
     /// The canvas at this moment.
     pub fn frame(&self, to: &RgbaImage, now: Instant) -> RgbaImage {
-        let Some(start) = self.start else {
-            return self.from.clone();
-        };
-        let part = now.saturating_duration_since(start).as_secs_f32() / self.length().as_secs_f32();
-        self.at(to, part.min(1.))
+        match self.part(now) {
+            Some(part) => self.at(to, part),
+            None => self.from.clone(),
+        }
+    }
+
+    /// How much of the time is over, from 0 to 1. None: it is waiting.
+    pub fn part(&self, now: Instant) -> Option<f32> {
+        let passed = now.saturating_duration_since(self.start?);
+        Some((passed.as_secs_f32() / self.length().as_secs_f32()).min(1.))
     }
 
     fn at(&self, to: &RgbaImage, part: f32) -> RgbaImage {

@@ -4,9 +4,11 @@
 //! Slideshows of the open page: which slide is there, when the next one comes, and its way in.
 
 use usrdeck_core::draw::{Area as Place, Shape};
-use usrdeck_core::show::Show;
+use usrdeck_core::show::{ChangeKind, Show};
 
+use super::paint::paint_scene;
 use super::*;
+use crate::glide::{Glide, Look as Whole, Sprite, Way};
 use crate::slides::{Area, Piece, Turn};
 
 const FIRST_STEP: Duration = Duration::from_millis(33);
@@ -120,9 +122,14 @@ impl Daemon {
             && self.is_visible()
             && let Some(area) = Area::of(&show, &deck)
         {
+            let is_morph = show.change.kind == ChangeKind::Morph;
+            let look = is_morph.then(|| self.look_now(id, &area));
             let from = self.canvas_now(id, &area, &deck);
             match Turn::new(&show, new, area, from, is_back) {
-                Some(turn) => self.desk.shows.turns.insert(id.to_owned(), turn),
+                Some(mut turn) => {
+                    turn.glide = look.map(Glide::Waiting);
+                    self.desk.shows.turns.insert(id.to_owned(), turn)
+                }
                 None => self.desk.shows.turns.remove(id),
             };
         }
@@ -153,7 +160,8 @@ impl Daemon {
             .shows
             .turns
             .get(id)
-            .filter(|turn| turn.area == *area)
+            // The pictures on the deck are the same, and there is nothing to draw again.
+            .filter(|turn| turn.area == *area && turn.glide.is_none())
         {
             let strip = self.strip(deck);
             return turn.frame(&self.canvas(id, area, Some(&strip)), Instant::now());
@@ -167,6 +175,74 @@ impl Daemon {
             }
         }
         canvas
+    }
+
+    /// The spaces in parts, as they are at this moment.
+    fn look_now(&self, id: &str, area: &Area) -> Whole {
+        let turn = self.desk.shows.turns.get(id);
+        let turn = turn.filter(|turn| turn.area == *area);
+        match turn.and_then(|turn| Some((turn.glide.as_ref()?, turn.part(Instant::now())))) {
+            Some((Glide::Going(way), Some(part))) => way.look(part),
+            // Nobody has seen the slide that is open now.
+            Some((Glide::Waiting(look), _)) => look.clone(),
+            _ => self.parts(id, area),
+        }
+    }
+
+    /// The open slide in parts.
+    fn parts(&self, id: &str, area: &Area) -> Whole {
+        let mut ground = area.canvas(self.desk.shows.ground(id));
+        if self.desk.shows.ground(id).is_none() {
+            let mut shown = self.desk.shown.values();
+            let behind = shown.find(|shown| shown.slot.spot == Spot::Behind);
+            let behind = behind.and_then(|shown| shown.picture.as_ref());
+            let strip = area.pieces.iter().find(|piece| piece.part == Part::Strip);
+            if let (Some(behind), Some(piece)) = (behind, strip) {
+                let own = imageops::crop_imm(behind, piece.column, 0, piece.width, piece.height);
+                piece.put(&mut ground, &own.to_image());
+            }
+        }
+        let sprites = self.desk.shown.values().filter_map(|shown| {
+            let slot = &shown.slot;
+            let part = slot.part()?;
+            let piece = area.pieces.iter().find(|piece| piece.part == part)?;
+            let x = match slot.spot {
+                Spot::Strip(x) => x.checked_sub(piece.column).filter(|x| *x < piece.width)?,
+                Spot::Key(_) => 0,
+                _ => return None,
+            };
+            Some(Sprite {
+                part,
+                x: piece.x + x,
+                y: piece.y,
+                action: slot.item.action.clone(),
+                scene: self.scene(shown),
+            })
+        });
+        Whole {
+            sprites: sprites.collect(),
+            ground,
+        }
+    }
+
+    /// Finds out which items become each other, as soon as the new slide is drawn.
+    pub(super) fn plan_glides(&mut self) {
+        let turns = self.desk.shows.turns.iter();
+        let waiting = turns.filter(|(_, turn)| {
+            !turn.is_waiting() && matches!(turn.glide, Some(Glide::Waiting(_)))
+        });
+        let ids: Vec<String> = waiting.map(|(id, _)| id.clone()).collect();
+        for id in ids {
+            let new = self.parts(&id, &self.desk.shows.turns[&id].area);
+            let Some(turn) = self.desk.shows.turns.get_mut(&id) else {
+                continue;
+            };
+            if let Some(Glide::Waiting(old)) = turn.glide.take() {
+                let painter = self.painter.as_mut();
+                let way = Way::new(old, new, &mut |scene| paint_scene(painter, scene));
+                turn.glide = Some(Glide::Going(way));
+            }
+        }
     }
 
     /// The spaces with the open slide.

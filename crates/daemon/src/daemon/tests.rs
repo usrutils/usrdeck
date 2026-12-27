@@ -851,6 +851,31 @@ fn a_change_moves_only_its_spaces() {
 }
 
 #[test]
+fn a_morph_arrives_and_can_turn_back() {
+    let mut profile = slideshow(None, ChangeKind::Morph);
+    let slide = &mut profile.pages[0].shows[0].slides[1];
+    slide.strip[0].x = 600;
+    slide.strip[0].width = 200;
+    let blue = |item: &mut Item| item.look.background = Some("blue".into());
+    slide.items_mut().for_each(blue);
+    let running = Running::start(&profile);
+    running.key_becomes(1, RED);
+    running.strip_becomes(500, RED);
+    running.command(Command::NextSlide { show: None });
+    running.key_becomes(1, BLUE);
+    running.strip_becomes(700, BLUE);
+    running.strip_becomes(500, BLACK);
+    running.command(Command::NextSlide { show: None });
+    std::thread::sleep(Duration::from_millis(80));
+    running.command(Command::PreviousSlide { show: None });
+    running.key_becomes(1, BLUE);
+    running.strip_becomes(500, BLACK);
+    running.strip_becomes(700, BLUE);
+    running.command(Command::NextSlide { show: None });
+    running.strip_becomes(500, RED);
+}
+
+#[test]
 fn the_strip_background_shows_through() {
     let mut own = widget("own", 200, 200, &[]);
     own.item.look.background = Some("blue".into());
