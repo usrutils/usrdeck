@@ -72,7 +72,7 @@ An item is an action on a key, a dial or the touch strip. Its place is written l
 | `item show PLACE` | One item with its settings, look, extra actions and menu |
 | `item add PLACE ACTION [NAME=VALUE]...` | Settings follow the action, the look goes into `--look NAME=VALUE`. `--replace` takes away what is there |
 | `item set PLACE [NAME=VALUE]...` | Change settings. `--reset NAME` puts one back to its default |
-| `item look PLACE [NAME=VALUE]...` | Change `title`, `icon`, `color`, `background`, `accent`, `font` or `hide-title`. `--reset NAME` leaves it to the action again |
+| `item look PLACE [NAME=VALUE]...` | Change `title`, `icon`, `color`, `background`, `accent`, `font`, `effect` or `hide-title`. `--reset NAME` leaves it to the action again |
 | `item move FROM TO` | Two items change places |
 | `item copy FROM TO` | |
 | `item resize PLACE` | Change a widget with `--x`, `--width` and `--dials 1,2` |
@@ -188,6 +188,8 @@ usrdeckctl settings set units.temperature celsius
 usrdeckctl settings set slow_when_busy on
 usrdeckctl settings set slow_rate 10
 usrdeckctl settings set time_signal quarter
+usrdeckctl settings set key_effect ripple
+usrdeckctl settings set dial_effect glow
 ```
 
 ### Plugins and code

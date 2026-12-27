@@ -51,3 +51,20 @@ The settings have a font for everything and one for the deck, and an item can ha
 ## What usrdeck knows about a deck
 
 The settings show the model, serial number, firmware, USB port and picture formats, and how many pictures went to the deck and how long they took. `usrdeckctl deck info` prints the same. The serial number stays on your computer and is not in crash reports.
+
+## Effects when you press, turn or touch { #effects }
+
+The deck can light up where you use it. Choose the effect in the settings under Deck, one for keys and one for dials and touch. At first both are off.
+
+| Effect | On a key | Above a dial | Below your finger |
+|---|---|---|---|
+| Ripple | Rings grow from the middle | Waves pass by in the direction you turn | Rings, and waves along a swipe |
+| Glow | The edge lights up | A light runs along the edge | A soft light that follows |
+| Push | The picture gets smaller, as if you pushed it in | The picture moves a little with the dial | The picture gives way |
+| Sparks | Bright points fly away | Points fly in the direction you turn | Points along your swipe |
+
+A key or dial that you hold stays lit until you let go. The effect of a dial shows on the part of the touch strip above it, also if the dial controls something else on the deck. Decks without a touch strip show only the effects of keys.
+
+The color is the accent color, or the one you choose under **Color**. In the inspector under Advanced each item can have an effect of its own, or none.
+
+There are no effects on top of an open menu, the bar of a timer, a flash or the [announcement of the time](clock.md#time-signal). They are part of the pictures that usrdeck sends, so the frame rate you chose and the lower one of a busy computer count for them too.
