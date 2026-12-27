@@ -149,7 +149,7 @@ Every message has a `type` and an `item`. An item is one action on one key, dial
 | `dial-down`, `dial-up` | `dial` | |
 | `tap` | `x`, `y`, `long` | A place inside the widget |
 | `swipe` | `from`, `to` | Two places, each as `[x, y]` |
-| `units` | `temperature`, `distance`, `data` | Which units to show: `"celsius"` or `"fahrenheit"`, `"km"` or `"miles"`, `"gb"` or `"gib"`. Comes before the first `show` and again after a change. There is no `item` |
+| `units` | `temperature`, `distance`, `data`, `wind`, `rain` | Which units to show: `"celsius"` or `"fahrenheit"`, `"km"` or `"miles"`, `"gb"` or `"gib"`, `"kmh"`, `"mph"`, `"ms"` or `"knots"`, `"mm"` or `"inch"`. Comes before the first `show` and again after a change. There is no `item` |
 
 `action` is written as `plugin/action`, such as `counter/count`. An item on a dial has no picture, so its width and height are 0. Ignore types that you do not know, because there can be new ones.
 

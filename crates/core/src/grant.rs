@@ -80,6 +80,10 @@ impl Permission {
                  names of the people in your call and who speaks. Together with a server it could \
                  send those names there"
             }
+            Self::Plugin(id) if id == "weather" => {
+                "See the weather at your place, but not where it is. Together with a server it could \
+                 send the weather there, and somebody could guess your region from it"
+            }
             Self::Plugin(id) => return format!("Use everything that the plugin {id} offers"),
         };
         text.into()
@@ -377,6 +381,12 @@ mod tests {
         assert!(text("discord").contains("names of the people"));
         assert!(text("discord").contains("send those names"));
         assert!(text("lights").contains("lights"));
+    }
+
+    #[test]
+    fn the_question_about_the_weather_says_what_it_gives_away() {
+        let text = Permission::Plugin("weather".into()).text();
+        assert!(text.contains("not where it is") && text.contains("guess your region"));
     }
 
     #[test]

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! In which units people read temperatures, distances and sizes, and how they write the time.
+//! In which units people read temperatures, distances, sizes, wind and rain, and how they write
+//! the time.
 //! Without a choice it follows the locale of the system.
 
 use serde::{Deserialize, Serialize};
@@ -38,11 +39,35 @@ pub enum Data {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Wind {
+    /// Kilometers or miles per hour, like the distance.
+    #[default]
+    System,
+    Kmh,
+    Mph,
+    /// Meters per second.
+    Ms,
+    Knots,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Rain {
+    #[default]
+    System,
+    Mm,
+    Inch,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Units {
     pub temperature: Temperature,
     pub distance: Distance,
     pub data: Data,
+    pub wind: Wind,
+    pub rain: Rain,
 }
 
 /// How the time is written where the user lives.
@@ -57,6 +82,7 @@ pub struct TimeStyle {
 /// Countries by their code, as in the Unicode CLDR.
 const FAHRENHEIT: &str = "US PR GU VI AS MP UM BS BZ KY LR PW FM MH";
 const MILES: &str = "US PR GU VI AS MP UM GB IM JE GG LR MM";
+const INCHES: &str = "US PR GU VI AS MP UM";
 const TWELVE_HOURS: &str = "US PR GU VI AS MP UM AU NZ IN PK BD PH MY SG HK TW KR EG SA AE JO IQ \
     KW QA BH OM YE SY LY SD GR CY AL CO DO PA JM TT BS BZ KY";
 const SUNDAY: &str = "US PR GU VI AS UM CA MX BR JP KR TW HK MO IN BD PK NP BT TH KH LA MM PH ID \
@@ -72,19 +98,30 @@ impl Units {
     fn resolve_with(self, read: impl Fn(&str) -> Option<String>) -> Self {
         let locale = locale("LC_MEASUREMENT", read);
         let is_in = |countries| is_in(&locale, countries);
+        let distance = match self.distance {
+            Distance::System if is_in(MILES) => Distance::Miles,
+            Distance::System => Distance::Km,
+            chosen => chosen,
+        };
         Self {
             temperature: match self.temperature {
                 Temperature::System if is_in(FAHRENHEIT) => Temperature::Fahrenheit,
                 Temperature::System => Temperature::Celsius,
                 chosen => chosen,
             },
-            distance: match self.distance {
-                Distance::System if is_in(MILES) => Distance::Miles,
-                Distance::System => Distance::Km,
-                chosen => chosen,
-            },
+            distance,
             data: match self.data {
                 Data::System => Data::Gib,
+                chosen => chosen,
+            },
+            wind: match self.wind {
+                Wind::System if distance == Distance::Miles => Wind::Mph,
+                Wind::System => Wind::Kmh,
+                chosen => chosen,
+            },
+            rain: match self.rain {
+                Rain::System if is_in(INCHES) => Rain::Inch,
+                Rain::System => Rain::Mm,
                 chosen => chosen,
             },
         }
@@ -172,18 +209,18 @@ mod tests {
 
     #[test]
     fn units_of_several_places() {
-        use {Distance::*, Temperature::*};
-        for (locale, temperature, distance) in [
-            ("en_US.UTF-8", Fahrenheit, Miles),
-            ("es_PR", Fahrenheit, Miles),
-            ("en_GB.UTF-8", Celsius, Miles),
-            ("en_BS", Fahrenheit, Km),
-            ("de_DE@euro", Celsius, Km),
-            ("en_CA.UTF-8", Celsius, Km),
-            ("C.UTF-8", Celsius, Km),
-            ("POSIX", Celsius, Km),
-            ("en", Celsius, Km),
-            ("", Celsius, Km),
+        use {Distance::*, Rain::*, Temperature::*};
+        for (locale, temperature, distance, rain) in [
+            ("en_US.UTF-8", Fahrenheit, Miles, Inch),
+            ("es_PR", Fahrenheit, Miles, Inch),
+            ("en_GB.UTF-8", Celsius, Miles, Mm),
+            ("en_BS", Fahrenheit, Km, Mm),
+            ("de_DE@euro", Celsius, Km, Mm),
+            ("en_CA.UTF-8", Celsius, Km, Mm),
+            ("C.UTF-8", Celsius, Km, Mm),
+            ("POSIX", Celsius, Km, Mm),
+            ("en", Celsius, Km, Mm),
+            ("", Celsius, Km, Mm),
         ] {
             let units = Units::default()
                 .resolve_with(|name| (name == "LC_MEASUREMENT").then(|| locale.to_string()));
@@ -191,6 +228,11 @@ mod tests {
                 temperature,
                 distance,
                 data: Data::Gib,
+                wind: match distance {
+                    Miles => Wind::Mph,
+                    _ => Wind::Kmh,
+                },
+                rain,
             };
             assert_eq!(units, expected, "{locale}");
         }
@@ -216,12 +258,14 @@ mod tests {
             temperature: Temperature::Celsius,
             distance: Distance::Km,
             data: Data::Gb,
+            wind: Wind::Knots,
+            rain: Rain::Mm,
         };
         assert_eq!(chosen.resolve_with(read(&[("LANG", "en_US")])), chosen);
         let text = serde_json::to_string(&chosen).unwrap();
         assert_eq!(
             text,
-            r#"{"temperature":"celsius","distance":"km","data":"gb"}"#
+            r#"{"temperature":"celsius","distance":"km","data":"gb","wind":"knots","rain":"mm"}"#
         );
         assert_eq!(
             serde_json::from_str::<Units>("{}").unwrap(),

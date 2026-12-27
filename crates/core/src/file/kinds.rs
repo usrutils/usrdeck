@@ -42,6 +42,8 @@ pub const SIGN_IN: Kind = Kind::new(1, &[same]).private();
 pub const NAMES: Kind = Kind::new(1, &[into_list]);
 /// The same with names of people.
 pub const PRIVATE_NAMES: Kind = Kind::new(1, &[into_list]).private();
+/// The last weather of a few places, for a start without a network. It says where they are.
+pub const WEATHER: Kind = Kind::new(1, &[same]).private().compact();
 /// `pack.json` of an icon pack.
 pub const PACK: Kind = Kind::new(1, &[same]);
 
@@ -175,6 +177,12 @@ mod tests {
         assert_eq!(list, old(&PRIVATE_NAMES, "names-0.json"));
         let text = NAMES.to_text(&list).unwrap();
         assert_eq!(NAMES.parse(text.as_bytes()), Ok(list));
+    }
+
+    #[test]
+    fn weather() {
+        let kept: Value = old(&WEATHER, "weather-1.json");
+        assert_eq!(kept["places"]["0.00 0.00"]["zone"], "Etc/UTC");
     }
 
     #[test]
