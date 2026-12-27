@@ -171,3 +171,10 @@ SPDX-License-Identifier = "EUPL-1.2"
 path = "assets/alarms/*.ogg"
 SPDX-FileCopyrightText = "2026 Arne K."
 SPDX-License-Identifier = "CC0-1.0"
+
+# Screenshots for the website, made by tools/site-pictures.py.
+[[annotations]]
+path = ["docs/assets/img/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Arne K."
+SPDX-License-Identifier = "CC-BY-NC-4.0"

@@ -2,51 +2,129 @@
 {# SPDX-License-Identifier: EUPL-1.2 #}
 {% extends "main.html" %}
 
+{# Screenshots have two sizes: the small one is how large they are at most, the large one is for
+   sharp screens. tools/site-pictures.py makes them. #}
+{% macro shot(name, alt, w, h, sizes, eager=False) -%}
+{% for theme in ["dark", "light"] -%}
+{% set file = ("assets/img/" ~ name ~ "-" ~ theme ~ "-") | url -%}
+<picture class="only-{{ theme }}">
+  {%- for end in ["avif", "webp"] -%}
+  <source type="image/{{ end }}" srcset="{{ file }}{{ w }}.{{ end }} {{ w }}w, {{ file }}{{ w * 2 }}.{{ end }} {{ w * 2 }}w" sizes="{{ sizes }}">
+  {%- endfor -%}
+  <img src="{{ file }}{{ w }}.png" alt="{{ alt }}" width="{{ w }}" height="{{ h }}" decoding="async" loading="lazy"{% if eager %} fetchpriority="high"{% endif %}>
+</picture>
+{%- endfor %}
+{%- endmacro %}
+
 {% block extrahead %}
 <link rel="stylesheet" href="{{ 'stylesheets/home.css' | url }}">
+<script>if (!matchMedia("(prefers-reduced-motion: reduce)").matches && window.WebGL2RenderingContext) document.documentElement.classList.add("moving")</script>
 {% endblock %}
 
 {% block container %}
 <div class="home" id="__skip" tabindex="-1">
 
-<section class="intro">
-  <h1>Your keys, dials and touch strip, the way you want them</h1>
-  <p class="lead">usrdeck runs your stream controller on Linux. A window sets it up, a small daemon does the work. It is written in Rust and open source under the EUPL-1.2.</p>
-  <p class="go"><a class="button" href="{{ 'guide/install/' | url }}">Install usrdeck</a> <a class="quiet" href="https://github.com/usrutils/usrdeck">Source code</a></p>
-</section>
-
-<section class="band split">
-  <div class="words">
-    <h2>Free on the strip</h2>
-    <p>A widget can be anywhere on the touch strip, as wide as you like, and linked to one dial or to several.</p>
-    <p><a href="{{ 'guide/touch-strip/' | url }}">Touch strip and dials</a></p>
+<section class="hero" data-pictures="{{ 'assets/img/' | url }}">
+  <div class="intro">
+    <h1>Your keys, dials and touch strip, the way you want them</h1>
+    <p class="lead">usrdeck runs your stream controller on Linux. A window sets it up, a small daemon does the work. It is written in Rust and open source under the EUPL-1.2.</p>
+    <p class="go"><a class="button" href="{{ 'guide/install/' | url }}">Install usrdeck</a> <a class="quiet" href="https://github.com/usrutils/usrdeck">Source code</a></p>
   </div>
-  <div class="words">
-    <h2>What you change is on the deck at once</h2>
-    <p>Drag an action onto a key, a dial or the strip. The window shows what the deck shows. <kbd>Ctrl</kbd>+<kbd>K</kbd> finds every action, page and profile, and <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes changes back.</p>
-    <p><a href="{{ 'guide/first-steps/' | url }}">First steps</a></p>
+  <div class="stage">
+    <canvas aria-hidden="true"></canvas>
+    <div class="closed">{{ shot("window", "The window of usrdeck: a deck with eight keys, a touch strip and four dials, below it the settings of a clock, on the right the list of actions", 1200, 780, "(min-width: 1100px) 1000px, 90vw", True) }}</div>
   </div>
 </section>
 
 <section class="band split">
   <div class="words">
-    <h2>Bring what you have</h2>
-    <p>usrdeck reads and writes the profiles of other apps. Actions that it does not know keep their settings, so they are still there after an export.</p>
-    <p><a href="{{ 'guide/import-and-export/' | url }}">Import and export</a></p>
+    <h2>A key can open a whole page</h2>
+    <p>Such a key is a folder, and its page has a key that leads back. Pages and folders can hold as much as you like, and a profile keeps them together.</p>
+    <p>Drag an action onto a key, a dial or the strip, and it is on the deck at once. <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes it back.</p>
+    <p><a href="{{ 'guide/pages-and-profiles/' | url }}">Pages and profiles</a></p>
   </div>
+  <div class="stack">
+    <div>{{ shot("deck-desk", "A page with a folder named Edit, a clock, a timer, the memory in use and keys for apps", 552, 411, "(min-width: 56em) 24rem, 70vw") }}</div>
+    <div>{{ shot("deck-folder", "The page inside the folder: back, cut, copy, paste, undo, save, find and print", 552, 411, "(min-width: 56em) 24rem, 70vw") }}</div>
+  </div>
+</section>
+
+{% set pages = [
+  ("mixer", "Volume", "Turn it up by hand", "A dial changes the volume of your speakers, your microphone or a single app, and a press mutes it. Turning, pressing and tapping can each have an action of its own.", "guide/touch-strip/", "Dials and touch strip", "Keys for calls, and two volume bars that are linked to the dials"),
+  ("music", "Music", "See what plays", "Cover, title and progress come from any player that Linux can control. A live equalizer fits next to them, or behind them.", "guide/spotify/", "Music", "A cover, keys for the player, the current song with its progress and an equalizer"),
+  ("clocks", "Clocks", "Every clock you need", "Digits, hands, a date, a week or a calendar page. Each clock has its own time zone, colors and format.", "guide/clock/", "Clocks", "Clocks with hands, digits and dates for several cities, and a week with its number"),
+  ("timer", "Timers", "Set a timer without the mouse", "Press the key and choose the time on the touch strip. Other timers can run at the same time, and there is a stopwatch too.", "guide/clock/", "Timers", "Four timers and a stopwatch. The touch strip shows a bar for setting 17 minutes"),
+  ("slides", "Slideshows", "Let keys take turns", "A row of keys, a part of the strip or both change to the next slide after some seconds, or when you press a key. They fade, slide or change one by one.", "guide/slideshows/", "Slideshows", "Four keys and the touch strip that belong to a slideshow"),
+] %}
+<section class="band pages">
+  <h2>One deck, many pages</h2>
+  <div class="choices" role="tablist" aria-label="Pages of a deck">
+    {% for name, tab, title, text, link, label, alt in pages -%}
+    <button type="button" role="tab" id="tab-{{ name }}" aria-controls="page-{{ name }}" aria-selected="{{ 'true' if loop.first else 'false' }}">{{ tab }}</button>
+    {% endfor %}
+  </div>
+  <div class="reel">
+    {% for name, tab, title, text, link, label, alt in pages -%}
+    <div class="page" role="tabpanel" id="page-{{ name }}" aria-labelledby="tab-{{ name }}">
+      <div class="deck">{{ shot("deck-" ~ name, alt, 552, 411, "(min-width: 56em) 552px, 92vw") }}</div>
+      <div class="words"><h3>{{ title }}</h3><p>{{ text }}</p><p><a href="{{ link | url }}">{{ label }}</a></p></div>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="band split wide">
   <div class="words">
-    <h2>Three ways to add more</h2>
-    <p>Write a <a href="{{ 'customize/plugins/' | url }}">native plugin</a> in any language, or a <a href="{{ 'customize/html-widgets/' | url }}">widget</a> in HTML, CSS and JavaScript. Many <a href="{{ 'customize/elgato-plugins/' | url }}">plugins made for other apps</a> work too.</p>
+    <h2>Write a widget yourself</h2>
+    <p><b>Custom</b> takes HTML, CSS and JavaScript right in the window, and the deck shows it while you type. This one counts glasses of water: every tap on it is one more.</p>
+    <p>New code runs only after you have allowed it, and it says what it wants to use.</p>
+    <p><a href="{{ 'customize/html-widgets/' | url }}">HTML widgets</a></p>
   </div>
+  <div class="tilt left">{{ shot("code", "The window of a custom widget: its preview, the JavaScript code and a console", 956, 696, "(min-width: 56em) 36rem, 92vw") }}</div>
+</section>
+
+<section class="band split wide back">
+  <div class="tilt right">{{ shot("icons", "The icon picker after a search for coffee, with cups, beans and machines in many styles", 694, 560, "(min-width: 56em) 34rem, 92vw") }}</div>
+  <div class="words">
+    <h2>Seventeen icon families, one search</h2>
+    <p>Search all of them at once, or stay with one style. A key can also have the icon of an installed program, a picture of yours, or an icon from your own folder of SVG and PNG files.</p>
+    <p><a href="{{ 'customize/icon-packs/' | url }}">Icon packs</a></p>
+  </div>
+</section>
+
+<section class="band split">
+  <div class="words">
+    <h2>All of it from the terminal</h2>
+    <p><code>usrdeckctl</code> switches pages, presses keys, turns dials and changes what is on them. With <code>--json</code> your scripts can read the answers.</p>
+    <p><a href="{{ 'reference/usrdeckctl/' | url }}">usrdeckctl</a></p>
+  </div>
+  <pre class="terminal" tabindex="0"><code><i>$</i> usrdeckctl page switch Desk
+<i>$</i> usrdeckctl item set key3 style=digits
+<i>$</i> usrdeckctl turn 1 3
+<i>$</i> usrdeckctl status
+<s>Deck        Simulated controller
+Profile     Default
+Page        Desk
+Brightness  70 %</s></code></pre>
+</section>
+
+<section class="band counted">
+  <div class="words">
+    <h2>A year of pressing keys</h2>
+    <p>If you turn statistics on, usrdeck counts presses, turns and taps, and even estimates how far you have turned the dials. The numbers stay on your computer.</p>
+    <p><a href="{{ 'guide/statistics/' | url }}">Statistics</a></p>
+  </div>
+  <div class="tilt left">{{ shot("heat", "How often each key, dial and part of the touch strip was used, in shades of green", 760, 393, "(min-width: 56em) 29rem, 92vw") }}</div>
+  <div class="tilt left">{{ shot("days", "A calendar of the year, with a square for each day", 760, 167, "(min-width: 56em) 29rem, 92vw") }}</div>
 </section>
 
 <section class="band">
   <h2>Also good to know</h2>
   <div class="columns">
-    <div><h3>Seventeen icon families</h3><p>From Phosphor to Pixelarticons, all in one search. Or use a folder with your own SVG and PNG files.</p></div>
-    <div><h3>Music and sound</h3><p>Spotify and other players with cover and progress. Channels, mixes and clips of <a href="{{ 'guide/openxlr/' | url }}">OpenXLR</a>.</p></div>
-    <div><h3>Clocks</h3><p>Digits, hands, a week or a calendar page, each with its own time zone.</p></div>
-    <div><h3>Made for scripts</h3><p><code>usrdeckctl</code> switches profiles, presses keys and prints JSON.</p></div>
+    <div><h3>Bring what you have</h3><p>usrdeck <a href="{{ 'guide/import-and-export/' | url }}">reads and writes</a> the profiles of other apps. Actions that it does not know keep their settings.</p></div>
+    <div><h3>Plugins in any language</h3><p>A <a href="{{ 'customize/plugins/' | url }}">native plugin</a> is a program that reads and writes JSON. Many <a href="{{ 'customize/other-plugins/' | url }}">plugins made for other apps</a> work too.</p></div>
+    <div><h3>No deck at hand?</h3><p>usrdeck can simulate one, so you can try all of it in the window first.</p></div>
+    <div><h3>Easy on the computer</h3><p>The daemon can send fewer pictures while the processor is busy.</p></div>
     <div><h3>No telemetry</h3><p>No account and no check for updates.</p></div>
   </div>
 </section>
@@ -56,4 +134,9 @@
 </section>
 
 </div>
+{% endblock %}
+
+{% block scripts %}
+{{ super() }}
+<script defer src="{{ 'javascripts/home.js' | url }}"></script>
 {% endblock %}

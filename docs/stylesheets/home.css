@@ -42,18 +42,79 @@
 .home :is(a.button, button):active { translate: 0 2px; }
 .home a.quiet { color: inherit; }
 
-.band { grid-template-columns: minmax(0, 1fr); }
-.band { padding: clamp(2.6rem, 6vw, 4.8rem) var(--side); display: grid; gap: clamp(1.6rem, 3vw, 2.6rem); }
-.words { display: grid; gap: 1rem; align-content: start; justify-items: start; }
-.choices { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .3rem; }
+.band { padding: clamp(2.6rem, 6vw, 4.8rem) var(--side); display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(1.6rem, 3vw, 2.6rem); }
+.words { display: grid; gap: 1rem; align-content: center; justify-items: start; }
 @media (min-width: 56em) {
-  .split { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 4rem; }
-  .find { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+  .split { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 4rem; align-items: center; }
+  .wide { grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr); gap: 3rem; }
+  .wide.back { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
 }
+@media (max-width: 55.99em) { .back .words { order: -1; } }
+
+/* Hero, without the scene: the window as it is */
 
 .intro { padding: clamp(2.2rem, 6vw, 4.4rem) var(--side) 1.5rem; display: grid; gap: 1.3rem; }
 .intro h1 { max-width: 14em; }
 .intro .lead { font-size: .95rem; max-width: 28em; }
+.stage { display: grid; place-items: center; padding-block: 1rem 2rem; }
+.stage canvas { display: none; }
+.closed { width: var(--width, min(1000px, 90vw)); }
+
+/* Hero with the scene. .moving is set by a script in the head. */
+
+.moving .hero { height: 190vh; height: 190svh; position: relative; margin-top: calc(-1 * var(--head, 0px)); }
+.moving .stage { position: sticky; top: 0; height: 100vh; height: 100svh; padding: 0; }
+.moving .stage canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
+.moving .intro { position: absolute; z-index: 1; inset: var(--head, 0) 0 auto; pointer-events: none; }
+.moving .intro > * { pointer-events: auto; }
+.moving .closed { opacity: 0; translate: 0 calc(var(--head, 0px) / 2); }
+.moving .closed.there { opacity: 1; transition: opacity .25s; }
+@media (min-width: 900px) {
+  .moving .intro { padding-top: clamp(2rem, 17svh, 11rem); }
+  .moving .intro > * { max-width: min(38vw, 24rem); }
+}
+
+/* A folder in front of the page it is on */
+
+.stack { display: grid; grid-template-columns: repeat(12, 1fr); perspective: 70rem; }
+.stack > * { grid-row: 1; align-self: start; }
+.stack > :first-child { grid-column: 1 / 10; transform: rotateY(9deg) translateZ(-4rem); }
+.stack > :last-child { grid-column: 4 / 13; margin-top: 34%; transform: rotateY(9deg); }
+.stack > :last-child img { filter: drop-shadow(0 1rem 1.6rem rgb(0 0 0 / .4)); }
+
+/* Pages of a deck. The next one comes from the right, like on the deck. */
+
+.pages { gap: 1.4rem; }
+.choices { display: flex; flex-wrap: wrap; gap: .45rem; }
+.choices button { padding-inline: .8rem; }
+.page { display: grid; gap: 1.4rem; }
+.deck { max-width: 552px; }
+.pages:not(.ready) .choices { display: none; }
+.pages:not(.ready) .reel { display: grid; gap: 3rem; }
+@media (min-width: 56em) { .page { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 4rem; } }
+.ready .reel { display: grid; perspective: 80rem; padding-top: .8rem; }
+.ready .page { grid-area: 1 / 1; align-content: start; transition: visibility .5s; }
+.ready .page > * { transition: transform .5s var(--ease), opacity .3s .12s; }
+.ready .page:is(.before, .after) { visibility: hidden; }
+.ready .page:is(.before, .after) > * { opacity: 0; transition: transform .5s var(--ease), opacity .12s; }
+.ready .page.before .deck { transform: translateX(-30%) rotateY(35deg); }
+.ready .page.after .deck { transform: translateX(30%) rotateY(-35deg); }
+
+/* Windows that stand a little to the side */
+
+@media (min-width: 56em) {
+  .tilt { transform: perspective(70rem) rotateY(-9deg); transform-origin: 100% 50%; }
+  .tilt.right { transform: perspective(70rem) rotateY(9deg); transform-origin: 0 50%; }
+  .counted { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 1rem 4rem; }
+  .counted .words { grid-row: 1 / 3; }
+}
+.tilt img { border-radius: .6rem; }
+[data-md-color-scheme="default"] .home :is(.tilt, .closed) img { box-shadow: 0 0 0 1px rgb(0 0 0 / .1), 0 1rem 2.4rem rgb(0 0 0 / .12); }
+
+.terminal { margin: 0; padding: 1.2rem 1.4rem; border-radius: .6rem; background: #111; color: #eee; font-size: .74rem; line-height: 1.75; overflow-x: auto; }
+.terminal i { color: #3fd15f; font-style: normal; user-select: none; }
+.terminal s { color: #a8a8a8; text-decoration: none; }
+
 .columns { columns: 16rem; column-gap: 3rem; }
 .columns > div { break-inside: avoid; padding-bottom: 1.6rem; display: grid; gap: .35rem; }
 
