@@ -14,3 +14,6 @@ publish.workspace = true
 serde_json.workspace = true
 usrdeck-convert.workspace = true
 usrdeck-core.workspace = true
+clap = { version = "4.6.10", features = ["derive"] }
+clap_complete = "4.6"
+serde.workspace = true
