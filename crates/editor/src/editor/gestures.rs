@@ -15,6 +15,8 @@ use crate::quick::{Goal, Quick};
 use crate::theme::Theme;
 use crate::widgets::{chevron, heading, keyboard, segment, segments, tip};
 
+const OF_DIAL: [Gesture; 3] = [Gesture::Press, Gesture::Turn, Gesture::TurnPressed];
+
 fn name_of_gesture(gesture: Gesture) -> &'static str {
     match gesture {
         Gesture::Press => "Press",
@@ -149,14 +151,18 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let (gestures, itself): (&[Gesture], _) = match self.selected.as_slice() {
-            [Spot::Dial(_)] => (&[Gesture::Press, Gesture::Turn], "The action itself"),
+            [Spot::Dial(_)] => (&OF_DIAL, "The action itself"),
             [Spot::Widget(_)] => (
-                &[Gesture::Press, Gesture::Turn, Gesture::Tap, Gesture::Swipe],
+                &[
+                    Gesture::Press,
+                    Gesture::Turn,
+                    Gesture::TurnPressed,
+                    Gesture::Tap,
+                    Gesture::Swipe,
+                ],
                 "The widget itself",
             ),
-            [Spot::Key(_)] if has_linked_dial(item) => {
-                (&[Gesture::Press, Gesture::Turn], "The action itself")
-            }
+            [Spot::Key(_)] if has_linked_dial(item) => (&OF_DIAL, "The action itself"),
             _ => return None,
         };
         let is_key = matches!(self.selected.as_slice(), [Spot::Key(_)]);
@@ -225,6 +231,22 @@ impl Editor {
         let name = name_of_gesture(gesture);
         let extras: Vec<_> = item.extras_for(gesture).collect();
         let count = extras.len();
+        let turns_pressed = self
+            .info(&item.action)
+            .is_some_and(|info| info.turns_pressed);
+        let itself = if gesture == Gesture::TurnPressed && !turns_pressed {
+            "The same as Turn"
+        } else {
+            itself
+        };
+        let has_both = turns_pressed || item.extras_for(Gesture::TurnPressed).next().is_some();
+        let late = (gesture == Gesture::Press && count > 0 && has_both).then(|| {
+            div()
+                .debug_selector(|| "late press".into())
+                .text_size(px(12.))
+                .text_color(theme.muted)
+                .child("When you release the dial, but not after a turn")
+        });
         let entries: Vec<_> = extras
             .into_iter()
             .enumerate()
@@ -247,6 +269,7 @@ impl Editor {
                 .items_start()
                 .gap(px(4.))
                 .children(entries)
+                .children(late)
                 .child(add)
         };
         self.part_row(name, content, theme, cx, move |this, info, cx| {

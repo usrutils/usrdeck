@@ -45,6 +45,10 @@ What is on a dial or a key itself always comes first. If you put something there
 
 With a dial, a key has **Own actions** for its turns and presses.
 
+## Own actions { #own-actions }
+
+A dial, a widget and a key with a dial can have other actions for each thing that you do with them: press, turn, press and turn, tap and swipe. **Press and turn** means that you hold the dial down while you turn it. Without an action of its own, it counts as a turn, or does what the action itself has for it. If there is one, actions for **Press** wait until you release the dial, and do not run after a turn.
+
 ## Touch
 
 A tap does the same as pressing the dial, for most actions. A swipe over an empty part of the strip changes the [page](pages-and-profiles.md). Widgets get swipes that start on them.
