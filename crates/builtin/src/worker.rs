@@ -12,6 +12,7 @@ use std::thread::JoinHandle;
 use serde_json::Value;
 use usrdeck_core::action::ActionInfo;
 use usrdeck_core::draw::Drawing;
+use usrdeck_core::ipc::Outcome;
 use usrdeck_core::provider::{Command, FromProvider, Outbox, Provider, ToProvider};
 
 /// What wakes the thread of a provider. `E` is for its own events.
@@ -137,6 +138,23 @@ impl Out {
         if let Err(message) = result {
             self.failed(item, message);
         }
+    }
+
+    /// To `ToProvider::Ask`.
+    pub fn answer(&self, id: u64, result: Result<Value, String>) {
+        let result = match result {
+            Ok(value) => Outcome::Ok(value),
+            Err(message) => Outcome::Error(message),
+        };
+        self.send(FromProvider::Answer { id, result });
+    }
+
+    /// Tells those who listen to this plugin.
+    pub fn emit(&self, name: &str, with: Value) {
+        self.send(FromProvider::Emit {
+            name: name.into(),
+            with,
+        });
     }
 
     pub fn command(&self, command: Command) {

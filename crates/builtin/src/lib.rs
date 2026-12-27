@@ -26,11 +26,16 @@ use usrdeck_core::provider::{Outbox, Provider};
 
 pub use builtin::volume::{PRESSES, level_fields, stepped};
 
+/// Names and notes.
+pub type Apis = &'static [(&'static str, &'static str)];
+
 /// Comes with usrdeck like the others, but the user can remove it and add it again.
 pub struct Bundled {
     /// The name of the provider.
     pub id: &'static str,
     pub name: &'static str,
+    /// What pages and other plugins can use, each with a note for people who write them.
+    pub apis: Apis,
     pub start: fn(Outbox) -> Box<dyn Provider>,
 }
 
@@ -38,11 +43,13 @@ pub const BUNDLED: &[Bundled] = &[
     Bundled {
         id: player::NAME,
         name: "Spotify",
+        apis: player::APIS,
         start: player::start,
     },
     Bundled {
         id: openxlr::NAME,
         name: "OpenXLR",
+        apis: openxlr::APIS,
         start: openxlr::start,
     },
 ];

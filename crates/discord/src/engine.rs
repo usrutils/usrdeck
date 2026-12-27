@@ -23,6 +23,12 @@ use crate::names::Names;
 use crate::state::{Channel, State, Voice, line};
 use crate::token::{self, Refusal, Safe, Token};
 
+#[path = "page.rs"]
+mod page;
+
+pub use page::APIS;
+use page::Pages;
+
 const APPLICATION: &str = "application_id";
 const SCOPES: [&str; 3] = ["rpc", "rpc.voice.read", "rpc.voice.write"];
 /// Until the next try, from the first to all later ones.
@@ -43,6 +49,9 @@ const MOST_CHANNELS: usize = 1000;
 const WARNING: &str = "Discord puts your voice settings back when usrdeck disconnects. If you \
     muted yourself from the deck, others can hear you again. Sign out first if you do not want to \
     use it again.";
+
+/// Discord's code for somebody who is in another voice channel already.
+const ELSEWHERE: i64 = 5003;
 
 const AWAY: &str = "Discord is not running";
 const SILENT: &str = "Discord does not answer";
@@ -99,6 +108,8 @@ enum What {
     Level(String),
     /// Something else that an item asked for.
     Item(String),
+    /// The question of a page with this number.
+    Page(u64),
     Servers,
     /// The channels of a server with this name.
     Channels(String),
@@ -161,6 +172,7 @@ pub struct Engine {
     options: Options,
     /// Only somebody has spoken, which changes no names and no settings.
     is_quiet: bool,
+    pages: Pages,
 }
 
 const EVENTS: [&[&str]; 2] = [
@@ -207,6 +219,7 @@ impl Engine {
             listed: None,
             options: Options::default(),
             is_quiet: false,
+            pages: Pages::default(),
         }
     }
 
@@ -230,6 +243,7 @@ impl Engine {
                 Err(RecvTimeoutError::Timeout) => self.wake(now),
                 Ok(Event::Stop) | Err(RecvTimeoutError::Disconnected) => break,
             }
+            self.serve_pages(now);
             if !std::mem::take(&mut self.is_quiet) {
                 self.tell();
             }
@@ -300,6 +314,7 @@ impl Engine {
         self.phase = Phase::Off;
         self.retry = None;
         self.refreshed = false;
+        self.let_pages_go();
         self.asked.clear();
         self.state = State::default();
         self.place = None;
@@ -315,7 +330,8 @@ impl Engine {
         self.close();
         self.sign_in = false;
         self.problem = Some(problem);
-        if !self.items.is_empty() && self.has_token() {
+        self.pages.pause = Some(now + AGAIN[0]);
+        if self.is_used() && self.has_token() {
             self.retry = Some(now + AGAIN[self.tries.min(AGAIN.len() - 1)]);
             self.tries += 1;
         }
@@ -532,6 +548,10 @@ impl Engine {
                 self.level(&item, now);
             }
             What::Item(_) => self.settled(data),
+            What::Page(id) => {
+                self.settled(data);
+                self.out.answer(id, Ok(Value::Null));
+            }
             What::Channel => {
                 self.state.channel = Channel::read(data);
                 self.place = self
@@ -582,10 +602,19 @@ impl Engine {
                     item.settle();
                 }
                 let problem = match code {
-                    5003 => "You are in another channel. Allow the change in the settings.".into(),
-                    _ => format!("Discord refused this. Maybe another app controls it. ({code})"),
+                    ELSEWHERE => {
+                        "You are in another channel. Allow the change in the settings.".into()
+                    }
+                    _ => refusal(code),
                 };
                 self.out.failed(&item, problem);
+            }
+            What::Page(id) => {
+                let problem = match code {
+                    ELSEWHERE => "You are in another channel. Use move: true to leave it.".into(),
+                    _ => refusal(code),
+                };
+                self.out.answer(id, Err(problem));
             }
             What::Servers | What::Channels(_) => self.next_server(now),
             What::Voice | What::Channel | What::Subscribe => {
@@ -649,7 +678,7 @@ impl Engine {
             return;
         }
         let shows = |item: &Item| item.kind == Kind::Call && switch(&item.settings, "people", true);
-        let speaks = self.items.values().any(shows);
+        let speaks = self.pages.listened || self.items.values().any(shows);
         let wanted = [self.place.clone(), self.place.clone().filter(|_| speaks)];
         for (number, wanted) in wanted.into_iter().enumerate() {
             let old = std::mem::replace(&mut self.heard[number], wanted.clone());
@@ -738,7 +767,7 @@ impl Engine {
                     self.order(&item, order, now);
                 }
                 self.listen(now);
-                if self.items.is_empty() {
+                if !self.is_used() {
                     // The connection stays, see the top of this crate. Only a lost one waits.
                     self.retry = None;
                 }
@@ -766,6 +795,8 @@ impl Engine {
                 "sign-out" => self.sign_out(),
                 _ => {}
             },
+            ToProvider::Ask { id, name, with, .. } => self.asked_by_page(id, name, with, now),
+            ToProvider::Listened { is_on } => self.listened(is_on, now),
             // Letting go, units, and what only plugins with rights of their own get.
             _ => {}
         }
@@ -794,7 +825,7 @@ impl Engine {
         self.sign_in = false;
         self.stuck = false;
         self.problem = None;
-        if !self.items.is_empty() {
+        if self.is_used() {
             self.connect(false);
         }
         self.draw_all();
@@ -997,6 +1028,10 @@ impl Engine {
             item.due = due;
         }
     }
+}
+
+fn refusal(code: i64) -> String {
+    format!("Discord refused this. Maybe another app controls it. ({code})")
 }
 
 impl Item {

@@ -5,13 +5,10 @@
 //! the user. Whoever asks has to check permissions. There is one thread for it, and no thread
 //! and no connection while nobody asks or watches.
 
-use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
 use crate::audio::{self, Device, Link, Sound, lock};
@@ -29,8 +26,6 @@ const PATIENCE: Duration = Duration::from_secs(3);
 const EVERY: Duration = Duration::from_secs(1);
 /// The load of the processor is the difference between two moments.
 const MOMENT: Duration = Duration::from_millis(250);
-/// Larger covers would be slow for a page.
-const LARGEST: u64 = 400 * 1024;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask {
@@ -472,7 +467,7 @@ impl Desk {
         self.is_loading = true;
         let events = self.events.clone();
         spawn("cover", move || {
-            let picture = cover::load(&art).and_then(|path| as_address(&path));
+            let picture = cover::load(&art).and_then(|path| cover::as_address(&path));
             let _ = events.send(Event::Cover(art, picture));
         });
     }
@@ -511,22 +506,6 @@ fn describe(player: &Player, cover: Option<&(String, Option<String>)>, now: Inst
         "volume": player.volume(),
         "cover": cover::own(track).or(loaded),
     })
-}
-
-fn as_address(path: &Path) -> Option<String> {
-    if std::fs::metadata(path).ok()?.len() > LARGEST {
-        return None;
-    }
-    let picture = std::fs::read(path).ok()?;
-    let kind = match picture.first()? {
-        0x89 => "png",
-        0xff => "jpeg",
-        _ => "webp",
-    };
-    Some(format!(
-        "data:image/{kind};base64,{}",
-        STANDARD.encode(picture)
-    ))
 }
 
 fn device(device: &Device) -> Value {

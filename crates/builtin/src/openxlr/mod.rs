@@ -6,6 +6,7 @@
 
 mod actions;
 mod link;
+mod page;
 mod state;
 
 use std::collections::HashMap;
@@ -23,7 +24,10 @@ use crate::pen::Pen;
 use crate::worker::{Event, Out, Worker};
 use actions::{Kind, Press};
 use link::{Levels, Link, News};
+use page::{For, Pages};
 use state::State;
+
+pub use page::APIS;
 
 pub const NAME: &str = "openxlr";
 /// The program stays this long after the last item went away, because the next page may need it.
@@ -122,8 +126,9 @@ struct Engine {
     tries: usize,
     retry: Option<Instant>,
     linger: Option<Instant>,
-    /// Which item waits for which answer.
-    asked: HashMap<u64, String>,
+    /// Who waits for which answer.
+    asked: HashMap<u64, For>,
+    pages: Pages,
     /// Channels that were muted everywhere, with the mixes where they were heard before.
     silenced: HashMap<String, Vec<String>>,
 }
@@ -155,6 +160,7 @@ impl Engine {
             retry: None,
             linger: None,
             asked: HashMap::new(),
+            pages: Pages::default(),
             silenced: HashMap::new(),
         }
     }
@@ -184,13 +190,17 @@ impl Engine {
         let wanted = self.items.values().filter_map(|item| Some(item.wanted?.1));
         let moves = self.items.values().filter_map(|item| item.due);
         let wanted = wanted.chain(moves);
+        let wanted = wanted.chain(self.pages.levels_until);
         wanted.chain(self.retry).chain(self.linger).min()
     }
 
     fn wake(&mut self, now: Instant) {
         if self.linger.is_some_and(|linger| now >= linger) {
             self.linger = None;
-            self.disconnect();
+            self.disconnect(now);
+        }
+        if self.pages.levels_until.is_some_and(|until| now >= until) {
+            self.end_levels();
         }
         if self.retry.is_some_and(|retry| now >= retry) {
             self.retry = None;
@@ -213,13 +223,14 @@ impl Engine {
         self.listen();
     }
 
-    fn disconnect(&mut self) {
+    fn disconnect(&mut self, now: Instant) {
         self.link = None;
         self.state = None;
         self.retry = None;
         self.levels.clear();
         self.asked.clear();
         self.tries = 0;
+        self.let_pages_go(now);
     }
 
     fn lost(&mut self, problem: Option<String>, now: Instant) {
@@ -228,16 +239,19 @@ impl Engine {
         self.levels.clear();
         self.asked.clear();
         self.problem = problem;
-        if !self.items.is_empty() {
+        self.pages.pause = Some(now + AGAIN[0]);
+        if self.is_used() {
             self.retry = Some(now + AGAIN[self.tries.min(AGAIN.len() - 1)]);
             self.tries += 1;
         }
+        self.let_pages_go(now);
     }
 
     /// Asks for the levels only while something shows them.
     fn listen(&mut self) {
         let mut shown = self.items.values();
         let on = shown.any(|item| item.place != Place::Dial && item.kind.has_meter(&item.settings));
+        let on = on || self.pages.levels_until.is_some();
         if let Some(link) = &self.link {
             link.listen(on);
         }
@@ -257,9 +271,12 @@ impl Engine {
                     self.out.actions(self.infos());
                 }
                 self.state = Some(*state);
+                self.serve_waiting(now);
+                self.tell_pages();
             }
             News::Levels(levels) => {
                 self.levels = levels;
+                self.send_levels();
                 let meters: Vec<String> = self
                     .items
                     .iter()
@@ -272,8 +289,15 @@ impl Engine {
                 return;
             }
             News::Result(number, error) => {
-                let item = self.asked.remove(&number);
-                if let Some((item, error)) = item.zip(error) {
+                let item = match self.asked.remove(&number) {
+                    Some(For::Item(item)) => item,
+                    Some(For::Page(id)) => {
+                        self.page_result(id, error);
+                        return;
+                    }
+                    None => return,
+                };
+                if let Some(error) = error {
                     if let Some(shown) = self.items.get_mut(&item) {
                         shown.wanted = None;
                     }
@@ -334,10 +358,7 @@ impl Engine {
                 }
                 self.out.forget(&item);
                 self.listen();
-                if self.items.is_empty() {
-                    self.retry = None;
-                    self.linger = self.link.is_some().then(|| now + LINGER);
-                }
+                self.rest(now);
             }
             ToProvider::Settings { item, settings } => {
                 if let Some(shown) = self.items.get_mut(&item) {
@@ -359,6 +380,8 @@ impl Engine {
                 self.act(&item, Press::Up, now);
             }
             ToProvider::DialTurn { item, steps, .. } => self.act(&item, Press::Turn(steps), now),
+            ToProvider::Ask { id, name, with, .. } => self.asked(id, name, with, now),
+            ToProvider::Listened { is_on } => self.listened(is_on, now),
             _ => {}
         }
     }
@@ -395,7 +418,7 @@ impl Engine {
         for command in todo.commands {
             match link.send(command) {
                 Ok(number) => {
-                    self.asked.insert(number, id.into());
+                    self.asked.insert(number, For::Item(id.into()));
                 }
                 Err(problem) => self.out.failed(id, problem),
             }
@@ -450,7 +473,7 @@ mod tests {
 
     /// Keeps what would go to OpenXLR.
     #[derive(Clone, Default)]
-    struct Paper(Arc<Mutex<Vec<u8>>>);
+    pub(super) struct Paper(pub(super) Arc<Mutex<Vec<u8>>>);
 
     impl Write for Paper {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {

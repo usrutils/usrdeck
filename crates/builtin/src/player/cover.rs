@@ -34,6 +34,8 @@ pub fn own(track: &Track) -> Option<&'static str> {
 }
 
 const LARGEST: u64 = 5 * 1024 * 1024;
+/// Larger covers would be slow for a page.
+const LARGEST_ADDRESS: u64 = 400 * 1024;
 const PATIENCE: Duration = Duration::from_secs(10);
 /// About 20 MB at the usual size.
 const KEPT: usize = 200;
@@ -110,6 +112,23 @@ pub fn load(address: &str) -> Option<PathBuf> {
             Some(path)
         }
     }
+}
+
+/// For a page, which cannot read files. None when it is too large.
+pub fn as_address(path: &Path) -> Option<String> {
+    if std::fs::metadata(path).ok()?.len() > LARGEST_ADDRESS {
+        return None;
+    }
+    let picture = std::fs::read(path).ok()?;
+    let kind = match picture.first()? {
+        0x89 => "png",
+        0xff => "jpeg",
+        _ => "webp",
+    };
+    Some(format!(
+        "data:image/{kind};base64,{}",
+        STANDARD.encode(picture)
+    ))
 }
 
 fn fetch(address: &str) -> Option<Vec<u8>> {

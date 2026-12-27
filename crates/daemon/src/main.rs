@@ -154,11 +154,13 @@ fn bundled() -> Vec<Bundled> {
     let builtin = usrdeck_builtin::BUNDLED.iter().map(|one| Bundled {
         id: one.id,
         name: one.name,
+        apis: one.apis,
         start: one.start,
     });
     let discord = Bundled {
         id: usrdeck_discord::NAME,
         name: "Discord",
+        apis: usrdeck_discord::APIS,
         start: usrdeck_discord::start,
     };
     builtin.chain([discord]).collect()

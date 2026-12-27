@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use usrdeck_core::draw::{Drawing, Shape};
+use usrdeck_core::ipc::Outcome;
 use usrdeck_core::provider::Provider;
 
 use super::*;
@@ -132,6 +133,8 @@ impl Fake {
                     }
                     settings.clone()
                 }
+                // The new settings of this person, like the real one.
+                "SET_USER_VOICE_SETTINGS" => args.clone(),
                 "GET_SELECTED_VOICE_CHANNEL" => call(),
                 "GET_GUILDS" => json!({"guilds": [{"id": "5", "name": "Home"}]}),
                 "GET_CHANNELS" => json!({"channels": [
@@ -266,6 +269,34 @@ impl Stage {
             FromProvider::Failed { message, .. } => Some(message),
             _ => None,
         })
+    }
+
+    fn ask(&mut self, name: &str, with: Value) {
+        self.provider.handle(ToProvider::Ask {
+            id: 7,
+            from: "a".into(),
+            from_name: "A".into(),
+            name: name.into(),
+            with,
+        });
+    }
+
+    fn answer(&mut self) -> Result<Value, String> {
+        self.until("an answer", |message| match message {
+            FromProvider::Answer { id: 7, result } => Some(match result {
+                Outcome::Ok(value) => Ok(value),
+                Outcome::Error(error) => Err(error),
+            }),
+            _ => None,
+        })
+    }
+
+    /// Until an event for pages is right.
+    fn tells(&mut self, wanted: impl Fn(&Value) -> bool) {
+        self.until("an event", |message| match message {
+            FromProvider::Emit { name, with } => (name == "change" && wanted(&with)).then_some(()),
+            _ => None,
+        });
     }
 
     fn file(&self) -> Option<Value> {
@@ -465,5 +496,126 @@ fn an_unknown_application_is_not_tried_again() {
         .clone();
     stage.provider.handle(ToProvider::Options { values });
     stage.status("Enter an Application ID first");
+    stage.provider.stop();
+}
+
+#[test]
+fn a_page_learns_who_is_there_but_no_ids_and_no_secrets() {
+    let mut stage = Stage::new("http://127.0.0.1:1", Some(("one", 604_800)));
+    let fake = Fake::start(stage.folder.path());
+    // The first question connects, and waits until everything is known.
+    stage.ask("state", Value::Null);
+    let state = stage.answer().unwrap();
+    let person = |name: &str, is_me: bool, muted: bool| json!({"name": name, "is_me": is_me, "muted": muted, "deafened": false, "speaks": null});
+    let people = [person("Me", true, false), person("Mia", false, true)];
+    let expected = json!({
+        "connected": true, "problem": null, "muted": false, "deafened": false,
+        "channel": {"id": "70", "name": "Kitchen", "people": people},
+    });
+    assert_eq!(state, expected);
+    for (name, with, command, arguments) in [
+        (
+            "mute",
+            json!(true),
+            "SET_VOICE_SETTINGS",
+            json!({"mute": true}),
+        ),
+        (
+            "deafen",
+            json!(false),
+            "SET_VOICE_SETTINGS",
+            json!({"deaf": false}),
+        ),
+        (
+            "leave",
+            Value::Null,
+            "SELECT_VOICE_CHANNEL",
+            json!({"channel_id": null}),
+        ),
+        (
+            "join",
+            json!({"id": "71", "move": true}),
+            "SELECT_VOICE_CHANNEL",
+            json!({"channel_id": "71", "timeout": 10, "force": true}),
+        ),
+    ] {
+        stage.ask(name, with);
+        assert_eq!(fake.next(command), arguments);
+        let answer = stage.answer();
+        // The made-up Discord refuses everything without `force`.
+        assert_eq!(answer.is_ok(), name != "leave", "{name}");
+    }
+    stage.ask("join", json!("71"));
+    assert!(stage.answer().unwrap_err().contains("move: true"));
+    stage.ask("join", json!("70"));
+    assert_eq!(stage.answer(), Ok(Value::Null), "already there");
+    for (name, with) in [
+        ("mute", Value::Null),
+        ("deafen", json!("yes")),
+        ("join", json!("../1")),
+        ("join", json!(71)),
+        ("connect", Value::Null),
+        ("sign-out", Value::Null),
+    ] {
+        stage.ask(name, with);
+        assert!(stage.answer().is_err(), "{name}");
+    }
+    stage.provider.stop();
+    for secret in ["access-", "refresh-", APP] {
+        assert!(!stage.said.contains(secret), "{secret}");
+    }
+}
+
+#[test]
+fn listeners_hear_who_speaks_and_when_it_ends() {
+    let mut stage = Stage::new("http://127.0.0.1:1", Some(("one", 604_800)));
+    let fake = Fake::start(stage.folder.path());
+    stage.provider.handle(ToProvider::Listened { is_on: true });
+    let speaks = |state: &Value| state["channel"]["people"][1]["speaks"].clone();
+    stage.tells(|state| speaks(state) == false);
+    fake.event("SPEAKING_START", json!({"user_id": "2"}));
+    stage.tells(|state| speaks(state) == true);
+    fake.event("VOICE_SETTINGS_UPDATE", voice(true, false));
+    stage.tells(|state| state["muted"] == true);
+    fake.end();
+    stage.tells(|state| state["connected"] == false && state["problem"] == AWAY);
+    // It connects again by itself while somebody listens.
+    stage.tells(|state| state["connected"] == true);
+    stage.provider.handle(ToProvider::Listened { is_on: false });
+    let end = |request: &Value| request["cmd"] == "UNSUBSCRIBE";
+    while !end(&fake.requests.recv_timeout(SOON).unwrap()) {}
+    stage.provider.stop();
+}
+
+#[test]
+fn a_page_is_told_what_is_missing() {
+    let mut stage = Stage::new("http://127.0.0.1:1", None);
+    let fake = Fake::start(stage.folder.path());
+    stage.ask("state", Value::Null);
+    let state = stage.answer().unwrap();
+    assert_eq!(
+        (&state["connected"], &state["channel"]),
+        (&json!(false), &Value::Null)
+    );
+    assert!(
+        state["problem"]
+            .as_str()
+            .unwrap()
+            .starts_with("Press Connect")
+    );
+    stage.ask("mute", json!(true));
+    assert!(stage.answer().is_err());
+    stage.provider.stop();
+    assert!(fake.requests.try_recv().is_err(), "a page cannot sign in");
+}
+
+#[test]
+fn questions_end_with_the_connection() {
+    // Discord does not run at all.
+    let mut stage = Stage::new("http://127.0.0.1:1", Some(("one", 604_800)));
+    stage.ask("mute", json!(true));
+    assert_eq!(stage.answer(), Err(AWAY.into()));
+    stage.ask("state", Value::Null);
+    assert_eq!(stage.answer().unwrap()["problem"], AWAY);
     stage.provider.stop();
 }

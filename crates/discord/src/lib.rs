@@ -23,6 +23,7 @@ use usrdeck_builtin::worker::{Out, Worker};
 use usrdeck_core::paths;
 use usrdeck_core::provider::{Outbox, Provider};
 
+pub use engine::APIS;
 use engine::{Engine, Places};
 
 pub const NAME: &str = "discord";

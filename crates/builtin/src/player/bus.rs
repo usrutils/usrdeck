@@ -26,6 +26,8 @@ const PATIENCE: Duration = Duration::from_secs(2);
 #[derive(Clone, Debug, PartialEq)]
 pub enum Order {
     PlayPause,
+    Play,
+    Pause,
     Next,
     Previous,
     Shuffle(bool),
@@ -280,6 +282,8 @@ async fn obey(bus: &Connection, player: &str, order: Order) -> zbus::Result<()> 
     };
     let message = match order {
         Order::PlayPause => message(player, PLAYER, "PlayPause", &()),
+        Order::Play => message(player, PLAYER, "Play", &()),
+        Order::Pause => message(player, PLAYER, "Pause", &()),
         Order::Next => message(player, PLAYER, "Next", &()),
         Order::Previous => message(player, PLAYER, "Previous", &()),
         Order::Shuffle(on) => set("Shuffle", on.into()),

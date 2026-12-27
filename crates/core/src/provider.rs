@@ -125,6 +125,11 @@ pub enum ToProvider {
         #[serde(default)]
         with: Value,
     },
+    /// Whether somebody has subscribed to what this plugin tells with `FromProvider::Emit`. It is
+    /// off at the start. Only plugins that come with usrdeck get it.
+    Listened {
+        is_on: bool,
+    },
 }
 
 /// From a provider.

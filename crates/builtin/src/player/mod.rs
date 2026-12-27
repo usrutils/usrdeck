@@ -5,6 +5,7 @@
 
 pub mod bus;
 pub mod cover;
+mod page;
 mod scene;
 pub mod state;
 mod view;
@@ -28,9 +29,12 @@ use crate::listen::{self, Ear, Source};
 use crate::pen::{ACCENT, FAINT, Pen, TEXT};
 use crate::worker::{Event, Out, Worker, number, spawn, switch, text};
 use bus::{Bus, News, Order};
+use page::Pages;
 use scene::{Art, Change, Scene};
 use state::{Player, Players};
 use view::Touch;
+
+pub use page::APIS;
 
 pub const NAME: &str = "spotify";
 /// A new track belongs to an order to go back for this long.
@@ -255,6 +259,7 @@ struct Engine {
     covers: HashMap<String, Cover>,
     /// The player that was asked for the track before, and when.
     back: Option<(String, Instant)>,
+    pages: Pages,
 }
 
 pub fn start(outbox: Outbox) -> Box<dyn Provider> {
@@ -276,6 +281,7 @@ impl Engine {
             retry: None,
             covers: HashMap::new(),
             back: None,
+            pages: Pages::default(),
         }
     }
 
@@ -292,6 +298,7 @@ impl Engine {
                 Ok(Event::Own(Own::Cover(address, path))) => {
                     let cover = path.map_or(Cover::Missing, Cover::Ready);
                     self.covers.insert(address, cover);
+                    self.send_covers();
                     self.draw_all(Instant::now());
                 }
                 Ok(Event::Own(Own::Heard(item))) => self.draw(&item, Instant::now()),
@@ -303,7 +310,8 @@ impl Engine {
 
     fn next(&self) -> Option<Instant> {
         let due = self.items.values().filter_map(|item| item.due);
-        due.chain(self.players.next()).chain(self.retry).min()
+        let due = due.chain(self.players.next()).chain(self.retry);
+        due.chain(self.pages.linger).min()
     }
 
     fn wake(&mut self, now: Instant) {
@@ -311,6 +319,10 @@ impl Engine {
             if let Some(bus) = &self.bus {
                 bus.order(&name, Order::Position);
             }
+        }
+        if self.pages.linger.is_some_and(|linger| now >= linger) {
+            self.pages.linger = None;
+            self.rest();
         }
         if self.retry.is_some_and(|retry| now >= retry) {
             self.retry = None;
@@ -343,7 +355,19 @@ impl Engine {
             self.bus = None;
             self.retry = Some(now + AGAIN);
         }
+        let is_ready = match news {
+            News::Ready => true,
+            // Nothing comes from this bus any more, but the next one may be a while.
+            News::Lost => false,
+            _ => self.pages.is_ready,
+        };
+        let is_over = is_ready || news == News::Lost;
         self.players.hear(news, now);
+        self.pages.is_ready = is_ready;
+        if is_over {
+            self.serve_waiting(now);
+        }
+        self.tell_pages(now);
         let names: Vec<String> = self.players.names().map(Into::into).collect();
         let mut new = false;
         for name in names.iter().filter(|name| *name != "spotify") {
@@ -398,12 +422,7 @@ impl Engine {
             ToProvider::Hide { item } => {
                 self.items.remove(&item);
                 self.out.forget(&item);
-                if self.items.is_empty() {
-                    self.bus = None;
-                    self.retry = None;
-                    self.players = Players::default();
-                    self.covers.clear();
-                }
+                self.rest();
             }
             ToProvider::Settings { item, settings } => {
                 if let Some(shown) = self.items.get_mut(&item) {
@@ -426,6 +445,8 @@ impl Engine {
                     self.order(&item, Order::Previous, now);
                 }
             }
+            ToProvider::Ask { id, name, with, .. } => self.asked(id, name, with, now),
+            ToProvider::Listened { is_on } => self.listened(is_on),
             _ => {}
         }
     }
@@ -530,14 +551,22 @@ impl Engine {
         let Some(wanted) = self.items.get(id).map(|item| item.player().to_string()) else {
             return;
         };
-        let name = self.players.order(&wanted, &order, now);
-        let (Some(name), Some(bus)) = (name, &self.bus) else {
-            if order == Order::PlayPause && wanted == "spotify" {
-                run::open("spotify:", id, &self.out);
-            } else {
-                self.missing(id);
-            }
+        let is_start = order == Order::PlayPause && wanted == "spotify";
+        if self.pass_on(&wanted, order, now) {
             return;
+        }
+        if is_start {
+            run::open("spotify:", id, &self.out);
+        } else {
+            self.missing(id);
+        }
+    }
+
+    /// False when there is no such player.
+    fn pass_on(&mut self, wanted: &str, order: Order, now: Instant) -> bool {
+        let name = self.players.order(wanted, &order, now);
+        let (Some(name), Some(bus)) = (name, &self.bus) else {
+            return false;
         };
         match order {
             Order::Previous => self.back = Some((name.clone(), now)),
@@ -545,7 +574,9 @@ impl Engine {
             _ => {}
         }
         bus.order(&name, order);
+        self.tell_pages(now);
         self.draw_all(now);
+        true
     }
 
     fn missing(&self, id: &str) {
@@ -685,12 +716,20 @@ impl Engine {
             return;
         }
         let art = player.track.art.clone();
-        if art.is_empty() || self.covers.contains_key(&art) {
+        if !art.is_empty() {
+            self.load_cover(&art);
+        }
+    }
+
+    fn load_cover(&mut self, art: &str) {
+        if self.covers.contains_key(art) {
             return;
         }
+        let art = art.to_owned();
         // Only what plays now is needed. The files stay in the cache.
         if self.covers.len() > 20 {
-            self.covers.clear();
+            self.covers
+                .retain(|_, cover| matches!(cover, Cover::Loading));
         }
         self.covers.insert(art.clone(), Cover::Loading);
         let own = self.own.clone();

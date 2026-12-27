@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Map;
 use usrdeck_builtin::Bundled;
 use usrdeck_core::action::{Field, FieldKind};
+use usrdeck_core::api::Api;
 use usrdeck_core::file::kinds::BUNDLED;
 use usrdeck_core::ipc::PluginKind;
 use usrdeck_core::provider::{Options, Outbox};
@@ -66,6 +67,13 @@ impl Bundle {
         let mut options = self.options.get(id)?.clone();
         options.values = self.values(&options, id);
         Some(options)
+    }
+}
+
+fn describe((name, note): &(&str, &str)) -> Api {
+    Api {
+        name: (*name).into(),
+        note: (*note).into(),
     }
 }
 
@@ -145,7 +153,7 @@ impl Daemon {
                 wants: Vec::new(),
                 granted: None,
                 hash: String::new(),
-                apis: Vec::new(),
+                apis: one.apis.iter().map(describe).collect(),
             }
         });
         all.collect()
@@ -161,6 +169,7 @@ impl Daemon {
             return Err(error);
         }
         self.bundle.options.remove(id);
+        self.api.stopped(id);
         if let Some(ix) = self.workers.iter().position(|worker| worker.name == id) {
             let worker = self.workers.remove(ix);
             self.arrange_all();
@@ -186,6 +195,10 @@ impl Daemon {
         self.arrange_all();
         self.tell_plugins();
         Ok(())
+    }
+
+    pub(super) fn is_bundled(&self, id: &str) -> bool {
+        self.bundle.position(id).is_some()
     }
 
     fn check_bundled(&self, id: &str) -> Result<(), String> {

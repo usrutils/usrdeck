@@ -58,6 +58,7 @@ fn start(folder: &Folder) -> Daemon {
     let radio = Bundled {
         id: "radio",
         name: "Radio",
+        apis: &[("tune", "Changes the station")],
         start: |_| Box::new(Radio),
     };
     daemon.add_bundled(vec![radio], outbox, file("plugins.json"));

@@ -74,6 +74,11 @@ impl Permission {
             }
             Self::Commands => "Run any program as you. It can read and delete your files",
             Self::Network(server) => return format!("Talk to {server}"),
+            Self::Plugin(id) if id == "discord" => {
+                "Mute and deafen you in Discord, move you between voice channels, and see the \
+                 names of the people in your call and who speaks. Together with a server it could \
+                 send those names there"
+            }
             Self::Plugin(id) => return format!("Use everything that the plugin {id} offers"),
         };
         text.into()
@@ -363,6 +368,14 @@ mod tests {
         std::os::unix::fs::symlink("/etc/hostname", folder.join("link")).unwrap();
         assert!(hash_files("p", &folder).is_err());
         fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn the_question_about_discord_says_what_it_gives_away() {
+        let text = |id: &str| Permission::Plugin(id.into()).text();
+        assert!(text("discord").contains("names of the people"));
+        assert!(text("discord").contains("send those names"));
+        assert!(text("lights").contains("lights"));
     }
 
     #[test]

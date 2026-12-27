@@ -10,6 +10,7 @@ use std::sync::mpsc::{Sender, channel, sync_channel};
 use std::thread::JoinHandle;
 
 use serde_json::json;
+use usrdeck_builtin::Bundled;
 use usrdeck_core::api::{Api as Offer, MOST_OPEN, MOST_PER_SECOND, Topic};
 use usrdeck_core::grant::{Permission, SubjectKind, hash_item};
 use usrdeck_core::ipc::PluginKind;
@@ -98,6 +99,12 @@ impl Plugins for Three {
     fn stop(&mut self) {}
 }
 
+thread_local! {
+    /// `Bundled::start` is a plain function on the thread of the daemon, and each test has one.
+    static RADIO: std::cell::RefCell<Option<Sender<(&'static str, ToProvider)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Answers `System` at once and leaves the rest open.
 struct Recorder(Sender<(u64, Ask)>, SyncSender<Event>);
 
@@ -176,12 +183,25 @@ impl Stage {
             .map(|name| Box::new(Ear(name, ear.clone())) as Box<dyn Provider>)
             .into();
         let own = events.clone();
+        let to_radio = outbox.clone();
+        let file = folder.0.join("plugins.json");
         let thread = std::thread::spawn(move || {
             let services = Recorder(asks, own.clone());
             let (painter, plugins) = (Box::new(Plain), Box::new(Three { new }));
             let mut daemon =
                 Daemon::new(paths, own, mailbox, finder, painter, plugins, None).unwrap();
             daemon.set_services(Box::new(services));
+            RADIO.with(|radio| radio.replace(Some(ear)));
+            let radio = Bundled {
+                id: "radio",
+                name: "Radio",
+                apis: &[("tune", "Changes the station")],
+                start: |_| {
+                    let ear = RADIO.with(|radio| radio.borrow().clone());
+                    Box::new(Ear("radio", ear.unwrap()))
+                },
+            };
+            daemon.add_bundled(vec![radio], to_radio, file);
             daemon.run(inbox);
         });
         let path = folder.0.join("socket");
@@ -638,6 +658,54 @@ fn plugins_answer_only_what_they_were_asked() {
         event: json!({"name": "changed", "with": 1}),
     };
     assert_eq!(stage.hear("web"), [event]);
+}
+
+#[test]
+fn plugins_that_come_with_usrdeck_can_be_asked_too() {
+    let mut stage = Stage::ready(&[("a", code("1", &["plugin:radio"]))]);
+    let ask =
+        |name: &str| json!({"call": "ask", "with": {"plugin": "radio", "name": name, "with": 3}});
+    stage.grant("a", &[]).unwrap();
+    let error = stage.page("a", ask("tune")).unwrap_err();
+    assert_eq!(error, "not allowed: plugin:radio");
+    stage.grant("a", &["plugin:radio"]).unwrap();
+    let error = stage.page("a", ask("explode")).unwrap_err();
+    assert_eq!(error, "Radio does not offer explode");
+
+    stage.asks("web", Some("a"), 9, ask("tune"));
+    let id = loop {
+        let (name, message) = stage.heard.recv_timeout(PATIENCE).unwrap();
+        if let ToProvider::Ask { id, from, .. } = message {
+            assert_eq!((name, from.as_str()), ("radio", "a"));
+            break id;
+        }
+    };
+    let result = Outcome::Ok("done".into());
+    stage.send("radio", FromProvider::Answer { id, result });
+    assert_eq!(stage.reply("web", 9), Ok("done".into()));
+
+    // It is told when somebody listens, and again after it was away.
+    let listened = |is_on| ToProvider::Listened { is_on };
+    let topics = json!({"call": "subscribe", "with": {"topics": ["plugin:radio"]}});
+    // Not `page`: the threads of the providers are not in step.
+    stage.asks("web", Some("a"), 20, topics.clone());
+    stage.waits_for("radio", &listened(true));
+    let id = || "radio".to_owned();
+    stage.call(Call::RemovePlugin { id: id() }).unwrap();
+    let error = stage.page("a", ask("tune")).unwrap_err();
+    assert_eq!(error, "the plugin Radio is removed");
+    stage.call(Call::AddPlugin { id: id() }).unwrap();
+    stage.waits_for("radio", &listened(true));
+    let mut end = topics.clone();
+    end["call"] = json!("unsubscribe");
+    stage.asks("web", Some("a"), 21, end);
+    stage.waits_for("radio", &listened(false));
+
+    // Without the permission there are no events, so nobody listens.
+    stage.asks("web", Some("a"), 22, topics);
+    stage.waits_for("radio", &listened(true));
+    stage.grant("a", &[]).unwrap();
+    stage.waits_for("radio", &listened(false));
 }
 
 #[test]

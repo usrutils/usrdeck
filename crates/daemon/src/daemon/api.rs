@@ -97,6 +97,8 @@ pub(super) struct Api {
     /// With the deck that it is about, if it is about one.
     events: RefCell<Vec<(Option<usize>, Topic, Value)>>,
     watched: HashSet<Source>,
+    /// Plugins that know that somebody listens to them.
+    listened: HashSet<String>,
     short: Vec<Short>,
 }
 
@@ -109,8 +111,14 @@ impl Api {
             next: 0,
             events: RefCell::default(),
             watched: HashSet::new(),
+            listened: HashSet::new(),
             short: Vec::new(),
         }
+    }
+
+    /// If this plugin starts again, it has to be told again.
+    pub(super) fn stopped(&mut self, plugin: &str) {
+        self.listened.remove(plugin);
     }
 
     pub(super) fn due(&self) -> Option<Instant> {
@@ -464,9 +472,15 @@ impl Daemon {
         with: Value,
     ) -> Result<(), String> {
         let is_running = self.workers.iter().any(|worker| worker.name == plugin);
-        let mut list = self.plugins.list().into_iter();
-        let info = list.find(|info| is_running && info.id == plugin);
-        let info = info.ok_or_else(|| format!("the plugin {plugin} is not running"))?;
+        let mut list = self.plugin_list().into_iter();
+        let info = list.find(|info| info.id == plugin);
+        let info = info.ok_or_else(|| format!("there is no plugin {plugin}"))?;
+        if info.removed {
+            return Err(format!("the plugin {} is removed", info.name));
+        }
+        if !is_running {
+            return Err(format!("the plugin {} is not running", info.name));
+        }
         if !info.apis.iter().any(|api| api.name == name) {
             return Err(format!("{} does not offer {name}", info.name));
         }
@@ -641,6 +655,25 @@ impl Daemon {
         }
     }
 
+    /// Tells the plugins that come with usrdeck whether somebody listens to them, so they do no work
+    /// for nobody.
+    fn tell_listened(&mut self, open: &[(Who, Option<usize>, BTreeSet<Topic>)]) {
+        let mut listened = HashSet::new();
+        for topic in open.iter().flat_map(|(_, _, topics)| topics) {
+            if let Topic::Plugin(id) = topic
+                && self.is_bundled(id)
+                && self.workers.iter().any(|worker| worker.name == *id)
+            {
+                listened.insert(id.clone());
+            }
+        }
+        let old = std::mem::replace(&mut self.api.listened, listened.clone());
+        for id in listened.symmetric_difference(&old) {
+            let is_on = listened.contains(id);
+            self.send_as_is(id, ToProvider::Listened { is_on });
+        }
+    }
+
     fn tell_pages(&mut self) {
         let mut watched = HashSet::new();
         let mut open = Vec::new();
@@ -684,6 +717,7 @@ impl Daemon {
             }
         }
         self.api.watched = watched;
+        self.tell_listened(&open);
 
         for (desk, topic, value) in self.api.events.take() {
             if is_longer(&value, MOST_REPLY) {
