@@ -1,52 +1,35 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! Pictures of keys. They come from files of other people, so only known formats of a sane size
-//! are kept, under a name that is made from their content.
+//! Pictures of keys. They come from files of other people, so `usrdeck-pictures` checks them.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use uuid::Uuid;
+use usrdeck_pictures::Store;
 
 pub const LARGEST: u64 = 16 * 1024 * 1024;
 
-pub struct Pictures {
-    folder: PathBuf,
+pub struct Pictures<'a> {
+    pub store: &'a Store,
     pub notes: Vec<String>,
 }
 
-impl Pictures {
-    pub fn new(folder: &Path) -> Self {
+impl<'a> Pictures<'a> {
+    pub fn new(store: &'a Store) -> Self {
         Self {
-            folder: folder.to_path_buf(),
+            store,
             notes: Vec::new(),
         }
     }
 
-    /// Saves a picture and returns its path.
+    /// Keeps a picture and returns its name.
     pub fn add(&mut self, bytes: &[u8]) -> Option<String> {
-        let Some(extension) = kind(bytes) else {
-            self.note("Left out pictures that are not PNG, JPEG, WebP or SVG.");
-            return None;
-        };
-        if bytes.len() as u64 > LARGEST {
-            self.note("Left out a picture with more than 16 MB.");
-            return None;
-        }
-        let name = Uuid::new_v5(&Uuid::NAMESPACE_OID, bytes);
-        let path = self.folder.join(format!("{name}.{extension}"));
-        if !path.exists() {
-            let saved = std::fs::create_dir_all(&self.folder)
-                .map_err(|error| error.to_string())
-                .and_then(|()| super::write_file(&path, bytes));
-            if let Err(error) = saved {
-                self.note(&format!("Could not save a picture: {error}"));
-                return None;
-            }
-        }
-        Some(path.to_string_lossy().into_owned())
+        self.store
+            .add(bytes, "")
+            .map_err(|error| self.note(&format!("Left out a picture: {error}.")))
+            .ok()
     }
 
     pub fn add_address(&mut self, address: &str) -> Option<String> {
@@ -70,6 +53,10 @@ pub fn kind(bytes: &[u8]) -> Option<&'static str> {
         Some("jpg")
     } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
         Some("webp")
+    } else if bytes.starts_with(b"GIF8") {
+        Some("gif")
+    } else if bytes.starts_with(b"BM") {
+        Some("bmp")
     } else {
         let start = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
         let start = start.trim_start_matches('\u{feff}').trim_start();
@@ -112,18 +99,30 @@ fn from_address(address: &str) -> Option<Vec<u8>> {
 }
 
 /// The bytes behind `Look::icon`. None for the name of an icon, such as `ph-bold:play`.
-pub fn load(icon: &str) -> Option<Result<Vec<u8>, String>> {
+pub fn load(icon: &str, store: &Store) -> Option<Result<Vec<u8>, String>> {
     if icon.starts_with("data:") {
-        return Some(from_address(icon).ok_or_else(|| "a picture cannot be read".into()));
+        return Some(from_address(icon).ok_or_else(|| "it cannot be read".into()));
     }
-    let path = Path::new(icon);
-    if !path.is_absolute() {
-        return None;
-    }
-    Some(super::read_file(path, LARGEST).and_then(|bytes| {
+    let path = if usrdeck_core::paths::picture(icon).is_some() {
+        match store.path(icon) {
+            Some(path) => path,
+            None => return Some(Err("its file is missing".into())),
+        }
+    } else {
+        Some(Path::new(icon).to_path_buf()).filter(|path| path.is_absolute())?
+    };
+    Some(super::read_file(&path, LARGEST).and_then(|bytes| {
         let known = kind(&bytes).is_some();
         known
             .then_some(bytes)
             .ok_or_else(|| format!("{icon} is not a picture that usrdeck knows"))
     }))
+}
+
+/// The same for other programs, which may not know WebP.
+pub fn load_plain(icon: &str, store: &Store) -> Option<Result<Vec<u8>, String>> {
+    load(icon, store).map(|bytes| match bytes {
+        Ok(bytes) if kind(&bytes) == Some("webp") => usrdeck_pictures::to_png(&bytes),
+        bytes => bytes,
+    })
 }

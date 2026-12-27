@@ -8,6 +8,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use usrdeck_core::model::{FORMAT, Profile, Widget};
+use usrdeck_pictures::Store;
 
 use crate::pictures::{self, Pictures};
 use crate::{Imported, Report, each_item, new_id, write_file};
@@ -74,7 +75,10 @@ pub fn read(value: Value, pictures: &mut Pictures) -> Result<Imported, String> {
 fn picture(icon: String, pictures: &mut Pictures) -> Option<String> {
     if icon.starts_with("data:") {
         pictures.add_address(&icon)
-    } else if Path::new(&icon).is_absolute() {
+    } else if pictures.store.path(&icon).is_some() {
+        // The same picture is here already.
+        Some(icon)
+    } else if Path::new(&icon).is_absolute() || usrdeck_core::paths::picture(&icon).is_some() {
         // It was missing during the export, and must not show another file here.
         pictures.note("Left out a picture that is not in the file.");
         None
@@ -113,10 +117,13 @@ fn check_folders(profile: &mut Profile, pictures: &mut Pictures) {
     }
 }
 
-pub fn write(profile: &Profile, path: &Path) -> Result<Report, String> {
+pub fn write(profile: &Profile, path: &Path, store: &Store) -> Result<Report, String> {
     let mut profile = profile.clone();
     let mut notes = Vec::new();
-    let mut embed = |icon: &mut Option<String>| match icon.as_deref().and_then(pictures::load) {
+    let mut embed = |icon: &mut Option<String>| match icon
+        .as_deref()
+        .and_then(|it| pictures::load(it, store))
+    {
         None => {}
         Some(Ok(bytes)) => *icon = pictures::to_address(&bytes),
         Some(Err(error)) => {

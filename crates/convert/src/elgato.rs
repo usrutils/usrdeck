@@ -19,6 +19,7 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 use usrdeck_core::model::{FORMAT, Item, Look, Page, Profile};
+use usrdeck_pictures::Store;
 use uuid::Uuid;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -318,7 +319,7 @@ fn without_pictures(value: &mut Value) {
     }
 }
 
-pub fn write(profile: &Profile, path: &Path) -> Result<Report, String> {
+pub fn write(profile: &Profile, path: &Path, store: &Store) -> Result<Report, String> {
     let mut notes = Vec::new();
     let plain = foreign::plain_pages(profile, &mut notes);
     let has_dials = |page: &Page| !page.strip.is_empty() || !page.dials.is_empty();
@@ -356,6 +357,7 @@ pub fn write(profile: &Profile, path: &Path) -> Result<Report, String> {
             files: &mut files,
             plugins: &mut plugins,
             notes: &mut notes,
+            store,
         };
         let manifest = json!({
             "Controllers": [
@@ -441,6 +443,7 @@ struct PageWriter<'a> {
     files: &'a mut Vec<(String, Vec<u8>)>,
     plugins: &'a mut BTreeSet<String>,
     notes: &'a mut Vec<String>,
+    store: &'a Store,
 }
 
 impl PageWriter<'_> {
@@ -489,7 +492,7 @@ impl PageWriter<'_> {
             self.notes.push("Background colors are left out.".into());
         }
         if let Some(icon) = &look.icon {
-            match pictures::load(icon) {
+            match pictures::load_plain(icon, self.store) {
                 None => self.notes.push(format!(
                     "Left out the icon {icon}: only pictures can be taken along."
                 )),

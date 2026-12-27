@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use usrdeck_core::model::{FORMAT, Item, Look, Page, Profile};
+use usrdeck_pictures::Store;
 
 use crate::pictures::{self, LARGEST, Pictures};
 use crate::{Imported, Report, foreign, known, new_id, write_file};
@@ -139,7 +140,7 @@ impl Folders {
     }
 }
 
-pub fn write(profile: &Profile, path: &Path) -> Result<Report, String> {
+pub fn write(profile: &Profile, path: &Path, store: &Store) -> Result<Report, String> {
     let mut report = Report::default();
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     // Looks at all files before it writes the first one.
@@ -163,8 +164,8 @@ pub fn write(profile: &Profile, path: &Path) -> Result<Report, String> {
         let keys = page.keys.iter().map(|(at, item)| (*at, item));
         let dials = foreign::dials(page, &mut report.notes);
         let value = json!({
-            "keys": slots(keys, KEYS, "Keypad", &mut report.notes),
-            "sliders": slots(dials.into_iter(), DIALS, "Encoder", &mut report.notes),
+            "keys": slots(keys, KEYS, "Keypad", &mut report.notes, store),
+            "sliders": slots(dials.into_iter(), DIALS, "Encoder", &mut report.notes, store),
             "infobars": [],
         });
         let text = serde_json::to_string_pretty(&value).map_err(|error| error.to_string())?;
@@ -178,6 +179,7 @@ fn slots<'a>(
     least: usize,
     controller: &str,
     notes: &mut Vec<String>,
+    store: &Store,
 ) -> Vec<Value> {
     let mut slots = vec![Value::Null; least];
     for (at, item) in items {
@@ -185,12 +187,12 @@ fn slots<'a>(
         if slots.len() <= at {
             slots.resize(at + 1, Value::Null);
         }
-        slots[at] = slot(item, at, controller, notes);
+        slots[at] = slot(item, at, controller, notes, store);
     }
     slots
 }
 
-fn slot(item: &Item, at: usize, controller: &str, notes: &mut Vec<String>) -> Value {
+fn slot(item: &Item, at: usize, controller: &str, notes: &mut Vec<String>, store: &Store) -> Value {
     let mut settings = item.settings.clone();
     let children = foreign::kept(&mut settings, CHILDREN).unwrap_or(Value::Null);
     let (plugin, action, settings) = match known::to_opendeck(item) {
@@ -204,7 +206,7 @@ fn slot(item: &Item, at: usize, controller: &str, notes: &mut Vec<String>) -> Va
     let image = match look
         .icon
         .as_deref()
-        .map(|icon| (icon, pictures::load(icon)))
+        .map(|icon| (icon, pictures::load_plain(icon, store)))
     {
         None => String::new(),
         Some((_, Some(Ok(bytes)))) => pictures::to_address(&bytes).unwrap_or_default(),

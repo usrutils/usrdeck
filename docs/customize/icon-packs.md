@@ -29,22 +29,75 @@ usrdeck comes with these icon families. All of their styles are in the icon sear
 
 Bundled icons have one color, and the setting Color changes it.
 
-## Use your own
+## Add your own pack
 
-Make a folder in `~/.local/share/usrutils/usrdeck/icons` and put SVG or PNG files into it:
+Open the icon search with "Choose icon…" and choose "Add icon pack…". usrdeck copies the pack, so you can delete the original afterwards. These work:
 
-```
-~/.local/share/usrutils/usrdeck/icons/
-  games/
-    sword.svg
-    shield.png
-```
+- a folder with SVG or PNG files
+- a folder with a `pack.toml`
+- an [Iconify](https://icon-sets.iconify.design) set
+- a ZIP file with one of these
 
-The name of the folder is the name of the pack. usrdeck finds the icons as `games:sword` and `games:shield`. A pack can have up to 20,000 icons and cannot have the name of a bundled one.
+If there is a pack with the same name already, usrdeck asks before it replaces it. Your packs are at the end of the list, and "Remove pack" deletes the copy. Keys with an icon from a removed pack show no icon until you add the pack again.
 
 An icon with one color takes the color from the settings of the key. Icons with several colors stay as they are.
 
-For a single picture you need no pack: choose "Picture from a file…" or drop the file on the key.
+### A folder with SVG or PNG files
+
+The name of the folder is the name of the pack, and the names of the files are the names of the icons:
+
+```
+Games/
+  sword.svg
+  shield.png
+```
+
+usrdeck finds these as `games:sword` and `games:shield`. Folders inside are fine too. If two icons have the same name, the one further inside gets the name of its folder in front, such as `games:old-sword`.
+
+### A folder with pack.toml
+
+The file says who made the pack and which styles it has. Everything in it is optional:
+
+```toml
+name = "Berries"
+author = "Mia"
+license = "CC0-1.0"
+url = "https://example.org/berries"
+
+[[styles]]
+name = "Line"
+folder = "line"
+
+[[styles]]
+name = "Filled"
+folder = "filled"
+```
+
+Icons beside `pack.toml` belong to every style. This is the format of [usrfm](https://fm.usrutils.org), so its packs work here as well. usrdeck ignores what they say about file types.
+
+### An Iconify set
+
+Iconify has most free icon sets in one format. Download the package `@iconify-json/<set>` from npm, for example [`@iconify-json/solar`](https://www.npmjs.com/package/@iconify-json/solar), and unpack it. Then add the unpacked folder or the `icons.json` in it. Icons that are only turned copies of others are left out.
+
+### Limits
+
+- An icon can have up to 1 MB, and a PNG up to 1024 × 1024 pixels.
+- A style can have up to 20,000 icons, and a pack up to 256 MB when it is unpacked.
+- Links that lead out of the folder and ZIP files with paths like `../` are refused.
+
+usrdeck tells you which files it left out, and why.
+
+### By hand
+
+The packs are in `~/.local/share/usrutils/usrdeck/icons`. A folder with SVG or PNG files that you put there is a pack too, without its subfolders.
+
+## Use a single picture
+
+Choose "Picture from a file…" or drop the file on the key. PNG, JPEG, WebP, GIF, BMP and SVG work. Of an animated picture, usrdeck shows the first frame.
+
+usrdeck makes a copy, turns photos the right way, and scales large pictures down to what a deck can show. You can move or delete the original. If you use the same picture twice, there is only one copy.
+
+The copies are in `~/.local/share/usrutils/usrdeck/pictures`. usrdeck never deletes one by itself. **Remove unused pictures** in the settings shows how many pictures no profile uses and how large they are, and deletes them when you agree. Pictures from the last hour stay. If one of your profiles cannot be read, nothing is deleted, because it may need some of them.
 
 ## Names
 

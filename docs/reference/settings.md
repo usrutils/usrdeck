@@ -13,7 +13,7 @@ Everything has a place in the window. The files are plain text, so you can also 
 | `~/.config/usrutils/usrdeck/editor.toml` | Settings of the window |
 | `~/.local/share/usrutils/usrdeck/plugins/` | Plugins and HTML widgets |
 | `~/.local/share/usrutils/usrdeck/icons/` | Your [icon packs](../customize/icon-packs.md) |
-| `~/.local/share/usrutils/usrdeck/pictures/` | Pictures from imported profiles |
+| `~/.local/share/usrutils/usrdeck/pictures/` | Copies of [your own pictures](../customize/icon-packs.md#use-a-single-picture). `index.sqlite` is a list of them. usrdeck makes it again if it is missing |
 | `~/.local/state/usrutils/usrdeck/daemon.json` | The open profile and pages, and the brightness |
 | `~/.local/state/usrutils/usrdeck/logs/` | One log for each plugin |
 | `~/.local/state/usrutils/usrdeck/crashes/` | [Crash reports](crash-reports.md) |

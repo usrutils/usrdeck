@@ -22,6 +22,7 @@ usrdeck-device = { path = "crates/device" }
 usrdeck-builtin = { path = "crates/builtin" }
 usrdeck-plugins = { path = "crates/plugins" }
 usrdeck-convert = { path = "crates/convert" }
+usrdeck-pictures = { path = "crates/pictures" }
 base64 = "0.22"
 dirs = "7.0.0"
 serde = { version = "1.0.230", features = ["derive"] }

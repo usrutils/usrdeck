@@ -40,6 +40,7 @@ In a second terminal with the same variable, `cargo run -p usrdeck` opens the wi
 | `crates/plugins` | Plugins and widgets |
 | `crates/web` | `usrdeck-web`, which shows HTML with WebKitGTK |
 | `crates/convert` | Import and export |
+| `crates/pictures` | Copies of the user's pictures, and adding icon packs |
 | `crates/editor` | `usrdeck`, the window |
 | `crates/ctl` | `usrdeckctl` |
 

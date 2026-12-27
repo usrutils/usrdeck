@@ -16,7 +16,7 @@ The menu with the profile name has **Import…** and **Export for**. [`usrdeckct
 
 An import always adds new profiles. It never changes the ones you have.
 
-A `.usrdeckprofile` file has your own pictures inside. Use it for backups and to give a profile to somebody. Icons of your own [icon packs](../customize/icon-packs.md) are not in it, only their names.
+A `.usrdeckprofile` file has your own pictures inside. An import copies them to your other pictures. Use such a file for backups and to give a profile to somebody. Icons of your own [icon packs](../customize/icon-packs.md) are not in it, only their names.
 
 !!! warning "Look at what you import"
     A profile can have keys that run commands. Look at the keys of a profile from somebody else before you press them.

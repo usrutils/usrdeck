@@ -9,6 +9,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use usrdeck_core::model::{Item, Profile};
+use usrdeck_pictures::Store;
 
 mod elgato;
 mod foreign;
@@ -83,14 +84,14 @@ impl Format {
     }
 }
 
-/// Reads a file of any known format, or every profile in a folder. Pictures go into the data
-/// folder of usrdeck. The profiles are not saved.
+/// Reads a file of any known format, or every profile in a folder. Pictures go into the store of
+/// `usrdeck-pictures`. The profiles are not saved.
 pub fn import(path: &Path) -> Result<Imported, String> {
-    import_into(path, &usrdeck_core::paths::data().join("pictures"))
+    import_into(path, &Store::default())
 }
 
-fn import_into(path: &Path, pictures: &Path) -> Result<Imported, String> {
-    let mut pictures = Pictures::new(pictures);
+fn import_into(path: &Path, store: &Store) -> Result<Imported, String> {
+    let mut pictures = Pictures::new(store);
     let mut imported = Imported::default();
     if path.is_dir() {
         let mut files = Vec::new();
@@ -139,11 +140,20 @@ fn read(path: &Path, pictures: &mut Pictures) -> Result<Imported, String> {
 
 /// Writes one profile. Existing files are only replaced at `path` itself.
 pub fn export(profile: &Profile, format: Format, path: &Path) -> Result<Report, String> {
+    export_from(profile, format, path, &Store::default())
+}
+
+fn export_from(
+    profile: &Profile,
+    format: Format,
+    path: &Path,
+    store: &Store,
+) -> Result<Report, String> {
     let mut report = match format {
-        Format::Usrdeck => own::write(profile, path),
+        Format::Usrdeck => own::write(profile, path, store),
         // Both read the same files.
-        Format::OpenDeck | Format::MandoDeck => opendeck::write(profile, path),
-        Format::Elgato => elgato::write(profile, path),
+        Format::OpenDeck | Format::MandoDeck => opendeck::write(profile, path, store),
+        Format::Elgato => elgato::write(profile, path, store),
     }?;
     report.notes = without_repeats(report.notes);
     Ok(report)
