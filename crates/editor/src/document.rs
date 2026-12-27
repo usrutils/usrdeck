@@ -35,6 +35,8 @@ pub struct Document {
     now: State,
     /// What the daemon has.
     saved: HashMap<String, Arc<Profile>>,
+    /// What is on its way to the daemon, the oldest first.
+    sent: HashMap<String, Vec<Arc<Profile>>>,
     undo: Vec<State>,
     redo: Vec<State>,
     /// The field that made the last step, and when.
@@ -153,6 +155,7 @@ impl Document {
                 merged.push(Arc::clone(ours));
             }
         }
+        self.sent.clear();
         self.saved = theirs
             .into_iter()
             .map(|profile| (profile.id.clone(), profile))
@@ -554,9 +557,33 @@ impl Document {
             .collect()
     }
 
+    /// The daemon will answer with the same profile.
+    pub fn sent(&mut self, profile: Arc<Profile>) {
+        self.sent
+            .entry(profile.id.clone())
+            .or_default()
+            .push(profile);
+    }
+
+    /// Whether this is only the answer to a change from here.
+    fn is_answer(&mut self, theirs: &Profile) -> bool {
+        let Some(sent) = self.sent.get_mut(&theirs.id) else {
+            return false;
+        };
+        let Some(at) = sent.iter().position(|sent| **sent == *theirs) else {
+            return false;
+        };
+        sent.drain(..=at);
+        true
+    }
+
     /// The daemon has this version of a profile now. Actions can change their own settings, and
     /// undoing something else must not take that back, so those go into every step.
     pub fn daemon_has(&mut self, theirs: Profile) {
+        if self.is_answer(&theirs) {
+            self.saved.insert(theirs.id.clone(), Arc::new(theirs));
+            return;
+        }
         let theirs = Arc::new(theirs);
         let before = self.saved.insert(theirs.id.clone(), Arc::clone(&theirs));
         let ours = self.now.profiles.iter().find(|p| p.id == theirs.id);
@@ -609,6 +636,7 @@ impl Document {
     }
 
     pub fn daemon_deleted(&mut self, id: &str) {
+        self.sent.remove(id);
         let saved = self.saved.remove(id);
         let is_same = |profile: &Arc<Profile>| profile.id == id && saved.as_ref() == Some(profile);
         self.now.profiles.retain(|profile| !is_same(profile));
@@ -647,7 +675,10 @@ mod tests {
         let count = changes.len();
         for change in changes {
             match change {
-                Change::Save(profile) => document.daemon_has((*profile).clone()),
+                Change::Save(profile) => {
+                    document.sent(Arc::clone(&profile));
+                    document.daemon_has((*profile).clone());
+                }
                 Change::Delete(id) => document.daemon_deleted(&id),
             }
         }
@@ -722,6 +753,39 @@ mod tests {
         document.undo();
         assert_eq!(name(&document), "Page 1");
         assert_eq!(document.page().unwrap().keys[&0].settings["count"], 3);
+    }
+
+    #[test]
+    fn saved_settings_can_be_undone() {
+        let count = |document: &Document| {
+            let page = document.page().unwrap();
+            page.keys[&0].settings["count"].clone()
+        };
+        let set = |document: &mut Document, count: u32| {
+            document.change_page(None, |page| {
+                page.keys.get_mut(&0).unwrap().settings = json!({"count": count});
+            });
+        };
+        let mut document = document();
+        set(&mut document, 1);
+        save(&mut document);
+        set(&mut document, 2);
+        save(&mut document);
+        document.undo();
+        assert_eq!(count(&document), 1);
+        save(&mut document);
+        document.redo();
+        assert_eq!(count(&document), 2);
+        save(&mut document);
+
+        // Undone before the answer comes.
+        set(&mut document, 3);
+        let profile = Arc::clone(document.profile().unwrap());
+        document.sent(Arc::clone(&profile));
+        document.undo();
+        document.daemon_has((*profile).clone());
+        assert_eq!(count(&document), 2);
+        assert_eq!(document.unsaved().len(), 1);
     }
 
     #[test]

@@ -570,6 +570,7 @@ impl Editor {
                         continue;
                     }
                     self.link.send(Call::SaveProfile((*profile).clone()));
+                    self.document.sent(Arc::clone(&profile));
                     self.sent.insert(profile.id.clone(), profile);
                 }
                 Change::Delete(id) => self.link.send(Call::DeleteProfile { id }),
