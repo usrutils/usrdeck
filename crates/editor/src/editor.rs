@@ -61,6 +61,7 @@ mod menus;
 mod plugins;
 mod settings_page;
 mod slideshow;
+mod standby;
 mod statistics;
 mod unused;
 mod view;
@@ -225,6 +226,7 @@ pub struct Editor {
     shortcuts: Entity<KeymapPage>,
     accent: Entity<Input>,
     accent_seen: String,
+    numbers: standby::Numbers,
     samples: effects::Samples,
     autostart: Option<bool>,
     brightness: Option<u8>,
@@ -392,6 +394,7 @@ impl Editor {
             shortcuts,
             accent,
             accent_seen: accent_text,
+            numbers: standby::Numbers::new(cx),
             samples: effects::Samples::default(),
             autostart: None,
             brightness: None,
@@ -414,7 +417,11 @@ impl Editor {
             _subscriptions: subscriptions,
         };
         // The settings can close in many ways.
-        cx.observe_self(|this, _| this.look_at_plugins()).detach();
+        cx.observe_self(|this, cx| {
+            this.look_at_plugins();
+            this.show_numbers(cx);
+        })
+        .detach();
         if let Some(problem) = problem {
             this.tell_problem(problem, cx);
         }

@@ -193,20 +193,23 @@ impl Editor {
             .child(self.inspector(width, theme, window, cx))
     }
 
-    /// Why the deck does not show what is here. Nothing when all is well.
+    /// Why the deck does not show what is here. Nothing when it does.
     fn status_line(&self, theme: Theme, cx: &mut Context<Self>) -> Option<Div> {
         let (text, can_retry) = match (&self.connection, &self.status) {
             (Connection::Offline(reason), _) => (
                 format!("{reason} Changes are kept until it runs again."),
                 true,
             ),
-            (_, Some(status)) => {
-                let problem = status.problem.as_ref()?;
+            (_, Some(status)) if status.problem.is_some() => {
+                let problem = status.problem.as_deref().unwrap_or_default();
                 let text = format!("{problem} You can build your pages here in the meantime.");
                 (text, false)
             }
+            (_, Some(status)) if status.standby => ("The deck is in standby.".into(), false),
             _ => return None,
         };
+        let rests = matches!(self.connection, Connection::Online)
+            && self.status.as_ref().is_some_and(|s| s.problem.is_none());
         let line = div()
             .debug_selector(|| "status line".into())
             .flex_none()
@@ -218,12 +221,21 @@ impl Editor {
             .gap(px(12.))
             .border_b_1()
             .border_color(theme.border)
-            .child(Icon::Warning.draw(16., theme.danger))
+            .child(match rests {
+                true => Icon::Info.draw(16., theme.muted),
+                false => Icon::Warning.draw(16., theme.danger),
+            })
             .child(div().flex_1().min_w_0().line_height(px(18.)).child(text))
             .when(can_retry, |line| {
                 line.child(
                     keyboard(button("Try again", theme).h(px(28.)), theme)
                         .on_click(cx.listener(|this, _, _, _| this.link.try_now())),
+                )
+            })
+            .when(rests, |line| {
+                line.child(
+                    keyboard(button("Wake", theme).h(px(28.)), theme)
+                        .on_click(cx.listener(|this, _, _, _| this.turn_standby(false))),
                 )
             });
         Some(line)

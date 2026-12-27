@@ -628,9 +628,14 @@ impl Document {
             make_fresh(&mut profile);
         }
         let id = profile.id.clone();
+        self.keep_profile(profile);
+        self.open(&id, None);
+    }
+
+    /// Adds it without opening it. Its id must be new.
+    pub fn keep_profile(&mut self, profile: Profile) {
         self.step(None, |state| state.profiles.push(Arc::new(profile)));
         self.sort();
-        self.open(&id, None);
     }
 
     pub fn duplicate_profile(&mut self) {

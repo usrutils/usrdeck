@@ -1975,6 +1975,126 @@ fn plugin(id: &str, kind: usrdeck_core::ipc::PluginKind) -> PluginInfo {
 }
 
 #[gpui::test]
+fn standby_is_set_up_in_the_settings(cx: &mut TestAppContext) {
+    use usrdeck_core::standby::{Standby, StandbyShows};
+    let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(1900.)));
+    test.tell(News::Settings(DaemonSettings::default()));
+    open_page(&mut test, "Deck");
+    test.calls();
+    let last = |test: &mut Test<'_>| saved(test).pop().expect("saved");
+    assert!(!test.is_drawn("After 5"));
+    test.click("standby");
+    assert!(last(&mut test).standby.on);
+    test.click("After 5");
+    assert_eq!(last(&mut test).standby.minutes, 5);
+    // The field follows, and takes a number of its own.
+    let field = |test: &mut Test<'_>| {
+        test.editor
+            .read_with(test.cx, |this, cx| this.standby_texts(cx))
+    };
+    assert_eq!(field(&mut test), ["5", "15"]);
+    test.click("standby min");
+    test.keys("ctrl-a 4 2");
+    assert_eq!(last(&mut test).standby.minutes, 42);
+    test.keys("up");
+    assert_eq!(last(&mut test).standby.minutes, 43);
+    // What is no number is not saved, and does not stay.
+    test.keys("ctrl-a 0");
+    assert!(saved(&mut test).is_empty());
+    assert_eq!(field(&mut test)[0], "0");
+    test.keys("enter");
+    assert_eq!(field(&mut test)[0], "43");
+    test.click("reset After");
+    assert_eq!(last(&mut test).standby.minutes, 10);
+    assert_eq!(field(&mut test)[0], "10");
+    test.click("standby %");
+    test.keys("ctrl-a 8");
+    assert_eq!(last(&mut test).standby.brightness, 8);
+    // Black has no brightness.
+    test.click("Shows Black");
+    assert!(!test.is_drawn("standby %"));
+    assert!(!test.is_drawn("items work"));
+    test.click("Shows Another profile");
+    test.click("items work");
+    let standby = last(&mut test).standby;
+    assert!(standby.items_work);
+    assert_eq!(standby.shows, StandbyShows::Profile);
+    // Only for this deck: the common ones stay.
+    test.click("standby of deck");
+    test.click("After 30");
+    let settings = last(&mut test);
+    let own = settings.decks.values().next().unwrap().standby.as_ref();
+    assert_eq!(own.unwrap().minutes, 30);
+    assert_eq!(settings.standby.minutes, 10);
+    test.click("standby of deck");
+    let settings = last(&mut test);
+    assert!(settings.decks.is_empty());
+    assert_ne!(settings.standby, Standby::default());
+    assert_eq!(field(&mut test)[0], "10");
+}
+
+#[gpui::test]
+fn a_profile_for_standby_is_made_and_chosen(cx: &mut TestAppContext) {
+    use usrdeck_core::standby::StandbyShows;
+    let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(1900.)));
+    let mut settings = DaemonSettings::default();
+    settings.standby.on = true;
+    settings.standby.shows = StandbyShows::Profile;
+    settings.standby.profile = Some("deleted".into());
+    test.tell(News::Settings(settings));
+    open_page(&mut test, "Deck");
+    let before = test.page();
+    test.calls();
+    test.click("button Make one with a clock");
+    let calls = test.calls();
+    let new = calls.iter().position(|call| match call {
+        Call::SaveProfile(profile) => profile.name == "Standby",
+        _ => false,
+    });
+    let named = calls.iter().position(|call| match call {
+        Call::SaveSettings(settings) => settings.standby.profile.is_some(),
+        _ => false,
+    });
+    assert!(new.unwrap() < named.unwrap());
+    // Neither here nor on the deck does it open.
+    assert!(!calls.iter().any(|call| matches!(call, Call::Command(_))));
+    assert_eq!(test.page().id, before.id);
+    assert!(!test.is_drawn("button Make one with a clock"));
+    test.click("standby profile");
+    test.click("menu One");
+    let chosen = saved(&mut test).pop().unwrap().standby.profile;
+    assert_eq!(chosen.as_deref(), Some("one"));
+}
+
+#[gpui::test]
+fn a_deck_in_standby_can_be_woken(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.tell(News::Settings(DaemonSettings::default()));
+    assert!(!test.is_drawn("button Wake"));
+    open_page(&mut test, "Deck");
+    test.cx.simulate_resize(size(px(1180.), px(1900.)));
+    test.calls();
+    let turn = |is_on| [Call::Command(Command::Standby { is_on })];
+    // Also while it is off.
+    test.click("button Start standby");
+    assert_eq!(test.calls(), turn(true));
+    let mut resting = status("a");
+    resting.standby = true;
+    test.tell(News::Status(resting));
+    test.click("button Wake");
+    assert_eq!(test.calls(), turn(false));
+    test.editor
+        .update(test.cx, |this, cx| this.toggle_settings(cx));
+    test.cx.run_until_parked();
+    test.click("button Wake");
+    assert_eq!(test.calls(), turn(false));
+    test.tell(News::Status(status("a")));
+    assert!(!test.is_drawn("status line"));
+}
+
+#[gpui::test]
 fn plugins_run_while_their_settings_are_open(cx: &mut TestAppContext) {
     use usrdeck_core::ipc::PluginKind;
     let mut test = open(cx);

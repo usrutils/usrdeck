@@ -178,6 +178,10 @@ impl Input {
         cx.notify();
     }
 
+    pub fn is_wrong(&self) -> bool {
+        self.error
+    }
+
     /// Shows the text as wrong until the next edit.
     pub fn set_error(&mut self, error: bool, cx: &mut Context<Self>) {
         self.error = error;

@@ -98,7 +98,7 @@ pub(super) fn usrdeck_logo(theme: Theme) -> &'static Arc<Image> {
 }
 
 /// Before the control, so all controls end at the same edge. Below the name there is no such edge.
-fn with_reset(control: impl IntoElement, back: Stateful<Div>, narrow: bool) -> Div {
+pub(super) fn with_reset(control: impl IntoElement, back: Stateful<Div>, narrow: bool) -> Div {
     div()
         .when(narrow, |row| row.flex_row_reverse())
         .flex()
@@ -696,6 +696,7 @@ impl Editor {
             parts.push(self.picture_rates(daemon, narrow, theme, cx));
             parts.push(self.effects(daemon, narrow, theme, cx));
             parts.push(self.time_signal(daemon, narrow, theme, cx));
+            parts.extend(self.standby_settings(narrow, theme, cx));
             parts.push(self.fonts(daemon, theme, cx));
             parts.push(self.units(daemon, narrow, theme, cx));
         }
@@ -868,7 +869,7 @@ impl Editor {
         settings_panel(rows, theme).into_any_element()
     }
 
-    fn deck_id(&self) -> Option<String> {
+    pub(super) fn deck_id(&self) -> Option<String> {
         let deck = self.status.as_ref()?.deck.as_ref()?;
         Some(deck.id.clone())
     }

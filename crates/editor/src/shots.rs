@@ -520,6 +520,40 @@ fn end_shots() {
     }
 }
 
+/// The settings of the standby, and what the window says meanwhile.
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn standby_shots() {
+    use usrdeck_core::standby::StandbyShows;
+    for (theme, width) in [("dark", 1180.), ("light", 1180.), ("light", 760.)] {
+        let mut shots = Shots::new(theme, width, 1900.);
+        shots.name += "-standby";
+        shots.act(|this, _, cx| {
+            this.open_settings(Category::Deck, cx);
+            this.change_daemon(
+                |settings| {
+                    settings.standby = Default::default();
+                    settings.standby.on = true;
+                    settings.standby.minutes = 42;
+                    settings.standby.shows = StandbyShows::Profile;
+                },
+                cx,
+            );
+        });
+        shots.settle(20);
+        shots.take("settings");
+        shots.act(|this, _, cx| {
+            this.change_daemon(|settings| settings.standby = Default::default(), cx);
+            this.toggle_settings(cx);
+            this.turn_standby(true);
+        });
+        shots.settle(20);
+        shots.take("note");
+        shots.act(|this, _, _| this.turn_standby(false));
+        shots.settle(20);
+    }
+}
+
 /// The list of plugins with options, a question and permissions.
 #[test]
 #[ignore = "needs a simulated deck, see above"]
