@@ -233,7 +233,7 @@ impl Kind {
     ) -> Result<Option<Order>, String> {
         let now = state.voice.as_ref();
         let now = now.ok_or("Discord has not told its settings yet")?;
-        let mute = || voice(json!({"mute": !now.mute}));
+        let mute = || voice(now.microphone(now.is_silent()));
         let deafen = || voice(json!({"deaf": !now.deaf}));
         // How many steps up or down, or None for the main thing that a press does.
         let steps = match (press, text(settings, "press", "mute")) {
@@ -369,7 +369,7 @@ impl Kind {
             return;
         };
         match self {
-            Self::Mute if now.mute => {
+            Self::Mute if now.is_silent() => {
                 pen.state("microphone-slash", DANGER, name, "Muted", DANGER);
             }
             Self::Mute => pen.state(icon, TEXT, name, "On", MUTED),
@@ -398,8 +398,9 @@ impl Kind {
                 pen.state(icon, TEXT, name, below, MUTED);
             }
             Self::Input => {
-                let icon = if now.mute { "microphone-slash" } else { icon };
-                pen.volume(icon, name, now.input, 1.0, now.mute);
+                let is_off = now.is_silent();
+                let icon = if is_off { "microphone-slash" } else { icon };
+                pen.volume(icon, name, now.input, 1.0, is_off);
             }
             Self::Output => {
                 let icon = if now.deaf { "speaker-slash" } else { icon };
@@ -520,15 +521,28 @@ mod tests {
     fn a_press_turns_the_true_state_around() {
         let set = "SET_VOICE_SETTINGS";
         for is_on in [false, true] {
-            let state = state(is_on, is_on);
+            let state = state(is_on, false);
             let press = |kind| act(kind, Value::Null, Press::Down, &state);
             let mute = Some((set, json!({"mute": !is_on})));
-            let deafen = Some((set, json!({"deaf": !is_on})));
+            let deafen = Some((set, json!({"deaf": true})));
             assert_eq!(press(Kind::Mute), mute);
             assert_eq!(press(Kind::Input), mute);
             assert_eq!(press(Kind::Call), mute);
             assert_eq!(press(Kind::Deafen), deafen);
             assert_eq!(press(Kind::Output), deafen);
+        }
+        // The microphone is off as well then, whatever its own switch says.
+        for mute in [false, true] {
+            let state = state(mute, true);
+            let press = |kind| act(kind, Value::Null, Press::Down, &state);
+            let both = Some((set, json!({"mute": false, "deaf": false})));
+            assert_eq!(press(Kind::Mute), both);
+            assert_eq!(press(Kind::Input), both);
+            assert_eq!(press(Kind::Call), both);
+            // Only the sound comes back, and the microphone is as it was before.
+            let sound = Some((set, json!({"deaf": false})));
+            assert_eq!(press(Kind::Deafen), sound);
+            assert_eq!(press(Kind::Output), sound);
         }
         let nothing = State::default();
         let blind = Kind::Mute.act(&Value::Null, Press::Down, 0, &nothing, None);

@@ -130,7 +130,7 @@ impl Engine {
         json!({
             "connected": is_connected,
             "problem": (!is_connected).then(|| self.trouble()),
-            "muted": voice.map(|voice| voice.mute),
+            "muted": voice.map(Voice::is_silent),
             "deafened": voice.map(|voice| voice.deaf),
             "channel": channel,
         })
@@ -146,7 +146,12 @@ impl Engine {
             on.ok_or_else(|| format!("{name} takes true or false"))
         };
         Ok(match name {
-            "mute" => Some(("SET_VOICE_SETTINGS", json!({"mute": on()?}))),
+            "mute" => {
+                let on = !on()?;
+                let voice = self.state.voice.as_ref();
+                let settings = voice.map_or_else(|| json!({"mute": !on}), |v| v.microphone(on));
+                Some(("SET_VOICE_SETTINGS", settings))
+            }
             "deafen" => Some(("SET_VOICE_SETTINGS", json!({"deaf": on()?}))),
             "join" => {
                 let id = with.as_str().or(with["id"].as_str()).unwrap_or_default();

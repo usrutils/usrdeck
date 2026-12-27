@@ -10,7 +10,7 @@ usrdeck can mute you in Discord, change volumes and show who is in your voice ch
 | Action | |
 |---|---|
 | Voice channel | A widget with the channel, the people in it and who speaks. Tap the icons at the right to mute or deafen yourself. A dial changes the call volume |
-| Mute | Turns your microphone in Discord off and on |
+| Mute | Turns your microphone in Discord off and on. While you are deafened it is off, and a press turns on both the microphone and the sound |
 | Deafen | Turns the sound of the call off and on |
 | Microphone volume | Turn for the volume in Discord, press to mute |
 | Call volume | Turn for the volume in Discord, up to 200 %, press to deafen |
@@ -79,7 +79,7 @@ discord.on("change", show);
 | | |
 |---|---|
 | `state()` | `connected`, `problem` as a text, `muted`, `deafened`, and `channel` with `id`, `name` and `people`. `null` stands for something that Discord has not told |
-| `mute(true)`, `deafen(true)` | `false` turns it off again |
+| `mute(true)`, `deafen(true)` | `false` turns it off again. `muted` is also true while you are deafened, and `mute(false)` ends both |
 | `join(id)` | Goes into a voice channel. `join({ id, move: true })` leaves another one for it. In Discord, turn on the developer mode to copy the id of a channel |
 | `leave()` | |
 | `on("change", run)` | Gets the state after a change |

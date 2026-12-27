@@ -3,7 +3,7 @@
 
 //! What Discord last said about the voice settings and the call. Nothing in here is a guess.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[derive(Clone, PartialEq)]
 pub struct Voice {
@@ -31,6 +31,20 @@ impl Voice {
             input: part(&data["input"]["volume"])?,
             output: part(&data["output"]["volume"])?,
         })
+    }
+
+    /// Whether nobody hears the user. Somebody who is deafened is not heard either.
+    pub fn is_silent(&self) -> bool {
+        self.mute || self.deaf
+    }
+
+    /// The settings that turn the microphone on or off. On also ends deafening, as in Discord.
+    pub fn microphone(&self, on: bool) -> Value {
+        if on && self.deaf {
+            json!({"mute": false, "deaf": false})
+        } else {
+            json!({"mute": !on})
+        }
     }
 }
 

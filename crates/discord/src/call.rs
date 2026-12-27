@@ -32,7 +32,7 @@ pub fn draw(pen: &mut Pen, has_people: bool, state: &State, now: &Voice) {
         let (name, color) = if is_off { (off, DANGER) } else { (on, TEXT) };
         pen.icon(area(x + 12.0, y + 8.0, 28.0, 28.0), name, color);
     };
-    icon(4.0, "microphone", "microphone-slash", now.mute);
+    icon(4.0, "microphone", "microphone-slash", now.is_silent());
     icon(52.0, "headphones", "speaker-slash", now.deaf);
     let room = x - 20.0;
     // Below this no name can be read.
