@@ -24,12 +24,26 @@ This is a widget for the touch strip. It shows more when it is wider:
 | Tap the progress bar | Go to that place in the track |
 | Swipe left, swipe right | Next track, previous track |
 | Turn the linked dial | Volume of the player |
-| Press the linked dial | Play or pause |
+| Press the linked dial | Play or pause, when you let go |
+| Hold the linked dial down and turn it | Move in the track |
 
 While you turn the dial, the bar shows the volume, with the percent at its end. Three seconds after the last turn it goes back to the track.
 
+## Move in the track
+
+Hold the dial down and turn it. The bar gets a mark at the new place and shows it as `1:23 / 3:45`. Each step is five seconds, and quick turns go further. It never goes before the start, and it stops three seconds before the end, so the next track does not start by accident. This works while the player pauses, too. When you let go after a turn, nothing else happens.
+
+A crossed-out circle appears for a moment when you cannot move in what plays, such as an ad or a live stream.
+
+To move without holding the dial, set **Turning the dial** to "Place in the track".
+
+## Settings of the widget
+
 | Setting | |
 |---|---|
+| Turning the dial | Changes the volume, goes to the next or previous track, or moves in the track |
+| Turning it while pressed | Under Advanced. Moves in the track, or does the same as without pressing |
+| Seconds for each step | Under Advanced, for moving in the track. 5 at first |
 | Animate song changes | The next title slides in and the covers fade into each other. When you go back, it comes from the other side. Off unless you turn it on |
 | Long names | Scroll moves titles that are too long from right to left. Shorten cuts them, and Smaller makes the letters smaller |
 | Progress | A bar, the background, a pie or nothing |
@@ -51,7 +65,7 @@ Only the bar can be tapped to go to a place in the track. With the background, a
 | Shuffle | Green when it is on |
 | Repeat | From off to all tracks to one track |
 | Volume of the player | The volume in Spotify, not the one of the system |
-| Cover | Only the cover. A press plays or pauses, a dial changes the volume |
+| Cover | Only the cover. A press plays or pauses. A dial linked to it changes the volume, and moves in the track while you hold it down. The new place is on the cover then |
 
 ## Other players
 
@@ -74,7 +88,7 @@ usrdeck.on("keydown", () => spotify.toggle());
 | `state()` | `title`, `artist`, `album`, `is_playing`, `position` and `length` in seconds, `volume` from 0 to 1, `shuffle`, `repeat` (`off`, `all` or `one`). `null` when Spotify is not running |
 | `cover()` | A `data:` address, or `null` |
 | `play()`, `pause()`, `toggle()`, `next()`, `previous()` | They fail when Spotify is not running. They do not start it |
-| `seek(30)` | Seconds from the start |
+| `seek(30)` | Seconds from the start. Fails for ads and live streams |
 | `volume(0.5)`, `shuffle(true)`, `repeat("all")` | |
 | `on("change", run)` | Gets the state after a change or a jump, but not every second |
 
