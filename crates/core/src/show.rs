@@ -83,6 +83,8 @@ pub enum ChangeKind {
     Cover,
     /// One space after the other fades, from the top left.
     KeyByKey,
+    /// What both slides have moves, grows and changes its color. Everything else fades.
+    Morph,
 }
 
 impl Stretch {

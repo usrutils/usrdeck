@@ -121,7 +121,7 @@ When somebody changes the same profile in the window at the same moment, `usrdec
 | `slide picture SLIDESHOW SLIDE [PICTURE]` | A picture over all its places. Without one it is taken away |
 | `slide delete SLIDESHOW SLIDE` | |
 
-`--change` takes `none`, `fade`, `slide-left`, `slide-right`, `slide-up`, `slide-down`, `cover` and `key-by-key`. With `--every 0` the slides change only by hand.
+`--change` takes `none`, `fade`, `slide-left`, `slide-right`, `slide-up`, `slide-down`, `cover`, `key-by-key` and `morph`. With `--every 0` the slides change only by hand.
 
 `item` commands take `--slideshow` and `--slide` to work on a slide:
 

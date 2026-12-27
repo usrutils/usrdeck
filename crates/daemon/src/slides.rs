@@ -213,7 +213,7 @@ impl Turn {
         };
         match (self.change.kind, self.is_back) {
             (ChangeKind::None, _) => to.clone(),
-            (ChangeKind::Fade, _) => {
+            (ChangeKind::Fade | ChangeKind::Morph, _) => {
                 let mut frame = self.from.clone();
                 blend(&mut frame, to, eased);
                 frame

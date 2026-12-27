@@ -27,7 +27,7 @@
           "keys": [1],
           "strip": null,
           "every": 5,
-          "change": { "kind": "fade", "ms": 300 },
+          "change": { "kind": "morph", "ms": 300 },
           "slides": [
             { "keys": {}, "strip": [], "picture": null },
             { "keys": {}, "strip": [], "picture": null, "stay": 20 }

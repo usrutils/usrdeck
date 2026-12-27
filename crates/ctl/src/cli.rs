@@ -990,6 +990,7 @@ impl ChangeName {
             ChangeKind::SlideDown => "slide-down",
             ChangeKind::Cover => "cover",
             ChangeKind::KeyByKey => "key-by-key",
+            ChangeKind::Morph => "morph",
         }
     }
 }
@@ -1005,6 +1006,7 @@ impl ValueEnum for ChangeName {
             ChangeName(ChangeKind::SlideDown),
             ChangeName(ChangeKind::Cover),
             ChangeName(ChangeKind::KeyByKey),
+            ChangeName(ChangeKind::Morph),
         ];
         &ALL
     }
