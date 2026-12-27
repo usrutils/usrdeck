@@ -28,9 +28,19 @@ use std::time::Duration;
 
 use gpui::App;
 
-const HELP: &str = "usrdeck, the editor for stream controllers
+const HELP: &str = "\
+Opens the window of usrdeck, to set up stream controllers.
 
-Usage: usrdeck [--help | --version]";
+Usage: usrdeck [OPTIONS]
+
+Options:
+  -h, --help     Show this help
+  -V, --version  Show the version
+
+To control usrdeck from a terminal or a script, use usrdeckctl:
+  usrdeckctl --help      Show all commands
+  usrdeckctl status      Show the deck and the open profile
+  usrdeckctl page next   Go to the next page";
 
 /// The last changes have to reach the daemon before the program ends.
 const LAST_WORDS: Duration = Duration::from_millis(150);
@@ -48,6 +58,7 @@ fn main() {
         }
         Some(other) => {
             eprintln!("usrdeck: unknown option {other}. Try usrdeck --help");
+            eprintln!("Commands are for usrdeckctl. Try usrdeckctl --help");
             std::process::exit(2);
         }
     }
