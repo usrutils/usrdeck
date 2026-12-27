@@ -37,6 +37,8 @@ A crossed-out circle appears for a moment when you cannot move in what plays, su
 
 To move without holding the dial, set **Turning the dial** to "Place in the track".
 
+If you give the widget an action of your own for turning it while pressed, that one runs instead.
+
 ## Settings of the widget
 
 | Setting | |

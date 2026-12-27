@@ -111,6 +111,7 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
         settings,
     );
     now.width = 400;
+    now.turns_pressed = true;
     let button = |id: &str, title: &str, icon: &str| Suggestion {
         action: format!("{NAME}/{id}"),
         settings: Value::Null,
@@ -122,8 +123,17 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
         right: button("next", "Next", "skip-forward"),
         is_on: true,
     });
-    let mut cover = dial_fields();
-    cover.push(drift());
+    let mut cover_fields = dial_fields();
+    cover_fields.push(drift());
+    let mut cover = action(
+        "cover",
+        "Cover",
+        "vinyl-record",
+        fields::PICTURES,
+        "Shows the cover. Press to play or pause. A dial changes the volume. Turned while pressed, it moves in the track.",
+        cover_fields,
+    );
+    cover.turns_pressed = true;
     let presses = [("up", "Louder"), ("down", "Quieter")];
     vec![
         now,
@@ -178,14 +188,7 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
             "The volume in the player, not the one of the system",
             level_fields(&presses),
         ),
-        action(
-            "cover",
-            "Cover",
-            "vinyl-record",
-            fields::PICTURES,
-            "Shows the cover. Press to play or pause. A dial changes the volume. Turned while pressed, it moves in the track.",
-            cover,
-        ),
+        cover,
     ]
 }
 
@@ -1021,6 +1024,14 @@ mod tests {
 
     fn item() -> String {
         "a".into()
+    }
+
+    #[test]
+    fn the_daemon_knows_who_uses_pressed_turns() {
+        let infos = infos(&Known::default());
+        let with = infos.iter().filter(|info| info.turns_pressed);
+        let with: Vec<_> = with.map(|info| info.id.as_str()).collect();
+        assert_eq!(with, ["spotify/now", "spotify/cover"]);
     }
 
     #[test]
