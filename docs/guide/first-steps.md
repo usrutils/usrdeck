@@ -66,4 +66,4 @@ Shortcut, text and media key type through a virtual keyboard of the Linux kernel
 | ++alt++ and arrows | Move what is selected |
 | ++ctrl+t++, ++ctrl+tab++ | New page, next page |
 
-**Settings > Shortcuts** has the whole list.
+**Settings > Shortcuts** has the whole list, and there you can [change them](../customize/keys.md).
