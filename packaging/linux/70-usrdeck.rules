@@ -5,3 +5,7 @@
 # The number has to be below 73, where the system reads the uaccess tag.
 
 ACTION!="remove", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0fd9", TAG+="uaccess"
+
+# Shortcut, text and media keys type through a virtual keyboard. This lets every program of the
+# user at the screen type keys. The kernel module is loaded when somebody opens the device.
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"

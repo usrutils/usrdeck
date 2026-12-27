@@ -13,6 +13,8 @@ ExecStart=/usr/bin/usrdeckd
 Restart=on-failure
 RestartSec=2
 TimeoutStopSec=10
+# Programs that a key has started stay open. The daemon ends its plugins itself.
+KillMode=process
 
 [Install]
 WantedBy=graphical-session.target
