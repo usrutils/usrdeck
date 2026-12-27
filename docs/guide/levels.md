@@ -35,9 +35,14 @@ It shows one of these values:
 | Processor | How busy it is |
 | Memory, Memory by size | How much is in use |
 | Temperature of the processor | |
+| Graphics card | How busy it is |
+| Graphics memory, Graphics memory by size | How much is in use (VRAM) |
+| Temperature of the graphics card | |
 | Download, Upload | All network devices together. A full chart is the most of the last time |
 
 **Processor, memory and temperature** shows these three together. usrdeck reads only the values that are shown.
+
+The values of the graphics card work with AMD (driver `amdgpu`) and with NVIDIA and its own driver. Other cards do not report them and show a dash. With several cards it is the one with the most memory. usrdeck does not wake up a card that sleeps, as in many laptops, and shows a dash until something else uses it.
 
 ### Several in turn
 

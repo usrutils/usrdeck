@@ -44,6 +44,16 @@ declare namespace Usrdeck {
     memory_all: number | null;
     /** Degrees Celsius. */
     temperature: number | null;
+    /** Percent. The five values of the graphics card are `null` if it does not report them. */
+    gpu: number | null;
+    /** Percent. */
+    vram: number | null;
+    /** Bytes. */
+    vram_used: number | null;
+    /** Bytes. */
+    vram_all: number | null;
+    /** Degrees Celsius. */
+    gpu_temperature: number | null;
     /** Bytes per second. */
     download: number | null;
     /** Bytes per second. */

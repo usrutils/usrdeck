@@ -6640,6 +6640,7 @@ dependencies = [
  "evdev",
  "futures-lite",
  "jiff 1.1.1",
+ "libloading",
  "png",
  "pulseaudio",
  "rustix",

@@ -67,7 +67,7 @@ Choose a new `id` for every call. With `item`, a plugin calls for one of its ite
 |---|---|---|---|
 | `look` | | | `accent`, `font`, `units` and `locale`, to look like the rest of the deck |
 | `icon` | `name`, such as `ph-bold:heart` | | The icon as SVG text |
-| `system` | | `system` | `cpu` and `memory` in percent, `memory_used` and `memory_all` in bytes, `temperature` in °C, `download` and `upload` in bytes per second. `null` if unknown |
+| `system` | | `system` | `cpu` and `memory` in percent, `memory_used` and `memory_all` in bytes, `temperature` in °C, `gpu` and `vram` in percent, `vram_used` and `vram_all` in bytes, `gpu_temperature` in °C, `download` and `upload` in bytes per second. `null` if unknown |
 | `player` | | `player` | `player`, `title`, `artist`, `album`, `is_playing`, `position` and `length` in seconds, `volume` from 0 to 1, `cover` as a `data:` address. `null` without a player |
 | `player-do` | `do`: `toggle`, `next`, `previous`, or `seek` with `to` in seconds | `player` | |
 | `sound` | | `sound` | `outputs` and `inputs`, each with `id`, `name`, `level`, `muted` and `is_default` |

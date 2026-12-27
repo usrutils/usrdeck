@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! Processor, memory, temperature and network, from the files of the kernel. It reads only what
-//! it shows.
+//! Processor, memory, temperature, graphics card and network. It reads only what it shows.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -14,6 +13,7 @@ use usrdeck_core::draw::Area;
 use usrdeck_core::show::ChangeKind;
 use usrdeck_core::units::{Data, Temperature, Units};
 
+use super::gpu::Gpu;
 use super::{Action, Context, Now};
 use crate::change;
 use crate::dress::{self, Level, Progress, Shows};
@@ -31,15 +31,23 @@ enum What {
     Memory,
     Used,
     Heat,
+    Gpu,
+    Vram,
+    VramUsed,
+    GpuHeat,
     Download,
     Upload,
 }
 
-const ALL: [What; 6] = [
+const ALL: [What; 10] = [
     What::Cpu,
     What::Memory,
     What::Used,
     What::Heat,
+    What::Gpu,
+    What::Vram,
+    What::VramUsed,
+    What::GpuHeat,
     What::Download,
     What::Upload,
 ];
@@ -53,6 +61,10 @@ impl What {
             Self::Memory => "memory",
             Self::Used => "used",
             Self::Heat => "temperature",
+            Self::Gpu => "gpu",
+            Self::Vram => "vram",
+            Self::VramUsed => "vram-used",
+            Self::GpuHeat => "gpu-temperature",
             Self::Download => "download",
             Self::Upload => "upload",
         }
@@ -64,6 +76,10 @@ impl What {
             Self::Memory => "Memory",
             Self::Used => "Memory by size",
             Self::Heat => "Temperature of the processor",
+            Self::Gpu => "Graphics card",
+            Self::Vram => "Graphics memory",
+            Self::VramUsed => "Graphics memory by size",
+            Self::GpuHeat => "Temperature of the graphics card",
             Self::Download => "Download",
             Self::Upload => "Upload",
         }
@@ -74,6 +90,9 @@ impl What {
             Self::Cpu => "CPU",
             Self::Memory | Self::Used => "Memory",
             Self::Heat => "Heat",
+            Self::Gpu => "GPU",
+            Self::Vram | Self::VramUsed => "VRAM",
+            Self::GpuHeat => "GPU heat",
             Self::Download => "Down",
             Self::Upload => "Up",
         }
@@ -82,8 +101,9 @@ impl What {
     fn icon(self) -> &'static str {
         match self {
             Self::Cpu => "cpu",
-            Self::Memory | Self::Used => "memory",
-            Self::Heat => "thermometer-simple",
+            Self::Memory | Self::Used | Self::Vram | Self::VramUsed => "memory",
+            Self::Heat | Self::GpuHeat => "thermometer-simple",
+            Self::Gpu => "graphics-card",
             Self::Download => "arrow-down",
             Self::Upload => "arrow-up",
         }
@@ -91,6 +111,13 @@ impl What {
 
     fn is_traffic(self) -> bool {
         matches!(self, Self::Download | Self::Upload)
+    }
+
+    fn is_of_gpu(self) -> bool {
+        matches!(
+            self,
+            Self::Gpu | Self::Vram | Self::VramUsed | Self::GpuHeat
+        )
     }
 }
 
@@ -151,11 +178,14 @@ pub struct Monitor {
     times: Option<Times>,
     traffic: Option<Traffic>,
     sensor: Option<PathBuf>,
+    gpu: Option<Gpu>,
     /// The last readings of what is shown. Without a value the computer does not tell it.
     history: HashMap<What, VecDeque<f32>>,
     now: HashMap<What, f32>,
     /// All memory in bytes.
     memory: f32,
+    /// The same of the graphics card.
+    vram: f32,
     unit: bool,
 
     /// Which of several is open.
@@ -210,9 +240,11 @@ impl Monitor {
             times: None,
             traffic: None,
             sensor: None,
+            gpu: None,
             history: HashMap::new(),
             now: HashMap::new(),
             memory: 0.0,
+            vram: 0.0,
             unit: true,
             open: 0,
             since: Duration::ZERO,
@@ -248,6 +280,16 @@ impl Monitor {
             let heat = self.sensor.as_ref().and_then(read);
             found.extend(heat.map(|heat| (What::Heat, heat / 1000.0)));
         }
+        if let Some(gpu) = &self.gpu {
+            let reading = gpu.read();
+            found.extend(reading.load.map(|load| (What::Gpu, load)));
+            found.extend(reading.heat.map(|heat| (What::GpuHeat, heat)));
+            if let Some((used, all)) = reading.memory {
+                self.vram = all;
+                found.insert(What::Vram, used / all);
+                found.insert(What::VramUsed, used);
+            }
+        }
         if has(What::Download) || has(What::Upload) {
             let (down, up) = traffic(&file("/proc/net/dev"), |name| {
                 // Bridges and tunnels would count the same bytes again.
@@ -277,9 +319,10 @@ impl Monitor {
     /// From nothing to full.
     fn part(&self, what: What, value: f32) -> f32 {
         match what {
-            What::Cpu | What::Memory => value,
+            What::Cpu | What::Memory | What::Gpu | What::Vram => value,
             What::Used => value / self.memory.max(1.0),
-            What::Heat => warmth(value),
+            What::VramUsed => value / self.vram.max(1.0),
+            What::Heat | What::GpuHeat => warmth(value),
             // Nobody knows how fast the network can be, so it is the most of the last time.
             What::Download | What::Upload => {
                 let most = self.history.get(&what).into_iter().flatten();
@@ -292,8 +335,10 @@ impl Monitor {
         let now = self.now.get(&what).copied();
         let (value, unit) = match (now, what) {
             (None, _) => ("-".into(), ""),
-            (Some(part), What::Cpu | What::Memory) => (format!("{:.0}", part * 100.0), "%"),
-            (Some(value), What::Used) => bytes(value, units),
+            (Some(part), What::Cpu | What::Memory | What::Gpu | What::Vram) => {
+                (format!("{:.0}", part * 100.0), "%")
+            }
+            (Some(value), What::Used | What::VramUsed) => bytes(value, units),
             (Some(value), What::Download | What::Upload) => {
                 // Single bytes would only flicker.
                 let step = if units.data == Data::Gb {
@@ -303,7 +348,7 @@ impl Monitor {
                 };
                 bytes(value.max(step), units)
             }
-            (Some(degrees), What::Heat) => match units.temperature {
+            (Some(degrees), What::Heat | What::GpuHeat) => match units.temperature {
                 Temperature::Fahrenheit => (format!("{:.0}", degrees * 1.8 + 32.0), "°F"),
                 _ => (format!("{degrees:.0}"), "°C"),
             },
@@ -409,6 +454,7 @@ impl Readings {
         let mut monitor = Monitor::new();
         monitor.what = ALL.into();
         monitor.sensor = find_sensor(Path::new("/sys/class/hwmon"));
+        monitor.gpu = Gpu::find();
         Self {
             monitor,
             start: Instant::now(),
@@ -433,12 +479,18 @@ impl Readings {
             value.map(|value| (value * factor * 10.0).round() / 10.0)
         };
         let memory = value(What::Used, 1.0).map(|_| f64::from(self.monitor.memory));
+        let vram = value(What::VramUsed, 1.0).map(|_| f64::from(self.monitor.vram));
         serde_json::json!({
             "cpu": value(What::Cpu, 100.0),
             "memory": value(What::Memory, 100.0),
             "memory_used": value(What::Used, 1.0),
             "memory_all": memory,
             "temperature": value(What::Heat, 1.0),
+            "gpu": value(What::Gpu, 100.0),
+            "vram": value(What::Vram, 100.0),
+            "vram_used": value(What::VramUsed, 1.0),
+            "vram_all": vram,
+            "gpu_temperature": value(What::GpuHeat, 1.0),
             "download": value(What::Download, 1.0),
             "upload": value(What::Upload, 1.0),
         })
@@ -497,6 +549,11 @@ impl Action for Monitor {
         } else {
             None
         };
+        if !self.what.iter().any(|what| what.is_of_gpu()) {
+            self.gpu = None;
+        } else if self.gpu.is_none() {
+            self.gpu = Gpu::find();
+        }
         self.due = None;
         let now = Now::get().boot;
         self.since = now;
@@ -798,11 +855,16 @@ mod tests {
         let mut monitor = Monitor::new();
         monitor.settings(settings);
         monitor.memory = 1.1e12;
+        monitor.vram = 1.1e11;
         for (what, value) in [
             (What::Cpu, 1.0),
             (What::Memory, 1.0),
             (What::Used, 1.05e12),
             (What::Heat, 101.0),
+            (What::Gpu, 1.0),
+            (What::Vram, 1.0),
+            (What::VramUsed, 1.05e11),
+            (What::GpuHeat, 101.0),
             (What::Download, 900.0e6),
             (What::Upload, 1.2e3),
         ] {
@@ -815,7 +877,16 @@ mod tests {
 
     #[test]
     fn every_view_fits() {
-        let what = ["cpu", "used", "temperature", "download", "all"];
+        let what = [
+            "cpu",
+            "used",
+            "temperature",
+            "gpu",
+            "vram-used",
+            "gpu-temperature",
+            "download",
+            "all",
+        ];
         for what in what {
             for progress in ["bar", "pie", "background"] {
                 for label in ["both", "icon", "text"] {
@@ -844,6 +915,7 @@ mod tests {
                             if own && what != "all" {
                                 assert_eq!(text.contains("ph-bold:heart"), text.contains("Icon"));
                                 assert!(!text.contains("CPU") && !text.contains("\"Heat"));
+                                assert!(!text.contains("GPU") && !text.contains("VRAM"));
                             }
                             let file = format!("monitor-{what}-{progress}-{label}-{own}");
                             save(&drawing, &file, width, height);
@@ -901,6 +973,7 @@ mod tests {
         let mut monitor = Monitor::new();
         monitor.settings(&json!({"what": "memory"}));
         assert!(monitor.times.is_none() && monitor.traffic.is_none() && monitor.sensor.is_none());
+        assert!(monitor.gpu.is_none());
         assert!(monitor.now.contains_key(&What::Memory));
     }
 

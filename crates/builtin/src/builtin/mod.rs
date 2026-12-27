@@ -8,6 +8,7 @@ mod alarm;
 mod clock;
 mod deck;
 mod equalizer;
+mod gpu;
 mod keyboard;
 mod layout;
 pub mod monitor;
