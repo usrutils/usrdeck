@@ -6,6 +6,7 @@
 
 mod programs;
 mod time;
+mod window;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -27,6 +28,7 @@ use crate::player::state::{Players, base};
 use crate::worker::{Event, Out, Worker, number, text};
 use programs::{Programs, Wanted};
 use time::Hours;
+use window::{Eye, Front};
 
 const NAME: &str = "when";
 /// Between two looks at things that do not tell by themselves.
@@ -63,10 +65,13 @@ const DAYS: [(&str, &str); 10] = [
 enum Own {
     News(News),
     Sound(Option<Sound>),
+    Front(Front),
 }
 
 enum Kind {
     Program(Wanted),
+    /// The window in front belongs to it.
+    Window(Wanted),
     /// The name of a player, or `any`.
     Plays(String),
     OutputMuted,
@@ -130,6 +135,15 @@ fn infos(players: &Known) -> Vec<ConditionInfo> {
             "app-window",
             "{program} is open",
             "Compares the names of all running programs every 2 seconds. No window has to be there.",
+            vec![fields::program("program", "Program", "firefox", false)],
+        ),
+        condition(
+            "window",
+            "Window in front",
+            "Computer",
+            "app-window",
+            "{program} is in front",
+            "Looks only at the program of the active window, never at titles. KDE Plasma gets a small script for it while this is on an open page.",
             vec![fields::program("program", "Program", "firefox", false)],
         ),
         condition(
@@ -209,9 +223,14 @@ fn infos(players: &Known) -> Vec<ConditionInfo> {
 
 fn kind_of(condition: &str, settings: &Value) -> Result<Kind, String> {
     Ok(match condition.strip_prefix("when/").unwrap_or_default() {
-        "program" => {
+        name @ ("program" | "window") => {
             let wanted = Wanted::new(text(settings, "program", ""));
-            Kind::Program(wanted.ok_or("no program is chosen yet")?)
+            let wanted = wanted.ok_or("no program is chosen yet")?;
+            if name == "window" {
+                Kind::Window(wanted)
+            } else {
+                Kind::Program(wanted)
+            }
         }
         "playing" => Kind::Plays(text(settings, "player", "any").into()),
         "output-muted" => Kind::OutputMuted,
@@ -264,6 +283,8 @@ struct Watcher {
     link: Option<Link>,
     /// Some(None): there is no sound server.
     sound: Option<Option<Sound>>,
+    eye: Option<Eye>,
+    front: Option<Front>,
 }
 
 /// Does nothing until the daemon wants to know something.
@@ -284,6 +305,8 @@ pub fn start(outbox: Outbox) -> Box<dyn Provider> {
             players: Players::default(),
             link: None,
             sound: None,
+            eye: None,
+            front: None,
         };
         watcher.run(&inbox);
     }))
@@ -292,6 +315,7 @@ pub fn start(outbox: Outbox) -> Box<dyn Provider> {
 impl Watcher {
     fn run(mut self, inbox: &Receiver<Event<Own>>) {
         self.offer();
+        window::kwin::clean();
         loop {
             let event = match self.next() {
                 Some(next) => {
@@ -315,6 +339,7 @@ impl Watcher {
                 }
             }
             self.connect();
+            self.open_eye();
             self.look();
             self.answer();
         }
@@ -401,6 +426,7 @@ impl Watcher {
                 self.players.hear(news, Instant::now());
             }
             Own::Sound(sound) => self.sound = Some(sound),
+            Own::Front(front) => self.front = Some(front),
         }
     }
 
@@ -424,6 +450,18 @@ impl Watcher {
             self.link = Some(audio::connect(move |sound| {
                 events.send(Event::Own(Own::Sound(sound))).is_ok()
             }));
+        }
+    }
+
+    fn open_eye(&mut self) {
+        if !self.has(|kind| matches!(kind, Kind::Window(_))) {
+            self.eye = None;
+            self.front = None;
+        } else if self.eye.is_none() {
+            // It may be from the last time.
+            self.front = None;
+            let events = self.events.clone();
+            self.eye = Eye::open(move |front| events.send(Event::Own(Own::Front(front))).is_ok());
         }
     }
 
@@ -474,6 +512,10 @@ impl Watcher {
     fn test(&self, kind: &Kind, was_true: bool, levels: Option<&Value>) -> Option<Answer> {
         match kind {
             Kind::Program(wanted) => known(self.programs.as_ref()?.is_open(wanted)),
+            Kind::Window(wanted) => match self.front.as_ref()? {
+                Ok(names) => known(names.iter().any(|name| name == wanted.name())),
+                Err(why) => unknown(why),
+            },
             Kind::File(path) => known(Path::exists(path)),
             Kind::Time(hours) => known(hours.is_now(ZonedDateTime::now().datetime())),
             Kind::Plays(name) => {

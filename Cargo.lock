@@ -6651,6 +6651,9 @@ dependencies = [
  "ureq",
  "usrdeck-core",
  "usrdeck-render",
+ "wayland-client",
+ "wayland-protocols-wlr",
+ "x11rb",
  "xkbcommon 0.9.0",
  "zbus 6.9.0",
 ]

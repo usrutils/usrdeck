@@ -43,7 +43,7 @@ pub struct Programs {
 }
 
 /// The last part of a path in small letters.
-fn base(text: &str) -> String {
+pub fn base(text: &str) -> String {
     let name = text.trim_matches(['"', '\'']).trim_end_matches('/');
     name.rsplit('/').next().unwrap_or(name).to_lowercase()
 }
@@ -78,6 +78,10 @@ impl Wanted {
             folder: file.and_then(|file| own_folder(&file)),
         })
         .filter(|wanted| !wanted.name.is_empty())
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     fn is(&self, process: &Process) -> bool {
@@ -189,7 +193,11 @@ impl Programs {
     }
 
     pub fn is_open(&self, wanted: &Wanted) -> bool {
-        self.running.values().any(|process| wanted.is(process))
+        self.running.iter().any(|(number, process)| {
+            // One that has ended stays in the list without a command line until its parent looks.
+            let line = || fs::read(self.root.join(format!("{number}/cmdline")));
+            wanted.is(process) && line().is_ok_and(|line| !line.is_empty())
+        })
     }
 }
 
@@ -296,8 +304,17 @@ mod tests {
                 .contains(&"sleep".into())
         );
         child.kill().unwrap();
-        programs.look();
-        // It has ended, but nobody took notice of it yet.
+        // It ends a moment later.
+        let start = std::time::Instant::now();
+        let mut alone = programs.running.remove(&child.id()).into_iter();
+        programs.running.clear();
+        programs
+            .running
+            .extend(alone.by_ref().map(|own| (child.id(), own)));
+        while programs.is_open(&named("sleep")) {
+            assert!(start.elapsed() < Duration::from_secs(5));
+        }
+        // Nobody took notice of its end yet.
         for _ in 0..AGAIN {
             programs.look();
         }
