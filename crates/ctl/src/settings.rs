@@ -5,7 +5,7 @@
 //! are here without a change.
 
 use serde_json::{Map, Value};
-use usrdeck_core::ipc::{Call, RATES, Settings};
+use usrdeck_core::ipc::{Call, RATES, SLOW_RATES, Settings};
 
 use crate::cli::{Cli, SettingsCommand};
 use crate::client::Client;
@@ -60,6 +60,10 @@ fn check(settings: &Settings) -> Result<(), String> {
     if !RATES.contains(&settings.pictures_per_second) {
         let rates = RATES.map(|rate| rate.to_string()).join(", ");
         return Err(format!("pictures_per_second takes {rates}"));
+    }
+    if !SLOW_RATES.contains(&settings.slow_rate) {
+        let rates = SLOW_RATES.map(|rate| rate.to_string()).join(", ");
+        return Err(format!("slow_rate takes {rates}"));
     }
     if !(20..=100).contains(&settings.busy_limit) {
         return Err("busy_limit takes 20 to 100".into());
@@ -187,6 +191,8 @@ mod tests {
         assert_eq!(set("busy_limit", "70").unwrap().busy_limit, 70);
         assert!(set("busy_limit", "5").is_err());
         assert!(set("busy_limit", "x").is_err());
+        assert_eq!(set("slow-rate", "10").unwrap().slow_rate, 10);
+        assert!(set("slow_rate", "0").is_err());
         let decks = set("decks.AB1.font", "Inter").unwrap().decks;
         assert_eq!(decks["AB1"].font.as_deref(), Some("Inter"));
         assert!(known("nothing").is_err());

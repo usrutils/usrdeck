@@ -41,8 +41,7 @@ use usrdeck_core::deck::{DeckDetails, DeckStatus};
 use usrdeck_core::draw::Drawing;
 use usrdeck_core::grant::CodeState;
 use usrdeck_core::ipc::{
-    Call, Event as Told, Input, Message, Outcome, Part, PluginInfo, Request, SLOW_RATE, Settings,
-    Status,
+    Call, Event as Told, Input, Message, Outcome, Part, PluginInfo, Request, Settings, Status,
 };
 use usrdeck_core::model::{DeckInfo, Gesture, Look, Page, Profile};
 use usrdeck_core::provider::{Command, FromProvider, Provider, ToProvider};

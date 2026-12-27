@@ -7,7 +7,7 @@ use std::path::Path;
 
 use usrdeck_core::file::Problem;
 use usrdeck_core::file::kinds::SETTINGS;
-use usrdeck_core::ipc::{RATES, Settings};
+use usrdeck_core::ipc::{RATES, SLOW_RATES, Settings};
 
 use crate::store::keep_aside;
 
@@ -57,6 +57,13 @@ pub fn check(settings: &Settings) -> Result<(), String> {
         let rates = RATES.map(|rate| rate.to_string()).join(", ");
         return Err(format!("{rate} pictures per second is not one of {rates}"));
     }
+    let slow = settings.slow_rate;
+    if !SLOW_RATES.contains(&slow) {
+        let rates = SLOW_RATES.map(|rate| rate.to_string()).join(", ");
+        return Err(format!(
+            "{slow} pictures per second when busy is not one of {rates}"
+        ));
+    }
     if !LIMITS.contains(&settings.busy_limit) {
         return Err(format!(
             "{} % is not a limit from {} to {} %",
@@ -88,6 +95,9 @@ fn repair(settings: &mut Settings) {
     }
     if !LIMITS.contains(&settings.busy_limit) {
         settings.busy_limit = good.busy_limit;
+    }
+    if !SLOW_RATES.contains(&settings.slow_rate) {
+        settings.slow_rate = good.slow_rate;
     }
     if check(settings).is_err() {
         settings.font = None;
@@ -142,7 +152,8 @@ mod tests {
     fn a_wrong_value_does_not_cost_the_others() {
         let folder = Folder::new();
         let path = folder.0.join("daemon.json");
-        let text = r#"{"tray":false,"pictures_per_second":25,"busy_limit":5,"font":"Hack"}"#;
+        let text =
+            r#"{"tray":false,"pictures_per_second":25,"busy_limit":5,"slow_rate":0,"font":"Hack"}"#;
         fs::write(&path, text).unwrap();
         let expected = Settings {
             tray: false,
@@ -157,6 +168,8 @@ mod tests {
         };
         assert!(wrong(|settings| settings.pictures_per_second = 0));
         assert!(wrong(|settings| settings.busy_limit = 101));
+        assert!(wrong(|settings| settings.slow_rate = 0));
+        assert!(!wrong(|settings| settings.slow_rate = 20));
         assert!(wrong(|settings| settings.font = Some(" ".into())));
         assert!(!wrong(|settings| settings.busy_limit = 20));
     }

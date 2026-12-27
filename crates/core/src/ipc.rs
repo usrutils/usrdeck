@@ -180,10 +180,12 @@ pub struct Settings {
     pub font: Option<String>,
     /// The most pictures of a key or the strip in a second, one of `RATES`.
     pub pictures_per_second: u8,
-    /// Only `SLOW_RATE` pictures while the processor is busier than `busy_limit`.
+    /// Only `slow_rate` pictures while the processor is busier than `busy_limit`.
     pub slow_when_busy: bool,
     /// In percent, from 20 to 100.
     pub busy_limit: u8,
+    /// Like `pictures_per_second`, one of `SLOW_RATES`. More than there changes nothing.
+    pub slow_rate: u8,
     /// By serial number, only of decks that have settings of their own.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub decks: BTreeMap<String, DeckSettings>,
@@ -191,8 +193,8 @@ pub struct Settings {
 
 /// What to offer for `Settings::pictures_per_second`.
 pub const RATES: [u8; 5] = [10, 15, 20, 30, 60];
-/// While the computer is busy.
-pub const SLOW_RATE: u8 = 5;
+/// What to offer for `Settings::slow_rate`.
+pub const SLOW_RATES: [u8; 5] = [2, 5, 10, 15, 20];
 
 impl Default for Settings {
     fn default() -> Self {
@@ -205,6 +207,7 @@ impl Default for Settings {
             pictures_per_second: 30,
             slow_when_busy: false,
             busy_limit: 80,
+            slow_rate: 5,
             decks: BTreeMap::new(),
         }
     }

@@ -1321,12 +1321,14 @@ fn settings_of_the_daemon_go_there_and_back(cx: &mut TestAppContext) {
     assert!(!test.is_drawn("limit 60"));
     test.click("slow when busy");
     test.click("limit 60");
+    test.click("slow rate 10");
     test.click("Temperature °F");
     let expected = DaemonSettings {
         tray: false,
         pictures_per_second: 10,
         slow_when_busy: true,
         busy_limit: 60,
+        slow_rate: 10,
         units: usrdeck_core::units::Units {
             temperature: usrdeck_core::units::Temperature::Fahrenheit,
             ..Default::default()
@@ -1334,7 +1336,12 @@ fn settings_of_the_daemon_go_there_and_back(cx: &mut TestAppContext) {
         ..default.clone()
     };
     assert_eq!(saved(&mut test).last(), Some(&expected));
-    for name in ["reset rate", "reset limit", "reset Temperature"] {
+    for name in [
+        "reset rate",
+        "reset limit",
+        "reset slow rate",
+        "reset Temperature",
+    ] {
         test.click(name);
     }
     let expected = DaemonSettings {

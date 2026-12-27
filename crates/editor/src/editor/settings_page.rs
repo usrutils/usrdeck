@@ -11,7 +11,7 @@ use gpui::{
 };
 use usrdeck_core::crash;
 use usrdeck_core::deck::DeckSettings;
-use usrdeck_core::ipc::{RATES, SLOW_RATE};
+use usrdeck_core::ipc::{RATES, SLOW_RATES};
 use usrdeck_core::units::{Data, Distance, Rain, Temperature, Units, Wind};
 use usrdeck_core::version::version;
 
@@ -745,13 +745,40 @@ impl Editor {
         rows.push(
             setting(
                 "Fewer pictures when the computer is busy",
-                format!("Then at most {SLOW_RATE} per second"),
+                "Leaves more of the processor to other programs",
                 theme,
             )
             .child(slow)
             .into_any_element(),
         );
         if slows {
+            let slow = daemon.slow_rate;
+            let slower = segments("slow rates", theme).children(SLOW_RATES.map(|value| {
+                segment(value.to_string(), value == slow, theme)
+                    .debug_selector(|| format!("slow rate {value}"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.change_daemon(|settings| settings.slow_rate = value, cx);
+                    }))
+            }));
+            let back = reset_slot(
+                "reset slow rate",
+                (slow != default.slow_rate).then(|| default.slow_rate.to_string()),
+                theme,
+                cx.listener(|this, _, _, cx| {
+                    let rate = DaemonSettings::default().slow_rate;
+                    this.change_daemon(|settings| settings.slow_rate = rate, cx);
+                }),
+            );
+            rows.push(
+                wide_setting(
+                    "Pictures per second when busy",
+                    "Never more than when it is not busy",
+                    with_reset(slower, back, narrow),
+                    narrow,
+                    theme,
+                )
+                .into_any_element(),
+            );
             let current = daemon.busy_limit;
             let mut limits = vec![50, 60, 70, 80, 90];
             // Written by hand or by a plugin.

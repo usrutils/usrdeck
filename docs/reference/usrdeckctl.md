@@ -162,6 +162,7 @@ usrdeckctl item add strip0 spotify/now --slideshow Home --slide 2
 ```sh
 usrdeckctl settings set units.temperature celsius
 usrdeckctl settings set slow_when_busy on
+usrdeckctl settings set slow_rate 10
 ```
 
 ### Plugins and code

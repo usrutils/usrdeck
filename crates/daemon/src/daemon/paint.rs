@@ -79,7 +79,7 @@ impl Daemon {
     pub(super) fn rate(&self) -> u8 {
         let wanted = self.settings.pictures_per_second;
         if self.busy.is_slow() {
-            wanted.min(SLOW_RATE)
+            wanted.min(self.settings.slow_rate)
         } else {
             wanted
         }
