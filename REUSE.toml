@@ -158,4 +158,4 @@ SPDX-License-Identifier = "Apache-2.0"
 [[annotations]]
 path = "crates/plugins/src/custom/start.*"
 SPDX-FileCopyrightText = "2026 Arne K."
-SPDX-License-Identifier = "EUPL-1.2"
+SPDX-License-Identifier = "CC0-1.0"

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Arne K.
-# SPDX-License-Identifier: EUPL-1.2
+# SPDX-License-Identifier: CC0-1.0
 
 """Rolls dice on keys, and for pages that ask with usrdeck.plugins.dice.roll(6)."""
 

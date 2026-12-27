@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Arne K.
-# SPDX-License-Identifier: EUPL-1.2
+# SPDX-License-Identifier: CC0-1.0
 
 """Counts presses and turns. The count is a setting, so it is still there tomorrow."""
 

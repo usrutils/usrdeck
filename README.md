@@ -82,7 +82,7 @@ Elgato and Stream Deck are trademarks of their owners, and so are Spotify and Di
 
 ## License
 
-usrdeck is licensed under the [European Union Public Licence v1.2](LICENSE) (EUPL-1.2), also available [in German](LICENSE.de). The documentation is under [CC BY-NC 4.0](LICENSES/CC-BY-NC-4.0.txt).
+usrdeck is licensed under the [European Union Public Licence v1.2](LICENSE) (EUPL-1.2), also available [in German](LICENSE.de). The documentation is under [CC BY-NC 4.0](LICENSES/CC-BY-NC-4.0.txt), and the example plugins and widgets are under [CC0 1.0](LICENSES/CC0-1.0.txt).
 
 The usrdeck name and the logo files are **not** covered by the EUPL: all rights reserved, see [LicenseRef-usrdeck-Brand](LICENSES/LicenseRef-usrdeck-Brand.txt). Forks must use their own name and logo. The icon packs and the fonts Hack and DejaVu Sans keep their own licenses, listed in [REUSE.toml](REUSE.toml).
 
