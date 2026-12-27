@@ -250,7 +250,7 @@ impl Editor {
         let select = div()
             .id("item effect")
             .debug_selector(|| "select effect".into())
-            .h(px(34.))
+            .h(px(super::inspector::ROW))
             .min_w(px(150.))
             .pl(px(12.))
             .pr(px(10.))
