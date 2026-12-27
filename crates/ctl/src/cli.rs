@@ -845,7 +845,8 @@ pub enum PluginCommand {
         #[arg(add = complete::plugins())]
         plugin: String,
     },
-    /// Take away a plugin that comes with usrdeck. Items of it stay, but do nothing
+    /// Take away a plugin that comes with usrdeck, with its folder. Items of it stay, but do
+    /// nothing
     Remove {
         #[arg(add = complete::plugins())]
         plugin: String,
@@ -853,7 +854,8 @@ pub enum PluginCommand {
         #[arg(long)]
         yes: bool,
     },
-    /// Bring back a plugin that was removed
+    /// Bring back a plugin that was removed, or its own files when they were changed. The changed
+    /// folder is kept with the ending .old
     Add {
         #[arg(add = complete::plugins())]
         plugin: String,

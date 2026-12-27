@@ -9,9 +9,11 @@ use std::path::{Path, PathBuf};
 
 use usrdeck_core::ipc::PluginKind;
 
+use crate::own::Own;
+
 const MAX_ID: usize = 100;
-/// Names of the providers that belong to usrdeck.
-const TAKEN: [&str; 6] = ["builtin", "discord", "openxlr", "spotify", "usrdeck", "web"];
+/// Names of the providers that belong to usrdeck, besides the plugins that come with it.
+const TAKEN: [&str; 3] = ["builtin", "usrdeck", "web"];
 
 pub struct Found {
     pub id: String,
@@ -42,8 +44,9 @@ fn kind_of(name: &str) -> Option<(&str, PluginKind)> {
         .find_map(|(ending, kind)| Some((name.strip_suffix(ending)?, kind)))
 }
 
-/// All plugins by name. A missing folder has none.
-pub fn find(folder: &Path) -> Vec<Found> {
+/// All plugins by name. A missing folder has none. The folders of `own` are left out, and nobody
+/// else can have their names.
+pub fn find(folder: &Path, own: &[Own]) -> Vec<Found> {
     let Ok(items) = fs::read_dir(folder) else {
         return Vec::new();
     };
@@ -54,6 +57,9 @@ pub fn find(folder: &Path) -> Vec<Found> {
             let name = item.file_name();
             let name = name.to_string_lossy();
             let (id, kind) = kind_of(&name)?;
+            if own.iter().any(|own| own.folder_name() == name) {
+                return None;
+            }
             Some(Found {
                 id: id.into(),
                 folder: item.path(),
@@ -66,7 +72,8 @@ pub fn find(folder: &Path) -> Vec<Found> {
     let mut seen = HashSet::new();
     for plugin in &mut found {
         plugin.problem = check_id(&plugin.id).err().or_else(|| {
-            let is_free = !TAKEN.contains(&plugin.id.as_str()) && seen.insert(plugin.id.clone());
+            let is_taken = |id: &str| TAKEN.contains(&id) || own.iter().any(|own| own.id == id);
+            let is_free = !is_taken(&plugin.id) && seen.insert(plugin.id.clone());
             (!is_free).then(|| format!("The name {} is taken", plugin.id))
         });
     }

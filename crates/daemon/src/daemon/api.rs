@@ -501,6 +501,9 @@ impl Daemon {
         if info.removed {
             return Err(format!("the plugin {} is removed", info.name));
         }
+        if info.changed {
+            return Err(format!("the plugin {} is off", info.name));
+        }
         if !is_running {
             return Err(format!("the plugin {} is not running", info.name));
         }

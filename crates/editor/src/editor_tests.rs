@@ -1906,6 +1906,7 @@ fn plugin(id: &str, kind: usrdeck_core::ipc::PluginKind) -> PluginInfo {
         running: true,
         problem: None,
         removed: false,
+        changed: false,
         options: None,
         wants: Vec::new(),
         granted: None,

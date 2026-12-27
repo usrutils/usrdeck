@@ -3,6 +3,7 @@
 
 //! Joins the renderer and the plugin host to the daemon.
 
+use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use image::{Rgba, RgbaImage};
@@ -11,7 +12,7 @@ use usrdeck_core::draw::Drawing;
 use usrdeck_core::ipc::PluginInfo;
 use usrdeck_core::model::{DeckInfo, Look};
 use usrdeck_core::provider::{Outbox, Provider};
-use usrdeck_plugins::Host;
+use usrdeck_plugins::{Host, Own};
 use usrdeck_render::Renderer;
 
 use crate::daemon::{self, Painter};
@@ -46,9 +47,9 @@ impl Painter for Pixels {
 pub struct Plugins(Host);
 
 impl Plugins {
-    pub fn start(outbox: Outbox) -> Self {
+    pub fn start(outbox: Outbox, own: Vec<Own>, removed: BTreeSet<String>) -> Self {
         // The daemon tells it about the deck as soon as there is one.
-        Self(Host::start(outbox, None))
+        Self(Host::start(outbox, None, own, removed))
     }
 }
 
@@ -76,6 +77,18 @@ impl daemon::Plugins for Plugins {
 
     fn reload(&mut self) {
         self.0.reload();
+    }
+
+    fn remove(&mut self, id: &str) -> Result<(), String> {
+        self.0.remove(id)
+    }
+
+    fn restore(&mut self, id: &str) -> Result<(), String> {
+        self.0.restore(id)
+    }
+
+    fn look_at(&mut self, ids: BTreeSet<String>) {
+        self.0.look_at(ids);
     }
 
     fn stop(&mut self) {

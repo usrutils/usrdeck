@@ -535,6 +535,7 @@ fn plugin_shots() {
         running: true,
         problem: None,
         removed: false,
+        changed: false,
         options: None,
         wants: Vec::new(),
         granted: None,

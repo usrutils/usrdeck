@@ -1,0 +1,7 @@
+<!--
+SPDX-FileCopyrightText: 2026 Arne K.
+SPDX-License-Identifier: EUPL-1.2
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M9 17.5V5l11-2v12.5M9 9l11-2M9 17.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 15.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/>
+</svg>

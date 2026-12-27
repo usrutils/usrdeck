@@ -7,6 +7,7 @@
 // Not every test needs all of it.
 #![allow(dead_code)]
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -18,7 +19,7 @@ use usrdeck_core::action::Place;
 use usrdeck_core::draw::Drawing;
 use usrdeck_core::model::DeckInfo;
 use usrdeck_core::provider::{FromProvider, Provider, ToProvider};
-use usrdeck_plugins::Host;
+use usrdeck_plugins::{Host, Own};
 
 pub const SOON: Duration = Duration::from_secs(20);
 
@@ -48,6 +49,11 @@ pub fn write(path: PathBuf, text: &str) {
 
 impl Bench {
     pub fn start(home: PathBuf) -> Self {
+        Self::start_with(home, Vec::new())
+    }
+
+    /// `own` come with usrdeck.
+    pub fn start_with(home: PathBuf, own: Vec<Own>) -> Self {
         let deck = DeckInfo {
             id: "TEST1".into(),
             name: "Test deck".into(),
@@ -60,7 +66,7 @@ impl Bench {
             simulated: true,
         };
         let (outbox, inbox) = channel();
-        let mut host = Host::start(outbox, Some(deck));
+        let mut host = Host::start(outbox, Some(deck), own, BTreeSet::new());
         let providers = host.take_providers();
         Self {
             home,

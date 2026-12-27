@@ -172,6 +172,8 @@ pub struct Engine {
     options: Options,
     /// Only somebody has spoken, which changes no names and no settings.
     is_quiet: bool,
+    /// Discord keeps a setting only as long as the connection is there.
+    is_busy: bool,
     pages: Pages,
 }
 
@@ -219,6 +221,7 @@ impl Engine {
             listed: None,
             options: Options::default(),
             is_quiet: false,
+            is_busy: false,
             pages: Pages::default(),
         }
     }
@@ -314,6 +317,7 @@ impl Engine {
         self.phase = Phase::Off;
         self.retry = None;
         self.refreshed = false;
+        self.set_busy(false);
         self.let_pages_go();
         self.asked.clear();
         self.state = State::default();
@@ -323,6 +327,12 @@ impl Engine {
         self.listed = None;
         for item in self.items.values_mut() {
             item.settle();
+        }
+    }
+
+    fn set_busy(&mut self, is_on: bool) {
+        if std::mem::replace(&mut self.is_busy, is_on) != is_on {
+            self.out.send(FromProvider::Busy { is_on });
         }
     }
 
@@ -354,6 +364,12 @@ impl Engine {
         };
         let sent = self.link.as_mut().map(|link| link.send(&message));
         if matches!(sent, Some(Ok(()))) {
+            // From here on the end of the connection would undo something, see the top of this
+            // crate. It could turn on a microphone.
+            let command = message["cmd"].as_str().unwrap_or_default();
+            if command.starts_with("SET_") {
+                self.set_busy(true);
+            }
             self.asked.insert(self.requests, (what, now + wait));
         } else if sent.is_some() {
             self.lost(SILENT, now);

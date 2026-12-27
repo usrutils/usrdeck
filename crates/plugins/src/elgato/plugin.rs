@@ -186,7 +186,7 @@ impl Plugin {
                 }) => self.open_page(item, &action, settings),
                 Ok(Event::Deck(deck)) => self.set_deck(deck),
                 Ok(Event::Stop) | Err(RecvTimeoutError::Disconnected) => break,
-                Ok(Event::Heard(..)) | Err(RecvTimeoutError::Timeout) => {}
+                Ok(Event::Heard(..) | Event::Looked(_)) | Err(RecvTimeoutError::Timeout) => {}
             }
             let now = Instant::now();
             if self.connect_until.is_some_and(|until| until <= now) {
@@ -310,13 +310,13 @@ impl Plugin {
         self.id.clear();
         self.connect_until = None;
         self.run += 1;
-        self.shared.set_running(false);
     }
 
     fn stop(&mut self) {
         self.idle_at = None;
         self.retry_at = None;
         self.forget_program();
+        self.shared.set_running(false);
         if let Some(program) = self.program.take() {
             program.stop();
         }
@@ -324,7 +324,7 @@ impl Plugin {
 
     fn broke(&mut self, problem: &str, ran: Duration) {
         self.forget_program();
-        self.shared.set_problem(Some(problem.into()));
+        self.shared.set_broken(problem);
         let pause = self.pauses.next(ran);
         if self.is_needed() {
             self.retry_at = Some(Instant::now() + pause);

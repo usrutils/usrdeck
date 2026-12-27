@@ -10,7 +10,7 @@ use serde_json::Value;
 use usrdeck_core::action::{ActionInfo, Place};
 use usrdeck_core::deck::{DeckDetails, DeckStatus};
 use usrdeck_core::grant::{CodeState, Permission};
-use usrdeck_core::ipc::{Event, Input, PluginInfo, Status};
+use usrdeck_core::ipc::{Event, Input, PluginInfo, PluginKind, Status};
 use usrdeck_core::model::{Gesture, Item, Link, Page, Profile, Widget};
 use usrdeck_core::show::Show;
 use usrdeck_core::stats::{Statistics, meters};
@@ -454,14 +454,17 @@ pub fn plugins(plugins: &[PluginInfo]) -> String {
     let lines = plugins.iter().map(|plugin| {
         let state = match &plugin.problem {
             _ if plugin.removed => "removed",
+            _ if plugin.changed => "off, because its files were changed. See plugin add",
             Some(problem) => problem.as_str(),
             None if plugin.running => "running",
             None => "stopped",
         };
-        format!(
-            "{} {} ({}): {state}",
-            plugin.name, plugin.version, plugin.id
-        )
+        let origin = match plugin.kind {
+            PluginKind::BuiltIn => ", comes with usrdeck",
+            _ => "",
+        };
+        let (name, version, id) = (&plugin.name, &plugin.version, &plugin.id);
+        format!("{name} {version} ({id}{origin}): {state}")
     });
     lines.collect::<Vec<_>>().join("\n")
 }

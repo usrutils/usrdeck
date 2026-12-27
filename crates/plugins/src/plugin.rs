@@ -26,6 +26,8 @@ pub enum Event {
     Socket(String, Told),
     /// The window of a settings page is gone.
     PageEnded(String),
+    /// Whether the user has the settings of the plugin open.
+    Looked(bool),
     OpenPage {
         item: String,
         action: String,
@@ -62,15 +64,36 @@ impl Shared {
         self.lock().clone()
     }
 
+    fn change(&self, change: impl FnOnce(&mut PluginInfo)) {
+        let is_new = {
+            let mut info = self.lock();
+            let old = (info.running, info.problem.clone());
+            change(&mut info);
+            old != (info.running, info.problem.clone())
+        };
+        if is_new {
+            self.send(FromProvider::Listed);
+        }
+    }
+
     pub fn set_running(&self, running: bool) {
-        self.lock().running = running;
+        self.change(|info| info.running = running);
     }
 
     pub fn set_problem(&self, problem: Option<String>) {
         if let Some(problem) = &problem {
             self.log.add(&format!("usrdeck: {problem}"));
         }
-        self.lock().problem = problem;
+        self.change(|info| info.problem = problem);
+    }
+
+    /// It does not run any more. In one step, so that nobody sees an older problem with it.
+    pub fn set_broken(&self, problem: &str) {
+        self.log.add(&format!("usrdeck: {problem}"));
+        self.change(|info| {
+            info.running = false;
+            info.problem = Some(problem.into());
+        });
     }
 
     pub fn send(&self, message: FromProvider) {

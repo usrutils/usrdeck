@@ -6,11 +6,13 @@
 use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::Path;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 use usrdeck_core::action::ActionInfo;
 use usrdeck_core::grant::{CodeState, Permission, SubjectKind};
-use usrdeck_core::ipc::{Call, PluginInfo};
+use usrdeck_core::ipc::{Call, PluginInfo, PluginKind};
 
 use crate::cli::{Cli, CodeCommand, CodePart, Pair, PluginCommand, Where};
 use crate::client::Client;
@@ -20,12 +22,30 @@ use crate::values::value;
 use crate::{Problem, done, json, print, words};
 
 const CUSTOM: &str = "web/custom";
+/// How long a plugin may take until it runs, and then until it has said how it is.
+const STARTING: Duration = Duration::from_secs(1);
+const ANSWERING: Duration = Duration::from_millis(200);
 
 pub fn plugin(cli: &Cli, client: &mut Client, command: &PluginCommand) -> Result<(), Problem> {
     let named = |client: &mut Client, name: &str| -> Result<PluginInfo, Problem> {
         let all: Vec<PluginInfo> = client.get(Call::Plugins)?;
         let found = find(&all, name, "plugin", |plugin| (&plugin.id, &plugin.name))?;
         Ok(found.clone())
+    };
+    // One that comes with usrdeck may not run now. It starts and says how it is.
+    let awake = |client: &mut Client, name: &str| -> Result<PluginInfo, Problem> {
+        let info = named(client, name)?;
+        if info.kind != PluginKind::BuiltIn || info.running || info.removed || info.changed {
+            return Ok(info);
+        }
+        let ids = vec![info.id];
+        let _: Value = client.get(Call::LookAtPlugins { ids })?;
+        let start = Instant::now();
+        while !named(client, name)?.running && start.elapsed() < STARTING {
+            sleep(ANSWERING / 10);
+        }
+        sleep(ANSWERING);
+        named(client, name)
     };
     match command {
         PluginCommand::List => {
@@ -49,17 +69,17 @@ pub fn plugin(cli: &Cli, client: &mut Client, command: &PluginCommand) -> Result
             done(cli, client, Call::AddPlugin { id })
         }
         PluginCommand::Show { plugin } => {
-            let info = named(client, plugin)?;
+            let info = awake(client, plugin)?;
             print(cli, &json(&info)?, &words::plugin(&info))
         }
         PluginCommand::Set { plugin, options } => {
-            let info = named(client, plugin)?;
+            let info = awake(client, plugin)?;
             let values = option_values(&info, options)?;
             let id = info.id;
             done(cli, client, Call::SetPluginOptions { id, values })
         }
         PluginCommand::Press { plugin, button } => {
-            let info = named(client, plugin)?;
+            let info = awake(client, plugin)?;
             let buttons = info.options.map(|options| options.buttons);
             let buttons = buttons.unwrap_or_default();
             if buttons.is_empty() {

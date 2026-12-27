@@ -32,6 +32,8 @@ pub const STATE: Kind = Kind::new(1, &[several_decks]);
 pub const GRANTS: Kind = Kind::new(1, &[|_| Err("it has no format".into())]).private();
 /// `plugins.json`, about the plugins that come with usrdeck.
 pub const BUNDLED: Kind = Kind::new(1, &[same]);
+/// `plugin-folders.json`: what is in the folders that usrdeck wrote for them.
+pub const FOLDERS: Kind = Kind::new(1, &[same]);
 /// What a plugin for Stream Deck keeps for itself, see `Values`. It can have passwords in it.
 pub const PLUGIN: Kind = Kind::new(1, &[into_values]).with_free_names().private();
 /// What the page of a widget keeps for itself, see `Values`.
@@ -158,6 +160,12 @@ mod tests {
     fn bundled_plugins() {
         let kept: Value = old(&BUNDLED, "plugins-0.json");
         assert_eq!(kept["removed"][0], "spotify");
+    }
+
+    #[test]
+    fn folders_of_plugins() {
+        let folders: Value = old(&FOLDERS, "plugin-folders-1.json");
+        assert_eq!(folders["written"]["spotify"], "0011");
     }
 
     #[test]

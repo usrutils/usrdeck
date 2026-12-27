@@ -68,7 +68,8 @@ fn nothing_is_left() {
     assert!(running.into_iter().all(is_running));
     // The host alone, as when the daemon does not stop the providers.
     bench.host.stop();
-    assert!(!running.into_iter().any(is_running));
+    // The signal was sent, but a busy system may take a moment to end the child.
+    until("the end", || !running.into_iter().any(is_running));
     drop(bench);
 
     let home = home("crash");

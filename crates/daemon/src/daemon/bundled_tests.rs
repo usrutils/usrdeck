@@ -7,14 +7,13 @@ use std::sync::mpsc::sync_channel;
 use std::sync::{LazyLock, Mutex};
 
 use serde_json::json;
-use usrdeck_builtin::Bundled;
 use usrdeck_core::provider::{Options, Outbox};
 
-use super::code_tests::{Plain, Three};
+use super::code_tests::{Four, Plain};
 use super::*;
 use crate::testing::Folder;
 
-/// `Bundled::start` is a plain function, so what the plugin hears goes here.
+/// What the plugin hears.
 static HEARD: LazyLock<Mutex<Vec<ToProvider>>> = LazyLock::new(Mutex::default);
 
 struct Radio;
@@ -33,7 +32,7 @@ impl Provider for Radio {
 
 fn start(folder: &Folder) -> Daemon {
     let (events, _) = sync_channel(256);
-    let (mailbox, outbox): (Mailbox, Outbox) = Mailbox::start(|| {}).unwrap();
+    let (mailbox, _): (Mailbox, Outbox) = Mailbox::start(|| {}).unwrap();
     let file = |name: &str| folder.0.join(name);
     let paths = Paths {
         profiles: file("profiles"),
@@ -44,7 +43,9 @@ fn start(folder: &Folder) -> Daemon {
         pictures: None,
     };
     let decks = Decks::start(Vec::<usrdeck_device::Simulated>::new(), |_| {});
-    let plugins = Box::new(Three { new: Vec::new() });
+    let kept = file("plugins.json");
+    let is_removed = removed_plugins(&kept).contains("radio");
+    let plugins = Box::new(Four::new(is_removed, || Box::new(Radio)));
     let mut daemon = Daemon::new(
         paths,
         events,
@@ -55,13 +56,8 @@ fn start(folder: &Folder) -> Daemon {
         None,
     )
     .unwrap();
-    let radio = Bundled {
-        id: "radio",
-        name: "Radio",
-        apis: &[("tune", "Changes the station")],
-        start: |_| Box::new(Radio),
-    };
-    daemon.add_bundled(vec![radio], outbox, file("plugins.json"));
+    daemon.keep_options(kept);
+    daemon.add_plugins();
     daemon
 }
 

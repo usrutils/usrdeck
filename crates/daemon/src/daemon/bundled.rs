@@ -1,20 +1,18 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! Plugins that come with usrdeck. The user can remove them and add them again, and what they
-//! have to set for themselves is kept here.
+//! Plugins that come with usrdeck. The plugin host runs them and knows them by their folders. What
+//! they have to set for themselves is kept here, and which of them the user removed, in case that
+//! the plugin folder is lost.
 
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Map;
-use usrdeck_builtin::Bundled;
 use usrdeck_core::action::{Field, FieldKind};
-use usrdeck_core::api::Api;
 use usrdeck_core::file::kinds::BUNDLED;
 use usrdeck_core::ipc::PluginKind;
-use usrdeck_core::provider::{Options, Outbox};
-use usrdeck_core::version::version;
+use usrdeck_core::provider::Options;
 
 use super::*;
 use crate::settings::report;
@@ -33,12 +31,12 @@ struct Kept {
 
 #[derive(Default)]
 pub struct Bundle {
-    all: Vec<Bundled>,
-    outbox: Option<Outbox>,
     path: PathBuf,
     kept: Kept,
     /// As the plugins sent them, by id.
     options: HashMap<String, Options>,
+    /// Those with a worker, in the order of the lists.
+    running: Vec<String>,
 }
 
 impl Bundle {
@@ -48,8 +46,8 @@ impl Bundle {
             .map_err(|error| format!("cannot save {}: {error}", self.path.display()))
     }
 
-    fn position(&self, id: &str) -> Option<usize> {
-        self.all.iter().position(|one| one.id == id)
+    pub(super) fn is_running(&self, id: &str) -> bool {
+        self.running.iter().any(|one| one == id)
     }
 
     /// The kept values, and defaults for the others.
@@ -57,7 +55,7 @@ impl Bundle {
         let kept = self.kept.options.get(id);
         let values = options.fields.iter().map(|field| {
             let value = kept.and_then(|kept| kept.get(&field.key));
-            let value = value.filter(|value| is_right(field, value));
+            let value = value.filter(|value| is_kept(field, value));
             (field.key.clone(), value.unwrap_or(&field.default).clone())
         });
         values.collect()
@@ -70,11 +68,11 @@ impl Bundle {
     }
 }
 
-fn describe((name, note): &(&str, &str)) -> Api {
-    Api {
-        name: (*name).into(),
-        note: (*note).into(),
-    }
+/// The plugins that the user removed, by the file at `path`.
+pub fn removed_plugins(path: &Path) -> BTreeSet<String> {
+    BUNDLED
+        .load(path)
+        .map_or_else(|_| BTreeSet::new(), |kept: Kept| kept.removed)
 }
 
 fn load(path: &Path) -> Kept {
@@ -98,77 +96,94 @@ fn is_right(field: &Field, value: &Value) -> bool {
     }
 }
 
+/// A choice may be missing only for now, such as before the plugin has asked a server.
+fn is_kept(field: &Field, value: &Value) -> bool {
+    let is_text = |value: &Value| {
+        let text = value.as_str();
+        text.is_some_and(|text| text.chars().count() <= MOST_LETTERS)
+    };
+    matches!(field.kind, FieldKind::Choice { .. }) && is_text(value) || is_right(field, value)
+}
+
+/// It comes with usrdeck and is neither removed nor changed.
+fn is_ours(info: &PluginInfo) -> bool {
+    info.kind == PluginKind::BuiltIn && !info.removed && !info.changed
+}
+
 impl Daemon {
-    /// Starts all that the user did not remove. `path` is the file with what is kept.
-    pub fn add_bundled(&mut self, all: Vec<Bundled>, outbox: Outbox, path: PathBuf) {
-        self.bundle = Bundle {
-            all,
-            outbox: Some(outbox),
-            kept: load(&path),
-            path,
-            options: HashMap::new(),
-        };
-        let ids: Vec<_> = self.bundle.all.iter().map(|one| one.id).collect();
-        for id in ids {
-            if !self.bundle.kept.removed.contains(id) {
-                self.start_bundled(id);
+    /// `path` is the file with what is kept.
+    pub fn keep_options(&mut self, path: PathBuf) {
+        self.bundle.kept = load(&path);
+        self.bundle.path = path;
+        self.note_removed();
+    }
+
+    /// The folders of the plugins count. The file only follows them.
+    fn note_removed(&mut self) {
+        let mut removed = self.bundle.kept.removed.clone();
+        for info in self.plugins.list() {
+            if info.kind != PluginKind::BuiltIn {
+                continue;
+            }
+            if info.removed {
+                removed.insert(info.id);
+            } else {
+                removed.remove(&info.id);
+            }
+        }
+        if removed != self.bundle.kept.removed {
+            self.bundle.kept.removed = removed;
+            if let Err(error) = self.bundle.save() {
+                eprintln!("usrdeckd: {error}");
             }
         }
     }
 
-    fn start_bundled(&mut self, id: &str) {
-        let (Some(ix), Some(outbox)) = (self.bundle.position(id), &self.bundle.outbox) else {
-            return;
-        };
-        let provider = (self.bundle.all[ix].start)(outbox.clone());
-        self.add_providers(vec![provider], false);
-        // Before the first item, see `ToProvider::Options`.
-        let values = self.bundle.kept.options.get(id).cloned();
-        let values = values.unwrap_or_default();
-        self.send_to(id, ToProvider::Options { values });
-        // Keeps their place in the list of actions: after what is always there.
-        let bundle = &self.bundle;
+    /// Takes the new providers of the plugin host.
+    pub(super) fn add_plugins(&mut self) {
+        let list = self.plugins.list();
+        let ours: Vec<String> = list
+            .into_iter()
+            .filter(is_ours)
+            .map(|info| info.id)
+            .collect();
+        for provider in self.plugins.take_providers() {
+            let id = provider.name().to_owned();
+            let is_ours = ours.contains(&id);
+            self.add_providers(vec![provider], !is_ours);
+            if is_ours {
+                // Before the first item, see `ToProvider::Options`.
+                let values = self.bundle.kept.options.get(&id).cloned();
+                let values = values.unwrap_or_default();
+                self.send_to(&id, ToProvider::Options { values });
+            }
+        }
+        // The place in the list of actions: after what is always there.
         self.workers.sort_by_key(|worker| {
-            let place = bundle.position(&worker.name);
+            let place = ours.iter().position(|id| *id == worker.name);
             place.map_or(if worker.is_plugin { usize::MAX } else { 0 }, |ix| ix + 1)
         });
+        self.bundle.running = ours;
+        self.note_removed();
     }
 
-    /// The plugins that come with usrdeck.
-    pub(super) fn list_bundled(&self) -> Vec<PluginInfo> {
-        let all = self.bundle.all.iter().map(|one| {
-            let removed = self.bundle.kept.removed.contains(one.id);
-            let running = self.workers.iter().any(|worker| worker.name == one.id);
-            let has_ended = !removed && !running;
-            PluginInfo {
-                id: one.id.into(),
-                name: one.name.into(),
-                version: version(env!("CARGO_PKG_VERSION")),
-                author: "usrdeck".into(),
-                kind: PluginKind::BuiltIn,
-                running,
-                problem: has_ended.then(|| "It crashed, and is off until the next start".into()),
-                removed,
-                options: self.bundle.full_options(one.id).filter(|_| running),
-                wants: Vec::new(),
-                granted: None,
-                hash: String::new(),
-                apis: one.apis.iter().map(describe).collect(),
-            }
-        });
-        all.collect()
+    pub(super) fn options_of(&self, info: &PluginInfo) -> Option<Options> {
+        if !is_ours(info) {
+            return None;
+        }
+        let mut options = self.bundle.full_options(&info.id)?;
+        if !info.running {
+            // From its last run. The settings are still right, but not how it is.
+            options.status.clear();
+        }
+        Some(options)
     }
 
     pub(super) fn remove_plugin(&mut self, id: &str) -> Result<(), String> {
-        self.check_bundled(id)?;
-        if !self.bundle.kept.removed.insert(id.into()) {
-            return Ok(());
-        }
-        if let Err(error) = self.bundle.save() {
-            self.bundle.kept.removed.remove(id);
-            return Err(error);
-        }
+        self.plugins.remove(id)?;
+        self.note_removed();
         self.bundle.options.remove(id);
+        self.bundle.running.retain(|one| one != id);
         self.api.stopped(id);
         if let Some(ix) = self.workers.iter().position(|worker| worker.name == id) {
             let worker = self.workers.remove(ix);
@@ -183,40 +198,37 @@ impl Daemon {
     }
 
     pub(super) fn add_plugin(&mut self, id: &str) -> Result<(), String> {
-        self.check_bundled(id)?;
-        if !self.bundle.kept.removed.remove(id) {
-            return Ok(());
-        }
-        if let Err(error) = self.bundle.save() {
-            self.bundle.kept.removed.insert(id.into());
-            return Err(error);
-        }
-        self.start_bundled(id);
+        self.plugins.restore(id)?;
+        self.add_plugins();
         self.arrange_all();
         self.tell_plugins();
         Ok(())
     }
 
+    /// Only as long as its folder is right.
     pub(super) fn is_bundled(&self, id: &str) -> bool {
-        self.bundle.position(id).is_some()
+        self.bundle.is_running(id)
     }
 
     fn check_bundled(&self, id: &str) -> Result<(), String> {
-        if self.bundle.position(id).is_some() {
-            return Ok(());
+        let info = self.plugins.list().into_iter().find(|info| info.id == id);
+        match info {
+            Some(info) if info.kind == PluginKind::BuiltIn => Ok(()),
+            Some(info) => Err(format!("{} did not come with usrdeck", info.name)),
+            None => Err(format!("there is no plugin {id}")),
         }
-        let is_folder = self.plugins.list().iter().any(|plugin| plugin.id == id);
-        Err(if is_folder {
-            format!("{id} did not come with usrdeck. Delete its folder in the plugin folder")
-        } else {
-            format!("there is no plugin {id}")
-        })
+    }
+
+    /// One whose settings somebody has open runs, so that it can say how it is.
+    pub(super) fn look_at_plugins(&mut self) {
+        let open = self.connections.values();
+        let ids = open.flat_map(|one| one.looks_at.iter().cloned()).collect();
+        self.plugins.look_at(ids);
     }
 
     /// A plugin says what it has to set.
     pub(super) fn options_from(&mut self, id: &str, options: Options) {
-        let is_running = self.workers.iter().any(|worker| worker.name == id);
-        if self.bundle.position(id).is_none() || !is_running {
+        if !self.is_bundled(id) {
             return;
         }
         let values = self.bundle.values(&options, id);

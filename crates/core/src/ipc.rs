@@ -97,13 +97,19 @@ pub enum Call {
         item: String,
         settings: Value,
     },
-    /// Takes away a plugin that comes with usrdeck, until `AddPlugin`. Items keep what they are,
-    /// and show a placeholder.
+    /// Takes away a plugin that comes with usrdeck and its folder, until `AddPlugin`. Items keep
+    /// what they are, and show a placeholder.
     RemovePlugin {
         id: String,
     },
+    /// Writes the folder again. One that somebody changed is kept with the ending `.old`.
     AddPlugin {
         id: String,
+    },
+    /// The user looks at the settings of these plugins, so they run and say how they are. It
+    /// replaces the list from before, and the end of the connection empties it.
+    LookAtPlugins {
+        ids: Vec<String>,
     },
     /// Changes these settings of a plugin itself, see `PluginInfo::options`.
     SetPluginOptions {
@@ -238,6 +244,10 @@ pub struct PluginInfo {
     /// Only for `PluginKind::BuiltIn`: the user took it away.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub removed: bool,
+    /// Only for `PluginKind::BuiltIn`: somebody changed the files in its folder, so it is off.
+    /// `AddPlugin` puts them back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub changed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<Options>,
     /// What it asks for in its manifest. For a native plugin this is only a statement: it is a
@@ -258,7 +268,7 @@ pub struct PluginInfo {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PluginKind {
-    /// Comes with usrdeck. It can be removed and added again.
+    /// Comes with usrdeck, which knows it by the files in its folder and not by its name.
     BuiltIn,
     Native,
     Elgato,

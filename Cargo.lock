@@ -6817,6 +6817,7 @@ dependencies = [
  "usrdeck-pictures",
  "usrdeck-plugins",
  "usrdeck-render",
+ "usrdeck-weather",
  "zbus 6.9.0",
 ]
 

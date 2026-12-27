@@ -72,6 +72,13 @@ impl Plugins for NoPlugins {
     }
     fn set_deck(&mut self, _: Option<DeckInfo>) {}
     fn reload(&mut self) {}
+    fn remove(&mut self, _: &str) -> Result<(), String> {
+        Err("no plugins".into())
+    }
+    fn restore(&mut self, _: &str) -> Result<(), String> {
+        Err("no plugins".into())
+    }
+    fn look_at(&mut self, _: BTreeSet<String>) {}
     fn stop(&mut self) {}
 }
 

@@ -6,7 +6,8 @@
 //!
 //! Discord puts voice settings back when the program that changed them disconnects. A user who is
 //! muted from the deck would be heard again, so the connection stays when the last item is gone.
-//! It only ends with the provider, with a sign-out, or when Discord ends.
+//! It only ends with the provider, with a sign-out, or when Discord ends. For
+//! the same reason it says that it is busy, so that its process does not end.
 //!
 //! Names of people and channels are shown and never logged. Only those that the user chose for an
 //! item are saved, see `names`.

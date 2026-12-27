@@ -20,6 +20,8 @@ use crate::program::{Heard, Launch, Program, reason};
 
 /// A program ends when nothing of it was on the deck for this long.
 pub const IDLE: Duration = Duration::from_secs(5 * 60);
+/// The same for one that ran only to say which actions it has.
+const LISTED: Duration = Duration::from_secs(5);
 const MAX_TEXT: usize = 300;
 /// Letters in one line of a console.
 const MAX_LINE: usize = 4000;
@@ -30,6 +32,10 @@ pub fn start(plugin: Plugin, shared: Shared) -> (Handle, Sender<Event>) {
     let id = shared.id.clone();
     let mut native = Native {
         shared,
+        is_own: plugin.launch.is_own,
+        is_unlisted: plugin.launch.is_own,
+        is_looked_at: false,
+        is_busy: false,
         launch: plugin.launch,
         is_always_on: plugin.is_always_on,
         is_web: plugin.is_web,
@@ -54,6 +60,9 @@ struct First {
     units: Option<ToProvider>,
     /// What the plugin itself may do.
     own: Option<ToProvider>,
+    options: Option<ToProvider>,
+    /// Somebody listens to what it tells.
+    listened: Option<ToProvider>,
     /// What the pages of items may do.
     items: BTreeMap<String, ToProvider>,
 }
@@ -64,6 +73,10 @@ impl First {
         match message {
             ToProvider::Units(_) => self.units = Some(message.clone()),
             ToProvider::Granted { item: None, .. } => self.own = Some(message.clone()),
+            ToProvider::Options { .. } => self.options = Some(message.clone()),
+            ToProvider::Listened { is_on } => {
+                self.listened = is_on.then(|| message.clone());
+            }
             ToProvider::Granted { item: Some(id), .. } => {
                 self.items.insert(id.clone(), message.clone());
             }
@@ -71,11 +84,24 @@ impl First {
         }
         true
     }
+
+    fn of_plugin(&self) -> impl Iterator<Item = &ToProvider> {
+        let all = [&self.units, &self.own, &self.options, &self.listened];
+        all.into_iter().flatten()
+    }
 }
 
 struct Native {
     shared: Shared,
     launch: Launch,
+    /// It comes with usrdeck.
+    is_own: bool,
+    /// It has not said yet which actions it has. Only the program itself knows them.
+    is_unlisted: bool,
+    /// The user has its settings open.
+    is_looked_at: bool,
+    /// It said that it must go on.
+    is_busy: bool,
     is_always_on: bool,
     is_web: bool,
     has_api: bool,
@@ -95,7 +121,7 @@ struct Native {
 
 impl Native {
     fn work(&mut self, inbox: &Receiver<Event>) {
-        if self.is_always_on {
+        if self.is_needed() {
             self.start();
         }
         loop {
@@ -107,6 +133,13 @@ impl Native {
             match event {
                 Ok(Event::To(message)) => self.tell(message),
                 Ok(Event::Heard(run, heard)) if run == self.run => self.hear(heard),
+                Ok(Event::Looked(is_on)) => {
+                    self.is_looked_at = is_on;
+                    self.rest();
+                    if is_on {
+                        self.wake();
+                    }
+                }
                 Ok(Event::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                 Ok(_) | Err(RecvTimeoutError::Timeout) => {}
             }
@@ -119,6 +152,35 @@ impl Native {
             }
         }
         self.stop();
+    }
+
+    fn is_needed(&self) -> bool {
+        self.is_always_on
+            || self.is_unlisted
+            || self.is_looked_at
+            || self.is_busy
+            || self.first.listened.is_some()
+            || !self.shown.is_empty()
+            || !self.waiting.is_empty()
+    }
+
+    /// Starts it, unless it runs or waits for the end of a pause after a crash.
+    fn wake(&mut self) {
+        if self.program.is_none() && self.retry_at.is_none() {
+            self.start();
+        }
+    }
+
+    /// Lets it end after a while when nothing needs it any more.
+    fn rest(&mut self) {
+        if self.is_needed() {
+            self.idle_at = None;
+            return;
+        }
+        self.retry_at = None;
+        if self.program.is_some() {
+            self.idle_at.get_or_insert_with(|| Instant::now() + IDLE);
+        }
     }
 
     fn start(&mut self) {
@@ -135,8 +197,7 @@ impl Native {
             Ok(program) => {
                 self.program = Some(program);
                 self.shared.set_running(true);
-                let first = [&self.first.units, &self.first.own].into_iter().flatten();
-                let mut messages: Vec<_> = first.cloned().collect();
+                let mut messages: Vec<_> = self.first.of_plugin().cloned().collect();
                 for (id, show) in &self.shown {
                     messages.extend(self.first.items.get(id).cloned());
                     messages.push(show.clone());
@@ -156,6 +217,7 @@ impl Native {
     fn stop(&mut self) {
         self.idle_at = None;
         self.retry_at = None;
+        self.is_busy = false;
         self.run += 1;
         if let Some(program) = self.program.take() {
             program.stop();
@@ -166,10 +228,10 @@ impl Native {
     /// Starts it again after a pause, if something still needs it.
     fn broke(&mut self, problem: &str, ran: Duration) {
         self.run += 1;
-        self.shared.set_running(false);
-        self.shared.set_problem(Some(problem.into()));
+        self.is_busy = false;
+        self.shared.set_broken(problem);
         let pause = self.pauses.next(ran);
-        if self.is_always_on || !self.shown.is_empty() || !self.waiting.is_empty() {
+        if self.is_needed() {
             self.retry_at = Some(Instant::now() + pause);
         }
     }
@@ -193,20 +255,38 @@ impl Native {
     }
 
     fn tell(&mut self, message: ToProvider) {
-        if self.first.keep(&message) && self.program.is_none() {
-            return;
+        if self.first.keep(&message) {
+            self.rest();
+            if self.program.is_none() {
+                // The start sends it.
+                if self.first.listened.is_some() {
+                    self.wake();
+                }
+                return;
+            }
         }
         match &message {
+            // One that comes with usrdeck, with its settings open or a moment ago.
+            ToProvider::Button { .. } => {
+                if !self.is_needed() {
+                    self.idle_at = Some(Instant::now() + IDLE);
+                }
+                if self.program.is_none() {
+                    if self.waiting.len() < MAX_WAITING {
+                        self.waiting.push(message);
+                        self.wake();
+                    }
+                    return;
+                }
+            }
             ToProvider::Ask { id, .. } => {
-                if self.shown.is_empty() && !self.is_always_on {
+                if !self.is_needed() {
                     self.idle_at = Some(Instant::now() + IDLE);
                 }
                 if self.program.is_none() {
                     if self.waiting.len() < MAX_WAITING && self.has_api {
                         self.waiting.push(message);
-                        if self.retry_at.is_none() {
-                            self.start();
-                        }
+                        self.wake();
                     } else {
                         let result = Outcome::Error("The plugin does not answer".into());
                         self.shared.send(FromProvider::Answer { id: *id, result });
@@ -219,9 +299,7 @@ impl Native {
                 self.idle_at = None;
                 if self.program.is_none() {
                     // The start sends it. After a crash it waits for the end of the pause.
-                    if self.retry_at.is_none() {
-                        self.start();
-                    }
+                    self.wake();
                     return;
                 }
             }
@@ -230,10 +308,7 @@ impl Native {
                     return;
                 }
                 self.first.items.remove(item);
-                if self.shown.is_empty() && !self.is_always_on {
-                    self.retry_at = None;
-                    self.idle_at = self.program.is_some().then(|| Instant::now() + IDLE);
-                }
+                self.rest();
             }
             ToProvider::Settings { item, settings } => {
                 let Some(ToProvider::Show { settings: old, .. }) = self.shown.get_mut(item) else {
@@ -296,18 +371,33 @@ impl Native {
             return;
         }
         // It works, so an old problem is over.
-        if matches!(message, FromProvider::Draw { .. }) && self.shared.info().problem.is_some() {
+        let is_good = match message {
+            FromProvider::Draw { .. } => true,
+            FromProvider::Actions { .. } => self.is_own,
+            _ => false,
+        };
+        if is_good && self.shared.info().problem.is_some() {
             self.shared.set_problem(None);
         }
         match &mut message {
             FromProvider::Actions { actions } => {
-                for action in actions.iter_mut() {
+                // The names of the icons of usrdeck are right, and it has no files.
+                for action in actions.iter_mut().filter(|_| !self.is_own) {
                     action.icon = icon(folder, &action.icon).unwrap_or_default();
+                }
+                if std::mem::take(&mut self.is_unlisted) && !self.is_needed() {
+                    self.idle_at = Some(Instant::now() + LISTED);
                 }
                 match check_actions(&self.shared.id, std::mem::take(actions)) {
                     Ok(good) => *actions = good,
                     Err(problem) => return self.shared.set_problem(Some(problem)),
                 }
+            }
+            FromProvider::Draw { .. } | FromProvider::Panel { .. } if self.is_own => {}
+            FromProvider::Options(_) if self.is_own => {}
+            FromProvider::Busy { is_on } => {
+                self.is_busy = self.is_own && *is_on;
+                return self.rest();
             }
             FromProvider::Draw { drawing, .. }
             | FromProvider::Panel {
@@ -345,6 +435,7 @@ impl Native {
             // Pages have no way to use them yet.
             FromProvider::Panel { .. } | FromProvider::Flash { .. } if self.is_web => return,
             FromProvider::Page { .. }
+            | FromProvider::Listed
             | FromProvider::Conditions { .. }
             | FromProvider::State { .. }
             | FromProvider::Options(_)

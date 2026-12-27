@@ -10,7 +10,6 @@ use std::sync::mpsc::{Sender, channel, sync_channel};
 use std::thread::JoinHandle;
 
 use serde_json::json;
-use usrdeck_builtin::Bundled;
 use usrdeck_core::api::{Api as Offer, MOST_OPEN, MOST_PER_SECOND, Topic};
 use usrdeck_core::grant::{Permission, SubjectKind, hash_item};
 use usrdeck_core::ipc::PluginKind;
@@ -49,12 +48,30 @@ impl Provider for Ear {
     }
 }
 
-/// `web` shows pages, `lights` offers something, `greedy` wants something for itself.
-pub(super) struct Three {
+/// `web` shows pages, `lights` offers something, `greedy` wants something for itself, and `radio`
+/// comes with usrdeck.
+pub(super) struct Four {
     pub(super) new: Vec<Box<dyn Provider>>,
+    radio: Box<dyn Fn() -> Box<dyn Provider>>,
+    is_removed: bool,
 }
 
-impl Plugins for Three {
+impl Four {
+    pub(super) fn new(is_removed: bool, radio: impl Fn() -> Box<dyn Provider> + 'static) -> Self {
+        let radio = Box::new(radio);
+        Self {
+            new: if is_removed {
+                Vec::new()
+            } else {
+                vec![radio()]
+            },
+            radio,
+            is_removed,
+        }
+    }
+}
+
+impl Plugins for Four {
     fn list(&self) -> Vec<PluginInfo> {
         let info = |id: &str| PluginInfo {
             id: id.into(),
@@ -65,6 +82,7 @@ impl Plugins for Three {
             running: true,
             problem: None,
             removed: false,
+            changed: false,
             options: None,
             wants: Vec::new(),
             // A host that says so does not make it true.
@@ -83,7 +101,17 @@ impl Plugins for Three {
             wants: vec![Permission::Profiles],
             ..info("greedy")
         };
-        vec![info("web"), lights, greedy]
+        let radio = PluginInfo {
+            kind: PluginKind::BuiltIn,
+            running: !self.is_removed,
+            removed: self.is_removed,
+            apis: vec![Offer {
+                name: "tune".into(),
+                note: "Changes the station".into(),
+            }],
+            ..info("radio")
+        };
+        vec![radio, info("web"), lights, greedy]
     }
 
     fn take_providers(&mut self) -> Vec<Box<dyn Provider>> {
@@ -96,13 +124,20 @@ impl Plugins for Three {
 
     fn set_deck(&mut self, _: Option<DeckInfo>) {}
     fn reload(&mut self) {}
-    fn stop(&mut self) {}
-}
 
-thread_local! {
-    /// `Bundled::start` is a plain function on the thread of the daemon, and each test has one.
-    static RADIO: std::cell::RefCell<Option<Sender<(&'static str, ToProvider)>>> =
-        const { std::cell::RefCell::new(None) };
+    fn remove(&mut self, _: &str) -> Result<(), String> {
+        self.is_removed = true;
+        Ok(())
+    }
+
+    fn restore(&mut self, _: &str) -> Result<(), String> {
+        self.is_removed = false;
+        self.new.push((self.radio)());
+        Ok(())
+    }
+
+    fn look_at(&mut self, _: BTreeSet<String>) {}
+    fn stop(&mut self) {}
 }
 
 /// Answers `System` at once and leaves the rest open.
@@ -183,25 +218,16 @@ impl Stage {
             .map(|name| Box::new(Ear(name, ear.clone())) as Box<dyn Provider>)
             .into();
         let own = events.clone();
-        let to_radio = outbox.clone();
         let file = folder.0.join("plugins.json");
         let thread = std::thread::spawn(move || {
             let services = Recorder(asks, own.clone());
-            let (painter, plugins) = (Box::new(Plain), Box::new(Three { new }));
+            let mut plugins = Four::new(false, move || Box::new(Ear("radio", ear.clone())));
+            plugins.new.extend(new);
+            let (painter, plugins) = (Box::new(Plain), Box::new(plugins));
             let mut daemon =
                 Daemon::new(paths, own, mailbox, finder, painter, plugins, None).unwrap();
             daemon.set_services(Box::new(services));
-            RADIO.with(|radio| radio.replace(Some(ear)));
-            let radio = Bundled {
-                id: "radio",
-                name: "Radio",
-                apis: &[("tune", "Changes the station")],
-                start: |_| {
-                    let ear = RADIO.with(|radio| radio.borrow().clone());
-                    Box::new(Ear("radio", ear.unwrap()))
-                },
-            };
-            daemon.add_bundled(vec![radio], to_radio, file);
+            daemon.keep_options(file);
             daemon.run(inbox);
         });
         let path = folder.0.join("socket");
@@ -670,7 +696,7 @@ fn plugins_that_come_with_usrdeck_can_be_asked_too() {
     assert_eq!(error, "not allowed: plugin:radio");
     stage.grant("a", &["plugin:radio"]).unwrap();
     let error = stage.page("a", ask("explode")).unwrap_err();
-    assert_eq!(error, "Radio does not offer explode");
+    assert_eq!(error, "RADIO does not offer explode");
 
     stage.asks("web", Some("a"), 9, ask("tune"));
     let id = loop {
@@ -693,7 +719,7 @@ fn plugins_that_come_with_usrdeck_can_be_asked_too() {
     let id = || "radio".to_owned();
     stage.call(Call::RemovePlugin { id: id() }).unwrap();
     let error = stage.page("a", ask("tune")).unwrap_err();
-    assert_eq!(error, "the plugin Radio is removed");
+    assert_eq!(error, "the plugin RADIO is removed");
     stage.call(Call::AddPlugin { id: id() }).unwrap();
     stage.waits_for("radio", &listened(true));
     let mut end = topics.clone();

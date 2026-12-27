@@ -120,7 +120,7 @@ fn native_plugins() {
     }
     let mut told = Vec::new();
     bench.wait("a call", |name, message| {
-        if name == "lights" {
+        if name == "lights" && message != FromProvider::Listed {
             told.push(serde_json::to_value(message).unwrap());
         }
         (told.len() == 4).then_some(())

@@ -188,6 +188,14 @@ pub enum FromProvider {
     /// What the plugin itself has to set, not one of its items. Replaces the one from before.
     /// Only plugins that come with usrdeck can have it.
     Options(Options),
+    /// It must go on running while nothing of it is shown, because its end would change something
+    /// for the user. Only for plugins that come with usrdeck.
+    Busy {
+        is_on: bool,
+    },
+    /// The plugin host has news about this plugin for the list. No program can send it.
+    #[serde(skip)]
+    Listed,
     Draw {
         item: String,
         drawing: Drawing,

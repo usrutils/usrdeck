@@ -509,7 +509,10 @@ fn a_plugin_that_comes_with_usrdeck_can_be_removed() {
     client.call(Call::SaveProfile(profile.clone()));
     client.call(Call::Subscribe);
     let id = || "spotify".to_owned();
+    let folder = daemon.home.join("data/plugins/spotify.usrdeck");
+    assert!(folder.join("plugin.toml").exists() && folder.join("icon.svg").exists());
     client.call(Call::RemovePlugin { id: id() });
+    assert!(!folder.exists());
     assert_eq!(actions(&mut client), 0);
     let told = loop {
         if let Event::Plugins(plugins) = client.event() {
@@ -535,6 +538,25 @@ fn a_plugin_that_comes_with_usrdeck_can_be_removed() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(spotify(&mut client)["running"], true);
+    assert!(folder.exists());
+
+    // A changed folder is off after the next look, and its files are kept.
+    fs::write(folder.join("plugin.toml"), "name = 'Mine'").unwrap();
+    client.call(Call::ReloadPlugins);
+    let info = spotify(&mut client);
+    assert_eq!(
+        (&info["changed"], &info["running"]),
+        (&json!(true), &json!(false))
+    );
+    assert_eq!(actions(&mut client), 0);
+    client.call(Call::AddPlugin { id: id() });
+    let old = folder.with_extension("usrdeck.old").join("plugin.toml");
+    assert_eq!(fs::read_to_string(old).unwrap(), "name = 'Mine'");
+    let start = Instant::now();
+    while actions(&mut client) == 0 {
+        assert!(start.elapsed() < PATIENCE);
+        std::thread::sleep(Duration::from_millis(10));
+    }
     for id in ["builtin", "nothing"] {
         let result = client.try_call(Call::RemovePlugin { id: id.into() });
         assert!(matches!(result, Outcome::Error(_)), "{id}");

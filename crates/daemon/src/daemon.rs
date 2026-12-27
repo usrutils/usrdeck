@@ -53,6 +53,7 @@ use usrdeck_pictures::Store as Pictures;
 use self::api::Api;
 use self::blocks::{Blocks, Watch};
 use self::bundled::Bundle;
+pub use self::bundled::removed_plugins;
 use self::code::Pass;
 use self::desk::{Desk, named};
 use self::menu::OpenMenu;
@@ -119,6 +120,12 @@ pub trait Plugins {
     fn set_deck(&mut self, deck: Option<DeckInfo>);
     /// Stops the plugins and starts the ones that are there now.
     fn reload(&mut self);
+    /// Takes away a plugin that comes with usrdeck, with its folder.
+    fn remove(&mut self, id: &str) -> Result<(), String>;
+    /// Writes its folder again. The new provider is there afterwards.
+    fn restore(&mut self, id: &str) -> Result<(), String>;
+    /// The plugins whose settings somebody has open.
+    fn look_at(&mut self, ids: BTreeSet<String>);
     fn stop(&mut self);
 }
 
@@ -137,6 +144,8 @@ struct Connection {
     desk: Option<usize>,
     /// What it was told about the decks.
     decks: Option<Vec<DeckStatus>>,
+    /// The plugins whose settings it shows.
+    looks_at: Vec<String>,
 }
 
 /// An item that is on the deck.
@@ -336,8 +345,7 @@ impl Daemon {
     }
 
     pub fn run(mut self, events: Receiver<Event>) {
-        let new = self.plugins.take_providers();
-        self.add_providers(new, true);
+        self.add_plugins();
         self.arrange_all();
         self.show_tray();
         'run: loop {
@@ -404,6 +412,7 @@ impl Daemon {
                     deck: None,
                     desk: None,
                     decks: None,
+                    looks_at: Vec::new(),
                 };
                 self.connections.insert(number, connection);
             }
@@ -438,6 +447,7 @@ impl Daemon {
             Event::Answer(answer) => self.service_answers(answer),
             Event::Closed(number) => {
                 self.connections.remove(&number);
+                self.look_at_plugins();
                 self.trial.take_if(|(own, _)| *own == number);
                 self.end_holds(number);
                 self.on_all(|daemon| daemon.release(|held| held.connection == Some(number)));
@@ -531,6 +541,12 @@ impl Daemon {
             Call::SaveCode { item, settings } => return json(self.save_code(&item, settings)?),
             Call::RemovePlugin { id } => self.remove_plugin(&id)?,
             Call::AddPlugin { id } => self.add_plugin(&id)?,
+            Call::LookAtPlugins { ids } => {
+                if let Some(connection) = self.connections.get_mut(&number) {
+                    connection.looks_at = ids;
+                }
+                self.look_at_plugins();
+            }
             Call::SetPluginOptions { id, values } => self.set_options(&id, values)?,
             Call::PressPluginButton { id, button } => self.press_option(&id, button)?,
             // `handle` looks for them.
@@ -641,16 +657,17 @@ impl Daemon {
         // Their items go back to placeholders until the new ones are there.
         let (old, kept) = std::mem::take(&mut self.workers)
             .into_iter()
-            .partition(|worker| worker.is_plugin);
+            .partition(|worker| worker.is_plugin || self.bundle.is_running(&worker.name));
         self.workers = kept;
         self.arrange_all();
         let until = Instant::now() + STOP;
         for worker in old {
+            // The new one has to hear again who listens to it.
+            self.api.stopped(&worker.name);
             let _: bool = worker.stop(until);
         }
         self.plugins.reload();
-        let new = self.plugins.take_providers();
-        self.add_providers(new, true);
+        self.add_plugins();
         self.tell_actions();
         self.arrange_all();
         self.tell_plugins();

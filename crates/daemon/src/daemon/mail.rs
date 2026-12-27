@@ -16,8 +16,7 @@ impl Daemon {
             actions.retain(|action| provider_of(&action.id) == name);
             if !self.workers.iter().any(|worker| worker.name == name) {
                 // A plugin that was started later.
-                let new = self.plugins.take_providers();
-                self.add_providers(new, true);
+                self.add_plugins();
             }
             if let Some(worker) = self.workers.iter_mut().find(|worker| worker.name == name)
                 && worker.actions.as_ref() != Some(&actions)
@@ -52,6 +51,7 @@ impl Daemon {
                 shown.is_outdated = true;
             }
         }
+        let mut are_plugins_new = false;
         for (name, message) in mail.others {
             match message {
                 FromProvider::Done { item } => self.mark(&name, &item, false),
@@ -78,7 +78,8 @@ impl Daemon {
                 }
                 FromProvider::Log { message } => eprintln!("usrdeckd: {name}: {message}"),
                 // The plugin host passes these on itself.
-                FromProvider::Page { .. } => {}
+                FromProvider::Page { .. } | FromProvider::Busy { .. } => {}
+                FromProvider::Listed => are_plugins_new = true,
                 FromProvider::Options(options) => self.options_from(&name, options),
                 FromProvider::Call { id, item, call } => self.page_calls(&name, id, item, call),
                 FromProvider::Answer { id, result } => self.plugin_answers(&name, id, result),
@@ -103,6 +104,9 @@ impl Daemon {
                 | FromProvider::State { .. }
                 | FromProvider::Settings { .. } => {}
             }
+        }
+        if are_plugins_new {
+            self.tell_plugins();
         }
         for ((name, id), (value, message)) in mail.states {
             self.state_from(&name, &id, value, message);

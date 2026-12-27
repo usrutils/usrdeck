@@ -41,7 +41,7 @@ pub struct Bundled {
     pub start: fn(Outbox) -> Box<dyn Provider>,
 }
 
-pub const BUNDLED: &[Bundled] = &[
+pub const BUNDLED: [Bundled; 2] = [
     Bundled {
         id: player::NAME,
         name: "Spotify",

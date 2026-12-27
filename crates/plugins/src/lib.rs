@@ -12,9 +12,11 @@ mod limits;
 mod log;
 mod manifest;
 mod native;
+mod own;
 mod plugin;
 mod program;
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
@@ -29,7 +31,10 @@ use usrdeck_core::provider::{FromProvider, Outbox, Provider};
 
 use crate::elgato::server::Server;
 use crate::folder::Found;
+pub use crate::own::Own;
+use crate::own::{CHANGED, Folders, State};
 use crate::plugin::{Event, Handle, Shared};
+use crate::program::Launch;
 
 pub struct Host {
     outbox: Outbox,
@@ -39,6 +44,12 @@ pub struct Host {
     server: Option<Arc<Server>>,
     /// Why the widget "Custom" is not there.
     custom_problem: Option<PluginInfo>,
+    /// The plugins that come with usrdeck, first in every list.
+    own: Vec<Own>,
+    folders: Folders,
+    removed: BTreeSet<String>,
+    /// The plugins whose settings somebody has open.
+    looked_at: BTreeSet<String>,
 }
 
 struct Plugin {
@@ -50,20 +61,36 @@ struct Plugin {
 
 impl Host {
     /// Reads the plugin folder and sends the actions of every plugin. It does not wait for
-    /// programs.
-    pub fn start(outbox: Outbox, deck: Option<DeckInfo>) -> Self {
+    /// programs. `own` come with usrdeck, and the user took away those in `removed`. That counts
+    /// only as long as they have no folder.
+    pub fn start(
+        outbox: Outbox,
+        deck: Option<DeckInfo>,
+        own: Vec<Own>,
+        removed: BTreeSet<String>,
+    ) -> Self {
+        let file = paths::state().join("plugin-folders.json");
         let mut host = Self {
             outbox,
             deck,
             plugins: Vec::new(),
             server: None,
             custom_problem: None,
+            own,
+            folders: Folders::new(paths::data().join("plugins"), file),
+            removed,
+            looked_at: BTreeSet::new(),
         };
         host.load();
         host
     }
 
     fn load(&mut self) {
+        for own in &self.own {
+            let is_removed = self.removed.contains(&own.id);
+            let state = self.folders.settle(own, is_removed);
+            self.plugins.push(open_own(own, state, &self.outbox));
+        }
         self.custom_problem = None;
         let info = PluginInfo {
             name: "Custom".into(),
@@ -81,9 +108,67 @@ impl Host {
                 });
             }
         }
-        for found in folder::find(&paths::data().join("plugins")) {
+        for found in folder::find(&paths::data().join("plugins"), &self.own) {
             let plugin = self.open(found);
             self.plugins.push(plugin);
+        }
+        self.tell_looked_at();
+    }
+
+    /// The place in both lists.
+    fn own(&self, id: &str) -> Result<usize, String> {
+        let place = self.own.iter().position(|own| own.id == id);
+        place.ok_or_else(|| {
+            if self.plugins.iter().any(|plugin| plugin.shared.id == id) {
+                format!("{id} did not come with usrdeck. Delete its folder in the plugin folder")
+            } else {
+                format!("there is no plugin {id}")
+            }
+        })
+    }
+
+    /// Takes away a plugin that comes with usrdeck, with its folder.
+    pub fn remove(&mut self, id: &str) -> Result<(), String> {
+        let place = self.own(id)?;
+        self.folders.remove(&self.own[place])?;
+        self.removed.insert(id.into());
+        let gone = open_own(&self.own[place], State::Removed, &self.outbox);
+        let old = std::mem::replace(&mut self.plugins[place], gone);
+        if let Some(events) = old.events {
+            wait_for_end(&events);
+        }
+        for file in &self.own[place].leftovers {
+            let _ = std::fs::remove_file(file);
+        }
+        Ok(())
+    }
+
+    /// Brings it back, or puts its files back. Take the new provider afterwards.
+    pub fn restore(&mut self, id: &str) -> Result<(), String> {
+        let place = self.own(id)?;
+        self.folders.restore(&self.own[place])?;
+        self.removed.remove(id);
+        if self.plugins[place].events.is_none() {
+            self.plugins[place] = open_own(&self.own[place], State::Here, &self.outbox);
+            self.tell_looked_at();
+        }
+        Ok(())
+    }
+
+    /// The plugins whose settings somebody has open. They run, so that they can say how they are.
+    pub fn look_at(&mut self, ids: BTreeSet<String>) {
+        if self.looked_at != ids {
+            self.looked_at = ids;
+            self.tell_looked_at();
+        }
+    }
+
+    fn tell_looked_at(&self) {
+        for plugin in self.plugins.iter().take(self.own.len()) {
+            if let Some(events) = &plugin.events {
+                let is_on = self.looked_at.contains(&plugin.shared.id);
+                let _ = events.send(Event::Looked(is_on));
+            }
         }
     }
 
@@ -236,10 +321,8 @@ impl Host {
             if let Some(provider) = &mut plugin.provider {
                 provider.stop();
             } else if let Some(events) = plugin.events {
-                // The daemon has the provider. The thread is gone when nobody listens any more.
-                while events.send(Event::Stop).is_ok() {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                }
+                // The daemon has the provider.
+                wait_for_end(&events);
             }
         }
         self.server = None;
@@ -249,6 +332,13 @@ impl Host {
 impl Drop for Host {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// The thread of a plugin is gone when nobody listens any more.
+fn wait_for_end(events: &Sender<Event>) {
+    while events.send(Event::Stop).is_ok() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
 
@@ -262,6 +352,7 @@ fn new_info(id: &str, kind: PluginKind) -> PluginInfo {
         running: false,
         problem: None,
         removed: false,
+        changed: false,
         options: None,
         wants: Vec::new(),
         granted: None,
@@ -272,6 +363,54 @@ fn new_info(id: &str, kind: PluginKind) -> PluginInfo {
 
 fn started((shared, (handle, events), actions): Opened) -> Plugin {
     shared.send(FromProvider::Actions { actions });
+    Plugin {
+        shared,
+        events: Some(events),
+        provider: Some(handle),
+    }
+}
+
+/// Nothing in here comes from the folder, see `own`.
+fn open_own(own: &Own, state: State, outbox: &Outbox) -> Plugin {
+    let info = PluginInfo {
+        name: own.name.clone(),
+        version: own.version.clone(),
+        author: "usrdeck".into(),
+        problem: (state == State::Changed).then(|| CHANGED.into()),
+        removed: state == State::Removed,
+        changed: state == State::Changed,
+        apis: own.apis.clone(),
+        ..new_info(&own.id, PluginKind::BuiltIn)
+    };
+    let shared = Shared::new(info, outbox.clone());
+    if state != State::Here {
+        return Plugin {
+            shared,
+            events: None,
+            provider: None,
+        };
+    }
+    let plugin = manifest::Plugin {
+        name: own.name.clone(),
+        version: own.version.clone(),
+        author: String::new(),
+        actions: Vec::new(),
+        launch: Launch {
+            program: own.program.clone(),
+            arguments: own.arguments.clone(),
+            folder: "/".into(),
+            is_talking: true,
+            is_own: true,
+            is_bare: !own.starts_programs,
+            ..Launch::default()
+        },
+        is_always_on: false,
+        is_web: false,
+        wants: Vec::new(),
+        apis: own.apis.clone(),
+    };
+    // It says itself which actions it has, as soon as it runs.
+    let (handle, events) = native::start(plugin, shared.clone());
     Plugin {
         shared,
         events: Some(events),
