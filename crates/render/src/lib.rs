@@ -29,6 +29,8 @@ const MAX_SIDE: u32 = 4096;
 const MAX_SHAPES: usize = 500;
 /// Icons and pictures larger than this are not drawn.
 const MAX_PICTURE: f32 = 2048.;
+/// Further outside of any canvas, numbers get too rough to work with.
+const FARTHEST: f32 = 100_000.;
 const MAX_ICONS: usize = 16 * 1024 * 1024;
 
 /// Keeps glyphs, icons and pictures, so use the same one again.
@@ -69,10 +71,66 @@ impl Renderer {
             height.min(MAX_SIDE),
             background.unwrap_or(Color::BLACK),
         );
-        for shape in drawing.shapes.iter().take(MAX_SHAPES) {
-            self.shape(&mut canvas, shape);
+        if let Some(fill) = &drawing.fill
+            && let Some(color) = Color::parse(&fill.color)
+        {
+            canvas.fill_background(level(fill.part), color, fill.invert);
+        }
+        let mut left = MAX_SHAPES;
+        for shape in &drawing.shapes {
+            if left == 0 {
+                break;
+            }
+            left -= 1;
+            if let Shape::Group {
+                area,
+                shapes,
+                stretch,
+                middle,
+            } = shape
+            {
+                let shapes = &shapes[..shapes.len().min(left)];
+                left -= shapes.len();
+                self.group(&mut canvas, area, shapes, level(*stretch), *middle);
+            } else {
+                self.shape(&mut canvas, shape);
+            }
         }
         canvas.finish()
+    }
+
+    fn group(
+        &mut self,
+        canvas: &mut Canvas,
+        area: &Area,
+        shapes: &[Shape],
+        stretch: f32,
+        middle: f32,
+    ) {
+        if !is_drawable(area) || shapes.is_empty() {
+            return;
+        }
+        if stretch == 1. {
+            canvas.clip(Some(area));
+            shapes.iter().for_each(|shape| self.shape(canvas, shape));
+            canvas.clip(None);
+            return;
+        }
+        // Thinner than this, nothing is left of it.
+        if stretch < 0.001 || middle.is_nan() || middle.abs() > FARTHEST {
+            return;
+        }
+        // Drawn on black and on white, the difference says how transparent each pixel is.
+        let [black, white] = [Color::BLACK, Color::WHITE].map(|color| {
+            let mut layer = canvas.layer(color);
+            for shape in shapes {
+                self.shape(&mut layer, shape);
+            }
+            layer
+        });
+        canvas.clip(Some(area));
+        canvas.squeezed(&black, &white, stretch, middle);
+        canvas.clip(None);
     }
 
     fn shape(&mut self, canvas: &mut Canvas, shape: &Shape) {
@@ -82,11 +140,10 @@ impl Renderer {
         | Shape::Icon { area, .. }
         | Shape::Image { area, .. }
         | Shape::Bar { area, .. }
+        | Shape::Pie { area, .. }
+        | Shape::Group { area, .. }
         | Shape::Ring { area, .. }) = shape;
-        let numbers = [area.x, area.y, area.width, area.height];
-        // Far outside of any canvas, numbers get too rough to work with.
-        let is_fine = numbers.iter().all(|number| number.abs() < 100_000.);
-        if !is_fine || area.width <= 0. || area.height <= 0. {
+        if !is_drawable(area) {
             return;
         }
         // Things that people have to read are white when their color is broken.
@@ -143,6 +200,11 @@ impl Renderer {
             Shape::Bar {
                 part, color, track, ..
             } => canvas.bar(area, level(*part), Color::parse(color), Color::parse(track)),
+            Shape::Pie {
+                part, color, track, ..
+            } => canvas.pie(area, level(*part), Color::parse(color), Color::parse(track)),
+            // Only the drawing itself has groups.
+            Shape::Group { .. } => {}
             Shape::Ring {
                 part,
                 width,
@@ -215,6 +277,11 @@ pub fn text_width(text: &str, size: f32, bold: bool, mono: bool) -> f32 {
     };
     let mut writer = WRITER.lock().unwrap_or_else(PoisonError::into_inner);
     writer.width(text, style)
+}
+
+fn is_drawable(area: &Area) -> bool {
+    let numbers = [area.x, area.y, area.width, area.height];
+    numbers.iter().all(|number| number.abs() < FARTHEST) && area.width > 0. && area.height > 0.
 }
 
 /// 0 for negative numbers and those that are none.

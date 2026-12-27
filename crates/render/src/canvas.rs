@@ -55,6 +55,10 @@ pub struct Canvas {
     width: u32,
     height: u32,
     pixels: Vec<u8>,
+    /// Columns and rows that can be drawn on.
+    open: (Range<u32>, Range<u32>),
+    /// Left of this edge, texts and icons have the color.
+    inverted: Option<(f32, [u8; 3])>,
 }
 
 /// `a * b / 255`, rounded.
@@ -67,6 +71,25 @@ fn to_alpha(part: f32) -> u8 {
     (part * 255. + 0.5) as u8
 }
 
+/// Black or white, whichever has more contrast to a color.
+fn readable_on(rgb: [u8; 3]) -> [u8; 3] {
+    let [red, green, blue] = rgb.map(|channel| {
+        let channel = f32::from(channel) / 255.;
+        if channel <= 0.04045 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    let light = 0.2126 * red + 0.7152 * green + 0.0722 * blue + 0.05;
+    // The contrast to black and to white, after WCAG.
+    if light / 0.05 >= 1.05 / light {
+        Color::BLACK.rgb
+    } else {
+        Color::WHITE.rgb
+    }
+}
+
 impl Canvas {
     pub fn new(width: u32, height: u32, background: Color) -> Self {
         let color = background.rgb.map(|c| times(c, background.alpha));
@@ -75,6 +98,101 @@ impl Canvas {
             width,
             height,
             pixels: pixel.repeat(width as usize * height as usize),
+            open: (0..width, 0..height),
+            inverted: None,
+        }
+    }
+
+    /// An empty one of the same kind.
+    pub fn layer(&self, background: Color) -> Self {
+        Self {
+            inverted: self.inverted,
+            ..Self::new(self.width, self.height, background)
+        }
+    }
+
+    /// Only the whole pixels of the area can be drawn on until the next call. None: all.
+    pub fn clip(&mut self, area: Option<&Area>) {
+        let range = |start: f32, length: f32, end: u32| {
+            // `as` keeps numbers in the range of u32.
+            let from = (start.round() as u32).min(end);
+            from..((start + length).round() as u32).clamp(from, end)
+        };
+        self.open = match area {
+            Some(area) => (
+                range(area.x, area.width, self.width),
+                range(area.y, area.height, self.height),
+            ),
+            None => (0..self.width, 0..self.height),
+        };
+    }
+
+    /// Only for an empty canvas, because all rows become the same.
+    pub fn fill_background(&mut self, part: f32, color: Color, invert: bool) {
+        let edge = self.width as f32 * part;
+        if self.pixels.is_empty() || edge <= 0. {
+            return;
+        }
+        let old = [self.pixels[0], self.pixels[1], self.pixels[2]];
+        for x in 0..(edge.ceil() as u32).min(self.width) {
+            self.mix(x, 0, color, to_alpha((edge - x as f32).min(1.)));
+        }
+        let row = self.width as usize * 4;
+        let (first, others) = self.pixels.split_at_mut(row);
+        for other in others.chunks_exact_mut(row) {
+            other.copy_from_slice(first);
+        }
+        if invert {
+            let filled = [0, 1, 2].map(|channel| {
+                times(color.rgb[channel], color.alpha) + times(old[channel], 255 - color.alpha)
+            });
+            self.inverted = Some((edge, readable_on(filled)));
+        }
+    }
+
+    /// The color of a text or icon in a column.
+    fn ink(&self, x: u32, color: Color) -> Color {
+        let Some((edge, inverted)) = self.inverted else {
+            return color;
+        };
+        let share = to_alpha((edge - x as f32).clamp(0., 1.));
+        let mut rgb = color.rgb;
+        for (old, new) in rgb.iter_mut().zip(inverted) {
+            *old = times(new, share) + times(*old, 255 - share);
+        }
+        Color { rgb, ..color }
+    }
+
+    /// Draws what is on two layers, a black and a white one, less high around a line.
+    pub fn squeezed(&mut self, black: &Self, white: &Self, stretch: f32, middle: f32) {
+        let (columns, rows) = self.open.clone();
+        let height = self.height as f32;
+        let source = |y: u32| (middle + (y as f32 - middle) / stretch).clamp(0., height);
+        for y in rows {
+            // The rows of the layers that end up in this one.
+            let (from, to) = (source(y), source(y + 1));
+            if to <= from {
+                continue;
+            }
+            for x in columns.clone() {
+                let mut sum = [0.; 4];
+                for row in from as u32..(to.ceil() as u32).min(self.height) {
+                    let share = (to.min(row as f32 + 1.) - from.max(row as f32)) * stretch;
+                    let start = (row as usize * self.width as usize + x as usize) * 4;
+                    let (black, white) = (&black.pixels[start..], &white.pixels[start..]);
+                    let light = white[1].saturating_sub(black[1]);
+                    for channel in 0..3 {
+                        sum[channel] += f32::from(black[channel]) * share;
+                    }
+                    sum[3] += f32::from(255 - light) * share;
+                }
+                let sum = sum.map(|channel| (channel + 0.5) as u8);
+                if sum[3] > 0 {
+                    for (old, new) in self.at(x, y).iter_mut().zip(&sum[..3]) {
+                        *old = new.saturating_add(times(*old, 255 - sum[3]));
+                    }
+                }
+            }
         }
     }
 
@@ -84,13 +202,14 @@ impl Canvas {
 
     /// The pixels that an area touches, as far as they are on the canvas.
     fn touched(&self, area: &Area) -> (Range<u32>, Range<u32>) {
-        let range = |start: f32, length: f32, end: u32| {
+        let range = |start: f32, length: f32, open: &Range<u32>| {
             // `as` keeps numbers in the range of u32.
-            start.floor() as u32..((start + length).ceil() as u32).min(end)
+            let end = (start + length).ceil() as u32;
+            (start.floor() as u32).max(open.start)..end.min(open.end)
         };
         (
-            range(area.x, area.width, self.width),
-            range(area.y, area.height, self.height),
+            range(area.x, area.width, &self.open.0),
+            range(area.y, area.height, &self.open.1),
         )
     }
 
@@ -150,6 +269,31 @@ impl Canvas {
         });
     }
 
+    /// A disc that fills clockwise from the top.
+    pub fn pie(&mut self, area: &Area, part: f32, color: Option<Color>, track: Option<Color>) {
+        let radius = area.width.min(area.height) / 2.;
+        let middle = (area.x + area.width / 2., area.y + area.height / 2.);
+        let disc = |x: f32, y: f32| (0.5 + radius - (x * x + y * y).sqrt()).clamp(0., 1.);
+        if let Some(track) = track {
+            self.fill(area, track, |x, y| disc(x - middle.0, y - middle.1));
+        }
+        let Some(color) = color.filter(|_| part > 0.) else {
+            return;
+        };
+        // More than half is everything but a slice on the other side.
+        let is_small = part <= 0.5;
+        let slice = Slice::new(if is_small { part } else { 1. - part });
+        self.fill(area, color, |x, y| {
+            let (x, y) = (x - middle.0, y - middle.1);
+            let inside = if is_small {
+                slice.coverage(x, y)
+            } else {
+                1. - slice.coverage(-x, y)
+            };
+            disc(x, y) * inside
+        });
+    }
+
     /// Three quarters of a circle with round ends, from the bottom left to the bottom right.
     pub fn ring(&mut self, area: &Area, part: f32, width: f32, color: Color) {
         use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
@@ -188,8 +332,8 @@ impl Canvas {
         clip: Option<&Rounded>,
         opacity: u8,
     ) {
-        let columns = visible(left, picture.width, self.width);
-        for row in visible(top, picture.height, self.height) {
+        let columns = visible(left, picture.width, &self.open.0);
+        for row in visible(top, picture.height, &self.open.1) {
             let y = (i64::from(top) + i64::from(row)) as u32;
             for column in columns.clone() {
                 let x = (i64::from(left) + i64::from(column)) as u32;
@@ -203,6 +347,7 @@ impl Canvas {
                     times(to_alpha(part), opacity)
                 });
                 if let Some(color) = tint {
+                    let color = self.ink(x, color);
                     self.mix(x, y, color, times(pixel[3], part));
                     continue;
                 }
@@ -225,12 +370,13 @@ impl Canvas {
         color: Color,
         clip: &Range<i32>,
     ) {
-        for row in visible(top, height, self.height) {
+        for row in visible(top, height, &self.open.1) {
             let y = (i64::from(top) + i64::from(row)) as u32;
-            for column in visible(left, width, self.width) {
+            for column in visible(left, width, &self.open.0) {
                 let x = left + column as i32;
                 let part = mask[row as usize * width as usize + column as usize];
                 if part > 0 && clip.contains(&x) {
+                    let color = self.ink(x as u32, color);
                     self.mix(x as u32, y, color, part);
                 }
             }
@@ -238,12 +384,41 @@ impl Canvas {
     }
 }
 
-/// Which rows or columns of something are on the canvas.
-fn visible(start: i32, length: u32, canvas: u32) -> Range<u32> {
+/// Which rows or columns of something can be drawn.
+fn visible(start: i32, length: u32, open: &Range<u32>) -> Range<u32> {
     let start = i64::from(start);
-    let from = (-start).clamp(0, i64::from(length));
-    let to = (i64::from(canvas) - start).clamp(from, i64::from(length));
+    let from = (i64::from(open.start) - start).clamp(0, i64::from(length));
+    let to = (i64::from(open.end) - start).clamp(from, i64::from(length));
     from as u32..to as u32
+}
+
+/// Up to half of a disc around 0, 0, clockwise from the top.
+struct Slice {
+    /// Where it ends, as a direction.
+    end: (f32, f32),
+    /// Its middle, also as a direction.
+    middle: (f32, f32),
+}
+
+impl Slice {
+    fn new(part: f32) -> Self {
+        let direction = |angle: f32| (angle.sin(), -angle.cos());
+        let angle = std::f32::consts::TAU * part;
+        Self {
+            end: direction(angle),
+            middle: direction(angle / 2.),
+        }
+    }
+
+    /// How much of the pixel around a point is inside, from 0 to 1.
+    fn coverage(&self, x: f32, y: f32) -> f32 {
+        let inside = |distance: f32| (0.5 + distance).clamp(0., 1.);
+        let (after_start, before_end) = (inside(x), inside(x * self.end.1 - y * self.end.0));
+        // In a thin slice both edges go through the same pixel, and what is between them counts.
+        let between = (after_start + before_end - 1.).max(0.);
+        // Without this it would go on behind the middle of the disc.
+        between.min(inside(x * self.middle.0 + y * self.middle.1))
+    }
 }
 
 /// A box with round corners and smooth edges.

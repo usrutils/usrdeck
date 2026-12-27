@@ -17,17 +17,38 @@ pub const GREEN: &str = "#3fd15f";
 pub struct Drawing {
     /// `#rrggbb`. Without it the background is black.
     pub background: Option<String>,
+    /// Progress in the background, behind all shapes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<Fill>,
     pub shapes: Vec<Shape>,
+    /// The action has already placed the title and the icon of the user, so nobody adds them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub has_look: bool,
+}
+
+/// Fills the whole height from the left, up to a level from 0 to 1.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Fill {
+    pub part: f32,
+    pub color: String,
+    /// Texts and icons are black or white over the filled part, whichever is easier to read. The
+    /// change is exactly at the edge, also inside of a letter. Pictures stay as they are.
+    pub invert: bool,
 }
 
 impl Drawing {
     /// Puts a real color, `#rrggbb`, where the drawing says `accent`.
     pub fn set_accent(&mut self, accent: &str) {
-        let colors = self.shapes.iter_mut().flat_map(Shape::colors_mut);
-        for color in self.background.iter_mut().chain(colors) {
+        let mut set = |color: &mut String| {
             if let Some(alpha) = color.strip_prefix(ACCENT) {
                 *color = format!("{accent}{alpha}");
             }
+        };
+        self.background.iter_mut().for_each(&mut set);
+        self.fill.iter_mut().for_each(|fill| set(&mut fill.color));
+        for shape in &mut self.shapes {
+            shape.each_color(&mut set);
         }
     }
 }
@@ -111,6 +132,25 @@ pub enum Shape {
         color: String,
         track: String,
     },
+    /// Like `Bar`, but a disc that fills clockwise from the top.
+    Pie {
+        area: Area,
+        part: f32,
+        color: String,
+        track: String,
+    },
+    /// Shapes of which only the part inside of `area` is there, for things that slide or flip. They
+    /// have the same origin as all others. A group in a group is not drawn.
+    Group {
+        area: Area,
+        shapes: Vec<Shape>,
+        /// From 1, which changes nothing, to 0: makes the shapes less high, towards the line at
+        /// `middle` from the top of the drawing.
+        #[serde(default = "opaque")]
+        stretch: f32,
+        #[serde(default)]
+        middle: f32,
+    },
     /// Like `Bar`, but round and open at the bottom.
     Ring {
         area: Area,
@@ -122,18 +162,25 @@ pub enum Shape {
 }
 
 impl Shape {
-    fn colors_mut(&mut self) -> impl Iterator<Item = &mut String> {
-        let (color, track) = match self {
+    fn each_color(&mut self, change: &mut impl FnMut(&mut String)) {
+        match self {
             Self::Box { color, .. }
             | Self::Text { color, .. }
             | Self::MovingText { color, .. }
-            | Self::Icon { color, .. } => (Some(color), None),
-            Self::Bar { color, track, .. } | Self::Ring { color, track, .. } => {
-                (Some(color), Some(track))
+            | Self::Icon { color, .. } => change(color),
+            Self::Bar { color, track, .. }
+            | Self::Pie { color, track, .. }
+            | Self::Ring { color, track, .. } => {
+                change(color);
+                change(track);
             }
-            Self::Image { .. } => (None, None),
-        };
-        color.into_iter().chain(track)
+            Self::Group { shapes, .. } => {
+                for shape in shapes {
+                    shape.each_color(change);
+                }
+            }
+            Self::Image { .. } => {}
+        }
     }
 }
 
@@ -146,25 +193,53 @@ mod tests {
         let area = Area::default();
         let mut drawing = Drawing {
             background: Some("accent20".into()),
+            fill: Some(Fill {
+                color: "accent40".into(),
+                ..Fill::default()
+            }),
             shapes: vec![
+                Shape::Pie {
+                    area,
+                    part: 0.5,
+                    color: ACCENT.into(),
+                    track: "accent10".into(),
+                },
                 Shape::Bar {
                     area,
                     part: 0.5,
                     color: ACCENT.into(),
                     track: "#112233".into(),
                 },
-                Shape::Box {
+                Shape::Group {
                     area,
-                    color: "accent80".into(),
-                    radius: 0.,
+                    shapes: vec![Shape::Box {
+                        area,
+                        color: "accent80".into(),
+                        radius: 0.,
+                    }],
+                    stretch: 1.,
+                    middle: 0.,
                 },
             ],
+            has_look: false,
         };
         drawing.set_accent("#ff0000");
         assert_eq!(drawing.background.as_deref(), Some("#ff000020"));
-        let colors = drawing.shapes.iter_mut().flat_map(Shape::colors_mut);
-        let colors: Vec<_> = colors.map(|color| color.as_str()).collect();
-        assert_eq!(colors, ["#ff0000", "#112233", "#ff000080"]);
+        assert_eq!(drawing.fill.as_ref().unwrap().color, "#ff000040");
+        let mut colors = Vec::new();
+        for shape in &mut drawing.shapes {
+            shape.each_color(&mut |color| colors.push(color.clone()));
+        }
+        let expected = ["#ff0000", "#ff000010", "#ff0000", "#112233", "#ff000080"];
+        assert_eq!(colors, expected);
+    }
+
+    #[test]
+    fn a_drawing_mentions_only_what_it_uses() {
+        let text = serde_json::to_string(&Drawing::default()).unwrap();
+        assert_eq!(text, r#"{"background":null,"shapes":[]}"#);
+        let drawing: Drawing = serde_json::from_str(&text).unwrap();
+        assert_eq!(drawing, Drawing::default());
     }
 
     #[test]

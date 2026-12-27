@@ -26,8 +26,13 @@ pub fn apply_look(mut drawing: Drawing, look: &Look, width: u32, height: u32) ->
     if let Some(background) = &look.background {
         drawing.background = Some(background.clone());
     }
-    if look.hide_title {
+    if look.hide_title && !drawing.has_look {
         drawing.shapes.retain(|shape| !is_text(shape));
+        for shape in &mut drawing.shapes {
+            if let Shape::Group { shapes, .. } = shape {
+                shapes.retain(|shape| !is_text(shape));
+            }
+        }
     }
     if let Some(color) = &look.color {
         drawing
@@ -35,10 +40,20 @@ pub fn apply_look(mut drawing: Drawing, look: &Look, width: u32, height: u32) ->
             .iter_mut()
             .for_each(|shape| tint(shape, color));
     }
+    if drawing.has_look {
+        return drawing;
+    }
     let title = look.title.as_deref().map(str::trim);
     let title = title.filter(|title| !title.is_empty() && !look.hide_title);
     let icon = look.icon.as_deref().filter(|icon| !icon.is_empty());
     let color = look.color.as_deref().unwrap_or(WHITE);
+    // The color of an icon can be the only sign of what is on, so another icon gets it too.
+    let replaced = drawing.shapes.iter().find_map(|shape| match shape {
+        Shape::Icon { color, .. } => Some(color.clone()),
+        _ => None,
+    });
+    let tone = replaced.filter(|_| look.color.is_none());
+    let icon = icon.map(|icon| (icon, tone.as_deref().unwrap_or(color)));
     let size = (width as f32, height as f32);
     if width == height {
         on_key(&mut drawing.shapes, title, icon, color, size.0);
@@ -59,7 +74,12 @@ fn tint(shape: &mut Shape, new: &str) {
         | Shape::MovingText { color, .. }
         | Shape::Icon { color, .. }
         | Shape::Bar { color, .. }
+        | Shape::Pie { color, .. }
         | Shape::Ring { color, .. } => color,
+        Shape::Group { shapes, .. } => {
+            shapes.iter_mut().for_each(|shape| tint(shape, new));
+            return;
+        }
         Shape::Box { .. } | Shape::Image { .. } => return,
     };
     let alpha = color.get(7..9).filter(|_| new.len() == 7);
@@ -112,7 +132,7 @@ fn rows(shape: &Shape) -> Option<(f32, f32)> {
 fn on_key(
     shapes: &mut Vec<Shape>,
     title: Option<&str>,
-    icon: Option<&str>,
+    icon: Option<(&str, &str)>,
     color: &str,
     side: f32,
 ) {
@@ -141,7 +161,7 @@ fn on_key(
         let texts = shapes.iter().filter(|shape| is_text(shape)).count();
         let label = shapes.iter().position(hidden).filter(|_| texts == 1);
         let label = label.map(|at| shapes.remove(at));
-        let icon = own_icon.unwrap_or_default();
+        let (icon, tone) = own_icon.unwrap_or_default();
         let (area, text) = match &label {
             Some(Shape::Text { text, .. } | Shape::MovingText { text, .. }) => {
                 let label = Label::new(text, side);
@@ -152,7 +172,7 @@ fn on_key(
         let area = if is_picture(icon) { whole } else { area };
         // Behind the texts and levels that the action drew.
         let at = after_boxes(shapes);
-        shapes.insert(at, icon_shape(icon, area, color));
+        shapes.insert(at, icon_shape(icon, area, tone));
         if let Some(text) = text {
             text.draw(shapes, color, side);
         }
@@ -171,14 +191,14 @@ fn on_key(
     let top = label.top(side);
     shapes.retain(|shape| rows(shape).is_none_or(|(_, bottom)| bottom <= top));
     let has_text = shapes.iter().any(is_text);
-    if let Some(icon) = own_icon {
+    if let Some((icon, tone)) = own_icon {
         let area = if is_picture(icon) {
             whole
         } else {
             label.icon_area(side)
         };
         let at = after_boxes(shapes);
-        shapes.insert(at, icon_shape(icon, area, color));
+        shapes.insert(at, icon_shape(icon, area, tone));
     } else if !has_text {
         // The icon of the action makes room.
         let mut icons = shapes.iter_mut().filter_map(|shape| match shape {
@@ -345,7 +365,7 @@ fn wrap(text: &str, size: f32, width: f32) -> Vec<String> {
 fn on_strip(
     shapes: &mut Vec<Shape>,
     title: Option<&str>,
-    icon: Option<&str>,
+    icon: Option<(&str, &str)>,
     color: &str,
     (width, height): (f32, f32),
 ) {
@@ -356,7 +376,7 @@ fn on_strip(
         with_icon_left(shapes, title, icon, color, (width, height));
         return;
     }
-    if let Some(icon) = icon {
+    if let Some((icon, tone)) = icon {
         let old = shapes
             .iter()
             .position(|shape| matches!(shape, Shape::Icon { .. }));
@@ -369,7 +389,7 @@ fn on_strip(
         if let Some(at) = old
             && let Shape::Icon { area, .. } | Shape::Image { area, .. } = shapes[at]
         {
-            shapes[at] = icon_shape(icon, area, color);
+            shapes[at] = icon_shape(icon, area, tone);
         }
     }
     let Some(title) = title else {
@@ -399,7 +419,7 @@ fn on_strip(
 fn with_icon_left(
     shapes: &mut Vec<Shape>,
     title: Option<&str>,
-    icon: Option<&str>,
+    icon: Option<(&str, &str)>,
     color: &str,
     (width, height): (f32, f32),
 ) {
@@ -413,14 +433,14 @@ fn with_icon_left(
         (Some(_), Some(_)) => side + gap,
     };
     let start = ((width - icon_width - title_width) / 2.).max(gap.min((width - side) / 2.));
-    if let Some(icon) = icon {
+    if let Some((icon, tone)) = icon {
         let area = Area {
             x: start.round(),
             y: ((height - side) / 2.).round(),
             width: side,
             height: side,
         };
-        shapes.push(icon_shape(icon, area, color));
+        shapes.push(icon_shape(icon, area, tone));
     }
     if let Some(title) = title {
         let area = Area {
@@ -435,6 +455,8 @@ fn with_icon_left(
 
 #[cfg(test)]
 mod tests {
+    use usrdeck_core::draw::Fill;
+
     use super::*;
 
     fn look(title: &str, icon: &str) -> Look {
@@ -470,8 +492,8 @@ mod tests {
 
     fn drawing(shapes: Vec<Shape>) -> Drawing {
         Drawing {
-            background: None,
             shapes,
+            ..Drawing::default()
         }
     }
 
@@ -563,6 +585,101 @@ mod tests {
         let mut shape = text("A", 0., false);
         tint(&mut shape, "#00ff00");
         assert!(matches!(shape, Shape::Text { color, .. } if color == "#00ff0080"));
+    }
+
+    #[test]
+    fn a_fill_stays_on_an_own_background() {
+        let fill = Fill {
+            part: 0.5,
+            color: "accent80".into(),
+            invert: true,
+        };
+        let old = Drawing {
+            fill: Some(fill.clone()),
+            ..Drawing::default()
+        };
+        let look = Look {
+            background: Some("#001122".into()),
+            accent: Some("#ff0000".into()),
+            color: Some("#ffffff".into()),
+            ..look("Load", "")
+        };
+        let new = apply_look(old, &look, 200, 100);
+        assert_eq!(new.background.as_deref(), Some("#001122"));
+        let color = "#ff000080".into();
+        assert_eq!(new.fill, Some(Fill { color, ..fill }));
+        assert_eq!(texts(&new), ["Load"]);
+    }
+
+    #[test]
+    fn an_action_can_place_the_look_itself() {
+        let old = Drawing {
+            has_look: true,
+            ..drawing(vec![text("Own", 0., false), icon(20.)])
+        };
+        let look = Look {
+            background: Some("#001122".into()),
+            color: Some("#ff0000".into()),
+            hide_title: true,
+            ..look("Title", "ph:heart")
+        };
+        let new = apply_look(old, &look, 120, 120);
+        assert_eq!(texts(&new), ["Own"]);
+        assert_eq!(new.background.as_deref(), Some("#001122"));
+        let Shape::Icon { name, color, .. } = &new.shapes[1] else {
+            panic!("no icon");
+        };
+        assert_eq!((name.as_str(), color.as_str()), ("ph:play", "#ff0000"));
+    }
+
+    #[test]
+    fn another_icon_keeps_the_color_of_the_old_one() {
+        let color = |new: &Drawing| {
+            let mut colors = new.shapes.iter().filter_map(|shape| match shape {
+                Shape::Icon { name, color, .. } if name == "ph:heart" => Some(color.clone()),
+                _ => None,
+            });
+            colors.next().expect("the icon")
+        };
+        let on = Shape::Icon {
+            area: centered(100., 40.),
+            name: "ph:shuffle".into(),
+            color: "accent".into(),
+        };
+        for (width, height) in [(120, 120), (200, 100)] {
+            for title in ["", "Shuffle"] {
+                let mut look = look(title, "ph:heart");
+                look.accent = Some("#00ff00".into());
+                let old = drawing(vec![on.clone()]);
+                let new = apply_look(old.clone(), &look, width, height);
+                assert_eq!(color(&new), "#00ff00");
+                look.color = Some("#ff0000".into());
+                assert_eq!(color(&apply_look(old, &look, width, height)), "#ff0000");
+                look.color = None;
+                let new = apply_look(drawing(vec![]), &look, width, height);
+                assert_eq!(color(&new), WHITE);
+            }
+        }
+    }
+
+    #[test]
+    fn groups_get_the_color_too() {
+        let group = Shape::Group {
+            area: centered(120., 100.),
+            shapes: vec![text("7", 0., true), icon(20.)],
+            stretch: 1.,
+            middle: 0.,
+        };
+        let look = Look {
+            color: Some("#ff0000".into()),
+            hide_title: true,
+            ..Look::default()
+        };
+        let new = apply_look(drawing(vec![group]), &look, 120, 120);
+        let Shape::Group { shapes, .. } = &new.shapes[0] else {
+            panic!("no group");
+        };
+        assert!(matches!(&shapes[..], [Shape::Icon { color, .. }] if color == "#ff0000"));
     }
 
     #[test]

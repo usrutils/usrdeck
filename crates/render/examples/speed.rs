@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use image::RgbaImage;
-use usrdeck_core::draw::{Align, Area, Drawing, Shape};
+use usrdeck_core::draw::{Align, Area, Drawing, Fill, Shape};
 use usrdeck_core::model::Look;
 use usrdeck_render::{Renderer, apply_look};
 
@@ -83,6 +83,7 @@ fn strip(cover: &str, step: u32) -> Drawing {
     Drawing {
         background: Some("#101010".into()),
         shapes,
+        ..Drawing::default()
     }
 }
 
@@ -93,7 +94,6 @@ fn keys() -> Vec<Drawing> {
         ..Look::default()
     };
     let ring = Drawing {
-        background: None,
         shapes: vec![
             Shape::Ring {
                 area: area(16., 6., 88., 88.),
@@ -104,6 +104,7 @@ fn keys() -> Vec<Drawing> {
             },
             mono("62%", area(16., 36., 63., 28.), 22.),
         ],
+        ..Drawing::default()
     };
     let looks = [
         look(Some("Mute"), Some("ph-bold:microphone-slash")),
@@ -120,6 +121,58 @@ fn keys() -> Vec<Drawing> {
         .collect();
     keys.push(apply_look(ring, &look(Some("CPU"), None), 120, 120));
     keys
+}
+
+/// The same level in several ways: a bar, the background, that with inverted text, and a pie.
+fn levels(part: f32) -> [(&'static str, Drawing); 5] {
+    let words = || {
+        vec![
+            text("Processor", area(12., 10., 170., 24.), 18., "#ffffff", true),
+            mono("62%", area(12., 40., 100., 40.), 32.),
+            Shape::Icon {
+                area: area(140., 30., 44., 44.),
+                name: "ph-bold:cpu".into(),
+                color: "#ffffff".into(),
+            },
+        ]
+    };
+    let with = |shape: Option<Shape>, fill: Option<bool>| Drawing {
+        fill: fill.map(|invert| Fill {
+            part,
+            color: "#3fd15f".into(),
+            invert,
+        }),
+        shapes: shape.into_iter().chain(words()).collect(),
+        ..Drawing::default()
+    };
+    let (color, track) = ("#3fd15f".to_string(), "#ffffff30".to_string());
+    let bar = Shape::Bar {
+        area: area(12., 84., 176., 8.),
+        part,
+        color: color.clone(),
+        track: track.clone(),
+    };
+    let pie = Shape::Pie {
+        area: area(110., 10., 80., 80.),
+        part,
+        color,
+        track,
+    };
+    let squeezed = Shape::Group {
+        area: area(0., 0., 200., 50.),
+        shapes: words(),
+        stretch: 0.6,
+        middle: 50.,
+    };
+    let mut group = with(None, None);
+    group.shapes = vec![squeezed];
+    [
+        ("bar", with(Some(bar), None)),
+        ("fill", with(None, Some(false))),
+        ("inverted fill", with(None, Some(true))),
+        ("pie", with(Some(pie), None)),
+        ("squeezed group", group),
+    ]
 }
 
 fn main() {
@@ -150,6 +203,19 @@ fn main() {
     times.sort();
     println!("next strips: {:?}, 99% below {:?}", times[500], times[990]);
 
+    for at in 0..5 {
+        let mut times: Vec<Duration> = (1..=2000)
+            .map(|step| {
+                let (_, drawing) = &levels(step as f32 / 2000.)[at];
+                let start = Instant::now();
+                std::hint::black_box(renderer.draw(drawing, 200, 100));
+                start.elapsed()
+            })
+            .collect();
+        times.sort();
+        println!("{} on 200x100: {:?}", levels(0.)[at].0, times[1000]);
+    }
+
     let start = Instant::now();
     let keys: Vec<RgbaImage> = keys()
         .iter()
@@ -167,6 +233,17 @@ fn main() {
         for (at, key) in keys.iter().enumerate() {
             image::imageops::replace(&mut all, key, at as i64 * 130, 0);
         }
+        let mut different = RgbaImage::new(5 * 210, 4 * 110);
+        for (row, part) in [0.04, 0.33, 0.62, 0.97].into_iter().enumerate() {
+            for (at, (_, drawing)) in levels(part).iter().enumerate() {
+                let picture = renderer.draw(drawing, 200, 100);
+                let place = (at as i64 * 210, row as i64 * 110);
+                image::imageops::replace(&mut different, &picture, place.0, place.1);
+            }
+        }
+        different
+            .save(folder.join("levels.png"))
+            .expect("the folder is writable");
         all.save(folder.join("keys.png"))
             .expect("the folder is writable");
     }

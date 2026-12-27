@@ -7,7 +7,7 @@ use std::time::Instant;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use image::{ImageFormat, Rgba};
-use usrdeck_core::draw::Align;
+use usrdeck_core::draw::{Align, Fill};
 use usrdeck_core::model::Look;
 
 use super::*;
@@ -28,6 +28,7 @@ fn draw(shapes: Vec<Shape>, width: u32, height: u32) -> RgbaImage {
     let drawing = Drawing {
         background: None,
         shapes,
+        ..Drawing::default()
     };
     Renderer::new().draw(&drawing, width, height)
 }
@@ -105,6 +106,7 @@ fn transparent_colors_mix() {
             color: "#ff000080".into(),
             radius: 0.,
         }],
+        ..Drawing::default()
     };
     let image = Renderer::new().draw(&drawing, 8, 4);
     assert_eq!(rgb(&image, 0, 0), [128, 0, 127]);
@@ -312,6 +314,7 @@ fn changed_files_are_read_again() {
             radius: 0.,
             opacity: 1.,
         }],
+        ..Drawing::default()
     };
     assert_eq!(rgb(&renderer.draw(&drawing, 4, 4), 0, 0), [0; 3]);
     for (color, side) in [([255, 0, 0, 255], 4), ([0, 0, 255, 255], 90)] {
@@ -365,6 +368,18 @@ fn nonsense_does_not_stop_the_rest() {
                         color: color(),
                         track: "?".into(),
                     },
+                    Shape::Pie {
+                        area: place,
+                        part: b,
+                        color: color(),
+                        track: color(),
+                    },
+                    Shape::Group {
+                        area: place,
+                        shapes: vec![text("Text", place, 20.)],
+                        stretch: a,
+                        middle: b,
+                    },
                     Shape::Ring {
                         area: place,
                         part: a,
@@ -405,7 +420,13 @@ fn nonsense_does_not_stop_the_rest() {
                 });
                 let drawing = Drawing {
                     background: Some("blue".into()),
+                    fill: Some(Fill {
+                        part: a,
+                        color: color(),
+                        invert: true,
+                    }),
                     shapes,
+                    ..Drawing::default()
                 };
                 let image = renderer.draw(&drawing, 20, 10);
                 assert_eq!(rgb(&image, 10, 5), [255, 0, 0]);
@@ -449,4 +470,172 @@ fn long_text_takes_no_time() {
 fn a_renderer_can_live_on_a_thread() {
     fn check<T: Send>() {}
     check::<Renderer>();
+}
+
+fn filled(part: f32, color: &str, shapes: Vec<Shape>, size: (u32, u32)) -> RgbaImage {
+    let drawing = Drawing {
+        fill: Some(Fill {
+            part,
+            color: color.into(),
+            invert: true,
+        }),
+        shapes,
+        ..Drawing::default()
+    };
+    Renderer::new().draw(&drawing, size.0, size.1)
+}
+
+#[test]
+fn a_fill_ends_at_its_level() {
+    for part in [0., 0.125, 0.1337, 0.5, 0.998, 1.] {
+        let image = filled(part, RED, vec![], (200, 10));
+        for y in [0, 9] {
+            let sum: f32 = (0..200).map(|x| f32::from(rgb(&image, x, y)[0])).sum();
+            assert!((sum / 255. - 200. * part).abs() < 0.01, "{part}");
+        }
+    }
+    assert_eq!(rgb(&filled(f32::NAN, RED, vec![], (9, 9)), 0, 0), [0; 3]);
+}
+
+#[test]
+fn inverted_text_changes_exactly_at_the_edge() {
+    // One dash over the edge at 50.5, in the middle of a pixel.
+    let dash = || vec![text("\u{2014}", area(20., 0., 80., 40.), 60.)];
+    let plain = draw(dash(), 101, 40);
+    let image = filled(0.5, "#ffff00", dash(), (101, 40));
+    let (_, _, top, bottom) = ink(&plain).unwrap();
+    let y = (top + bottom) / 2;
+    assert_eq!(rgb(&plain, 50, y), [255; 3]);
+    assert_eq!(rgb(&image, 49, y), [0; 3]);
+    assert_eq!(rgb(&image, 51, y), [255; 3]);
+    let [red, _, blue] = rgb(&image, 50, y);
+    assert!((120..=135).contains(&red) && (120..=135).contains(&blue));
+    // White is easier to read on blue, also when the blue is mostly the black behind it.
+    for color in ["#0000ff", "#ffff0020"] {
+        let image = filled(0.5, color, dash(), (101, 40));
+        assert_eq!(rgb(&image, 49, y), [255; 3], "{color}");
+    }
+}
+
+#[test]
+fn inverted_icons_change_and_pictures_do_not() {
+    let box_icon = Shape::Icon {
+        area: area(0., 0., 40., 40.),
+        name: "ph-fill:square".into(),
+        color: WHITE.into(),
+    };
+    let image = filled(0.5, "#ffff00", vec![box_icon], (40, 40));
+    assert_eq!(rgb(&image, 15, 20), [0; 3]);
+    assert_eq!(rgb(&image, 25, 20), [255; 3]);
+    let photo = Shape::Image {
+        area: area(0., 0., 40., 40.),
+        source: picture([10, 20, 30, 255], 4),
+        radius: 0.,
+        opacity: 1.,
+    };
+    let image = filled(0.5, "#ffff00", vec![photo], (40, 40));
+    assert_eq!(rgb(&image, 5, 5), rgb(&image, 35, 5));
+}
+
+fn pie(part: f32) -> RgbaImage {
+    let shape = Shape::Pie {
+        area: area(0., 0., 100., 100.),
+        part,
+        color: RED.into(),
+        track: "#0000ff".into(),
+    };
+    draw(vec![shape], 100, 100)
+}
+
+#[test]
+fn pies_fill_clockwise_from_the_top() {
+    let (red, blue) = ([255, 0, 0], [0, 0, 255]);
+    // Top right, bottom right, bottom left, top left.
+    let quarters = [(70, 30), (70, 70), (30, 70), (30, 30)];
+    for full in 0..=4 {
+        let image = pie(full as f32 / 4.);
+        for (at, (x, y)) in quarters.into_iter().enumerate() {
+            assert_eq!(rgb(&image, x, y), if at < full { red } else { blue });
+        }
+        assert_eq!(rgb(&image, 1, 1), [0; 3]);
+    }
+}
+
+#[test]
+fn pies_have_the_right_size_at_every_level() {
+    let whole = std::f32::consts::PI * 50. * 50.;
+    let mut last = 0.;
+    for step in 0..=400 {
+        let part = step as f32 / 400.;
+        let red: f32 = pie(part).pixels().map(|p| f32::from(p.0[0]) / 255.).sum();
+        assert!(
+            (red / whole - part).abs() < 0.003,
+            "{part}: {}",
+            red / whole
+        );
+        assert!(red >= last, "{part}");
+        last = red;
+    }
+}
+
+fn group(shapes: Vec<Shape>, area: Area, stretch: f32) -> Shape {
+    Shape::Group {
+        area,
+        shapes,
+        stretch,
+        middle: 50.,
+    }
+}
+
+#[test]
+fn groups_draw_only_in_their_area() {
+    let all = || Shape::Box {
+        area: area(-10., -10., 200., 200.),
+        color: RED.into(),
+        radius: 0.,
+    };
+    let part = area(20., 30., 40., 20.);
+    for stretch in [1., 0.9] {
+        let image = draw(vec![group(vec![all()], part, stretch)], 100, 100);
+        assert_eq!(ink(&image), Some((20, 59, 30, 49)), "{stretch}");
+        assert_eq!(rgb(&image, 40, 40), [255, 0, 0]);
+    }
+    // What comes after it is not cut.
+    let image = draw(vec![group(vec![], part, 1.), all()], 100, 100);
+    assert_eq!(ink(&image), Some((0, 99, 0, 99)));
+}
+
+#[test]
+fn groups_become_less_high_around_the_middle() {
+    let half = || Shape::Box {
+        area: area(10., 10., 40., 80.),
+        color: "#ff000080".into(),
+        radius: 0.,
+    };
+    let whole = area(0., 0., 100., 100.);
+    let at = |stretch| draw(vec![group(vec![half()], whole, stretch)], 100, 100);
+    assert_eq!(ink(&at(0.5)), Some((10, 49, 30, 69)));
+    // Transparent things stay transparent.
+    assert_eq!(rgb(&at(0.5), 20, 50), rgb(&at(1.), 20, 50));
+    assert_eq!(ink(&at(0.)), None);
+    let sharp = draw(vec![group(vec![half()], whole, 1.)], 100, 100);
+    assert_eq!(sharp, draw(vec![half()], 100, 100));
+}
+
+#[test]
+fn many_shapes_in_groups_are_limited() {
+    let dot = || Shape::Box {
+        area: area(0., 0., 1., 1.),
+        color: RED.into(),
+        radius: 0.,
+    };
+    let marker = Shape::Box {
+        area: area(5., 5., 1., 1.),
+        color: RED.into(),
+        radius: 0.,
+    };
+    let whole = area(0., 0., 10., 10.);
+    let crowd = group((0..600).map(|_| dot()).collect(), whole, 1.);
+    let image = draw(vec![crowd, marker], 10, 10);
+    assert_eq!(ink(&image), Some((0, 0, 0, 0)));
 }
