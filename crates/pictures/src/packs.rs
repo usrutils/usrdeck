@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use usrdeck_core::file::kinds::PACK;
 use uuid::Uuid;
 use zip::ZipArchive;
 
@@ -154,7 +155,7 @@ fn folders(folder: &Path) -> Vec<(String, PathBuf)> {
 
 fn about(folder: &Path, id: &str) -> About {
     let text = read_file(&folder.join(ABOUT), LARGEST_ICON).unwrap_or_default();
-    let mut about: About = serde_json::from_slice(&text).unwrap_or_default();
+    let mut about: About = PACK.parse(&text).unwrap_or_default();
     for text in [&mut about.family, &mut about.name] {
         if text.is_empty() {
             *text = id.into();
@@ -296,7 +297,8 @@ fn save(folder: &Path, content: Content, replace: bool, notes: Notes) -> Result<
                 style: style.name.clone(),
                 ..content.about.clone()
             };
-            fs::write(place.join(ABOUT), serde_json::to_vec_pretty(&about)?)?;
+            let about = PACK.to_text(&about).map_err(std::io::Error::other)?;
+            fs::write(place.join(ABOUT), about)?;
             pack.icons += style.icons.len();
             pack.styles.push((id, style.name.clone()));
         }

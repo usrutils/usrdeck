@@ -395,6 +395,12 @@ fn own_files_cannot_name_pictures_of_the_reader() {
     file["profile"]["pages"][0]["keys"]["5"]["look"]["icon"] = "/etc/passwd".into();
     let after = place.import(&place.write("b", file.to_string())).unwrap();
     assert_eq!(after.profiles[0].pages[0].keys[&5].look.icon, None);
+    assert!(file["format"] == 1 && file["app"].is_string());
+    // One from before there was `format` works too.
+    file.as_object_mut().unwrap().remove("format");
+    file.as_object_mut().unwrap().remove("app");
+    let older = place.import(&place.write("older", file.to_string()));
+    assert_eq!(older.unwrap().profiles.len(), 1);
     file["usrdeck"] = 99.into();
     let newer = place.import(&place.write("c", file.to_string()));
     assert!(newer.unwrap_err().contains("newer usrdeck"));

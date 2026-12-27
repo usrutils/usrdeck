@@ -8,6 +8,7 @@ use std::mem::MaybeUninit;
 use rustix::fs::inotify;
 use serde_json::Value;
 use usrdeck_core::action::{ActionInfo, Place};
+use usrdeck_core::file::kinds::PROFILE;
 use usrdeck_core::model;
 use usrdeck_core::paths;
 use usrdeck_core::provider::Command;
@@ -157,7 +158,7 @@ pub fn read_profiles() -> Vec<model::Profile> {
         .flatten()
         .map(|file| file.path())
         .filter(|path| path.extension().is_some_and(|end| end == "json"))
-        .filter_map(|path| serde_json::from_slice(&std::fs::read(path).ok()?).ok())
+        .filter_map(|path| PROFILE.load(&path).ok())
         .collect();
     profiles.sort_by_key(|profile| profile.name.to_lowercase());
     profiles

@@ -4,9 +4,6 @@
 //! One plugin in the format of Elgato: its program, its items and its settings windows.
 
 use std::collections::HashMap;
-use std::fs;
-use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -16,6 +13,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 use usrdeck_core::action::Place;
+use usrdeck_core::file::Problem;
+use usrdeck_core::file::kinds::{PLUGIN, Values};
 use usrdeck_core::model::DeckInfo;
 use usrdeck_core::paths;
 use usrdeck_core::provider::{FromProvider, ToProvider};
@@ -1079,21 +1078,17 @@ fn globals_path(id: &str) -> PathBuf {
 }
 
 fn read_globals(id: &str) -> Value {
-    let text = fs::read_to_string(globals_path(id)).unwrap_or_default();
-    object(serde_json::from_str(&text).unwrap_or_default())
+    let path = globals_path(id);
+    let read = PLUGIN.load::<Values>(&path).unwrap_or_else(|problem| {
+        if problem != Problem::Missing {
+            eprintln!("usrdeckd: {}: {problem}", path.display());
+        }
+        Values::default()
+    });
+    Value::Object(read.values)
 }
 
-/// Plugins keep passwords in it, so nobody else may read it.
-fn write_globals(id: &str, settings: &Value) -> std::io::Result<()> {
-    let path = globals_path(id);
-    let new = path.with_extension("json.new");
-    if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder)?;
-    }
-    let mut options = fs::OpenOptions::new();
-    let options = options.write(true).create(true).truncate(true).mode(0o600);
-    options
-        .open(&new)?
-        .write_all(settings.to_string().as_bytes())?;
-    fs::rename(new, path)
+fn write_globals(id: &str, settings: &Value) -> Result<(), String> {
+    let values = settings.as_object().cloned().unwrap_or_default();
+    PLUGIN.save(&globals_path(id), &Values { values })
 }

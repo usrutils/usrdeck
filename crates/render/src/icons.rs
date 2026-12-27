@@ -12,6 +12,7 @@ use std::sync::{Arc, LazyLock, OnceLock, RwLock};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use serde::Deserialize;
+use usrdeck_core::file::kinds::PACK;
 
 use crate::canvas::Picture;
 use crate::picture;
@@ -208,10 +209,10 @@ struct About {
 }
 
 impl About {
-    /// Empty when there is none or it is broken.
+    /// Empty when there is none, or it is broken or from a newer usrdeck.
     fn read(path: &Path) -> Self {
         let bytes = picture::from_file(path).unwrap_or_default();
-        serde_json::from_slice(&bytes).unwrap_or_default()
+        PACK.parse(&bytes).unwrap_or_default()
     }
 }
 

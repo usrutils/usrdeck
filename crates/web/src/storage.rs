@@ -4,10 +4,11 @@
 //! What a page keeps for itself, one file for each item. It is not in the profile, so it stays
 //! on this computer.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
+use usrdeck_core::file::Problem;
+use usrdeck_core::file::kinds::{PAGE, Values};
 use webkit6::glib::{ChecksumType, compute_checksum_for_string};
 
 /// Bytes of everything together, as JSON.
@@ -30,10 +31,15 @@ impl Storage {
     }
 
     pub fn answer(&mut self, message: &Map<String, Value>) -> Result<Value, String> {
-        let values = self.values.get_or_insert_with(|| {
-            let text = fs::read(&self.path).unwrap_or_default();
-            serde_json::from_slice(&text).unwrap_or_default()
-        });
+        if self.values.is_none() {
+            let read = match PAGE.load::<Values>(&self.path) {
+                Ok(read) => read,
+                Err(Problem::Missing | Problem::Broken(_)) => Values::default(),
+                Err(problem) => return Err(format!("Cannot read the storage: {problem}")),
+            };
+            self.values = Some(read.values);
+        }
+        let values = self.values.get_or_insert_default();
         let key = message.get("key").and_then(Value::as_str);
         let key = key.ok_or("The key has to be a text");
         let mut new = values.clone();
@@ -51,25 +57,20 @@ impl Storage {
             _ => return Err("The storage cannot do that".into()),
         }
         if new != *values {
-            self.save(&new)?;
-            self.values = Some(new);
+            self.values = Some(self.save(new)?);
         }
         Ok(Value::Null)
     }
 
-    fn save(&self, values: &Map<String, Value>) -> Result<(), String> {
-        let words = |error: std::io::Error| format!("Cannot save: {error}");
-        let text = serde_json::to_vec(values).map_err(|error| error.to_string())?;
+    fn save(&self, values: Map<String, Value>) -> Result<Map<String, Value>, String> {
+        let text = serde_json::to_vec(&values).map_err(|error| error.to_string())?;
         if text.len() > MOST {
             return Err("The storage is full. There is room for 1 MiB".into());
         }
-        if let Some(folder) = self.path.parent() {
-            fs::create_dir_all(folder).map_err(words)?;
-        }
-        let new = self.path.with_extension("new");
-        fs::write(&new, text)
-            .and_then(|()| fs::rename(&new, &self.path))
-            .map_err(words)
+        let content = Values { values };
+        PAGE.save(&self.path, &content)
+            .map_err(|error| format!("Cannot save: {error}"))?;
+        Ok(content.values)
     }
 }
 
@@ -77,6 +78,7 @@ impl Storage {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::fs;
 
     #[test]
     fn values_stay_and_have_a_limit() {
@@ -96,6 +98,12 @@ mod tests {
         assert_eq!(ask(&mut Storage::new(&folder, "b"), get), Ok(Value::Null));
         assert!(ask(&mut again, json!({"do": "get"})).is_err());
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+
+        let newer = r#"{"format":99,"app":"99-rwx","values":{}}"#;
+        fs::write(&again.path, newer).unwrap();
+        let mut newest = Storage::new(&folder, "../../a");
+        assert!(ask(&mut newest, set(json!(1))).is_err());
+        assert_eq!(fs::read_to_string(&again.path).unwrap(), newer);
         fs::remove_dir_all(&folder).unwrap();
     }
 }

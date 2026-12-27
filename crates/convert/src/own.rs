@@ -5,30 +5,38 @@
 
 use std::path::Path;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
-use usrdeck_core::model::{FORMAT, Profile, Widget};
+use usrdeck_core::file::Problem;
+use usrdeck_core::file::kinds::{EXPORT, PROFILE};
+use usrdeck_core::model::{Profile, Widget};
 use usrdeck_pictures::Store;
 
 use crate::pictures::{self, Pictures};
 use crate::{Imported, Report, each_item, new_id, write_file};
 
-const VERSION: u32 = 1;
+const NEWER: &str = "this profile was made with a newer usrdeck";
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 struct File {
-    /// Goes up when old files need a conversion.
+    /// Says what this is. The same as `format`, for versions that do not know that yet.
     usrdeck: u32,
     profile: Profile,
 }
 
 pub fn read(value: Value, pictures: &mut Pictures) -> Result<Imported, String> {
-    let newer = |key: &Value, known: u32| key.as_u64().is_some_and(|it| it > known.into());
-    if newer(&value["usrdeck"], VERSION) || newer(&value["profile"]["format"], FORMAT) {
-        return Err("this profile was made with a newer usrdeck".into());
+    // It has had both numbers since before there was `format`.
+    let is_newer = value["usrdeck"].as_u64() > Some(EXPORT.format.into());
+    let words = |problem| match problem {
+        Problem::Newer(_) => NEWER.into(),
+        problem => format!("this profile is damaged: {problem}"),
+    };
+    if is_newer {
+        return Err(NEWER.into());
     }
-    let File { mut profile, .. } = serde_json::from_value(value)
-        .map_err(|error| format!("this profile is damaged: {error}"))?;
+    let file: Value = EXPORT.open(value).map_err(words)?;
+    let content = file.get("profile").cloned().unwrap_or_default();
+    let mut profile: Profile = PROFILE.open(content).map_err(words)?;
     if profile.pages.is_empty() {
         return Err("this profile has no pages".into());
     }
@@ -137,11 +145,10 @@ pub fn write(profile: &Profile, path: &Path, store: &Store) -> Result<Report, St
         embed(&mut slide.picture);
     }
     let file = File {
-        usrdeck: VERSION,
+        usrdeck: EXPORT.format,
         profile,
     };
-    let mut text = serde_json::to_string_pretty(&file).map_err(|error| error.to_string())?;
-    text.push('\n');
+    let text = EXPORT.to_text(&file)?;
     write_file(path, text.as_bytes())?;
     Ok(Report {
         files: vec![path.to_path_buf()],

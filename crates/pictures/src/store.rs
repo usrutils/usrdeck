@@ -7,7 +7,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use usrdeck_core::model::{FORMAT, Profile};
+use usrdeck_core::file::kinds::PROFILE;
+use usrdeck_core::model::Profile;
 use usrdeck_core::paths;
 
 use crate::index::{Found, Index};
@@ -200,11 +201,9 @@ impl Store {
                     return Err(cannot(&path, &"it is damaged. Repair or delete it first"));
                 }
                 if name.ends_with(".json") && !name.starts_with('.') {
-                    let profile: Profile =
-                        serde_json::from_slice(&bytes).map_err(|error| cannot(&path, &error))?;
-                    if profile.format > FORMAT {
-                        return Err(cannot(&path, &"it is from a newer usrdeck"));
-                    }
+                    PROFILE
+                        .parse::<Profile>(&bytes)
+                        .map_err(|problem| cannot(&path, &problem))?;
                     count += 1;
                 }
             }
@@ -362,6 +361,26 @@ mod tests {
         }
         fs::remove_file(store.path(&name).unwrap()).unwrap();
         assert_eq!(store.all().unwrap(), []);
+    }
+
+    #[test]
+    fn a_newer_list_is_left_alone() {
+        let (_place, store) = Place::new();
+        let name = store.add(&png(20), "a.png").unwrap();
+        let index = store.folder.join("index.sqlite");
+        let list = rusqlite::Connection::open(&index).unwrap();
+        let app: String = list
+            .query_row("SELECT app FROM about", [], |row| row.get(0))
+            .unwrap();
+        assert!(!app.is_empty());
+        list.execute_batch("PRAGMA user_version = 99").unwrap();
+        drop(list);
+        let before = fs::read(&index).unwrap();
+        let all = store.all().unwrap();
+        assert_eq!((all.len(), &all[0].name), (1, &name));
+        store.add(&png(30), "b.png").unwrap();
+        assert_eq!(store.all().unwrap().len(), 2);
+        assert_eq!(fs::read(&index).unwrap(), before);
     }
 
     #[test]

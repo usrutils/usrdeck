@@ -9,12 +9,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rusqlite::{Connection, TransactionBehavior, params};
+use usrdeck_core::file::kinds::PICTURES;
+use usrdeck_core::version::version as shown;
 
 use crate::store::Picture;
 
 const FILE: &str = "index.sqlite";
-/// Another number means that the table is another one, and the list is made again.
-const VERSION: i64 = 1;
+/// Zero is a new file.
+const VERSION: i64 = PICTURES as i64;
 
 pub struct Index(Connection);
 
@@ -55,7 +57,12 @@ impl Index {
         let version = |connection: &Connection| {
             connection.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
         };
-        if version(&connection)? != VERSION {
+        let found = version(&connection)?;
+        if found > VERSION {
+            // It is left alone. Only the names and the times are missing then.
+            connection = Connection::open_in_memory()?;
+        }
+        if found != VERSION {
             let change = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             // Another program can have made the table in the meantime.
             if version(&change)? != VERSION {
@@ -73,6 +80,16 @@ impl Index {
                      PRAGMA user_version = {VERSION};"
                 ))?;
             }
+            change.commit()?;
+        }
+        // Who wrote it, only for people.
+        connection.execute_batch("CREATE TABLE IF NOT EXISTS about (app TEXT NOT NULL)")?;
+        let app = shown(env!("CARGO_PKG_VERSION"));
+        let is_ours = "SELECT EXISTS (SELECT 1 FROM about WHERE app = ?1)";
+        if !connection.query_row(is_ours, [&app], |row| row.get::<_, bool>(0))? {
+            let change = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            change.execute("DELETE FROM about", [])?;
+            change.execute("INSERT INTO about VALUES (?1)", [&app])?;
             change.commit()?;
         }
         Ok(Self(connection))

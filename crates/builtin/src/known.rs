@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use serde_json::Value;
+use usrdeck_core::file::kinds::{List, NAMES};
 use usrdeck_core::paths;
 
 const MOST: usize = 100;
@@ -22,11 +22,9 @@ pub struct Known {
 impl Known {
     pub fn load(name: &str) -> Self {
         let file = paths::state().join(format!("{name}.json"));
-        let read = std::fs::read(&file).unwrap_or_default();
-        let list: Vec<(String, String)> = serde_json::from_slice(&read).unwrap_or_default();
         Self {
+            list: NAMES.load(&file).unwrap_or_else(|_| List::default()).list,
             file: Some(file),
-            list,
         }
     }
 
@@ -58,16 +56,11 @@ impl Known {
         let Some(file) = &self.file else {
             return;
         };
-        let list: Value = self
-            .list
-            .iter()
-            .map(|(a, b)| vec![a.clone(), b.clone()])
-            .collect();
-        if let Some(folder) = file.parent() {
-            let _ = std::fs::create_dir_all(folder);
-        }
+        let list = List {
+            list: self.list.clone(),
+        };
         // Without the file the choices are only shorter the next time.
-        let _ = std::fs::write(file, list.to_string());
+        let _ = NAMES.save(file, &list);
     }
 
     /// With something in front, such as "the app that plays".
@@ -91,5 +84,21 @@ mod tests {
         assert!(known.add("b", "Better"));
         let labels: Vec<&str> = known.list.iter().map(|(_, label)| label.as_str()).collect();
         assert_eq!(labels, ["alpha", "Better"]);
+    }
+
+    #[test]
+    fn a_newer_list_is_left_alone() {
+        let name = format!("usrdeck-known-{}.json", std::process::id());
+        let file = std::env::temp_dir().join(name);
+        let newer = r#"{"format":99,"list":{}}"#;
+        std::fs::write(&file, newer).unwrap();
+        let mut known = Known {
+            file: Some(file.clone()),
+            list: Vec::new(),
+        };
+        assert!(known.add("a", "Alpha"));
+        let after = std::fs::read_to_string(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(after, newer);
     }
 }
