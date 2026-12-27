@@ -5,6 +5,8 @@
 
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::thread;
 use std::time::Instant;
@@ -14,6 +16,8 @@ use usrdeck_core::provider::{Provider, ToProvider};
 
 /// What may wait for a provider. A quick turn of a dial is about 30 messages.
 const QUEUE: usize = 256;
+/// The provider of the widget Custom. It has to wait for its actions however it was started.
+const PAGES: &str = "web";
 
 pub struct Worker {
     pub name: String,
@@ -23,6 +27,8 @@ pub struct Worker {
     /// The number of the deck whose input it got last.
     pub desk: usize,
     messages: SyncSender<ToProvider>,
+    /// How many of them wait.
+    waiting: Arc<AtomicUsize>,
     ended: Receiver<()>,
     is_stuck: bool,
 }
@@ -38,9 +44,14 @@ impl Worker {
         let (messages, inbox) = sync_channel::<ToProvider>(QUEUE);
         let (end, ended) = sync_channel(1);
         let own_name = name.clone();
+        let waiting = Arc::new(AtomicUsize::new(0));
+        let taken = waiting.clone();
         thread::Builder::new().name(name.clone()).spawn(move || {
             let work = catch_unwind(AssertUnwindSafe(|| {
-                inbox.iter().for_each(|message| provider.handle(message));
+                for message in &inbox {
+                    taken.fetch_sub(1, Ordering::Relaxed);
+                    provider.handle(message);
+                }
             }));
             let _ = catch_unwind(AssertUnwindSafe(|| provider.stop()));
             let _ = end.send(());
@@ -54,13 +65,20 @@ impl Worker {
             is_plugin,
             desk: 0,
             messages,
+            waiting,
             ended,
             is_stuck: false,
         })
     }
 
     pub fn send(&mut self, message: ToProvider) {
-        match self.messages.try_send(message) {
+        // Before it, because the thread may count down at once.
+        self.waiting.fetch_add(1, Ordering::Relaxed);
+        let result = self.messages.try_send(message);
+        if result.is_err() {
+            self.waiting.fetch_sub(1, Ordering::Relaxed);
+        }
+        match result {
             Ok(()) => self.is_stuck = false,
             Err(TrySendError::Full(_)) => {
                 if !std::mem::replace(&mut self.is_stuck, true) {
@@ -70,6 +88,16 @@ impl Worker {
             // The daemon hears about the crash in a moment.
             Err(TrySendError::Disconnected(_)) => {}
         }
+    }
+
+    /// Only the list of its actions says whether an item has code that nobody has allowed yet.
+    pub fn is_ready(&self) -> bool {
+        self.actions.is_some() || !self.is_plugin && self.name != PAGES
+    }
+
+    /// For messages that may get lost: they leave half of the room to the others.
+    pub fn has_room(&self) -> bool {
+        self.waiting.load(Ordering::Relaxed) < QUEUE / 2
     }
 
     /// Whether items with this action can be shown.

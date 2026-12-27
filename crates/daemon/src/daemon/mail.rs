@@ -9,6 +9,7 @@ impl Daemon {
     pub(super) fn read_mail(&mut self) {
         let mail = self.mailbox.take();
         let mut are_actions_new = false;
+        let mut started = Vec::new();
         for (name, mut actions) in mail.actions {
             actions.retain(|action| provider_of(&action.id) == name);
             if !self.workers.iter().any(|worker| worker.name == name) {
@@ -19,9 +20,15 @@ impl Daemon {
             if let Some(worker) = self.workers.iter_mut().find(|worker| worker.name == name)
                 && worker.actions.as_ref() != Some(&actions)
             {
+                if worker.actions.is_none() {
+                    started.push(name);
+                }
                 worker.actions = Some(actions);
                 are_actions_new = true;
             }
+        }
+        for name in started {
+            self.tell_grant(&name);
         }
         if are_actions_new {
             self.tell_actions();
@@ -67,11 +74,16 @@ impl Daemon {
                 // The plugin host passes these on itself.
                 FromProvider::Page { .. }
                 // Nobody asks for these yet.
-                | FromProvider::Options(_)
-                | FromProvider::Call { .. }
-                | FromProvider::Answer { .. }
-                | FromProvider::Emit { .. }
-                | FromProvider::Console(_) => {}
+                | FromProvider::Options(_) => {}
+                FromProvider::Call { id, item, call } => self.page_calls(&name, id, item, call),
+                FromProvider::Answer { id, result } => self.plugin_answers(&name, id, result),
+                FromProvider::Emit { name: event, with } => {
+                    self.plugin_emits(&name, &event, &with);
+                }
+                FromProvider::Console(mut line) => {
+                    line.item = self.split(&line.item).0;
+                    self.tell(&Told::Console(line));
+                }
                 FromProvider::Actions { .. }
                 | FromProvider::Draw { .. }
                 | FromProvider::Settings { .. } => {}
@@ -81,12 +93,23 @@ impl Daemon {
 
     pub(super) fn settings_from(&mut self, provider: &str, name: &str, settings: Value) {
         let (id, source) = self.split(name);
+        let action = self.store.item(&id).map(|(_, item)| item.action.clone());
+        let info = action.and_then(|action| self.info(&action));
+        let has_code = info.is_some_and(usrdeck_core::grant::is_code);
         let Some((profile, item)) = self.store.item_mut(&id) else {
             return;
         };
-        if provider_of(&item.action) != provider || item.settings == settings {
+        if provider_of(&item.action) != provider {
             return;
         }
+        let settings = if has_code {
+            code::only_data(&item.settings, settings)
+        } else {
+            Some(settings)
+        };
+        let Some(settings) = settings.filter(|settings| *settings != item.settings) else {
+            return;
+        };
         item.settings = settings.clone();
         self.unsaved.insert(profile.to_owned());
         self.save_soon();

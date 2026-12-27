@@ -3,6 +3,7 @@
 
 //! Which items are on the deck. Their providers hear about every change.
 
+use super::code::pass_of;
 use super::*;
 
 impl Daemon {
@@ -30,6 +31,14 @@ impl Daemon {
         let mut new: BTreeMap<String, Slot> = slots
             .into_iter()
             .map(|slot| (slot.item.id.clone(), slot))
+            .collect();
+
+        let mut passes: BTreeMap<String, Pass> = new
+            .iter()
+            .filter_map(|(id, slot)| {
+                let info = self.info(&slot.item.action)?;
+                Some((id.clone(), pass_of(&slot.item, info, &self.grants)?))
+            })
             .collect();
 
         let gone: Vec<String> = self
@@ -71,6 +80,20 @@ impl Daemon {
                 // Makes it appear again below, with its new settings.
                 shown.is_told = false;
             }
+            let pass = passes.remove(id);
+            if pass != shown.pass {
+                // Other code, or it may do something else now. The old page has to go first.
+                shown.pass = pass;
+                if std::mem::take(&mut shown.is_told) {
+                    let name = provider_of(&old.item.action);
+                    let message = ToProvider::Hide { item: id.clone() };
+                    if let Some(worker) = self.workers.iter_mut().find(|one| one.name == name) {
+                        worker.send(named(self.desk.number, message));
+                    }
+                }
+                (shown.drawing, shown.wait, shown.mark) = (None, None, None);
+                shown.is_outdated = true;
+            }
             if old.item.settings != slot.item.settings && shown.is_told {
                 let name = provider_of(&slot.item.action);
                 if let Some(worker) = self.workers.iter_mut().find(|worker| worker.name == name) {
@@ -92,11 +115,15 @@ impl Daemon {
             }
         }
         for (id, slot) in new {
+            let name = provider_of(&slot.item.action);
+            let mut workers = self.workers.iter();
+            let is_starting = workers.any(|worker| worker.name == name && !worker.is_ready());
             let shown = Shown {
                 slot,
                 is_told: false,
+                pass: passes.remove(&id),
                 drawing: None,
-                wait: None,
+                wait: is_starting.then(|| Instant::now() + FIRST_DRAWING),
                 mark: None,
                 picture: None,
                 is_clear: false,
@@ -112,11 +139,24 @@ impl Daemon {
                 .workers
                 .iter_mut()
                 .find(|worker| worker.name == name && worker.offers(&item.action));
+            let is_allowed = shown
+                .pass
+                .as_ref()
+                .is_none_or(|pass| pass.granted.is_some());
+            let worker = worker.filter(|worker| is_allowed && worker.is_ready());
             match worker {
                 Some(worker) if !shown.is_told => {
                     shown.is_told = true;
                     shown.is_outdated = true;
                     shown.wait = Some(Instant::now() + FIRST_DRAWING);
+                    if let Some(pass) = &shown.pass {
+                        let message = ToProvider::Granted {
+                            item: Some(id.clone()),
+                            hash: pass.hash.clone(),
+                            permissions: pass.granted.clone().unwrap_or_default(),
+                        };
+                        worker.send(named(self.desk.number, message));
+                    }
                     let message = ToProvider::Show {
                         item: id.clone(),
                         action: item.action.clone(),

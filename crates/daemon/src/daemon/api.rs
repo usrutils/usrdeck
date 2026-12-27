@@ -1,0 +1,699 @@
+// SPDX-FileCopyrightText: 2026 Arne K.
+// SPDX-License-Identifier: EUPL-1.2
+
+//! Answers the calls of pages and plugins, see `core::api`.
+//!
+//! Nothing here trusts the sender: the daemon looks up itself who asks, which code that is and
+//! what the user allowed it, each time.
+
+use std::cell::RefCell;
+use std::collections::HashSet;
+
+use serde_json::json;
+use usrdeck_core::action::Place;
+use usrdeck_core::api::{
+    self, LookInfo, MOST_CALL, MOST_OPEN, MOST_PER_SECOND, MOST_PROFILE, MOST_REPLY, PageName,
+    ProfileName, Topic,
+};
+use usrdeck_core::draw::GREEN;
+use usrdeck_core::grant::{Permission, SubjectKind, is_code};
+use usrdeck_core::units;
+
+use super::*;
+use crate::services::{Answer, Ask, Order, PlayerDo, Services, Source, address};
+
+const PATIENCE: Duration = Duration::from_secs(api::PATIENCE);
+const SECOND: Duration = Duration::from_secs(1);
+/// Something that the user sees or that starts a program counts as much as this many calls.
+const HEAVY: u32 = 10;
+/// Opening the browser more than once in a second is no use to anybody.
+const HEAVIEST: u32 = MOST_PER_SECOND / 2 + 1;
+/// Events that wait to be told. More are dropped.
+const MOST_EVENTS: usize = 512;
+/// Pages that called once. Those that are gone are forgotten when there are more.
+const MOST_GUESTS: usize = 200;
+/// An action that a page started has this long until it is hidden again.
+const SHORT: Duration = Duration::from_secs(10);
+const MOST_SHORT: usize = 16;
+
+/// The provider, and the item as the provider knows it. None: the plugin itself.
+type Who = (String, Option<String>);
+
+/// A page or plugin that called.
+struct Guest {
+    /// Its input is held under this number, like that of a connection.
+    number: u64,
+    /// The code that called.
+    hash: String,
+    open: BTreeSet<u64>,
+    topics: BTreeSet<Topic>,
+    second: Instant,
+    spent: u32,
+    /// It may hold keys down.
+    has_pressed: bool,
+}
+
+impl Guest {
+    fn spend(&mut self, cost: u32) -> Result<(), String> {
+        if self.second.elapsed() > SECOND {
+            (self.second, self.spent) = (Instant::now(), 0);
+        }
+        self.spent = self.spent.saturating_add(cost);
+        if self.spent > MOST_PER_SECOND {
+            return Err("too many calls in a second".into());
+        }
+        Ok(())
+    }
+}
+
+struct Waiting {
+    who: Who,
+    id: u64,
+    until: Instant,
+    /// The plugin that has to answer. None: a service.
+    plugin: Option<String>,
+}
+
+/// An action that runs without an item.
+struct Short {
+    until: Instant,
+    provider: String,
+    item: String,
+}
+
+/// Who asks, as the daemon sees it.
+struct Caller {
+    subject: String,
+    name: String,
+    hash: String,
+    granted: Vec<Permission>,
+}
+
+pub(super) struct Api {
+    services: Box<dyn Services>,
+    guests: HashMap<Who, Guest>,
+    waiting: BTreeMap<u64, Waiting>,
+    next: u64,
+    /// With the deck that it is about, if it is about one.
+    events: RefCell<Vec<(Option<usize>, Topic, Value)>>,
+    watched: HashSet<Source>,
+    short: Vec<Short>,
+}
+
+impl Api {
+    pub(super) fn new(services: Box<dyn Services>) -> Self {
+        Self {
+            services,
+            guests: HashMap::new(),
+            waiting: BTreeMap::new(),
+            next: 0,
+            events: RefCell::default(),
+            watched: HashSet::new(),
+            short: Vec::new(),
+        }
+    }
+
+    pub(super) fn due(&self) -> Option<Instant> {
+        let waiting = self.waiting.values().map(|waiting| waiting.until);
+        let short = self.short.iter().map(|short| short.until);
+        waiting.chain(short).min()
+    }
+
+    /// Keeps an event until `Daemon::do_what_is_due_for_pages`.
+    fn hear(&self, desk: Option<usize>, topic: Topic, value: impl FnOnce() -> Value) {
+        let mut guests = self.guests.values();
+        if !guests.any(|guest| guest.topics.contains(&topic)) {
+            return;
+        }
+        let mut events = self.events.borrow_mut();
+        if events.len() < MOST_EVENTS {
+            events.push((desk, topic, value()));
+        }
+    }
+
+    /// Of the events for programs on the socket, those that pages can get too.
+    pub(super) fn overhear(&self, desk: Option<usize>, event: &Told) {
+        let topic = match event {
+            Told::Status(_) | Told::Slide { .. } => Topic::Deck,
+            Told::Input(_) => Topic::Input,
+            Told::Profile(_) | Told::ProfileDeleted { .. } => Topic::Profiles,
+            Told::Settings(_) => {
+                self.hear(desk, Topic::Look, || Value::Null);
+                Topic::Profiles
+            }
+            // Pictures are too many, and grants are nobody's business.
+            Told::Picture { .. }
+            | Told::Code(_)
+            | Told::Console(_)
+            | Told::Decks(_)
+            | Told::Actions(_)
+            | Told::Plugins(_)
+            | Told::Failed { .. } => return,
+        };
+        self.hear(desk, topic, || json!(event));
+    }
+}
+
+fn is_longer(value: &Value, most: usize) -> bool {
+    serde_json::to_vec(value).map_or(true, |text| text.len() > most)
+}
+
+impl Daemon {
+    /// Without this, pages get no values of the computer.
+    pub fn set_services(&mut self, services: Box<dyn Services>) {
+        self.api = Api::new(services);
+    }
+
+    /// Err: there is nobody who could ask.
+    fn caller(&self, (provider, item): &Who) -> Result<Caller, String> {
+        let nobody = || "this item is not on the deck".to_owned();
+        if let Some(name) = item {
+            let (id, desk) = self.split(name);
+            let shown = self.shown_on(desk, &id).filter(|shown| shown.is_told);
+            let shown = shown.ok_or_else(nobody)?;
+            let item = &shown.slot.item;
+            if provider_of(&item.action) != provider {
+                return Err(nobody());
+            }
+            if let Some(pass) = &shown.pass {
+                // Asked again, because the user may have changed it since.
+                let granted = self.grants.get(SubjectKind::Item, &id, &pass.hash);
+                let info = self.info(&item.action).map(|info| info.name.clone());
+                return Ok(Caller {
+                    name: item.look.title.clone().or(info).unwrap_or_default(),
+                    subject: id,
+                    hash: pass.hash.clone(),
+                    granted: granted.unwrap_or_default(),
+                });
+            }
+        }
+        // The page belongs to a plugin, and so does its code.
+        let mut list = self.plugin_list().into_iter();
+        let info = list.find(|info| info.id == *provider);
+        let info = info.ok_or("this plugin is not there")?;
+        Ok(Caller {
+            subject: info.id,
+            name: info.name,
+            hash: info.hash,
+            granted: info.granted.unwrap_or_default(),
+        })
+    }
+
+    pub(super) fn page_calls(
+        &mut self,
+        provider: &str,
+        id: u64,
+        item: Option<String>,
+        call: Value,
+    ) {
+        let who = (provider.to_owned(), item);
+        match self.try_call(&who, id, call) {
+            Ok(Some(value)) => self.reply_page(&who, id, Ok(value)),
+            // Somebody else answers.
+            Ok(None) => {}
+            Err(error) => self.reply_page(&who, id, Err(error)),
+        }
+    }
+
+    fn try_call(&mut self, who: &Who, id: u64, call: Value) -> Result<Option<Value>, String> {
+        let caller = self.caller(who)?;
+        self.welcome(who, &caller.hash);
+        let guest = self.api.guests.get_mut(who).ok_or("too many pages call")?;
+        guest.spend(1)?;
+        if guest.open.contains(&id) {
+            return Err(format!("the call {id} is still open"));
+        }
+        let number = guest.number;
+        if is_longer(&call, MOST_PROFILE) {
+            return Err("the call is too long".into());
+        }
+        let is_long = is_longer(&call, MOST_CALL);
+        let call: api::Call =
+            serde_json::from_value(call).map_err(|error| format!("this is no call: {error}"))?;
+        if is_long && !matches!(call, api::Call::SaveProfile(_)) {
+            return Err("the call is too long".into());
+        }
+        for needed in call.needs() {
+            if !caller.granted.contains(&needed) {
+                return Err(format!("not allowed: {needed}"));
+            }
+        }
+        guest.spend(match call {
+            api::Call::Notify { .. } | api::Call::Run { .. } | api::Call::RunAction { .. } => HEAVY,
+            api::Call::Open { .. } => HEAVIEST,
+            _ => 0,
+        })?;
+        // The rest is about the deck that the page is on.
+        self.turn_to_caller(who);
+
+        let order = match call {
+            api::Call::System => Order::Ask(Ask::System),
+            api::Call::Player => Order::Ask(Ask::Player),
+            api::Call::PlayerDo(what) => Order::Ask(Ask::PlayerDo(match what {
+                api::PlayerDo::Toggle => PlayerDo::Toggle,
+                api::PlayerDo::Next => PlayerDo::Next,
+                api::PlayerDo::Previous => PlayerDo::Previous,
+                api::PlayerDo::Seek { to } => PlayerDo::Seek { to },
+            })),
+            api::Call::Sound => Order::Ask(Ask::Sound),
+            api::Call::SetSound { id, level, muted } => {
+                if level.is_some_and(|level| !(0.0..=1.0).contains(&level)) {
+                    return Err("the level goes from 0 to 1".into());
+                }
+                Order::Ask(Ask::SetSound { id, level, muted })
+            }
+            api::Call::Notify { title, text } => Order::Notify { title, text },
+            api::Call::Run { program, arguments } => Order::Run { program, arguments },
+            api::Call::Open { address: text } => Order::Open(address(&text)?),
+            api::Call::Ask { plugin, name, with } => {
+                self.ask_plugin(who, id, &caller, plugin, name, with)?;
+                return Ok(None);
+            }
+            other => return self.answer_page(who, number, other).map(Some),
+        };
+        let ticket = self.wait_for(who, id, None)?;
+        self.api.services.ask(ticket, order);
+        Ok(None)
+    }
+
+    /// The calls that the daemon can answer at once.
+    fn answer_page(&mut self, who: &Who, number: u64, call: api::Call) -> Result<Value, String> {
+        let call = match call {
+            api::Call::Status => Call::Status,
+            api::Call::Decks => Call::Decks,
+            api::Call::Command(command) => Call::Command(command),
+            api::Call::Input(input) => {
+                if let Some(guest) = self.api.guests.get_mut(who) {
+                    guest.has_pressed = true;
+                }
+                Call::Input(input)
+            }
+            api::Call::Profiles => Call::Profiles,
+            api::Call::SaveProfile(profile) => Call::SaveProfile(profile),
+            api::Call::DeleteProfile { id } => Call::DeleteProfile { id },
+            api::Call::Settings => Call::Settings,
+            api::Call::SaveSettings(settings) => Call::SaveSettings(settings),
+            api::Call::RunAction { action, settings } => {
+                self.run_action(&action, settings)?;
+                return Ok(Value::Null);
+            }
+            api::Call::Look => return Ok(json!(self.look(who))),
+            api::Call::Pages => return Ok(json!(self.page_names())),
+            api::Call::Icon { name } => {
+                let is_name = name.contains(':') && !name.contains(['/', '\\']);
+                let icon = is_name.then(|| usrdeck_render::icon_svg(&name)).flatten();
+                return Ok(icon.ok_or("there is no such icon")?.into());
+            }
+            api::Call::Subscribe { topics } => {
+                if let Some(guest) = self.api.guests.get_mut(who) {
+                    guest.topics.extend(topics);
+                }
+                return Ok(Value::Null);
+            }
+            api::Call::Unsubscribe { topics } => {
+                if let Some(guest) = self.api.guests.get_mut(who) {
+                    guest.topics.retain(|topic| !topics.contains(topic));
+                }
+                return Ok(Value::Null);
+            }
+            api::Call::System
+            | api::Call::Player
+            | api::Call::PlayerDo(_)
+            | api::Call::Sound
+            | api::Call::SetSound { .. }
+            | api::Call::Notify { .. }
+            | api::Call::Run { .. }
+            | api::Call::Open { .. }
+            | api::Call::Ask { .. } => return Err("this takes a while".into()),
+        };
+        self.answer(number, call)
+    }
+
+    /// Knows the caller from now on. With other code it is somebody new.
+    fn welcome(&mut self, who: &Who, hash: &str) {
+        let known = self.api.guests.get(who);
+        if known.is_some_and(|guest| guest.hash != hash) {
+            self.forget(who);
+        } else if known.is_some() {
+            return;
+        }
+        if self.api.guests.len() >= MOST_GUESTS {
+            let all: Vec<Who> = self.api.guests.keys().cloned().collect();
+            for old in all {
+                if self.caller(&old).is_err() {
+                    self.forget(&old);
+                }
+            }
+        }
+        if self.api.guests.len() >= MOST_GUESTS {
+            return;
+        }
+        self.api.next += 1;
+        let guest = Guest {
+            // Connections count from below.
+            number: u64::MAX - self.api.next,
+            hash: hash.into(),
+            open: BTreeSet::new(),
+            topics: BTreeSet::new(),
+            second: Instant::now(),
+            spent: 0,
+            has_pressed: false,
+        };
+        self.api.guests.insert(who.clone(), guest);
+    }
+
+    /// Its open calls get no answer any more, because the new code could take it for its own.
+    fn forget(&mut self, who: &Who) {
+        self.api.waiting.retain(|_, waiting| waiting.who != *who);
+        if let Some(guest) = self.api.guests.remove(who) {
+            self.let_go(guest.number);
+        }
+    }
+
+    fn let_go(&mut self, number: u64) {
+        self.on_all(|daemon| daemon.release(|held| held.connection == Some(number)));
+    }
+
+    fn turn_to_caller(&mut self, (provider, item): &Who) {
+        let mut workers = self.workers.iter();
+        let desk = match item {
+            Some(item) => Some(self.split(item).1),
+            None => {
+                let worker = workers.find(|worker| worker.name == *provider);
+                worker.map(|worker| worker.desk)
+            }
+        };
+        if !desk.is_some_and(|desk| self.turn_to(desk)) {
+            self.turn_to(self.first().number);
+        }
+    }
+
+    fn wait_for(&mut self, who: &Who, id: u64, plugin: Option<String>) -> Result<u64, String> {
+        let guest = self.api.guests.get_mut(who).ok_or("too many pages call")?;
+        if guest.open.len() >= MOST_OPEN {
+            return Err("too many calls are open".into());
+        }
+        guest.open.insert(id);
+        self.api.next += 1;
+        let waiting = Waiting {
+            who: who.clone(),
+            id,
+            until: Instant::now() + PATIENCE,
+            plugin,
+        };
+        self.api.waiting.insert(self.api.next, waiting);
+        Ok(self.api.next)
+    }
+
+    fn finish(&mut self, ticket: u64, result: Result<Value, String>) {
+        let Some(waiting) = self.api.waiting.remove(&ticket) else {
+            return;
+        };
+        if let Some(guest) = self.api.guests.get_mut(&waiting.who) {
+            guest.open.remove(&waiting.id);
+        }
+        self.reply_page(&waiting.who, waiting.id, result);
+    }
+
+    fn reply_page(&mut self, (provider, item): &Who, id: u64, result: Result<Value, String>) {
+        let result = match result {
+            Ok(value) if is_longer(&value, MOST_REPLY) => {
+                Outcome::Error("the answer is too long".into())
+            }
+            Ok(value) => Outcome::Ok(value),
+            Err(error) => Outcome::Error(error),
+        };
+        let reply = ToProvider::Reply {
+            id,
+            item: item.clone(),
+            result,
+        };
+        self.send_as_is(provider, reply);
+    }
+
+    /// For messages that have the name of the item already.
+    fn send_as_is(&mut self, provider: &str, message: ToProvider) {
+        let mut workers = self.workers.iter_mut();
+        if let Some(worker) = workers.find(|worker| worker.name == provider) {
+            worker.send(message);
+        }
+    }
+
+    fn ask_plugin(
+        &mut self,
+        who: &Who,
+        id: u64,
+        caller: &Caller,
+        plugin: String,
+        name: String,
+        with: Value,
+    ) -> Result<(), String> {
+        let is_running = self.workers.iter().any(|worker| worker.name == plugin);
+        let mut list = self.plugins.list().into_iter();
+        let info = list.find(|info| is_running && info.id == plugin);
+        let info = info.ok_or_else(|| format!("the plugin {plugin} is not running"))?;
+        if !info.apis.iter().any(|api| api.name == name) {
+            return Err(format!("{} does not offer {name}", info.name));
+        }
+        let ticket = self.wait_for(who, id, Some(plugin.clone()))?;
+        let message = ToProvider::Ask {
+            id: ticket,
+            from: caller.subject.clone(),
+            from_name: caller.name.clone(),
+            name,
+            with,
+        };
+        self.send_as_is(&plugin, message);
+        Ok(())
+    }
+
+    /// A plugin can only answer what it was asked itself.
+    pub(super) fn plugin_answers(&mut self, provider: &str, ticket: u64, result: Outcome) {
+        let waiting = self.api.waiting.get(&ticket);
+        if waiting.is_some_and(|waiting| waiting.plugin.as_deref() == Some(provider)) {
+            let result = match result {
+                Outcome::Ok(value) => Ok(value),
+                Outcome::Error(error) => Err(error),
+            };
+            self.finish(ticket, result);
+        }
+    }
+
+    pub(super) fn plugin_emits(&mut self, provider: &str, name: &str, with: &Value) {
+        let topic = Topic::Plugin(provider.into());
+        self.api
+            .hear(None, topic, || json!({"name": name, "with": with}));
+    }
+
+    pub(super) fn service_answers(&mut self, answer: Answer) {
+        match answer {
+            Answer::Reply { id, result } => {
+                let waiting = self.api.waiting.get(&id);
+                if waiting.is_some_and(|waiting| waiting.plugin.is_none()) {
+                    self.finish(id, result);
+                }
+            }
+            Answer::Changed { topic, value } => {
+                let topic = match topic {
+                    Source::System => Topic::System,
+                    Source::Player => Topic::Player,
+                    Source::Sound => Topic::Sound,
+                };
+                self.api.hear(None, topic, || value);
+            }
+        }
+    }
+
+    /// Presses an action that is not on the deck.
+    fn run_action(&mut self, action: &str, settings: Value) -> Result<(), String> {
+        let info = self.info(action);
+        let info = info.ok_or_else(|| format!("there is no action {action}"))?;
+        // It would need a question of its own.
+        if is_code(info) {
+            return Err("an action with code cannot be started like this".into());
+        }
+        if self.api.short.len() >= MOST_SHORT {
+            return Err("too many actions are running".into());
+        }
+        let mut places = [Place::Key, Place::Dial, Place::Strip].into_iter();
+        let place = places.find(|place| info.places.contains(place));
+        let place = place.ok_or("this action has no place")?;
+        let (width, height) = match place {
+            Place::Key => (120, 120),
+            Place::Dial => (0, 0),
+            Place::Strip => (info.width, 100),
+        };
+        self.api.next += 1;
+        // No item has such an id, because usrdeck makes them without spaces.
+        let item = format!("started {}", self.api.next);
+        let provider = provider_of(action).to_owned();
+        let show = ToProvider::Show {
+            item: item.clone(),
+            action: action.into(),
+            settings,
+            place,
+            position: 0,
+            width,
+            height,
+            look: Look::default(),
+        };
+        let one = || item.clone();
+        let press = match place {
+            Place::Key => vec![
+                ToProvider::KeyDown { item: one() },
+                ToProvider::KeyUp { item: one() },
+            ],
+            Place::Dial => vec![
+                ToProvider::DialDown {
+                    item: one(),
+                    dial: 0,
+                },
+                ToProvider::DialUp {
+                    item: one(),
+                    dial: 0,
+                },
+            ],
+            Place::Strip => vec![ToProvider::Tap {
+                item: one(),
+                x: width / 2,
+                y: height / 2,
+                long: false,
+            }],
+        };
+        for message in std::iter::once(show).chain(press) {
+            self.send_as_is(&provider, message);
+        }
+        self.api.short.push(Short {
+            until: Instant::now() + SHORT,
+            provider,
+            item,
+        });
+        Ok(())
+    }
+
+    fn look(&self, (_, item): &Who) -> LookInfo {
+        let named = item.as_ref().map(|item| self.split(item));
+        let shown = named.and_then(|(id, desk)| self.shown_on(desk, &id));
+        let look = shown.map(|shown| &shown.slot.item.look);
+        let accent = look.and_then(|look| look.accent.clone());
+        let accent = accent.or_else(|| self.settings.accent.clone());
+        let font = look.and_then(|look| look.font.clone());
+        LookInfo {
+            accent: accent.unwrap_or_else(|| GREEN.into()),
+            font: font.or_else(|| self.settings.font.clone()),
+            units: self.settings.units.resolve(),
+            locale: units::language(),
+        }
+    }
+
+    fn page_names(&self) -> Vec<ProfileName> {
+        let page = |page: &Page| PageName {
+            id: page.id.clone(),
+            name: page.name.clone(),
+            parent: page.parent.clone(),
+        };
+        let profiles = self.store.all().into_iter();
+        let names = profiles.map(|profile| ProfileName {
+            id: profile.id.clone(),
+            name: profile.name.clone(),
+            pages: profile.pages.iter().map(page).collect(),
+        });
+        names.collect()
+    }
+
+    /// Late answers, events, and what is left over from pages that went away.
+    pub(super) fn do_what_is_due_for_pages(&mut self, now: Instant) {
+        let mut late = Vec::new();
+        for (ticket, waiting) in &self.api.waiting {
+            let is_there = |name: &String| self.workers.iter().any(|worker| worker.name == *name);
+            if waiting.plugin.as_ref().is_some_and(|name| !is_there(name)) {
+                late.push((*ticket, "the plugin has stopped"));
+            } else if waiting.until <= now {
+                late.push((*ticket, "there was no answer in time"));
+            }
+        }
+        for (ticket, problem) in late {
+            self.finish(ticket, Err(problem.into()));
+        }
+        let short = std::mem::take(&mut self.api.short).into_iter();
+        let (over, short): (Vec<_>, Vec<_>) = short.partition(|short| short.until <= now);
+        self.api.short = short;
+        for Short { provider, item, .. } in over {
+            self.send_as_is(&provider, ToProvider::Hide { item });
+        }
+        if !self.api.guests.is_empty() {
+            self.tell_pages();
+        }
+    }
+
+    fn tell_pages(&mut self) {
+        let mut watched = HashSet::new();
+        let mut open = Vec::new();
+        let mut gone = Vec::new();
+        for (who, guest) in &self.api.guests {
+            if guest.topics.is_empty() && !guest.has_pressed {
+                continue;
+            }
+            let caller = self.caller(who).ok();
+            let Some(caller) = caller.filter(|caller| caller.hash == guest.hash) else {
+                if guest.has_pressed {
+                    gone.push((who.clone(), guest.number));
+                }
+                continue;
+            };
+            let is_granted = |topic: &&Topic| {
+                let needed = topic.needs();
+                needed.is_none_or(|needed| caller.granted.contains(&needed))
+            };
+            let topics: BTreeSet<Topic> = guest.topics.iter().filter(is_granted).cloned().collect();
+            watched.extend(topics.iter().filter_map(|topic| match topic {
+                Topic::System => Some(Source::System),
+                Topic::Player => Some(Source::Player),
+                Topic::Sound => Some(Source::Sound),
+                _ => None,
+            }));
+            let desk = who.1.as_ref().map(|item| self.split(item).1);
+            open.push((who.clone(), desk, topics));
+        }
+        // Nobody else would let go of the keys that they hold.
+        for (who, number) in gone {
+            self.let_go(number);
+            if let Some(guest) = self.api.guests.get_mut(&who) {
+                guest.has_pressed = false;
+            }
+        }
+        for source in [Source::System, Source::Player, Source::Sound] {
+            let is_on = watched.contains(&source);
+            if is_on != self.api.watched.contains(&source) {
+                self.api.services.watch(source, is_on);
+            }
+        }
+        self.api.watched = watched;
+
+        for (desk, topic, value) in self.api.events.take() {
+            if is_longer(&value, MOST_REPLY) {
+                continue;
+            }
+            for (who, own, topics) in &open {
+                let is_elsewhere = desk.zip(*own).is_some_and(|(desk, own)| desk != own);
+                if is_elsewhere || !topics.contains(&topic) {
+                    continue;
+                }
+                let event = match topic {
+                    Topic::Look => json!(self.look(who)),
+                    _ => value.clone(),
+                };
+                let mut workers = self.workers.iter_mut();
+                let worker = workers.find(|worker| worker.name == who.0);
+                // Events may get lost, but nothing else that the provider has to know.
+                if let Some(worker) = worker.filter(|worker| worker.has_room()) {
+                    worker.send(ToProvider::Event {
+                        item: who.1.clone(),
+                        topic: topic.clone(),
+                        event,
+                    });
+                }
+            }
+        }
+    }
+}

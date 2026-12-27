@@ -6,10 +6,12 @@ mod check;
 mod cli;
 mod daemon;
 mod drawings;
+mod grants;
 mod layout;
 mod mailbox;
 mod parts;
 mod server;
+mod services;
 mod settings;
 mod slides;
 mod state;
@@ -115,6 +117,7 @@ fn run(simulate: Option<String>) -> Result<(), String> {
         state: paths::state().join("daemon.json"),
         settings: paths::config().join("daemon.json"),
         stats: paths::state().join("stats"),
+        grants: paths::state().join("grants.json"),
         pictures: Some(usrdeck_pictures::Store::default()),
     };
     // A test must not put a second icon into the tray of the user.
@@ -130,6 +133,10 @@ fn run(simulate: Option<String>) -> Result<(), String> {
         Box::new(plugins),
         tray,
     )?;
+    let answers = sender.clone();
+    daemon.set_services(Box::new(services::System::start(move |answer| {
+        let _ = answers.send(Event::Answer(answer));
+    })));
     // After `Daemon::new`, which creates the folder of the profiles. An action watches it.
     daemon.add_providers(usrdeck_builtin::start(outbox), false);
     server::start(&socket, sender)?;

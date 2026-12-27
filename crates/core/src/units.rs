@@ -114,6 +114,22 @@ impl TimeStyle {
     }
 }
 
+/// The language and country for numbers and dates, such as `de-DE`. `en` when nothing is set.
+pub fn language() -> String {
+    let locale = locale("LC_TIME", |name| std::env::var(name).ok());
+    language_of(&locale)
+}
+
+fn language_of(locale: &str) -> String {
+    let name = locale.split(['.', '@']).next().unwrap_or_default();
+    let is_plain = |letter: char| letter.is_ascii_alphanumeric() || letter == '_' || letter == '-';
+    match name {
+        "" | "C" | "POSIX" => "en".into(),
+        name if name.chars().all(is_plain) => name.replace('_', "-"),
+        _ => "en".into(),
+    }
+}
+
 /// The locale for one purpose. An empty variable counts as none.
 fn locale(name: &str, read: impl Fn(&str) -> Option<String>) -> String {
     let mut found = ["LC_ALL", name, "LANG"].into_iter().filter_map(read);
@@ -139,6 +155,18 @@ mod tests {
         move |name| {
             let found = set.iter().find(|(key, _)| *key == name);
             found.map(|(_, value)| value.to_string())
+        }
+    }
+
+    #[test]
+    fn languages_are_written_as_in_the_web() {
+        for (locale, language) in [
+            ("de_DE.UTF-8", "de-DE"),
+            ("ca_ES@valencia", "ca-ES"),
+            ("C.UTF-8", "en"),
+            ("", "en"),
+        ] {
+            assert_eq!(language_of(locale), language);
         }
     }
 

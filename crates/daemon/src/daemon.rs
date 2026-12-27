@@ -5,6 +5,10 @@
 //!
 //! It sleeps until an event arrives or something is due, such as saving.
 
+mod api;
+mod code;
+#[cfg(test)]
+mod code_tests;
 mod desk;
 mod input;
 mod mail;
@@ -28,6 +32,7 @@ use serde_json::Value;
 use usrdeck_core::action::ActionInfo;
 use usrdeck_core::deck::{DeckDetails, DeckStatus};
 use usrdeck_core::draw::Drawing;
+use usrdeck_core::grant::CodeState;
 use usrdeck_core::ipc::{
     Call, Event as Told, Input, Message, Outcome, Part, PluginInfo, Request, SLOW_RATE, Settings,
     Status,
@@ -37,15 +42,19 @@ use usrdeck_core::provider::{Command, FromProvider, Provider, ToProvider};
 use usrdeck_device::{Blocked, Decks, Event as DeckEvent, Screen, Simulated};
 use usrdeck_pictures::Store as Pictures;
 
+use self::api::Api;
+use self::code::Pass;
 use self::desk::{Desk, named};
 use self::menu::OpenMenu;
 use self::paint::{blank, line, size};
 use self::shows::Shows;
 use crate::busy::Busy;
 use crate::drawings;
+use crate::grants::Grants;
 use crate::layout::{self, Slot, Spot};
 use crate::mailbox::Mailbox;
 use crate::server::{Output, picture_line};
+use crate::services::{Answer, Nothing};
 use crate::settings;
 use crate::state::State;
 use crate::stats::Stats;
@@ -75,6 +84,8 @@ pub enum Event {
     /// Something that took a while. The connection and the request get the result.
     Answered(u64, u64, Result<Value, String>),
     IconsReloaded,
+    /// For a page, see `Services`.
+    Answer(Answer),
     Stop,
 }
 
@@ -123,6 +134,8 @@ struct Shown {
     slot: Slot,
     /// The provider knows that it is there.
     is_told: bool,
+    /// None: it has no code of its own.
+    pass: Option<Pass>,
     drawing: Option<Drawing>,
     /// Until then the first drawing may still come.
     wait: Option<Instant>,
@@ -153,6 +166,7 @@ pub struct Paths {
     pub settings: PathBuf,
     /// A folder of its own.
     pub stats: PathBuf,
+    pub grants: PathBuf,
     /// None in tests.
     pub pictures: Option<Pictures>,
 }
@@ -174,6 +188,10 @@ pub struct Daemon {
     /// The actions that get something now count in the statistics.
     is_counting: bool,
     connections: HashMap<u64, Connection>,
+    grants: Grants,
+    /// What the connections were told about code.
+    told_code: Vec<CodeState>,
+    api: Api,
 
     /// The deck that everything is about at this moment, see `Desk`.
     desk: Desk,
@@ -225,6 +243,9 @@ impl Daemon {
             settings_path: paths.settings,
             is_counting: false,
             connections: HashMap::new(),
+            grants: Grants::load(paths.grants),
+            told_code: Vec::new(),
+            api: Api::new(Box::new(Nothing)),
             desk,
             others: Vec::new(),
             finder: Some(finder),
@@ -361,6 +382,7 @@ impl Daemon {
                 daemon.paint_all();
                 daemon.draw_menu();
             }),
+            Event::Answer(answer) => self.service_answers(answer),
             Event::Closed(number) => {
                 self.connections.remove(&number);
                 self.on_all(|daemon| daemon.release(|held| held.connection == Some(number)));
@@ -385,7 +407,7 @@ impl Daemon {
             Call::Status => return json(self.status(&self.desk)),
             Call::Profiles => return json(self.store.all()),
             Call::Actions => return json(self.actions()),
-            Call::Plugins => return json(self.plugins.list()),
+            Call::Plugins => return json(self.plugin_list()),
             Call::SaveProfile(profile) => {
                 let id = profile.id.clone();
                 self.mark_used(&profile);
@@ -436,11 +458,16 @@ impl Daemon {
             Call::Statistics { year } => return json(self.stats.read(year)?),
             Call::DeleteStatistics => self.stats.delete()?,
             Call::ReloadPlugins => self.reload_plugins(),
-            Call::Code
-            | Call::Grant { .. }
-            | Call::Revoke { .. }
-            | Call::SaveCode { .. }
-            | Call::RemovePlugin { .. }
+            Call::Code => return json(self.code()),
+            Call::Grant {
+                kind,
+                subject,
+                hash,
+                permissions,
+            } => self.grant(kind, &subject, &hash, permissions)?,
+            Call::Revoke { kind, subject } => self.revoke(kind, &subject)?,
+            Call::SaveCode { item, settings } => return json(self.save_code(&item, settings)?),
+            Call::RemovePlugin { .. }
             | Call::AddPlugin { .. }
             | Call::SetPluginOptions { .. }
             | Call::PressPluginButton { .. } => {

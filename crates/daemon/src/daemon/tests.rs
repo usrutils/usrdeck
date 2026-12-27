@@ -163,6 +163,7 @@ impl Running {
             state: folder.0.join("state.json"),
             settings: folder.0.join("settings.json"),
             stats: folder.0.join("stats"),
+            grants: folder.0.join("grants.json"),
             pictures: None,
         };
         let own = events.clone();

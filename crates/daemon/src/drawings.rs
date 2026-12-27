@@ -10,6 +10,16 @@ const DIM: &str = "#5c5c5c";
 
 /// For an action whose provider is missing. It is dim, because there is nothing to do right now.
 pub fn placeholder(item: &Item, width: u32, height: u32) -> Drawing {
+    let name = item.action.rsplit(['/', '.']).next().unwrap_or_default();
+    quiet(item, "ph-bold:plugs", name, width, height)
+}
+
+/// It brings code that nobody has allowed.
+pub fn not_allowed(item: &Item, width: u32, height: u32) -> Drawing {
+    quiet(item, "ph-bold:lock", "Not allowed yet", width, height)
+}
+
+fn quiet(item: &Item, icon: &str, text: &str, width: u32, height: u32) -> Drawing {
     let (width, height) = (width as f32, height as f32);
     let mut shapes = Vec::new();
     if item.look.icon.is_none() {
@@ -21,12 +31,11 @@ pub fn placeholder(item: &Item, width: u32, height: u32) -> Drawing {
                 width: size,
                 height: size,
             },
-            name: "ph-bold:plugs".into(),
+            name: icon.into(),
             color: DIM.into(),
         });
     }
     if item.look.title.is_none() {
-        let name = item.action.rsplit(['/', '.']).next().unwrap_or_default();
         shapes.push(Shape::Text {
             area: Area {
                 x: 6.0,
@@ -34,7 +43,7 @@ pub fn placeholder(item: &Item, width: u32, height: u32) -> Drawing {
                 width: (width - 12.0).max(1.0),
                 height: height * 0.2,
             },
-            text: name.into(),
+            text: text.into(),
             size: height * 0.13,
             color: DIM.into(),
             bold: false,

@@ -143,6 +143,11 @@ impl Daemon {
         desks
     }
 
+    pub(super) fn shown_on(&self, desk: usize, item: &str) -> Option<&Shown> {
+        let desk = self.desks().find(|one| one.number == desk)?;
+        desk.shown.get(item)
+    }
+
     /// The deck for everybody who does not choose one.
     pub(super) fn first(&self) -> &Desk {
         let first = self.desks().min_by_key(|desk| desk.number);
@@ -282,6 +287,7 @@ impl Daemon {
             self.plugin_deck = deck;
         }
         self.on_all(Self::arrange);
+        self.tell_code();
     }
 
     /// Without a deck there is nothing to slow down.

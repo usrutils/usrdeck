@@ -1,0 +1,206 @@
+// SPDX-FileCopyrightText: 2026 Arne K.
+// SPDX-License-Identifier: EUPL-1.2
+
+//! What the user allowed code of others to do, in a file of its own in the state folder. It never
+//! gets into a profile, a setting or an export.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use usrdeck_core::grant::{Permission, SubjectKind};
+
+const FORMAT: u32 = 1;
+/// Nobody has that many. More would only be left over from things that are gone.
+const MOST: usize = 5000;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Grant {
+    hash: String,
+    /// Permissions that this version does not know make the whole file unreadable, so an older
+    /// usrdeck asks again.
+    permissions: BTreeSet<Permission>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Content {
+    format: u32,
+    items: BTreeMap<String, Grant>,
+    plugins: BTreeMap<String, Grant>,
+}
+
+pub struct Grants {
+    path: PathBuf,
+    content: Content,
+}
+
+impl Grants {
+    /// A file that is broken, or that others could have written, means that nothing is allowed.
+    pub fn load(path: PathBuf) -> Self {
+        let content = match read(&path) {
+            Ok(content) => content,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Content::default(),
+            Err(error) => {
+                eprintln!(
+                    "usrdeckd: cannot read {}, so nothing is allowed: {error}",
+                    path.display()
+                );
+                Content::default()
+            }
+        };
+        Self { path, content }
+    }
+
+    /// None: the user has not allowed the code with this hash.
+    pub fn get(&self, kind: SubjectKind, subject: &str, hash: &str) -> Option<Vec<Permission>> {
+        let grant = self.of(kind).get(subject)?;
+        let is_same = !hash.is_empty() && grant.hash == hash;
+        is_same.then(|| grant.permissions.iter().cloned().collect())
+    }
+
+    /// Nothing changes when it cannot be saved.
+    pub fn set(
+        &mut self,
+        kind: SubjectKind,
+        subject: &str,
+        hash: &str,
+        permissions: impl IntoIterator<Item = Permission>,
+    ) -> Result<(), String> {
+        let grant = Grant {
+            hash: hash.into(),
+            permissions: permissions.into_iter().collect(),
+        };
+        let grants = self.of_mut(kind);
+        if grants.len() >= MOST && !grants.contains_key(subject) {
+            return Err("too much is allowed already".into());
+        }
+        let old = grants.insert(subject.into(), grant);
+        self.save().inspect_err(|_| {
+            match old {
+                Some(old) => self.of_mut(kind).insert(subject.into(), old),
+                None => self.of_mut(kind).remove(subject),
+            };
+        })
+    }
+
+    /// It is gone at once, also when the file cannot be saved.
+    pub fn remove(&mut self, kind: SubjectKind, subject: &str) -> Result<(), String> {
+        match self.of_mut(kind).remove(subject) {
+            Some(_) => self.save(),
+            None => Ok(()),
+        }
+    }
+
+    fn of(&self, kind: SubjectKind) -> &BTreeMap<String, Grant> {
+        match kind {
+            SubjectKind::Item => &self.content.items,
+            SubjectKind::Plugin => &self.content.plugins,
+        }
+    }
+
+    fn of_mut(&mut self, kind: SubjectKind) -> &mut BTreeMap<String, Grant> {
+        match kind {
+            SubjectKind::Item => &mut self.content.items,
+            SubjectKind::Plugin => &mut self.content.plugins,
+        }
+    }
+
+    fn save(&mut self) -> Result<(), String> {
+        self.content.format = FORMAT;
+        write(&self.path, &self.content)
+            .map_err(|error| format!("cannot save what is allowed: {error}"))
+    }
+}
+
+fn read(path: &Path) -> io::Result<Content> {
+    let info = fs::symlink_metadata(path)?;
+    let is_ours = info.uid() == rustix::process::geteuid().as_raw();
+    if !info.is_file() || !is_ours || info.mode() & 0o022 != 0 {
+        return Err(io::Error::other("others can change it"));
+    }
+    let content: Content = serde_json::from_slice(&fs::read(path)?)?;
+    if content.format != FORMAT {
+        return Err(io::Error::other("it is from another version"));
+    }
+    Ok(content)
+}
+
+fn write(path: &Path, content: &Content) -> io::Result<()> {
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let new = path.with_extension("new");
+    match fs::remove_file(&new) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&new)?;
+    file.write_all(&serde_json::to_vec_pretty(content)?)?;
+    file.sync_all()?;
+    fs::rename(new, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Folder;
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt;
+
+    const ITEM: SubjectKind = SubjectKind::Item;
+
+    #[test]
+    fn a_grant_is_for_one_hash_and_survives_a_start() {
+        let folder = Folder::new();
+        let path = folder.0.join("state/grants.json");
+        let mut grants = Grants::load(path.clone());
+        grants.set(ITEM, "a", "1", [Permission::System]).unwrap();
+        let mode = fs::metadata(&path).unwrap().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        let mut again = Grants::load(path.clone());
+        assert_eq!(again.get(ITEM, "a", "1"), Some(vec![Permission::System]));
+        assert_eq!(again.get(ITEM, "a", "2"), None);
+        assert_eq!(again.get(ITEM, "a", ""), None);
+        assert_eq!(again.get(SubjectKind::Plugin, "a", "1"), None);
+        again.remove(ITEM, "a").unwrap();
+        assert_eq!(Grants::load(path).get(ITEM, "a", "1"), None);
+    }
+
+    #[test]
+    fn a_broken_or_open_file_allows_nothing() {
+        let folder = Folder::new();
+        let path = folder.0.join("grants.json");
+        let mut grants = Grants::load(path.clone());
+        grants.set(ITEM, "a", "1", []).unwrap();
+        let good = fs::read_to_string(&path).unwrap();
+        let get = || Grants::load(path.clone()).get(ITEM, "a", "1");
+        assert_eq!(get(), Some(Vec::new()));
+
+        fs::set_permissions(&path, Permissions::from_mode(0o620)).unwrap();
+        assert_eq!(get(), None);
+        fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
+        for text in ["", "{", &good.replace("[]", r#"["everything"]"#)] {
+            fs::write(&path, text).unwrap();
+            assert_eq!(get(), None, "{text}");
+        }
+        fs::write(&path, good).unwrap();
+        assert_eq!(get(), Some(Vec::new()));
+    }
+
+    #[test]
+    fn what_cannot_be_saved_is_not_allowed() {
+        let folder = Folder::new();
+        fs::write(folder.0.join("file"), "").unwrap();
+        let mut grants = Grants::load(folder.0.join("file/grants.json"));
+        assert!(grants.set(ITEM, "a", "1", []).is_err());
+        assert_eq!(grants.get(ITEM, "a", "1"), None);
+    }
+}

@@ -16,8 +16,11 @@ use usrdeck_core::action::ActionInfo;
 use usrdeck_core::draw::Drawing;
 use usrdeck_core::provider::{FromProvider, Outbox};
 
-/// More messages than this in a second are dropped, for each provider.
+/// More messages than this in a second are dropped, for each provider, and for each page that
+/// calls or writes to its console.
 const LIMIT: u32 = 200;
+/// The same for all pages of a provider together.
+const LIMIT_OF_PAGES: u32 = 2000;
 /// No deck shows that many items.
 const MOST_ITEMS: usize = 1000;
 
@@ -62,6 +65,8 @@ impl Mailbox {
 
     fn collect(&self, messages: &Receiver<(Name, FromProvider)>, notify: impl Fn()) {
         let mut rates: HashMap<Name, Rate> = HashMap::new();
+        // One page that floods must not take the calls of the others with it.
+        let mut pages: HashMap<Name, (Rate, HashMap<ItemId, Rate>)> = HashMap::new();
         for (name, message) in messages {
             let mut inside = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             let mail = &mut inside.mail;
@@ -80,8 +85,18 @@ impl Mailbox {
                     mail.actions.insert(name, actions);
                 }
                 other => {
-                    let rate = rates.entry(name.clone()).or_default();
-                    if !rate.allows(&name) {
+                    let is_allowed = match page_of(&other) {
+                        Some(item) => {
+                            let (all, each) = pages.entry(name.clone()).or_default();
+                            if each.len() >= MOST_ITEMS {
+                                each.clear();
+                            }
+                            let rate = each.entry(item.to_owned()).or_default();
+                            rate.allows(&name, LIMIT) && all.allows(&name, LIMIT_OF_PAGES)
+                        }
+                        None => rates.entry(name.clone()).or_default().allows(&name, LIMIT),
+                    };
+                    if !is_allowed {
                         continue;
                     }
                     mail.others.push((name, other));
@@ -92,6 +107,15 @@ impl Mailbox {
                 notify();
             }
         }
+    }
+}
+
+/// The item, when the message is from its page.
+fn page_of(message: &FromProvider) -> Option<&str> {
+    match message {
+        FromProvider::Call { item, .. } => item.as_deref(),
+        FromProvider::Console(line) => Some(&line.item),
+        _ => None,
     }
 }
 
@@ -110,15 +134,15 @@ impl Default for Rate {
 }
 
 impl Rate {
-    fn allows(&mut self, name: &str) -> bool {
+    fn allows(&mut self, name: &str, limit: u32) -> bool {
         if self.start.elapsed() > Duration::from_secs(1) {
             *self = Self::default();
         }
         self.count = self.count.saturating_add(1);
-        if self.count == LIMIT + 1 {
+        if self.count == limit + 1 {
             eprintln!("usrdeckd: {name} sends too many messages, some are dropped");
         }
-        self.count <= LIMIT
+        self.count <= limit
     }
 }
 

@@ -15,6 +15,7 @@ impl Daemon {
         let mut due: Vec<Instant> = self.save_at.into_iter().collect();
         due.extend(self.stats.due());
         due.extend(self.busy.due());
+        due.extend(self.api.due());
         self.on_all(|daemon| due.extend(daemon.due_here()));
         due.into_iter().min()
     }
@@ -85,6 +86,7 @@ impl Daemon {
             self.stats.write();
         }
         self.busy.look(self.settings.busy_limit, now);
+        self.do_what_is_due_for_pages(now);
         self.on_all(|daemon| daemon.do_what_is_due_here(now));
     }
 
@@ -303,6 +305,13 @@ fn paint(
     let drawing = match &shown.drawing {
         Some(drawing) => drawing.clone(),
         None if shown.is_told => Drawing::default(),
+        None if shown
+            .pass
+            .as_ref()
+            .is_some_and(|pass| pass.granted.is_none()) =>
+        {
+            drawings::not_allowed(item, width, height)
+        }
         None => drawings::placeholder(item, width, height),
     };
     let mut look = item.look.clone();

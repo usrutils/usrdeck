@@ -82,6 +82,7 @@ impl Daemon {
 
     /// Something that is not only about one deck.
     pub(super) fn tell(&self, event: &Told) {
+        self.api.overhear(None, event);
         let connections = self.connections.values();
         for connection in connections.filter(|connection| connection.is_subscribed) {
             connection.output.send(&Message::Event(event.clone()));
@@ -90,6 +91,7 @@ impl Daemon {
 
     /// To those who want to know about the current deck.
     pub(super) fn tell_here(&self, event: &Told) {
+        self.api.overhear(Some(self.desk.number), event);
         for output in self.watchers(self.desk.number) {
             output.send(&Message::Event(event.clone()));
         }
