@@ -7,6 +7,7 @@ use gpui::{AnyElement, Div, Keystroke, KeystrokeEvent, PathPromptOptions, Statef
 use serde_json::{Value, json};
 use usrdeck_core::action::{Choice, Field, FieldKind};
 
+use super::plugins::PLUGIN;
 use super::*;
 use crate::color_picker::Picked;
 use crate::icon::Icon;
@@ -94,6 +95,25 @@ pub(super) struct Fields {
     /// The setting that waits for a key combination.
     pub(super) recording: Option<SettingKey>,
     subscriptions: Vec<Subscription>,
+}
+
+/// Settings that are typed.
+fn text_keys(fields: &[Field], extra: Option<String>) -> impl Iterator<Item = Key> {
+    let is_typed = |field: &&Field| {
+        !matches!(
+            field.kind,
+            FieldKind::Switch
+                | FieldKind::Choice { .. }
+                | FieldKind::Shortcut
+                | FieldKind::Code { .. }
+        )
+    };
+    fields.iter().filter(is_typed).map(move |field| {
+        Key::Setting(SettingKey {
+            extra: extra.clone(),
+            key: field.key.clone(),
+        })
+    })
 }
 
 /// None: not a color. An empty field leaves it to the action.
@@ -234,6 +254,10 @@ impl Editor {
 
     /// The item that has the setting.
     fn owner(&self, extra: Option<&str>) -> Option<&Item> {
+        if let Some(plugin) = extra.filter(|id| id.starts_with(PLUGIN)) {
+            let mut plugins = self.plugin_items.iter();
+            return Some(&plugins.find(|(item, _)| item.id == plugin)?.0);
+        }
         let item = self.only_item()?;
         match extra {
             Some(id) => item.with_extras().find(|item| item.id == id),
@@ -250,6 +274,9 @@ impl Editor {
         let Some(id) = self.owner(key.extra.as_deref()).map(|item| item.id.clone()) else {
             return;
         };
+        if id.starts_with(PLUGIN) {
+            return self.set_option(&id, &key.key, value, cx);
+        }
         let name = Key::Setting(key.clone()).name();
         self.document.change_page(Some(&name), |page| {
             if let Some(item) = page.find_mut(&id) {
@@ -362,19 +389,17 @@ impl Editor {
             let buttons = item.menu.iter().flat_map(usrdeck_core::model::Menu::items);
             keys.extend(buttons.map(|button| Key::ButtonTitle(button.id.clone())));
             for owner in item.with_extras() {
-                let fields = self.info(&owner.action).map(|info| info.fields.as_slice());
-                let fields = fields.unwrap_or_default().iter().filter(|field| {
-                    !matches!(
-                        field.kind,
-                        FieldKind::Switch | FieldKind::Choice { .. } | FieldKind::Shortcut
-                    )
-                });
-                keys.extend(fields.map(|field| {
-                    Key::Setting(SettingKey {
-                        extra: (owner.id != item.id).then(|| owner.id.clone()),
-                        key: field.key.clone(),
-                    })
+                let extra = (owner.id != item.id).then(|| owner.id.clone());
+                keys.extend(self.info(&owner.action).into_iter().flat_map(|info| {
+                    let extra = extra.clone();
+                    text_keys(&info.fields, extra)
                 }));
+            }
+        }
+        if self.settings_open == Some(settings_page::Category::Plugins) {
+            keys.clear();
+            for (item, info) in &self.plugin_items {
+                keys.extend(text_keys(&info.fields, Some(item.id.clone())));
             }
         }
         let ids: Vec<&str> = self.items().map(|item| item.id.as_str()).collect();
@@ -435,6 +460,7 @@ impl Editor {
                 InputEvent::Down => this.step_number(&done, -1., cx),
                 // Text that could not be used does not stay there.
                 InputEvent::Submit | InputEvent::Leave => {
+                    this.send_options();
                     this.document.end_field();
                     let ix = this.fields.text.iter().position(|field| field.key == done);
                     if let Some(ix) = ix {
@@ -518,6 +544,10 @@ impl Editor {
         let Some(id) = self.owner(key.extra.as_deref()).map(|item| item.id.clone()) else {
             return;
         };
+        if id.starts_with(PLUGIN) {
+            let default = self.field_of(key).map(|field| field.default.clone());
+            return self.set_option(&id, &key.key, default.unwrap_or_default(), cx);
+        }
         self.document.change_page(Some(name), |page| {
             let settings = page.find_mut(&id).map(|item| &mut item.settings);
             if let Some(settings) = settings.and_then(Value::as_object_mut) {
@@ -1000,6 +1030,7 @@ impl Editor {
             });
         body.child(title)
             .child(columns)
+            .children(self.item_grants(item, theme, cx))
             .children(self.gestures(item, theme, window, cx))
             .children(self.hold_menu(item, theme, window, cx))
             .child(self.advanced(two, theme, window, cx))
@@ -1376,7 +1407,14 @@ impl Editor {
             .iter()
             .map(|option| option.label.chars().count())
             .sum();
-        if options.len() <= 3 && letters <= 22 {
+        // Extras have less room.
+        let is_plugin = key.extra.as_ref().is_some_and(|id| id.starts_with(PLUGIN));
+        let most = if key.extra.is_some() && !is_plugin {
+            14
+        } else {
+            22
+        };
+        if options.len() <= 3 && letters <= most {
             let segments_of = options.iter().map(|option| {
                 let (key, new) = (key.clone(), option.value.clone());
                 segment(option.label.clone(), option.value == *value, theme).on_click(

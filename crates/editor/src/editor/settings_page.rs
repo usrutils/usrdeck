@@ -11,7 +11,7 @@ use gpui::{
 };
 use usrdeck_core::crash;
 use usrdeck_core::deck::DeckSettings;
-use usrdeck_core::ipc::{PluginKind, RATES, SLOW_RATE};
+use usrdeck_core::ipc::{RATES, SLOW_RATE};
 use usrdeck_core::units::{Data, Distance, Temperature, Units};
 use usrdeck_core::version::version;
 
@@ -229,7 +229,12 @@ impl Editor {
     pub(super) fn open_settings(&mut self, category: Category, cx: &mut Context<Self>) {
         self.settings_open = Some(category);
         self.deletes_statistics = false;
+        self.removes_plugin = None;
         self.look_at_autostart(cx);
+        self.refresh_fields(cx);
+        if category == Category::Appearance {
+            self.count_unused(cx);
+        }
         let every = match category {
             Category::Details => Duration::from_secs(1),
             Category::Statistics => Duration::from_secs(10),
@@ -411,7 +416,7 @@ impl Editor {
             Category::Deck => self.deck_settings(narrow, theme, cx),
             Category::Details => self.details_page(theme, cx),
             Category::Statistics => self.statistics_page(narrow, theme, cx),
-            Category::Plugins => self.plugin_list(theme, cx),
+            Category::Plugins => self.plugin_list(theme, window, cx),
             Category::Shortcuts => vec![shortcuts(theme)],
             Category::About => self.about(theme, window, cx),
         };
@@ -578,7 +583,10 @@ impl Editor {
             )
             .into_any_element(),
         ];
-        vec![settings_panel(rows, theme).into_any_element()]
+        vec![
+            settings_panel(rows, theme).into_any_element(),
+            settings_panel(vec![self.unused_row(theme, cx)], theme).into_any_element(),
+        ]
     }
 
     fn accents(&self, theme: Theme, cx: &mut Context<Self>) -> Div {
@@ -971,118 +979,6 @@ impl Editor {
             .child(control)
             .into_any_element()
     }
-
-    fn plugin_list(&self, theme: Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let folder = usrdeck_core::paths::data().join("plugins");
-        let shown = folder.display().to_string();
-        let open = keyboard(button("Open folder", theme), theme).on_click(cx.listener(
-            move |this, _, _, cx| match std::fs::create_dir_all(&folder) {
-                Ok(()) => cx.open_with_system(&folder),
-                Err(error) => {
-                    let text = format!("Cannot create {}: {error}", folder.display());
-                    this.tell_problem(text, cx);
-                }
-            },
-        ));
-        let is_online = self.connection == Connection::Online;
-        let reload = action_button("Reload", false, is_online, theme).when(is_online, |button| {
-            button.on_click(cx.listener(|this, _, _, _| {
-                this.link.send(Call::ReloadPlugins);
-                this.link.send(Call::Plugins);
-                this.link.send(Call::Actions);
-            }))
-        });
-        let head = setting("Plugin folder", shown, theme).child(
-            div()
-                .flex()
-                .flex_none()
-                .gap(px(8.))
-                .child(reload)
-                .child(open),
-        );
-        let plugins = self.plugins.iter().map(|plugin| {
-            let kind = match plugin.kind {
-                PluginKind::BuiltIn => "Built in",
-                PluginKind::Native => "usrdeck plugin",
-                PluginKind::Elgato => "Stream Deck plugin",
-                PluginKind::Web => "HTML widgets",
-            };
-            let author = if plugin.author.is_empty() {
-                kind.to_string()
-            } else {
-                format!("{kind} by {}", plugin.author)
-            };
-            let (state, color) = match (&plugin.problem, plugin.running) {
-                (Some(_), _) => ("Problem", theme.danger),
-                (None, true) => ("Running", theme.accent),
-                (None, false) => ("Not running", theme.track),
-            };
-            setting_row()
-                .debug_selector(|| format!("plugin {}", plugin.id))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(3.))
-                        .line_height(relative(1.35))
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(8.))
-                                .child(SharedString::from(plugin.name.clone()))
-                                .child(
-                                    mono(plugin.version.clone())
-                                        .text_size(px(12.))
-                                        .text_color(theme.muted),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(theme.muted)
-                                .child(author),
-                        )
-                        .children(plugin.problem.clone().map(|problem| {
-                            div()
-                                .text_size(px(12.))
-                                .text_color(theme.danger)
-                                .child(problem)
-                        })),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(8.))
-                        .text_size(px(12.))
-                        .text_color(theme.muted)
-                        .child(div().size(px(8.)).bg(color))
-                        .child(state),
-                )
-                .into_any_element()
-        });
-        let mut plugins: Vec<_> = plugins.collect();
-        if plugins.is_empty() {
-            let text = if is_online {
-                "No plugins are installed. The built-in actions work without any."
-            } else {
-                "The list comes from usrdeckd, which is not running."
-            };
-            plugins.push(
-                setting_row()
-                    .text_color(theme.muted)
-                    .child(text)
-                    .into_any_element(),
-            );
-        }
-        vec![
-            settings_panel(vec![head.into_any_element()], theme).into_any_element(),
-            settings_panel(plugins, theme).into_any_element(),
-        ]
-    }
 }
 
 fn shortcuts(theme: Theme) -> AnyElement {
@@ -1133,7 +1029,7 @@ impl Editor {
                 .when(ix == last, |row| row.rounded_b(px(12.)))
                 .cursor_pointer()
                 .hover(|row| row.bg(theme.hover))
-                .child(setting_label(name, *text, theme.muted))
+                .child(setting_label(*name, *text, theme.muted))
                 // An arrow that leaves its box.
                 .child(window_glyph("M3 9L9 3M4.5 3H9V7.5", theme.muted))
                 .on_click(move |_, _, cx| cx.open_url(url));

@@ -190,6 +190,19 @@ impl Document {
         &self.now.profiles
     }
 
+    /// Also those that undo or redo can bring back.
+    pub fn all_profiles(&self) -> Vec<Arc<Profile>> {
+        let states = self.undo.iter().chain(&self.redo).chain([&self.now]);
+        let profiles = states.flat_map(|state| &state.profiles);
+        let mut all: Vec<Arc<Profile>> = Vec::new();
+        for profile in profiles.chain(self.saved.values()) {
+            if !all.iter().any(|known| Arc::ptr_eq(known, profile)) {
+                all.push(Arc::clone(profile));
+            }
+        }
+        all
+    }
+
     pub fn profile(&self) -> Option<&Arc<Profile>> {
         let mut profiles = self.now.profiles.iter();
         profiles.find(|profile| profile.id == self.now.profile)

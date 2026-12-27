@@ -91,7 +91,7 @@ impl Editor {
                     .child(self.key(key, page.keys.get(&key), scale, theme, cx))
                     .children(self.key_mark(page, key, theme).map(|mark| {
                         // In the space between two keys.
-                        let edge = scale.of((PITCH - KEY) / 2.) - px(MARK + 3.);
+                        let edge = scale.of((PITCH - KEY) / 2.) - px(MARK + 7.);
                         mark.absolute().top_0().right(edge.max(px(0.)))
                     }))
             });

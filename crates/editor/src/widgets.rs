@@ -195,18 +195,19 @@ pub fn places_in_words(places: &[Place]) -> &'static str {
 
 /// A button that can be the main one of its page, and can be off.
 pub fn action_button(
-    name: &'static str,
+    name: impl Into<SharedString>,
     primary: bool,
     enabled: bool,
     theme: Theme,
 ) -> Stateful<Div> {
+    let name: SharedString = name.into();
     let (fill, hover, text) = match (enabled, primary) {
         (true, true) => (theme.accent, theme.accent.alpha(0.85), theme.panel),
         (true, false) => (theme.hover, theme.track, theme.text),
         (false, _) => (theme.raised, theme.raised, theme.muted.alpha(0.55)),
     };
     div()
-        .id(name)
+        .id(name.clone())
         .debug_selector(|| format!("button {name}"))
         .h(px(32.))
         .min_w(px(76.))
@@ -251,7 +252,7 @@ pub fn settings_panel(rows: Vec<AnyElement>, theme: Theme) -> Div {
 }
 
 /// The name of a setting and a short note. Add the control as a child.
-pub fn setting(title: &'static str, note: impl Into<SharedString>, theme: Theme) -> Div {
+pub fn setting(title: impl Into<SharedString>, note: impl Into<SharedString>, theme: Theme) -> Div {
     setting_row().child(setting_label(title, note, theme.muted))
 }
 
@@ -265,7 +266,11 @@ pub fn setting_row() -> Div {
         .gap(px(24.))
 }
 
-pub fn setting_label(title: &'static str, note: impl Into<SharedString>, color: Rgba) -> Div {
+pub fn setting_label(
+    title: impl Into<SharedString>,
+    note: impl Into<SharedString>,
+    color: Rgba,
+) -> Div {
     div()
         .flex_1()
         .min_w_0()
@@ -273,7 +278,7 @@ pub fn setting_label(title: &'static str, note: impl Into<SharedString>, color: 
         .flex_col()
         .gap(px(3.))
         .line_height(relative(1.35))
-        .child(title)
+        .child(title.into())
         .child(
             div()
                 .text_size(px(12.))

@@ -376,7 +376,8 @@ fn place_shots() {
             let find = |id: &str| this.actions.iter().find(|info| info.id == id).cloned();
             let (folder, clock) = (find("builtin/folder"), find("builtin/clock"));
             this.add(&Rc::new(folder.unwrap()), Some(Spot::Key(7)), cx);
-            this.document.pin(&[this.item(&Spot::Key(7)).unwrap().id.clone()], true);
+            this.document
+                .pin(&[this.item(&Spot::Key(7)).unwrap().id.clone()], true);
             this.select(vec![Spot::Key(0), Spot::Key(1), Spot::Key(2)], cx);
             this.make_show(cx);
             this.select(vec![Spot::Widget("w1".into())], cx);
@@ -430,5 +431,102 @@ fn place_shots() {
             }
         });
         shots.settle(20);
+    }
+}
+
+/// The list of plugins with options, a question and permissions.
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn plugin_shots() {
+    use usrdeck_core::action::{Field, FieldKind};
+    use usrdeck_core::grant::{CodeState, Permission, SubjectKind};
+    use usrdeck_core::ipc::PluginKind;
+    use usrdeck_core::provider::{Button, Options};
+    let plugin = |id: &str, name: &str, kind| PluginInfo {
+        id: id.into(),
+        name: name.into(),
+        version: "1.2.0".into(),
+        author: "Somebody".into(),
+        kind,
+        running: true,
+        problem: None,
+        removed: false,
+        options: None,
+        wants: Vec::new(),
+        granted: None,
+        hash: String::new(),
+        apis: Vec::new(),
+    };
+    let text = |key: &str, label: &str, note: &str| Field {
+        key: key.into(),
+        label: label.into(),
+        note: note.into(),
+        default: serde_json::json!(""),
+        advanced: false,
+        help: (key == "id").then(|| "https://deck.usrutils.org/guide/discord/".into()),
+        kind: FieldKind::Text {
+            placeholder: String::new(),
+        },
+    };
+    let mut discord = plugin("discord", "Discord", PluginKind::BuiltIn);
+    discord.options = Some(Options {
+        status: "Not signed in".into(),
+        fields: vec![
+            text("id", "Client ID", ""),
+            text("secret", "Client secret", ""),
+        ],
+        buttons: vec![Button {
+            id: "login".into(),
+            label: "Sign in".into(),
+            note: "Discord asks you in its own window".into(),
+            is_on: true,
+        }],
+        ..Options::default()
+    });
+    let mut openxlr = plugin("openxlr", "OpenXLR", PluginKind::BuiltIn);
+    openxlr.removed = true;
+    let plugins = vec![
+        plugin("spotify", "Spotify", PluginKind::BuiltIn),
+        discord,
+        plugin("lights", "Lights", PluginKind::Web),
+        openxlr,
+    ];
+    let state = |subject: &str, kind, wants: Vec<Permission>| CodeState {
+        subject: subject.into(),
+        kind,
+        name: "Lights".into(),
+        profile: None,
+        hash: "1".into(),
+        wants,
+        granted: None,
+    };
+    for (theme, width) in [("dark", 1180.), ("light", 1180.), ("dark", 760.)] {
+        let mut shots = Shots::new(theme, width, 980.);
+        shots.name += "-plugins";
+        shots.act(|this, _, cx| {
+            let item = this.item(&Spot::Key(0)).unwrap().id.clone();
+            this.code = vec![
+                state(
+                    "lights",
+                    SubjectKind::Plugin,
+                    vec![Permission::Deck, Permission::Network("192.168.0.9".into())],
+                ),
+                state(
+                    &item,
+                    SubjectKind::Item,
+                    vec![Permission::System, Permission::Commands],
+                ),
+            ];
+            this.hear_plugins(plugins.clone(), cx);
+            this.removes_plugin = None;
+            this.open_settings(Category::Plugins, cx);
+            this.removes_plugin = Some("spotify".into());
+        });
+        shots.take("list");
+        shots.act(|this, _, cx| {
+            this.toggle_settings(cx);
+            this.select(vec![Spot::Key(0)], cx);
+        });
+        shots.take("question");
     }
 }

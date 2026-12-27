@@ -80,6 +80,7 @@ enum Asked {
     Settings,
     Statistics,
     Fonts,
+    Code,
     Details,
     Save(Box<Profile>),
     Delete(String),
@@ -253,6 +254,7 @@ fn talk(
             Call::Plugins | Call::ReloadPlugins => Asked::Plugins,
             Call::Settings => Asked::Settings,
             Call::Fonts => Asked::Fonts,
+            Call::Code => Asked::Code,
             Call::DeckDetails => Asked::Details,
             Call::Statistics { .. } => Asked::Statistics,
             Call::SaveProfile(profile) => Asked::Save(Box::new(profile.clone())),
@@ -273,6 +275,7 @@ fn talk(
         Call::Plugins,
         Call::Settings,
         Call::Fonts,
+        Call::Code,
         Call::Subscribe,
     ] {
         send(call)?;
@@ -349,7 +352,12 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
     let value = match result {
         Outcome::Ok(value) => value,
         // An older daemon does not know these calls. What they are for stays away then.
-        Outcome::Error(_) if matches!(asked, Asked::Settings | Asked::Fonts | Asked::Details) => {
+        Outcome::Error(_)
+            if matches!(
+                asked,
+                Asked::Settings | Asked::Fonts | Asked::Code | Asked::Details
+            ) =>
+        {
             return None;
         }
         Outcome::Error(message) => return Some(News::Refused(message)),
@@ -363,6 +371,7 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
         Asked::Plugins => parsed(value, News::Plugins),
         Asked::Settings => parsed(value, News::Settings),
         Asked::Fonts => parsed(value, News::Fonts),
+        Asked::Code => parsed(value, News::Code),
         Asked::Details => parsed(value, News::Details),
         Asked::Statistics => parsed(value, |all| News::Statistics(Box::new(all))),
         Asked::Save(profile) => Some(News::Profile(profile)),
@@ -417,8 +426,8 @@ mod tests {
                 || -> Request { serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap() };
             assert!(matches!(next(&news), News::Connected), "round {round}");
             assert_eq!(request().call, Call::Status);
-            let rest: Vec<_> = (0..6).map(|_| request().call).collect();
-            assert_eq!(rest[5], Call::Subscribe);
+            let rest: Vec<_> = (0..7).map(|_| request().call).collect();
+            assert_eq!(rest[6], Call::Subscribe);
 
             link.send(Call::Command(Command::NextPage));
             let id = request().id;

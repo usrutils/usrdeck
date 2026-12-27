@@ -1,0 +1,396 @@
+// SPDX-FileCopyrightText: 2026 Arne K.
+// SPDX-License-Identifier: EUPL-1.2
+
+//! The list of plugins with their settings. Those that come with usrdeck can be removed too.
+
+use gpui::{AnyElement, Div, div, relative};
+use serde_json::Value;
+use usrdeck_core::action::FieldKind;
+use usrdeck_core::grant::SubjectKind;
+use usrdeck_core::ipc::PluginKind;
+
+use super::*;
+use crate::theme::Theme;
+use crate::widgets::{action_button, button, keyboard, mono, setting, setting_row, settings_panel};
+
+/// The ids of plugins in `plugin_items` start with it. Items never have a space in their id.
+pub(super) const PLUGIN: &str = "plugin ";
+/// Text goes to the daemon when nobody has typed for this long.
+const OPTIONS_AFTER: Duration = Duration::from_millis(800);
+
+fn plugin_item(plugin: &PluginInfo) -> Option<(Item, ActionInfo)> {
+    let options = plugin.options.as_ref()?;
+    let id = format!("{PLUGIN}{}", plugin.id);
+    let item = Item {
+        id: id.clone(),
+        action: id.clone(),
+        settings: Value::Object(options.values.clone()),
+        look: Look::default(),
+        extras: Vec::new(),
+        menu: None,
+    };
+    let info = ActionInfo {
+        id,
+        name: plugin.name.clone(),
+        category: String::new(),
+        note: String::new(),
+        icon: String::new(),
+        places: Vec::new(),
+        width: 0,
+        fields: options.fields.clone(),
+        settings_page: None,
+        help: None,
+        menu: None,
+    };
+    Some((item, info))
+}
+
+impl Editor {
+    pub(super) fn hear_plugins(&mut self, plugins: Vec<PluginInfo>, cx: &mut Context<Self>) {
+        self.plugin_items = plugins.iter().filter_map(plugin_item).collect();
+        self.plugins = plugins;
+        // What is being typed is newer.
+        for (id, values) in &self.option_changes {
+            let id = format!("{PLUGIN}{id}");
+            let mut items = self.plugin_items.iter_mut();
+            if let Some((item, _)) = items.find(|(item, _)| item.id == id) {
+                for (key, value) in values {
+                    item.settings[key] = value.clone();
+                }
+            }
+        }
+        self.refresh_fields(cx);
+    }
+
+    /// `item` is the id in `plugin_items`.
+    pub(super) fn set_option(
+        &mut self,
+        item: &str,
+        key: &str,
+        value: Value,
+        cx: &mut Context<Self>,
+    ) {
+        let mut items = self.plugin_items.iter_mut();
+        let Some((item, info)) = items.find(|(other, _)| other.id == item) else {
+            return;
+        };
+        item.settings[key] = value.clone();
+        let id = item.id.trim_start_matches(PLUGIN).to_string();
+        let fields = info.fields.iter();
+        let is_typed = fields.filter(|field| field.key == key).any(|field| {
+            matches!(
+                field.kind,
+                FieldKind::Text { .. } | FieldKind::Number { .. }
+            )
+        });
+        self.option_changes
+            .entry(id)
+            .or_default()
+            .insert(key.into(), value);
+        if is_typed {
+            self.sending_options = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(OPTIONS_AFTER).await;
+                this.update(cx, |this, _| this.send_options()).ok();
+            }));
+        } else {
+            self.send_options();
+            self.refresh_fields(cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn send_options(&mut self) {
+        self.sending_options = None;
+        for (id, values) in std::mem::take(&mut self.option_changes) {
+            self.link.send(Call::SetPluginOptions { id, values });
+        }
+    }
+
+    pub(super) fn plugin_list(
+        &self,
+        theme: Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let folder = usrdeck_core::paths::data().join("plugins");
+        let shown = folder.display().to_string();
+        let open = keyboard(button("Open folder", theme), theme).on_click(cx.listener(
+            move |this, _, _, cx| match std::fs::create_dir_all(&folder) {
+                Ok(()) => cx.open_with_system(&folder),
+                Err(error) => {
+                    let text = format!("Cannot create {}: {error}", folder.display());
+                    this.tell_problem(text, cx);
+                }
+            },
+        ));
+        let is_online = self.connection == Connection::Online;
+        let reload = action_button("Reload", false, is_online, theme).when(is_online, |button| {
+            button.on_click(cx.listener(|this, _, _, _| {
+                this.link.send(Call::ReloadPlugins);
+                this.link.send(Call::Plugins);
+                this.link.send(Call::Actions);
+            }))
+        });
+        let head = setting("Plugin folder", shown, theme).child(
+            div()
+                .flex()
+                .flex_none()
+                .gap(px(8.))
+                .child(reload)
+                .child(open),
+        );
+        let (removed, here): (Vec<_>, Vec<_>) =
+            self.plugins.iter().partition(|plugin| plugin.removed);
+        let mut plugins: Vec<_> = here
+            .into_iter()
+            .map(|plugin| self.plugin(plugin, theme, window, cx))
+            .collect();
+        if plugins.is_empty() {
+            let text = if is_online {
+                "No plugins are installed. The built-in actions work without any."
+            } else {
+                "The list comes from usrdeckd, which is not running."
+            };
+            plugins.push(
+                setting_row()
+                    .text_color(theme.muted)
+                    .child(text)
+                    .into_any_element(),
+            );
+        }
+        let mut page = vec![
+            settings_panel(vec![head.into_any_element()], theme).into_any_element(),
+            settings_panel(plugins, theme).into_any_element(),
+        ];
+        if !removed.is_empty() {
+            let rows = removed.into_iter().map(|plugin| {
+                let id = plugin.id.clone();
+                let add = button("Add back", theme)
+                    .debug_selector(|| format!("add {}", plugin.id))
+                    .on_click(cx.listener(move |this, _, _, _| {
+                        this.link.send(Call::AddPlugin { id: id.clone() });
+                    }));
+                setting(plugin.name.clone(), "Comes with usrdeck, removed", theme)
+                    .child(keyboard(add, theme))
+                    .into_any_element()
+            });
+            page.push(settings_panel(rows.collect(), theme).into_any_element());
+        }
+        page
+    }
+
+    fn plugin(
+        &self,
+        plugin: &PluginInfo,
+        theme: Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let kind = match plugin.kind {
+            PluginKind::BuiltIn => "Built in",
+            PluginKind::Native => "usrdeck plugin",
+            PluginKind::Elgato => "Stream Deck plugin",
+            PluginKind::Web => "HTML widgets",
+        };
+        let author = if plugin.author.is_empty() || plugin.kind == PluginKind::BuiltIn {
+            kind.to_string()
+        } else {
+            format!("{kind} by {}", plugin.author)
+        };
+        let options = plugin.options.as_ref();
+        let status = options.map(|options| options.status.clone());
+        let status = status.filter(|status| !status.is_empty());
+        let (state, color): (SharedString, _) = match (&plugin.problem, plugin.running) {
+            (Some(_), _) => ("Problem".into(), theme.danger),
+            (None, true) => (status.unwrap_or("Running".into()).into(), theme.accent),
+            (None, false) => ("Not running".into(), theme.track),
+        };
+        let small = |text: String, color| {
+            div()
+                .text_size(px(12.))
+                .text_color(color)
+                .child(SharedString::from(text))
+        };
+        let about = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(3.))
+            .line_height(relative(1.35))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(SharedString::from(plugin.name.clone()))
+                    .when(plugin.kind != PluginKind::BuiltIn, |name| {
+                        name.child(
+                            mono(plugin.version.clone())
+                                .text_size(px(12.))
+                                .text_color(theme.muted),
+                        )
+                    }),
+            )
+            .child(small(author, theme.muted))
+            .children(
+                plugin
+                    .problem
+                    .clone()
+                    .map(|problem| small(problem, theme.danger)),
+            );
+        let is_asked = self.removes_plugin.as_ref() == Some(&plugin.id);
+        let remove = (plugin.kind == PluginKind::BuiltIn && !is_asked).then(|| {
+            let id = plugin.id.clone();
+            let remove = button("Remove…", theme)
+                .debug_selector(|| format!("remove {}", plugin.id))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.removes_plugin = Some(id.clone());
+                    cx.notify();
+                }));
+            keyboard(remove, theme)
+        });
+        let head = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            .child(about)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(12.))
+                    .text_color(theme.muted)
+                    .child(div().size(px(8.)).bg(color))
+                    .child(state),
+            )
+            .children(remove);
+        let question = is_asked.then(|| self.remove_question(plugin, theme, cx));
+        let grants = self.code_state(SubjectKind::Plugin, &plugin.id).map(|state| {
+            let text = if plugin.kind == PluginKind::Native {
+                "Inside of usrdeck it may do what is switched on. Outside of it this plugin is a \
+                 program like any other."
+            } else {
+                "It may do what is switched on."
+            };
+            self.grant_box(state, text, theme, cx)
+        });
+        setting_row()
+            .debug_selector(|| format!("plugin {}", plugin.id))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(head)
+                    .children(question)
+                    .children(self.plugin_options(plugin, theme, window, cx))
+                    .children(grants),
+            )
+            .into_any_element()
+    }
+
+    fn remove_question(&self, plugin: &PluginInfo, theme: Theme, cx: &mut Context<Self>) -> Div {
+        let warning = plugin
+            .options
+            .as_ref()
+            .map(|options| options.warning.clone());
+        let mut text = format!(
+            "Remove {}? Its items stay on the deck, but do nothing until you add it back.",
+            plugin.name
+        );
+        if let Some(warning) = warning.filter(|warning| !warning.is_empty()) {
+            text = format!("{text} {warning}");
+        }
+        let id = plugin.id.clone();
+        let remove = button("Remove", theme)
+            .text_color(theme.danger)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.removes_plugin = None;
+                this.link.send(Call::RemovePlugin { id: id.clone() });
+                cx.notify();
+            }));
+        let keep = button("Keep", theme).on_click(cx.listener(|this, _, _, cx| {
+            this.removes_plugin = None;
+            cx.notify();
+        }));
+        div()
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .line_height(relative(1.35))
+                    .child(text),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap(px(8.))
+                    .child(keyboard(keep, theme))
+                    .child(keyboard(remove, theme)),
+            )
+    }
+
+    fn plugin_options(
+        &self,
+        plugin: &PluginInfo,
+        theme: Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let options = plugin.options.as_ref()?;
+        if options.fields.is_empty() && options.buttons.is_empty() {
+            return None;
+        }
+        let id = format!("{PLUGIN}{}", plugin.id);
+        let (item, _) = self.plugin_items.iter().find(|(item, _)| item.id == id)?;
+        let fields = (!options.fields.is_empty())
+            .then(|| self.own_fields(item, Some(&id), false, theme, window, cx));
+        let buttons = options.buttons.iter().map(|one| {
+            let (plugin, id) = (plugin.id.clone(), one.id.clone());
+            let press = action_button(one.label.clone(), false, one.is_on, theme).when(
+                one.is_on,
+                |button| {
+                    button.on_click(cx.listener(move |this, _, _, _| {
+                        // It may need what was typed just now.
+                        this.send_options();
+                        this.link.send(Call::PressPluginButton {
+                            id: plugin.clone(),
+                            button: id.clone(),
+                        });
+                    }))
+                },
+            );
+            div()
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .child(div().flex_none().child(press))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(12.))
+                        .text_color(theme.muted)
+                        .child(one.note.clone()),
+                )
+        });
+        let buttons: Vec<_> = buttons.collect();
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .children(fields)
+                .children(buttons),
+        )
+    }
+}

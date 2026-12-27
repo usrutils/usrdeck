@@ -8,6 +8,7 @@ use serde_json::json;
 use usrdeck_core::action::{Choice, Field, FieldKind};
 use usrdeck_core::ipc::Input as Press;
 use usrdeck_core::model::{DeckInfo, Gesture};
+use usrdeck_core::provider::{Button as PluginButton, Options};
 
 use super::*;
 
@@ -1677,4 +1678,140 @@ fn the_strip_has_a_background(cx: &mut TestAppContext) {
     assert_eq!(test.page().strip_background, None);
     test.keys("ctrl-z");
     assert!(test.page().strip_background.is_some());
+}
+
+fn plugin(id: &str, kind: usrdeck_core::ipc::PluginKind) -> PluginInfo {
+    PluginInfo {
+        id: id.into(),
+        name: id.into(),
+        version: "1".into(),
+        author: String::new(),
+        kind,
+        running: true,
+        problem: None,
+        removed: false,
+        options: None,
+        wants: Vec::new(),
+        granted: None,
+        hash: String::new(),
+        apis: Vec::new(),
+    }
+}
+
+#[gpui::test]
+fn plugins_have_settings_and_can_be_removed(cx: &mut TestAppContext) {
+    use usrdeck_core::ipc::PluginKind;
+    let mut test = open(cx);
+    let mut discord = plugin("discord", PluginKind::BuiltIn);
+    let text = FieldKind::Text {
+        placeholder: String::new(),
+    };
+    discord.options = Some(Options {
+        status: "Connected".into(),
+        fields: vec![
+            field("client", json!(""), text),
+            field("quiet", json!(false), FieldKind::Switch),
+        ],
+        buttons: vec![PluginButton {
+            id: "login".into(),
+            label: "Sign in".into(),
+            note: String::new(),
+            is_on: true,
+        }],
+        ..Options::default()
+    });
+    test.tell(News::Plugins(vec![discord.clone()]));
+    test.editor.update(test.cx, |this, cx| {
+        this.open_settings(Category::Plugins, cx)
+    });
+    test.cx.run_until_parked();
+    test.calls();
+
+    // Not every letter, but before a button that may need it.
+    test.click("field setting plugin discord client");
+    test.cx.simulate_input("1234");
+    test.click("button Sign in");
+    test.click("switch plugin discord quiet");
+    let calls = test.calls();
+    let options: Vec<_> = calls
+        .iter()
+        .filter_map(|call| match call {
+            Call::SetPluginOptions { id, values } => Some((id.as_str(), values.clone())),
+            _ => None,
+        })
+        .collect();
+    let map = |value: serde_json::Value| value.as_object().unwrap().clone();
+    assert_eq!(
+        options,
+        [
+            ("discord", map(json!({"client": "1234"}))),
+            ("discord", map(json!({"quiet": true}))),
+        ]
+    );
+    let is_press = |call: &Call| matches!(call, Call::PressPluginButton { .. });
+    assert!(calls.iter().any(is_press));
+
+    test.click("remove discord");
+    assert!(
+        !test
+            .calls()
+            .iter()
+            .any(|call| matches!(call, Call::RemovePlugin { .. }))
+    );
+    test.click("button Remove");
+    assert!(
+        test.calls()
+            .iter()
+            .any(|call| matches!(call, Call::RemovePlugin { .. }))
+    );
+    discord.removed = true;
+    test.tell(News::Plugins(vec![discord]));
+    test.click("add discord");
+    assert!(
+        test.calls()
+            .iter()
+            .any(|call| matches!(call, Call::AddPlugin { .. }))
+    );
+}
+
+#[gpui::test]
+fn code_runs_only_after_a_yes(cx: &mut TestAppContext) {
+    use usrdeck_core::grant::{CodeState, Permission, SubjectKind};
+    let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(1700.)));
+    let state = CodeState {
+        subject: "a".into(),
+        kind: SubjectKind::Item,
+        name: "Clock".into(),
+        profile: Some("one".into()),
+        hash: "abc".into(),
+        wants: vec![Permission::System, Permission::Commands],
+        granted: None,
+    };
+    test.tell(News::Code(vec![state.clone()]));
+    test.click("key 1");
+    assert!(!test.is_drawn("grants a"));
+    test.click("key 0");
+    test.click("button Run it");
+    let granted = |calls: Vec<Call>| {
+        calls.into_iter().find_map(|call| match call {
+            Call::Grant {
+                hash, permissions, ..
+            } => Some((hash, permissions)),
+            _ => None,
+        })
+    };
+    // Commands are not ticked.
+    let expected = ("abc".to_string(), vec![Permission::System]);
+    assert_eq!(granted(test.calls()), Some(expected));
+
+    // A tick belongs to the code that was seen.
+    test.click("allow commands");
+    test.tell(News::Code(vec![CodeState {
+        hash: "other".into(),
+        ..state
+    }]));
+    test.click("button Run it");
+    let expected = ("other".to_string(), vec![Permission::System]);
+    assert_eq!(granted(test.calls()), Some(expected));
 }

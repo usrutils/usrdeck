@@ -4,7 +4,7 @@
 //! The window: which profile, page and item are open, and what happens to them.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -45,12 +45,15 @@ mod deck;
 mod deck_details;
 mod drag;
 mod gestures;
+mod grants;
 mod hold_menu;
 mod inspector;
 mod menus;
+mod plugins;
 mod settings_page;
 mod slideshow;
 mod statistics;
+mod unused;
 mod view;
 
 use drag::Hint;
@@ -112,6 +115,17 @@ pub struct Editor {
     plugins: Vec<PluginInfo>,
     /// Items and plugins with code, and what the user allowed.
     code: Vec<CodeState>,
+    /// What is ticked for this code before the user says yes.
+    grant_choice: Option<grants::Choice>,
+    /// The settings of plugins, in the form of items, so they are drawn and changed like those.
+    plugin_items: Vec<(Item, ActionInfo)>,
+    /// Changed settings that the daemon does not have yet, by the id of the plugin.
+    option_changes: BTreeMap<String, serde_json::Map<String, serde_json::Value>>,
+    sending_options: Option<Task<()>>,
+    /// The plugin that the user is asked about.
+    removes_plugin: Option<String>,
+    /// Pictures that nothing uses.
+    unused: unused::Unused,
     /// The settings of the daemon. None: not known.
     daemon: Option<DaemonSettings>,
     /// The families that are installed.
@@ -262,6 +276,12 @@ impl Editor {
             actions: Rc::default(),
             plugins: Vec::new(),
             code: Vec::new(),
+            grant_choice: None,
+            plugin_items: Vec::new(),
+            option_changes: BTreeMap::new(),
+            sending_options: None,
+            removes_plugin: None,
+            unused: unused::Unused::default(),
             daemon: None,
             fonts: Vec::new(),
             decks: Vec::new(),
@@ -359,7 +379,7 @@ impl Editor {
                 self.actions = Rc::new(actions);
                 self.refresh_fields(cx);
             }
-            News::Plugins(plugins) => self.plugins = plugins,
+            News::Plugins(plugins) => self.hear_plugins(plugins, cx),
             News::Code(code) => self.code = code,
             News::Settings(settings) => self.hear_settings(settings, cx),
             News::Fonts(fonts) => self.fonts = fonts,
@@ -630,7 +650,11 @@ impl Editor {
     // Items
 
     fn info(&self, action: &str) -> Option<&ActionInfo> {
-        self.actions.iter().find(|info| info.id == action)
+        let mut plugins = self.plugin_items.iter();
+        let mut actions = self.actions.iter();
+        actions
+            .find(|info| info.id == action)
+            .or_else(|| Some(&plugins.find(|(_, info)| info.id == action)?.1))
     }
 
     fn name_of(&self, item: &Item) -> String {
