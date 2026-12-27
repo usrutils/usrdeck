@@ -425,6 +425,39 @@ fn profiles_pages_and_settings() {
 }
 
 #[test]
+fn standby_has_orders_and_settings() {
+    let daemon = Daemon::start("standby");
+    assert_eq!(daemon.run("standby").trim(), "off");
+    daemon.run("standby on");
+    daemon.run("standby off");
+    let order =
+        |is_on: bool| json!({"call": "command", "with": {"name": "standby", "is_on": is_on}});
+    let orders = daemon.store.lock().unwrap().orders.clone();
+    assert_eq!(orders, [order(true), order(false)]);
+    daemon.run("settings set standby.shows profile");
+    daemon.run("settings set standby.profile main");
+    assert!(
+        daemon
+            .fail("settings set standby.profile gone")
+            .contains("gone")
+    );
+    daemon.run("settings set decks.AB1.standby.on on");
+    let own = |daemon: &Daemon| {
+        let settings = daemon.store.lock().unwrap().settings.clone();
+        settings
+            .decks
+            .get("AB1")
+            .and_then(|deck| deck.standby.clone())
+    };
+    let standby = own(&daemon).unwrap();
+    assert!(standby.on && standby.profile.as_deref() == Some("main"));
+    daemon.run("settings reset decks.AB1.standby.on");
+    assert!(!own(&daemon).unwrap().on);
+    daemon.run("settings reset decks.AB1.standby");
+    assert_eq!(own(&daemon), None);
+}
+
+#[test]
 fn a_change_from_somebody_else_stays() {
     let daemon = Daemon::start("both");
     daemon.store.lock().unwrap().disturb = true;

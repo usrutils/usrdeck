@@ -181,6 +181,17 @@ fn answer(cli: &Cli, client: &mut Client) -> Result<(), Problem> {
         Command::Condition(command) => conditions::condition(cli, client, command),
         Command::Settings(command) => settings::settings(cli, client, command),
         Command::ShowTime => done(cli, client, Call::ShowTime),
+        Command::Standby {
+            what: cli::Standby::Status,
+        } => {
+            let status: Status = client.get(Call::Status)?;
+            let text = if status.standby { "on" } else { "off" };
+            print(cli, &json!({ "standby": status.standby }), text)
+        }
+        Command::Standby { what } => {
+            let is_on = matches!(what, cli::Standby::On);
+            done(cli, client, Call::Command(Order::Standby { is_on }))
+        }
         Command::Statistics(StatisticsCommand::Show { year }) => {
             let year = *year;
             let statistics: Statistics = client.get(Call::Statistics { year })?;

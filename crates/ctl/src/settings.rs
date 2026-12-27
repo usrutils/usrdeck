@@ -6,9 +6,12 @@
 
 use serde_json::{Map, Value};
 use usrdeck_core::ipc::{Call, RATES, SLOW_RATES, Settings};
+use usrdeck_core::model::Profile;
+use usrdeck_core::standby::LONGEST;
 
 use crate::cli::{Cli, SettingsCommand};
 use crate::client::Client;
+use crate::session::find;
 use crate::values::{color, plain, switch};
 use crate::{Problem, json, print};
 
@@ -55,6 +58,14 @@ pub fn font_name(client: &mut Client, wanted: &str) -> Result<String, Problem> {
         .ok_or_else(|| format!("there is no font {wanted}, see usrdeckctl fonts").into())
 }
 
+fn profile_id(client: &mut Client, wanted: &str) -> Result<String, Problem> {
+    let profiles: Vec<Profile> = client.get(Call::Profiles)?;
+    let found = find(&profiles, wanted, "profile", |profile| {
+        (&profile.id, &profile.name)
+    });
+    Ok(found?.id.clone())
+}
+
 /// Limits that the types do not have.
 fn check(settings: &Settings) -> Result<(), String> {
     if !RATES.contains(&settings.pictures_per_second) {
@@ -68,10 +79,34 @@ fn check(settings: &Settings) -> Result<(), String> {
     if !(20..=100).contains(&settings.busy_limit) {
         return Err("busy_limit takes 20 to 100".into());
     }
+    let own = settings.decks.values();
+    let own = own.filter_map(|deck| deck.standby.as_ref());
+    for standby in own.chain([&settings.standby]) {
+        if !(1..=LONGEST).contains(&standby.minutes) {
+            return Err(format!("standby.minutes takes 1 to {LONGEST}"));
+        }
+        if standby.brightness > 100 {
+            return Err("standby.brightness takes 0 to 100".into());
+        }
+    }
     Ok(())
 }
 
+/// `decks.AB1.standby.minutes` becomes `decks.AB1.standby` and `standby.minutes`.
+fn standby_of_deck(name: &str) -> Option<(&str, &str)> {
+    let (deck, rest) = name.strip_prefix("decks.")?.split_once('.')?;
+    let own = rest == "standby" || rest.starts_with("standby.");
+    own.then(|| (&name[.."decks..standby".len() + deck.len()], rest))
+}
+
 fn known(name: &str) -> Result<String, String> {
+    if let Some((own, rest)) = standby_of_deck(name) {
+        if rest == "standby" {
+            return Ok(name.into());
+        }
+        let own = own.strip_suffix("standby").unwrap_or(own);
+        return Ok(format!("{own}{}", known(rest)?));
+    }
     // Settings of one deck, by its serial number.
     if name.starts_with("decks.") && name.ends_with(".font") && name.split('.').count() == 3 {
         return Ok(name.into());
@@ -87,7 +122,10 @@ fn known(name: &str) -> Result<String, String> {
 /// The first reading of the text that the settings accept.
 fn set(settings: &Settings, name: &str, text: &str) -> Result<Settings, String> {
     let default = serde_json::to_value(Settings::default()).unwrap_or_default();
-    let default = flat(&default).into_iter().find(|(known, _)| known == name);
+    let common = standby_of_deck(name).map_or(name, |(_, rest)| rest);
+    let default = flat(&default)
+        .into_iter()
+        .find(|(known, _)| known == common);
     let is_switch = default.is_some_and(|(_, value)| value.is_boolean());
     let is_color = name.ends_with("accent") || name.ends_with("color");
     let values = if is_switch {
@@ -112,6 +150,15 @@ fn set(settings: &Settings, name: &str, text: &str) -> Result<Settings, String> 
     let mut problem = String::new();
     for value in values {
         let mut changed = serde_json::to_value(settings).map_err(|error| error.to_string())?;
+        if let Some((own, _)) = standby_of_deck(name)
+            && changed
+                .pointer(&format!("/{}", own.replace('.', "/")))
+                .is_none()
+        {
+            // Only this one is different from the other decks.
+            let common = changed["standby"].clone();
+            put(&mut changed, own, common);
+        }
         put(&mut changed, name, value);
         match serde_json::from_value(changed) {
             Ok(settings) => return check(&settings).map(|()| settings),
@@ -146,6 +193,8 @@ pub fn settings(cli: &Cli, client: &mut Client, command: &SettingsCommand) -> Re
             let is_font = name == "font" || name.ends_with(".font");
             let value = if is_font {
                 &font_name(client, value)?
+            } else if name.ends_with("standby.profile") {
+                &profile_id(client, value)?
             } else {
                 value
             };
@@ -155,7 +204,11 @@ pub fn settings(cli: &Cli, client: &mut Client, command: &SettingsCommand) -> Re
         SettingsCommand::Reset { name } => {
             let name = known(name)?;
             let default = flat(&json(Settings::default())?);
-            let default = default.into_iter().find(|(own, _)| *own == name);
+            let common = standby_of_deck(&name).map_or(name.as_str(), |(_, rest)| rest);
+            let is_whole = common == "standby";
+            let default = default
+                .into_iter()
+                .find(|(own, _)| *own == common && !is_whole);
             let mut changed = value;
             put(
                 &mut changed,
@@ -173,6 +226,19 @@ pub fn settings(cli: &Cli, client: &mut Client, command: &SettingsCommand) -> Re
 mod tests {
     use super::*;
     use usrdeck_core::effect::Effect;
+
+    #[test]
+    fn a_deck_with_its_own_standby_starts_with_the_common_one() {
+        let mut settings = Settings::default();
+        settings.standby.on = true;
+        settings.standby.brightness = 5;
+        let name = known("decks.AB1.standby.Minutes").unwrap();
+        let settings = set(&settings, &name, "30").unwrap();
+        let settings = set(&settings, "decks.AB1.standby.on", "off").unwrap();
+        let own = settings.decks["AB1"].standby.as_ref().unwrap();
+        assert_eq!((own.on, own.minutes, own.brightness), (false, 30, 5));
+        assert_eq!(settings.standby.minutes, 10);
+    }
 
     #[test]
     fn values_are_checked() {
@@ -203,7 +269,11 @@ mod tests {
         assert!(error.contains("half-hour"), "{error}");
         let decks = set("decks.AB1.font", "Inter").unwrap().decks;
         assert_eq!(decks["AB1"].font.as_deref(), Some("Inter"));
+        assert!(set("standby.on", "on").unwrap().standby.on);
+        assert!(set("standby.minutes", "0").is_err());
+        assert!(set("standby.brightness", "101").is_err());
         assert!(known("nothing").is_err());
+        assert!(known("decks.AB1.standby.nothing").is_err());
         assert_eq!(known("Units.Data").unwrap(), "units.data");
     }
 }

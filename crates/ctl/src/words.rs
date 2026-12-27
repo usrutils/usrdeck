@@ -36,6 +36,9 @@ pub fn status(status: &Status, profiles: &[Profile]) -> String {
     if let Some(problem) = &status.problem {
         let _ = writeln!(text, "Problem     {problem}");
     }
+    if status.standby {
+        text.push_str("Standby     on\n");
+    }
     let _ = write!(
         text,
         "Profile     {}\nPage        {}\nBrightness  {} %\nVersion     {}",

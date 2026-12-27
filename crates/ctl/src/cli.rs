@@ -90,6 +90,12 @@ pub enum Command {
     Settings(SettingsCommand),
     /// Show the time over the deck now, as the setting "time_signal" does before an hour
     ShowTime,
+    /// Darken the deck now, wake it, or ask whether it is in standby. The settings
+    /// "standby" say what it shows then
+    Standby {
+        #[arg(value_enum, default_value_t = Standby::Status)]
+        what: Standby,
+    },
     /// Show how the deck was used. It counts only when the setting "statistics" is on
     #[command(subcommand)]
     Statistics(StatisticsCommand),
@@ -848,6 +854,13 @@ pub enum SettingsCommand {
         #[arg(add = complete::settings())]
         name: String,
     },
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum Standby {
+    On,
+    Off,
+    Status,
 }
 
 #[derive(Debug, Subcommand)]
