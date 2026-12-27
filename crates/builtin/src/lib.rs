@@ -5,6 +5,7 @@
 //! something happens, and connects to other programs only while one of its items is shown.
 //! The public modules are for other providers that come with usrdeck.
 
+pub mod alarms;
 mod audio;
 mod builtin;
 pub mod change;

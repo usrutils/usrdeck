@@ -12,7 +12,7 @@ usrdeck is free software under the [European Union Public Licence 1.2](https://e
 | Programs | EUPL-1.2 |
 | This documentation | [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) |
 | The pages Icon packs, Native plugins, HTML widgets and Versions, which belong to the program | EUPL-1.2 |
-| The example plugins and widgets, and the code that a new Custom widget starts with | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/): use them for anything, without conditions |
+| The example plugins and widgets, the code that a new Custom widget starts with, and the alarm sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/): use them for anything, without conditions |
 | Icon packs | MIT, ISC, Apache-2.0 or CC0-1.0, by their authors |
 | Hack and DejaVu Sans | Their own free licenses |
 | The name usrdeck and the logos | All rights reserved. Forks need their own name and logo |

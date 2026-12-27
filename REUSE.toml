@@ -165,3 +165,9 @@ SPDX-License-Identifier = "CC0-1.0"
 path = "crates/core/tests/files/**"
 SPDX-FileCopyrightText = "2026 Arne K."
 SPDX-License-Identifier = "EUPL-1.2"
+
+# The sounds of a timer, made by tools/make-alarms.py. Sound files have no place for a header.
+[[annotations]]
+path = "assets/alarms/*.ogg"
+SPDX-FileCopyrightText = "2026 Arne K."
+SPDX-License-Identifier = "CC0-1.0"
