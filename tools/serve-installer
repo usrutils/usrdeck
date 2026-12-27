@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Arne K.
+# SPDX-License-Identifier: EUPL-1.2
+#
+# Serves a build like a release, so the install script can be tried before there is one. Only
+# programs on this computer can reach the server.
+#
+# Usage: tools/serve-installer [--port PORT] [BUILD_DIR]
+#
+# BUILD_DIR has the programs, such as target/release. Without it, this builds them. It serves until
+# Ctrl+C, and then removes its files.
+
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+port=8642
+build=
+while [[ $# -gt 0 ]]; do
+    case $1 in
+    --port)
+        port=${2:?--port needs a number}
+        shift
+        ;;
+    -h | --help)
+        sed -n '5,11s/^# \{0,1\}//p' "$0"
+        exit 0
+        ;;
+    -*)
+        echo "serve-installer: unknown option $1" >&2
+        exit 2
+        ;;
+    *) build=$1 ;;
+    esac
+    shift
+done
+if [[ ! $port =~ ^[1-9][0-9]{3,4}$ ]] || ((port < 1024 || port > 65535)); then
+    echo "serve-installer: the port has to be a number from 1024 to 65535" >&2
+    exit 2
+fi
+if [[ -z $build ]]; then
+    cargo build --release --locked --manifest-path "$root/Cargo.toml"
+    build=${CARGO_TARGET_DIR:-$root/target}/release
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+version=$("$root/tools/release-version")
+arch=$(uname -m)
+name=usrdeck-$version-linux-$arch.tar.gz
+echo "Packing $name"
+"$root/packaging/archive.sh" "$build" "$arch" "$work/$version"
+(cd "$work/$version" && sha256sum -- "$name" >SHA256SUMS)
+cp -- "$root/packaging/install.sh" "$work/install.sh"
+# What the script reads from the list of releases on GitHub.
+printf '[{"tag_name": "%s", "assets": [{"name": "%s", "size": %s}]}]\n' \
+    "$version" "$name" "$(stat -c %s -- "$work/$version/$name")" >"$work/releases"
+
+address=http://127.0.0.1:$port
+cat <<END
+
+Install usrdeck $version from this computer:
+
+  curl -fsS $address/install.sh | USRDECK_INSTALL_FROM=$address sh
+
+Remove it again:
+
+  curl -fsS $address/install.sh | sh -s -- --uninstall
+
+Ctrl+C stops the server.
+
+END
+python3 -I -m http.server --bind 127.0.0.1 --directory "$work" "$port" &
+server=$!
+trap 'kill "$server" 2>/dev/null || true; rm -rf -- "$work"' EXIT
+wait "$server"

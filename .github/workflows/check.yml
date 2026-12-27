@@ -60,7 +60,7 @@ jobs:
           persist-credentials: false
       - name: Shell scripts
         run: |
-          mapfile -t scripts < <(git ls-files '*.sh' tools/fill-packages tools/release-version)
+          mapfile -t scripts < <(git ls-files '*.sh' tools/fill-packages tools/release-version tools/serve-installer)
           shellcheck "${scripts[@]}"
       - name: Version
         run: tools/release-version

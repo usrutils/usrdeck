@@ -9,6 +9,7 @@
 |---|---|---|
 | `archive.sh` | The `.tar.gz` of a release | Made by the release workflow |
 | `install.sh` | Installing that archive without root | Ready for the first release |
+| `../tools/serve-installer` | Trying `install.sh` with a build of your own | |
 | `nfpm.yaml`, `linux/packages.sh` | `.deb` and `.rpm` | Made by the release workflow |
 | `aur/` | Arch: `usrdeck-bin`, `usrdeck`, `usrdeck-git` | Ready for the first release |
 | `linux/usrdeckd.service` | The daemon in systemd, for each user | |

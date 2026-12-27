@@ -53,6 +53,8 @@ usrdeckctl profile switch Default
 
 ## Completions
 
+The packages and the [install script](../guide/install.md) bring them along. If you built usrdeck yourself without `tools/install-linux.sh`, make them like this:
+
 === "fish"
 
     ```sh

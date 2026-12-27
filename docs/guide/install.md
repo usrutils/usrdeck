@@ -15,9 +15,19 @@ This downloads usrdeck, compares its checksum and installs it for your user, wit
 curl -fsSL https://github.com/usrutils/usrdeck/raw/main/packaging/install.sh | sh
 ```
 
-Run it again to update. To remove usrdeck, add `-s -- --uninstall` after `sh`. Your profiles stay.
+Run it again to update. A daemon that systemd started is restarted then.
 
-The script cannot give you the right to use the deck, because that needs root. It prints two commands for it. Run them once, plug the deck in again, and log out and in.
+One step needs root: the udev rule that lets you use the deck. The script shows the commands, says what the rule allows and asks before it runs them with `sudo`. If you say no, or if there is no terminal to ask in, it changes nothing as root, and you can run the commands later. If usrdeck does not find the deck afterwards, plug it in again, or log out and in.
+
+At the end, the script also says if `~/.local/bin` is not in your PATH, and if another program has the deck right now. It does not stop that program.
+
+These options go after `sh -s --`:
+
+| Option | |
+|---|---|
+| `--version 13.1-rwx` | Installs this version |
+| `--uninstall` | Removes usrdeck and asks whether to remove the udev rule too. Your profiles stay |
+| `--help` | Shows the options |
 
 ## With a package
 
@@ -42,6 +52,8 @@ The programs need glibc 2.39 or newer: Ubuntu 24.04, Debian 13, Fedora 40 or lat
 
 !!! note "What the udev rule allows"
     It lets the user at the screen use Elgato devices and create virtual keyboards. usrdeck needs the second part for shortcuts, text and media keys. It also means that any program of that user can type keys. If you do not want that, remove the line with `uinput` from `70-usrdeck.rules`, and only these three actions stop working.
+
+The script puts everything into `~/.local`: the programs into `~/.local/bin`, and the menu entry, the icon, the systemd unit and the completions of `usrdeckctl` for bash, fish and zsh into `~/.local/share`. zsh does not look there by itself, so the script shows the line for your `~/.zshrc`.
 
 ## Start it
 

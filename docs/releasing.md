@@ -59,6 +59,12 @@ Do the same for `usrdeck`. `usrdeck-git` takes its version from Git when somebod
 
 If only the `PKGBUILD` changes and not usrdeck, raise `pkgrel` and run `makepkg --printsrcinfo > .SRCINFO`.
 
+## Try the install script
+
+`tools/serve-installer` builds usrdeck, packs it like a release and serves it on `127.0.0.1`. It prints the command that installs from there, and one that removes it. With a finished build, give its folder: `tools/serve-installer target/release`.
+
+The script takes the address from `USRDECK_INSTALL_FROM`. It only accepts `https://` addresses and `http://127.0.0.1` or `http://localhost`, and checks the checksum as always.
+
 ## Install commands
 
 For the website. They work after the first release is published.

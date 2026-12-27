@@ -29,7 +29,7 @@ curl -fsSL https://github.com/usrutils/usrdeck/raw/main/packaging/install.sh | s
 
 **Or download a file** from the [newest release](https://github.com/usrutils/usrdeck/releases): `.deb` for Debian and Ubuntu, `.rpm` for Fedora, `.tar.gz` for the rest. On Arch it is `usrdeck-bin` in the AUR.
 
-Your user needs the right to open the deck. The packages take care of that, and the script prints the two commands for it. [More about installing](https://deck.usrutils.org/guide/install/)
+Your user needs the right to open the deck. The packages take care of that, and the script asks before it does it with `sudo`. [More about installing](https://deck.usrutils.org/guide/install/)
 
 usrdeck is made for the Stream Deck + and tested with it. Other Stream Deck models should work too, but nobody has tried them yet.
 

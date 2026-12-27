@@ -39,6 +39,7 @@
           cargoLock.lockFile = ./Cargo.lock;
 
           nativeBuildInputs = with pkgs; [
+            installShellFiles
             pkg-config
             wrapGAppsHook4
           ];
@@ -63,6 +64,10 @@
             install -Dm644 -t $out/lib/systemd/user packaging/linux/usrdeckd.service
             substituteInPlace $out/lib/systemd/user/usrdeckd.service \
               --replace-fail /usr/bin/usrdeckd $out/bin/usrdeckd
+            for shell in bash fish zsh; do
+              $out/bin/usrdeckctl completions $shell > usrdeckctl.$shell
+            done
+            installShellCompletion --cmd usrdeckctl usrdeckctl.{bash,fish,zsh}
           '';
           # Only usrdeck-web uses GTK.
           dontWrapGApps = true;

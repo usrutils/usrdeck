@@ -7,7 +7,7 @@
 # Usage: [PREFIX=DIR] install-linux.sh [BUILD_DIR]
 #        PREFIX=DIR install-linux.sh --package BUILD_DIR
 #
-# BUILD_DIR has the programs. Without it, this builds them. --package is for packagers: PREFIX is
+# BUILD_DIR has the programs, for this processor. Without it, this builds them. --package is for packagers: PREFIX is
 # then the /usr of the package, and nothing on this computer is changed besides.
 
 set -euo pipefail
@@ -46,6 +46,14 @@ install -D -m 644 -- "$root/assets/logo/usrdeck-icon-dark.svg" \
     "$prefix/share/icons/hicolor/scalable/apps/$id.svg"
 install -D -m 644 -- "$root/packaging/linux/usrdeckd.service" "$units/usrdeckd.service"
 install -D -m 644 -- "$root/packaging/linux/70-usrdeck.rules" "$prefix/lib/udev/rules.d/70-usrdeck.rules"
+complete() {
+    mkdir -p -- "$(dirname -- "$2")"
+    "$build/usrdeckctl" completions "$1" >"$2"
+    chmod 644 -- "$2"
+}
+complete bash "$prefix/share/bash-completion/completions/usrdeckctl"
+complete fish "$prefix/share/fish/vendor_completions.d/usrdeckctl.fish"
+complete zsh "$prefix/share/zsh/site-functions/_usrdeckctl"
 if [[ $package == yes ]]; then
     exit 0
 fi
