@@ -31,7 +31,7 @@ struct Plain;
 impl Painter for Plain {
     fn paint(&mut self, drawing: &Drawing, width: u32, height: u32) -> RgbaImage {
         let color = match drawing.background.as_deref() {
-            Some("#00000000") => Rgba([0; 4]),
+            Some("#ffffff") => Rgba([255; 4]),
             _ if !drawing.shapes.is_empty() => SHAPES,
             Some("red") => RED,
             Some("blue") => BLUE,

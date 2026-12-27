@@ -8,7 +8,6 @@ use crate::slides::{Piece, lay_over};
 
 /// Until it looks again whether the deck has everything.
 const BUSY: Duration = Duration::from_millis(5);
-const CLEAR: &str = "#00000000";
 
 impl Daemon {
     /// When to wake up without an event.
@@ -257,15 +256,33 @@ fn paint(painter: &mut dyn Painter, shown: &Shown, accent: Option<&String>) -> R
     let mut look = item.look.clone();
     look.accent = look.accent.or_else(|| accent.cloned());
     let mut drawing = painter.apply(drawing, &look, width, height);
-    if shown.is_clear {
-        drawing.background = Some(CLEAR.into());
-    }
     if let Some((has_failed, _)) = shown.mark {
         drawing
             .shapes
             .extend(drawings::mark(has_failed, width, height));
     }
-    painter.paint(&drawing, width, height)
+    if shown.is_clear {
+        clear(painter, drawing, width, height)
+    } else {
+        painter.paint(&drawing, width, height)
+    }
+}
+
+/// Without its background. The colors are multiplied by alpha, as `lay_over` wants them.
+///
+/// Painters know no transparent pixels. But what is brighter on white than on black is just as
+/// transparent.
+fn clear(painter: &mut dyn Painter, mut drawing: Drawing, width: u32, height: u32) -> RgbaImage {
+    drawing.background = Some("#ffffff".into());
+    let white = painter.paint(&drawing, width, height);
+    drawing.background = None;
+    let mut picture = painter.paint(&drawing, width, height);
+    for (black, white) in picture.pixels_mut().zip(white.pixels()) {
+        let [red, green, blue] = [0, 1, 2].map(|at| white[at].saturating_sub(black[at]));
+        // Rounding makes them differ by one.
+        black[3] = 255 - red.max(green).max(blue);
+    }
+    picture
 }
 
 pub(super) fn line(part: Part, picture: &RgbaImage) -> Option<Arc<str>> {
