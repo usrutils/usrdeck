@@ -11,5 +11,12 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+async-channel = "2.5.0"
+base64.workspace = true
+# webkit6 needs the feature to build.
+gtk4 = { version = "0.11.5", features = ["v4_12"] }
+png = "0.18.1"
+serde.workspace = true
 serde_json.workspace = true
 usrdeck-core.workspace = true
+webkit6 = "0.6.1"
