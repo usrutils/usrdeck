@@ -3,21 +3,27 @@
 
 //! The actions that come with usrdeck. Each provider has a thread of its own that sleeps until
 //! something happens, and connects to other programs only while one of its items is shown.
+//! The public modules are for other providers that come with usrdeck.
 
 mod audio;
 mod builtin;
 mod change;
-mod dress;
-mod fields;
+pub mod dress;
+mod equalizer;
+pub mod fields;
 mod flip;
 mod known;
+mod listen;
 mod openxlr;
-mod pen;
+pub mod pen;
 mod player;
+mod spectrum;
 mod widths;
-mod worker;
+pub mod worker;
 
 use usrdeck_core::provider::{Outbox, Provider};
+
+pub use builtin::volume::{PRESSES, level_fields, stepped};
 
 /// Comes with usrdeck like the others, but the user can remove it and add it again.
 pub struct Bundled {

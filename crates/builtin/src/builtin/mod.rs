@@ -7,6 +7,7 @@
 mod alarm;
 mod clock;
 mod deck;
+mod equalizer;
 mod keyboard;
 mod layout;
 mod monitor;
@@ -31,6 +32,7 @@ use usrdeck_core::units::Units;
 use crate::audio::{self, Link, Sound};
 use crate::dress::Dress;
 use crate::known::Known;
+use crate::listen::{self, Ear, Source};
 use crate::pen::Pen;
 use crate::worker::{Event, Out, Worker};
 use alarm::Alarm;
@@ -43,6 +45,8 @@ pub enum Own {
     /// The alarm went off, or somebody changed the clock.
     Tick,
     Sound(Option<Sound>),
+    /// It is loud again, so the equalizers move.
+    Heard,
     /// A profile was saved or deleted.
     Profiles,
 }
@@ -104,6 +108,11 @@ trait Action {
         false
     }
     fn sound(&mut self, _sound: Option<&Sound>) {}
+    /// For the bars of an equalizer.
+    fn listens_to(&self) -> Option<Source> {
+        None
+    }
+    fn listen(&mut self, _ear: Option<Ear>) {}
 }
 
 fn create(action: &str) -> Option<Box<dyn Action>> {
@@ -124,6 +133,7 @@ fn create(action: &str) -> Option<Box<dyn Action>> {
         "folder-back" => Box::new(deck::Back),
         "volume" => Box::new(volume::Volume::device()),
         "app-volume" => Box::new(volume::Volume::app()),
+        "equalizer" => Box::new(equalizer::Equalizer::new()),
         "monitor" => Box::new(monitor::Monitor::new()),
         "multi" => Box::new(multi::Multi::default()),
         _ => return None,
@@ -150,6 +160,7 @@ fn infos(apps: &Known) -> Vec<ActionInfo> {
         deck::brightness_info(),
         volume::device_info(),
         volume::app_info(apps),
+        equalizer::info(apps),
         monitor::info(),
     ]
 }
@@ -162,6 +173,7 @@ struct Item {
     action: Box<dyn Action>,
     look: Look,
     dress: Dress,
+    listens_to: Option<Source>,
     /// Shown, or changed by the user.
     since: Duration,
     /// When it has to be drawn or woken up again.
@@ -224,6 +236,7 @@ impl Engine {
                 Event::Host(message) => self.host(*message),
                 Event::Own(Own::Tick) => self.tick(),
                 Event::Own(Own::Sound(sound)) => self.heard(sound),
+                Event::Own(Own::Heard) => self.wake_listeners(),
                 Event::Own(Own::Profiles) => self.out.actions(infos(&self.apps)),
                 Event::Stop => break,
             }
@@ -264,6 +277,7 @@ impl Engine {
                     action: found,
                     look,
                     dress: Dress::default(),
+                    listens_to: None,
                     since: Duration::ZERO,
                     due: None,
                 };
@@ -416,11 +430,34 @@ impl Engine {
                 own.send(Event::Own(Own::Sound(sound))).is_ok()
             }));
         }
+        for item in self.shown.values_mut() {
+            let source = item.action.listens_to();
+            if source == item.listens_to {
+                continue;
+            }
+            let ear = source.as_ref().map(|source| {
+                let own = self.own.clone();
+                listen::start(source, move || {
+                    let _ = own.send(Event::Own(Own::Heard));
+                })
+            });
+            item.action.listen(ear);
+            item.listens_to = source;
+        }
         let mut shown = self.shown.values();
         if shown.any(|item| item.action.needs_keyboard()) {
             self.keyboard.wake();
         } else {
             self.keyboard.sleep();
+        }
+    }
+
+    fn wake_listeners(&mut self) {
+        let items = self.shown.iter();
+        let items = items.filter(|(_, item)| item.listens_to.is_some());
+        let items: Vec<String> = items.map(|(id, _)| id.clone()).collect();
+        for item in items {
+            self.draw(&item);
         }
     }
 

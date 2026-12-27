@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use usrdeck_core::draw::Area;
+use usrdeck_core::draw::{Area, Shape};
 
 use super::scene::{LEAVES, Scene, between, progress, soft_end};
 use super::state::{Player, Repeat};
@@ -236,6 +236,25 @@ pub fn draw(
         wake(Duration::from_micros(wait) + Duration::from_millis(5));
     }
     next
+}
+
+/// The middle of the cover, as wide as the widget and dim.
+pub fn cover_behind(pen: &mut Pen, art: String) {
+    let side = pen.width.max(pen.height);
+    let mut only = Pen::new(pen.width as u32, pen.height as u32);
+    let place = area(
+        (pen.width - side) / 2.0,
+        (pen.height - side) / 2.0,
+        side,
+        side,
+    );
+    only.fading_image(place, art, 0.0, 0.25);
+    pen.drawing.shapes.push(Shape::Group {
+        area: area(0.0, 0.0, pen.width, pen.height),
+        shapes: only.finish().shapes,
+        stretch: 1.0,
+        middle: 0.0,
+    });
 }
 
 /// Title and artist. Those of the track before leave to one side, then the new ones come from
@@ -526,6 +545,38 @@ mod tests {
                         assert_eq!(tap, Touch::Toggle);
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn text_is_readable_on_every_background() {
+        let start = Instant::now();
+        let players = playing(LONG);
+        let player = players.find("spotify").unwrap();
+        let bands = crate::spectrum::tests::music().bands;
+        for behind in ["bars", "mirror", "wave", "cover"] {
+            let settings = serde_json::json!({"eq_style": behind});
+            let art = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../assets/logo/png/usrdeck-icon-light-1024.png"
+            );
+            let mut scene = Scene::default();
+            scene.update(player, Art::Ready(art), &HOW, start);
+            for width in [100, 200, 400, 800] {
+                let mut pen = Pen::new(width, 100);
+                if behind == "cover" {
+                    cover_behind(&mut pen, art.into());
+                } else {
+                    let at = area(0.0, 0.0, pen.width, pen.height);
+                    crate::equalizer::Paint::new(&settings).draw(&mut pen, at, &bands, ACCENT);
+                }
+                let at = start + Duration::from_secs(1);
+                draw(&mut pen, player, &scene, false, at);
+                let drawing = pen.finish();
+                check(&drawing, width, 100);
+                assert!(drawing.shapes.len() < 450);
+                save(&drawing, &format!("now-over-{behind}"), width, 100);
             }
         }
     }

@@ -34,6 +34,8 @@ While you turn the dial, the bar shows the volume, with the percent at its end. 
 | Long names | Scroll moves titles that are too long from right to left. Shorten cuts them, and Smaller makes the letters smaller |
 | Progress | A bar, the background, a pie or nothing |
 | Show time left | At the end of the bar, from 150 pixels on. In wide widgets it takes the place of the length |
+| Background | The cover, large and dim, or an [equalizer](equalizer.md) that moves with the sound of this player. Off at first |
+| Shape of the equalizer, Strength | Under Advanced |
 | Progress color | Under Advanced. Empty means the accent color |
 | Invert text over it | Under Advanced, for progress in the background. The color is brighter then, and the text over it turns black or white |
 | Volume step | Under Advanced, for each step of the dial |

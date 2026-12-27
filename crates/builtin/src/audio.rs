@@ -21,10 +21,10 @@ use pulseaudio::protocol::{
 
 use crate::worker::spawn;
 
-const VERSION: u16 = protocol::MAX_VERSION;
-const AGAIN: Duration = Duration::from_secs(5);
+pub const VERSION: u16 = protocol::MAX_VERSION;
+pub const AGAIN: Duration = Duration::from_secs(5);
 /// Longer messages are not real.
-const LONGEST: u32 = 16 * 1024 * 1024;
+pub const LONGEST: u32 = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -148,7 +148,7 @@ impl Link {
     }
 }
 
-fn lock(shared: &Mutex<Shared>) -> std::sync::MutexGuard<'_, Shared> {
+pub fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -202,12 +202,11 @@ struct Server {
     streams: Vec<SinkInputInfo>,
 }
 
-fn listen(
-    mut socket: UnixStream,
-    shared: &Mutex<Shared>,
-    report: &impl Fn(Option<Sound>) -> bool,
+/// Every connection starts with this.
+pub fn greet(
+    socket: &mut UnixStream,
+    reader: &mut BufReader<UnixStream>,
 ) -> Result<(), ProtocolError> {
-    let mut reader = BufReader::new(socket.try_clone()?);
     let cookie = pulseaudio::cookie_path_from_env().and_then(|path| std::fs::read(path).ok());
     let auth = Command::Auth(AuthParams {
         version: VERSION,
@@ -215,16 +214,26 @@ fn listen(
         supports_memfd: false,
         cookie: cookie.unwrap_or_default(),
     });
-    protocol::write_command_message(&mut socket, 0, &auth, VERSION)?;
-    let (_, reply) = protocol::read_reply_message::<protocol::AuthReply>(&mut reader, VERSION)?;
+    protocol::write_command_message(socket, 0, &auth, VERSION)?;
+    let (_, reply) = protocol::read_reply_message::<protocol::AuthReply>(reader, VERSION)?;
     if reply.version < VERSION {
         // Older than PulseAudio 15. The messages would be read wrongly.
         return Err(ProtocolError::UnsupportedVersion(reply.version));
     }
     let mut props = Props::new();
     props.set(Prop::ApplicationName, c"usrdeck");
-    protocol::write_command_message(&mut socket, 1, &Command::SetClientName(props), VERSION)?;
-    protocol::read_reply_message::<protocol::SetClientNameReply>(&mut reader, VERSION)?;
+    protocol::write_command_message(socket, 1, &Command::SetClientName(props), VERSION)?;
+    protocol::read_reply_message::<protocol::SetClientNameReply>(reader, VERSION)?;
+    Ok(())
+}
+
+fn listen(
+    mut socket: UnixStream,
+    shared: &Mutex<Shared>,
+    report: &impl Fn(Option<Sound>) -> bool,
+) -> Result<(), ProtocolError> {
+    let mut reader = BufReader::new(socket.try_clone()?);
+    greet(&mut socket, &mut reader)?;
 
     let mask = SubscriptionMask::SINK
         | SubscriptionMask::SOURCE
@@ -372,18 +381,20 @@ impl Server {
     }
 }
 
+pub fn property(props: &Props, name: &CStr) -> Option<String> {
+    let value = props.get_bytes(name)?;
+    let text = String::from_utf8_lossy(value);
+    let text = text.trim_matches(['\0', ' ']).to_string();
+    Some(text).filter(|text| !text.is_empty())
+}
+
 /// None for the connections between virtual devices, which are streams, too.
-fn app_name(props: &Props) -> Option<String> {
-    let get = |name: &CStr| {
-        let value = props.get_bytes(name)?;
-        let text = String::from_utf8_lossy(value);
-        let text = text.trim_matches(['\0', ' ']).to_string();
-        Some(text).filter(|text| !text.is_empty())
-    };
-    if get(c"node.link-group").is_some() {
+pub fn app_name(props: &Props) -> Option<String> {
+    if property(props, c"node.link-group").is_some() {
         return None;
     }
-    get(c"application.name").or_else(|| get(c"application.process.binary"))
+    let name = property(props, c"application.name");
+    name.or_else(|| property(props, c"application.process.binary"))
 }
 
 #[cfg(test)]

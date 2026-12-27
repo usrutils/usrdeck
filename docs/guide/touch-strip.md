@@ -46,4 +46,4 @@ The Spotify widget starts with this menu, with the previous and the next song. O
 
 ## Background
 
-An item can lie behind the whole strip, such as a picture. It shows through widgets without a background color of their own. It has no touch and takes no place, so the strip above it stays free.
+An item can lie behind the whole strip, such as a picture. It shows through widgets without a background color of their own. It has no touch and takes no place, so the strip above it stays free. An [equalizer](equalizer.md) is made for this place.

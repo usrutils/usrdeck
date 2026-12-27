@@ -1,0 +1,37 @@
+<!--
+SPDX-FileCopyrightText: 2026 Arne K.
+SPDX-License-Identifier: CC-BY-NC-4.0
+-->
+
+# Equalizer
+
+The equalizer shows the sound that plays as moving bars, with the deep tones on the left. It does not change the sound.
+
+You can use it in three places:
+
+- As a widget on the touch strip or on a key.
+- As the background of the whole touch strip of a page. The other widgets lie over it.
+- Behind the Spotify widget, with its setting **Background**. See [Spotify](spotify.md).
+
+| Setting | |
+|---|---|
+| Listen to | Everything on the default output, or one app. An app is in the list once it has played something |
+| Color | Empty means the accent color |
+| Shape of the equalizer | Bars, mirrored bars or a wave |
+| Strength | How much of the color you see. It is low at first, so text over it stays readable |
+
+The bars use their whole height for quiet music too. The volume of the player makes little difference.
+
+## What it listens to { #privacy }
+
+usrdeck listens to a copy of what your apps play. It never opens a microphone, and it does not change where the sound goes, how loud it is or its format.
+
+The sound becomes 48 numbers in memory for each picture, and nothing else. usrdeck does not save it, send it or write it to a log. It listens only while an equalizer is on the deck or in the editor and something plays. When you pause, it stops.
+
+With **Listen to** set to one app, usrdeck gets only the sound of that app.
+
+This works with PipeWire, and with PulseAudio 15 and newer. Mixers of the desktop may list usrdeck under the apps that record.
+
+## Pictures and processor
+
+There are at most 25 pictures a second while something plays, and none when it is quiet. The strip is one picture for the deck, so an equalizer behind the whole strip sends all of it each time. If the computer is busy, use a narrow widget.

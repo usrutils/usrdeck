@@ -21,8 +21,10 @@ use usrdeck_core::provider::{Outbox, Provider, ToProvider};
 use crate::builtin::run;
 use crate::builtin::volume::{level_fields, stepped};
 use crate::dress::{self, Dress, Level, Long};
+use crate::equalizer::{self, Paint};
 use crate::fields;
 use crate::known::Known;
+use crate::listen::{self, Ear, Source};
 use crate::pen::{ACCENT, FAINT, Pen, TEXT};
 use crate::worker::{Event, Out, Worker, number, spawn, switch, text};
 use bus::{Bus, News, Order};
@@ -37,10 +39,14 @@ const BACK: Duration = Duration::from_secs(3);
 const AGAIN: Duration = Duration::from_secs(5);
 /// A shorter swipe was meant as a tap.
 const SWIPE: u32 = 30;
+/// Bars of a player that pauses need no more time to fall.
+const FALLS: Duration = Duration::from_millis(700);
 
 pub enum Own {
     News(News),
     Cover(String, Option<String>),
+    /// It is loud again, so the bars behind this item move.
+    Heard(String),
 }
 
 fn infos(known: &Known) -> Vec<ActionInfo> {
@@ -72,7 +78,17 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
         fields::switch("left", "Show time left", false),
         dress::scrolling_field(),
     ];
+    let behind = [
+        ("none", "None"),
+        ("cover", "Cover"),
+        ("equalizer", "Equalizer"),
+    ];
+    settings.push(fields::note(
+        fields::choice("behind", "Background", &behind),
+        "The equalizer moves with the sound of this player",
+    ));
     settings.extend(dress::progress_fields());
+    settings.extend(equalizer::fields().map(fields::advanced));
     settings.push(fields::advanced(step()));
     let mut now = action(
         "now",
@@ -165,6 +181,7 @@ struct Item {
     height: u32,
     /// What it showed before, and how it moves on from there.
     scene: Scene,
+    ear: Option<Hearing>,
     look: Look,
     /// Shown, or changed by the user.
     since: Instant,
@@ -198,6 +215,25 @@ impl Item {
                 "play" => switch(&self.settings, "cover", true),
                 _ => false,
             }
+    }
+}
+
+/// The sound of a player, for the bars behind its widget.
+struct Hearing {
+    source: Source,
+    ear: Ear,
+    /// The bars may still fall for a moment.
+    paused: Option<Instant>,
+}
+
+impl Hearing {
+    /// False when the recording has to end, because the player pauses.
+    fn update(&mut self, plays: bool, now: Instant) -> bool {
+        self.paused = match plays {
+            true => None,
+            false => self.paused.or(Some(now)),
+        };
+        self.paused.is_none_or(|paused| now < paused + FALLS)
     }
 }
 
@@ -257,6 +293,7 @@ impl Engine {
                     self.covers.insert(address, cover);
                     self.draw_all(Instant::now());
                 }
+                Ok(Event::Own(Own::Heard(item))) => self.draw(&item, Instant::now()),
                 Err(RecvTimeoutError::Timeout) => self.wake(Instant::now()),
                 Ok(Event::Stop) | Err(RecvTimeoutError::Disconnected) => return,
             }
@@ -345,6 +382,7 @@ impl Engine {
                     width,
                     height,
                     scene: Scene::default(),
+                    ear: None,
                     look,
                     since: now,
                     due: None,
@@ -563,6 +601,14 @@ impl Engine {
         } else {
             item.scene = Scene::default();
         }
+        let own = &self.own;
+        let hears = |id: &str| {
+            let (own, item) = (own.clone(), id.to_string());
+            move || {
+                let _ = own.send(Event::Own(Own::Heard(item.clone())));
+            }
+        };
+        behind(&mut pen, item, player, now, || hears(id));
         let art = item.scene.cover.now.as_deref();
         let color = if player.is_some() { TEXT } else { FAINT };
         match (item.action.as_str(), player) {
@@ -651,6 +697,54 @@ impl Engine {
             let path = cover::load(&art).map(|path| path.to_string_lossy().into_owned());
             let _ = own.send(Event::Own(Own::Cover(art, path)));
         });
+    }
+}
+
+/// What is under the text of the widget. The player tells when it pauses, so nothing is recorded
+/// then.
+fn behind<W: Fn() + Send + 'static>(
+    pen: &mut Pen,
+    item: &mut Item,
+    player: Option<&Player>,
+    now: Instant,
+    wake: impl FnOnce() -> W,
+) {
+    let kind = match item.action.as_str() {
+        "now" => text(&item.settings, "behind", "none"),
+        _ => "none",
+    };
+    let Some(player) = player.filter(|_| kind == "equalizer") else {
+        item.ear = None;
+        if kind == "cover"
+            && let Some(art) = item.scene.cover.now.clone()
+        {
+            view::cover_behind(pen, art);
+        }
+        return;
+    };
+    let source = Source::App(player.name.clone());
+    if player.plays() && item.ear.as_ref().is_none_or(|ear| ear.source != source) {
+        item.ear = Some(Hearing {
+            ear: listen::start(&source, wake()),
+            source,
+            paused: None,
+        });
+    }
+    let Some(hearing) = &mut item.ear else {
+        return;
+    };
+    if !hearing.update(player.plays(), now) {
+        item.ear = None;
+        return;
+    }
+    let bands = hearing.ear.bands(now);
+    if let Some(bands) = bands {
+        let at = crate::pen::area(0.0, 0.0, pen.width, pen.height);
+        let color = pen.dress.tone(ACCENT);
+        Paint::new(&item.settings).draw(pen, at, &bands, &color);
+        pen.wake(equalizer::FRAME);
+    } else if !player.plays() {
+        item.ear = None;
     }
 }
 
