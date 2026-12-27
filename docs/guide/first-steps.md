@@ -48,7 +48,7 @@ You can drop a PNG, JPEG, WebP or SVG file from your file manager onto a key tha
 
 **Text** is saved as plain text in the profile, so do not use it for passwords.
 
-Shortcut, text and media key type through a virtual keyboard of the Linux kernel. That works the same on Wayland and X11, but your user has to be allowed to open `/dev/uinput`. If not, the key says so when you press it.
+Shortcut, text and media key type through a virtual keyboard of the Linux kernel. That works the same on Wayland and X11, but your user has to be allowed to make one. The [udev rule](install.md#what-gets-installed) of usrdeck does that.
 
 ## Keys of the window
 

@@ -17,7 +17,7 @@ curl -fsSL https://github.com/usrutils/usrdeck/raw/main/packaging/install.sh | s
 
 Run it again to update. To remove usrdeck, add `-s -- --uninstall` after `sh`. Your profiles stay.
 
-The script cannot give you the right to use the deck, because that needs root. It prints two commands for it. Run them once, then plug the deck in again.
+The script cannot give you the right to use the deck, because that needs root. It prints two commands for it. Run them once, plug the deck in again, and log out and in.
 
 ## With a package
 
@@ -27,7 +27,7 @@ The script cannot give you the right to use the deck, because that needs root. I
 | Fedora | Download the `.rpm` and run `sudo dnf install ./FILE.rpm` |
 | Arch | `usrdeck-bin`, `usrdeck` or `usrdeck-git` from the AUR |
 
-The packages bring the udev rule along. Plug the deck in again after the first installation. Install the newer file to update a `.deb` or `.rpm`.
+The packages bring the udev rule along. After the first installation, plug the deck in again, and log out and in. Install the newer file to update a `.deb` or `.rpm`.
 
 The programs need glibc 2.39 or newer: Ubuntu 24.04, Debian 13, Fedora 40 or later. There are builds for x86_64 and aarch64.
 
@@ -39,6 +39,9 @@ The programs need glibc 2.39 or newer: Ubuntu 24.04, Debian 13, Fedora 40 or lat
 | `usrdeckd` | The daemon. It runs the deck in the background, also when the window is closed |
 | `usrdeckctl` | [Controls the daemon](../reference/usrdeckctl.md) from a terminal or a script |
 | `usrdeck-web` | Shows [HTML widgets](../customize/html-widgets.md) and settings pages of plugins |
+
+!!! note "What the udev rule allows"
+    It lets the user at the screen use Elgato devices and create virtual keyboards. usrdeck needs the second part for shortcuts, text and media keys. It also means that any program of that user can type keys. If you do not want that, remove the line with `uinput` from `70-usrdeck.rules`, and only these three actions stop working.
 
 ## Start it
 
