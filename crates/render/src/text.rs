@@ -3,11 +3,11 @@
 
 //! One line of text: letters from any script, sharp at small sizes.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Once};
 
 use cosmic_text::{
     Attrs, Buffer, CacheKey, Ellipsize, EllipsizeHeightLimit, Family, FontSystem, Metrics,
-    PhysicalGlyph, Shaping, SwashCache, SwashContent, Weight, Wrap,
+    PhysicalGlyph, Shaping, SwashCache, SwashContent, Weight, Wrap, fontdb,
 };
 use usrdeck_core::draw::{Align, Area};
 
@@ -23,10 +23,26 @@ const MAX_GLYPH_BYTES: usize = 8 * 1024 * 1024;
 /// Height of the capitals in both fonts, as a part of the size.
 const CAPITALS: f32 = 0.73;
 
+/// Ours and those of the system.
+static SYSTEM_FONTS: LazyLock<fontdb::Database> = LazyLock::new(|| {
+    let mut fonts = fonts::database!(cosmic_text::fontdb);
+    fonts.load_system_fonts();
+    fonts
+});
+
+/// Reads the fonts of the system on a thread. It takes a while, and the first Japanese title
+/// should not have to wait for it.
+pub fn prepare() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        std::thread::spawn(|| LazyLock::force(&SYSTEM_FONTS));
+    });
+}
+
 pub struct Writer {
     fonts: FontSystem,
     swash: SwashCache,
-    /// Reading the fonts of the system takes a while, so it waits until a letter is missing.
+    /// They make every search for a letter slower, so they wait until one is missing.
     has_system_fonts: bool,
     lines: Cache<LineKey, Arc<Line>>,
     glyphs: Cache<CacheKey, Option<Arc<Glyph>>>,
@@ -186,7 +202,8 @@ impl Writer {
         let mut line = self.shape(&key.text, size, style, width);
         if !self.has_system_fonts && line.glyphs.iter().any(|glyph| glyph.glyph_id == 0) {
             self.has_system_fonts = true;
-            self.fonts.db_mut().load_system_fonts();
+            // Ours come first in both lists, so the letters that are kept stay right.
+            *self.fonts.db_mut() = SYSTEM_FONTS.clone();
             line = self.shape(&key.text, size, style, width);
         }
         let line = Arc::new(line);

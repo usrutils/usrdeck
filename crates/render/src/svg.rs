@@ -337,6 +337,6 @@ mod tests {
     fn text_is_drawn() {
         let text = r#"<svg viewBox="0 0 40 40"><text x="0" y="38" font-size="52" font-family="Nowhere">M</text></svg>"#;
         let picture = draw(text, 40, 40, Fit::Inside).unwrap();
-        assert!(picture.pixels.iter().any(|&byte| byte == 255));
+        assert!(picture.pixels.contains(&255));
     }
 }

@@ -101,7 +101,7 @@ fn keys() -> Vec<Drawing> {
                 color: "#3b82f6".into(),
                 track: "#ffffff30".into(),
             },
-            mono("62%", area(16., 36., 74., 28.), 22.),
+            mono("62%", area(16., 36., 63., 28.), 22.),
         ],
     };
     let looks = [

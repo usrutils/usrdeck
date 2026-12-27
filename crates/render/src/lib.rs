@@ -48,6 +48,7 @@ impl Default for Renderer {
 
 impl Renderer {
     pub fn new() -> Self {
+        text::prepare();
         Self {
             writer: Writer::new(),
             pictures: Pictures::new(),

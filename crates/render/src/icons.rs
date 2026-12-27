@@ -360,7 +360,9 @@ fn has_one_color(picture: &Picture) -> bool {
     // Colors of nearly invisible pixels are not exact.
     for pixel in picture
         .pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|pixel| pixel[3] > 100)
     {
         for channel in 0..3 {

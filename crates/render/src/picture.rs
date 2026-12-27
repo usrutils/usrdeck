@@ -206,7 +206,7 @@ fn resize(image: &DynamicImage, width: u32, height: u32) -> Picture {
         FilterType::CatmullRom
     };
     let mut pixels = imageops::resize(&image, width, height, filter).into_raw();
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         // The filter for larger pictures can go too far.
         for channel in 0..3 {
             pixel[channel] = pixel[channel].min(pixel[3]);
@@ -221,7 +221,7 @@ fn resize(image: &DynamicImage, width: u32, height: u32) -> Picture {
 
 /// From plain RGBA.
 pub fn multiply((width, height): (u32, u32), mut pixels: Vec<u8>) -> Picture {
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         let alpha = u32::from(pixel[3]);
         if alpha < 255 {
             for channel in &mut pixel[..3] {
@@ -277,8 +277,8 @@ mod tests {
         let png = png.into_inner();
         for side in [7, 30, 50] {
             let picture = decode(&png, side, side, Fit::Cover).unwrap();
-            for pixel in picture.pixels.chunks_exact(4) {
-                assert_eq!(pixel, [0, 255, 0, 255], "{side}");
+            for pixel in picture.pixels.as_chunks::<4>().0 {
+                assert_eq!(*pixel, [0, 255, 0, 255], "{side}");
             }
         }
         let picture = decode(&png, 30, 30, Fit::Inside).unwrap();
