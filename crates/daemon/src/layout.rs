@@ -5,7 +5,7 @@
 
 use usrdeck_core::action::Place;
 use usrdeck_core::ipc::Part;
-use usrdeck_core::model::{DeckInfo, Item, Menu, Page};
+use usrdeck_core::model::{DeckInfo, Gesture, Item, Link, Menu, Page};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Spot {
@@ -115,7 +115,26 @@ pub fn of(page: &Page, deck: &DeckInfo) -> Vec<Slot> {
                 item: item.clone(),
             })
     });
-    let extras: Vec<_> = extras.collect();
+    let mut extras: Vec<_> = extras.collect();
+    // An item on a key has them only for a dial that it is linked to.
+    for dial in (0..deck.dials).filter(|dial| page.dial(*dial).is_none()) {
+        let mut linked = page.linked(Link::Dial(dial));
+        let on_keys = |item: &&Item| {
+            let mut keys = page.keys.range(..deck.keys());
+            keys.any(|(_, own)| own.id == item.id)
+        };
+        let Some(item) = linked.find(on_keys) else {
+            continue;
+        };
+        let of_dial = [Gesture::Press, Gesture::Turn];
+        let own = of_dial.into_iter().flat_map(|when| item.extras_for(when));
+        extras.extend(own.map(|item| Slot {
+            spot: Spot::Extra(dial),
+            width: 0,
+            height: 0,
+            item: item.clone(),
+        }));
+    }
     slots.extend(extras);
     if let Some(item) = page.strip_background.as_ref().filter(|_| strip > 0) {
         slots.push(Slot {

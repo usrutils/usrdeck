@@ -3,6 +3,7 @@
 
 //! Somebody uses a deck.
 
+use usrdeck_core::model::Link;
 use usrdeck_core::provider::PanelEvent;
 
 use super::menu::Button;
@@ -49,13 +50,21 @@ impl Daemon {
                 if self.desk.keys.contains_key(&key) {
                     return;
                 }
+                if let Some(widget) = self.widget_of_key(key) {
+                    let dial = self.position(&widget);
+                    let items = self.goals(&widget, Gesture::Press).0;
+                    let held = Held {
+                        as_dial: Some(dial),
+                        ..Held::new(items.clone(), connection)
+                    };
+                    self.desk.keys.insert(key, held);
+                    return self.send_all(items, |item| ToProvider::DialDown { item, dial });
+                }
                 let item = self.desk.now.keys.get(&key);
                 let items: Vec<_> = item.map(|item| item.id.clone()).into_iter().collect();
-                let held = Held {
-                    items: items.clone(),
-                    connection,
-                };
-                self.desk.keys.insert(key, held);
+                self.desk
+                    .keys
+                    .insert(key, Held::new(items.clone(), connection));
                 if items.is_empty() {
                     self.turn_page_by_touch(key);
                 }
@@ -63,7 +72,7 @@ impl Daemon {
             }
             Input::KeyUp { key } => {
                 if let Some(held) = self.desk.keys.remove(&key) {
-                    self.send_all(held.items, |item| ToProvider::KeyUp { item });
+                    self.send_key_up(&held);
                 }
             }
             Input::DialDown { dial } => {
@@ -73,11 +82,9 @@ impl Daemon {
                 let item = self.dial_item(dial);
                 let items = item.map(|item| self.goals(&item, Gesture::Press).0);
                 let items = items.unwrap_or_default();
-                let held = Held {
-                    items: items.clone(),
-                    connection,
-                };
-                self.desk.dials.insert(dial, held);
+                self.desk
+                    .dials
+                    .insert(dial, Held::new(items.clone(), connection));
                 self.send_all(items, |item| ToProvider::DialDown { item, dial });
             }
             Input::DialUp { dial } => {
@@ -206,8 +213,38 @@ impl Daemon {
         }
     }
 
+    fn send_key_up(&mut self, held: &Held) {
+        for item in &held.items {
+            self.send(item, held.key_up(item));
+        }
+    }
+
+    /// Who gets the turns and presses of a dial: what is there itself, or an item on a key that is
+    /// linked to it.
     pub(super) fn dial_item(&self, dial: u8) -> Option<String> {
-        Some(self.desk.now.dial(dial)?.id.clone())
+        match self.desk.now.dial(dial) {
+            Some(item) => Some(item.id.clone()),
+            None => self.linked(Link::Dial(dial)),
+        }
+    }
+
+    /// The widget that gets the presses of a key, because the key itself does nothing with them.
+    pub(super) fn widget_of_key(&self, key: u8) -> Option<String> {
+        let own = self.desk.now.keys.get(&key);
+        let is_free = own.is_none_or(|item| {
+            item.action.is_empty()
+                || self
+                    .info(&item.action)
+                    .is_some_and(|info| info.ignores_press)
+        });
+        self.linked(Link::Key(key)).filter(|_| is_free)
+    }
+
+    /// The first one that has a place on this deck.
+    fn linked(&self, link: Link) -> Option<String> {
+        let mut items = self.desk.now.linked(link);
+        let first = items.find(|item| self.desk.shown.contains_key(&item.id))?;
+        Some(first.id.clone())
     }
 
     /// The item, where it starts, and its width.
@@ -221,7 +258,7 @@ impl Daemon {
         let keys: Vec<u8> = keys_of(&self.desk.keys, &which);
         for key in keys {
             if let Some(held) = self.desk.keys.remove(&key) {
-                self.send_all(held.items, |item| ToProvider::KeyUp { item });
+                self.send_key_up(&held);
             }
         }
         let dials: Vec<u8> = keys_of(&self.desk.dials, &which);

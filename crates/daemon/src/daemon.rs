@@ -164,6 +164,27 @@ struct Held {
     items: Vec<String>,
     /// None: the deck itself.
     connection: Option<u64>,
+    /// For a key that is linked to a widget: the items get it as a press of this dial.
+    as_dial: Option<u8>,
+}
+
+impl Held {
+    fn new(items: Vec<String>, connection: Option<u64>) -> Self {
+        Self {
+            items,
+            connection,
+            as_dial: None,
+        }
+    }
+
+    /// What an item gets when the key goes up.
+    fn key_up(&self, item: &str) -> ToProvider {
+        let item = item.to_owned();
+        match self.as_dial {
+            Some(dial) => ToProvider::DialUp { item, dial },
+            None => ToProvider::KeyUp { item },
+        }
+    }
 }
 
 pub struct Paths {

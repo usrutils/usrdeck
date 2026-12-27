@@ -226,10 +226,7 @@ impl Daemon {
                 if self.desk.dials.contains_key(&dial) {
                     return true;
                 }
-                let held = Held {
-                    items: Vec::new(),
-                    connection,
-                };
+                let held = Held::new(Vec::new(), connection);
                 self.desk.dials.insert(dial, held);
                 PanelEvent::Press { dial }
             }

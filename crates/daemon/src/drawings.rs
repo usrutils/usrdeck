@@ -10,6 +10,10 @@ const DIM: &str = "#5c5c5c";
 
 /// For an action whose provider is missing. It is dim, because there is nothing to do right now.
 pub fn placeholder(item: &Item, width: u32, height: u32) -> Drawing {
+    if item.action.is_empty() {
+        // It only has a look.
+        return Drawing::default();
+    }
     let name = item.action.rsplit(['/', '.']).next().unwrap_or_default();
     quiet(item, "ph-bold:plugs", name, width, height)
 }
@@ -53,6 +57,25 @@ fn quiet(item: &Item, icon: &str, text: &str, width: u32, height: u32) -> Drawin
     }
     Drawing {
         shapes,
+        ..Drawing::default()
+    }
+}
+
+/// On an empty key that does something for a widget.
+pub fn hint(icon: &str, size: u32) -> Drawing {
+    let size = size as f32;
+    let icon = Shape::Icon {
+        area: Area {
+            x: size * 0.33,
+            y: size * 0.33,
+            width: size * 0.34,
+            height: size * 0.34,
+        },
+        name: icon.into(),
+        color: DIM.into(),
+    };
+    Drawing {
+        shapes: vec![icon],
         ..Drawing::default()
     }
 }

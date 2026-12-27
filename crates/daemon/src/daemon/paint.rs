@@ -140,6 +140,9 @@ impl Daemon {
         if let Some(panel) = &mut self.desk.panel {
             panel.repaint();
         }
+        for (_, picture) in self.desk.hints.values_mut() {
+            *picture = None;
+        }
     }
 
     fn paint(&mut self, now: Instant) {
@@ -162,6 +165,7 @@ impl Daemon {
             }
         }
 
+        self.paint_hints(deck.key_size);
         if self.is_cover_moving() {
             self.desk.is_strip_outdated = true;
         }
@@ -245,6 +249,38 @@ impl Daemon {
         shown.find(|shown| shown.slot.spot == Spot::Key(key))
     }
 
+    /// An empty key that is linked to a widget shows what it does.
+    pub(super) fn arrange_hints(&mut self, deck: &DeckInfo) {
+        let with_picture = deck.columns.saturating_mul(deck.rows);
+        let hint = |key: u8| {
+            if self.desk.now.keys.contains_key(&key) {
+                return None;
+            }
+            let widget = self.widget_of_key(key)?;
+            let action = &self.desk.shown.get(&widget)?.slot.item.action;
+            let icon = &self.info(action)?.icon;
+            (!icon.is_empty()).then(|| (key, icon.clone()))
+        };
+        let new: BTreeMap<u8, String> = (0..with_picture).filter_map(hint).collect();
+        let mut old = std::mem::take(&mut self.desk.hints);
+        self.desk.dirty_keys.extend(old.keys());
+        for (key, icon) in new {
+            let known = old.remove(&key).filter(|(old, _)| *old == icon);
+            let hint = known.unwrap_or((icon, None));
+            self.desk.hints.insert(key, hint);
+            self.desk.dirty_keys.insert(key);
+        }
+    }
+
+    fn paint_hints(&mut self, size: u32) {
+        for (icon, picture) in self.desk.hints.values_mut() {
+            if picture.is_none() {
+                let drawing = drawings::hint(icon, size);
+                *picture = Some(clear(self.painter.as_mut(), drawing, size, size));
+            }
+        }
+    }
+
     /// A key with its item, without a slide that moves.
     pub(super) fn key(&self, key: u8) -> RgbaImage {
         let shown = self.on_key(key);
@@ -262,7 +298,9 @@ impl Daemon {
             || blank(size(part, &self.layout_deck())),
             |(piece, picture)| piece.cut(picture),
         );
-        if let Some((picture, _)) = picture {
+        let hint = self.desk.hints.get(&key);
+        let hint = hint.and_then(|(_, picture)| picture.as_ref());
+        if let Some(picture) = picture.map(|(picture, _)| picture).or(hint) {
             lay_over(&mut ground, picture, 0);
         }
         ground

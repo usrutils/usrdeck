@@ -186,10 +186,7 @@ impl Daemon {
         if !self.desk.flash.is_on() {
             return false;
         }
-        let held = Held {
-            items: Vec::new(),
-            connection,
-        };
+        let held = Held::new(Vec::new(), connection);
         match input {
             // Somebody let go of what was down before.
             Input::KeyUp { .. } | Input::DialUp { .. } => return false,

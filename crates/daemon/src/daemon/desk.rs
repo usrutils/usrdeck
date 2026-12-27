@@ -37,6 +37,8 @@ pub(super) struct Desk {
     /// `ToProvider::Away`.
     pub(super) known: BTreeMap<String, String>,
     pub(super) pictures: HashMap<Part, Arc<RgbaImage>>,
+    /// On empty keys that are linked to a widget: which icon to show, and its picture.
+    pub(super) hints: BTreeMap<u8, (String, Option<RgbaImage>)>,
     /// Keys to put together again, also when no item is there.
     pub(super) dirty_keys: BTreeSet<u8>,
     pub(super) is_strip_outdated: bool,
@@ -63,6 +65,7 @@ impl Desk {
             shown: BTreeMap::new(),
             known: BTreeMap::new(),
             pictures: HashMap::new(),
+            hints: BTreeMap::new(),
             dirty_keys: BTreeSet::new(),
             is_strip_outdated: false,
             next_paint: Instant::now(),

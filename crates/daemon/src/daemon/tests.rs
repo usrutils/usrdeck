@@ -5,6 +5,7 @@
 
 mod decks;
 mod flash;
+mod links;
 mod panel;
 mod times;
 

@@ -196,6 +196,7 @@ impl Daemon {
             }
         }
         self.draw_menu();
+        self.arrange_hints(&deck);
         self.check_flash();
         self.say_who_is_away();
         self.drop_panel_of(&hidden);
@@ -239,10 +240,11 @@ impl Daemon {
     pub(super) fn release_item(&mut self, item: &str) {
         let is_same = |held: &Held| held.items.iter().any(|held| held == item);
         for key in keys_of(&self.desk.keys, is_same) {
-            self.send(item, ToProvider::KeyUp { item: item.into() });
             // Still down, but nobody waits for the release.
             if let Some(held) = self.desk.keys.get_mut(&key) {
                 held.items.retain(|held| held != item);
+                let message = held.key_up(item);
+                self.send(item, message);
             }
         }
         for dial in keys_of(&self.desk.dials, is_same) {
