@@ -8,7 +8,7 @@ use super::*;
 impl Daemon {
     pub(super) fn status(&self) -> Status {
         Status {
-            version: env!("CARGO_PKG_VERSION").into(),
+            version: usrdeck_core::version::version(env!("CARGO_PKG_VERSION")),
             deck: self.deck.clone(),
             problem: self.problem.clone(),
             profile: self.state.profile.clone(),

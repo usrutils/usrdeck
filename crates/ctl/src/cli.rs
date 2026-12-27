@@ -4,15 +4,22 @@
 //! What usrdeckctl understands.
 
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use usrdeck_convert::Format;
+
+fn version() -> &'static str {
+    static VERSION: LazyLock<String> =
+        LazyLock::new(|| usrdeck_core::version::version(env!("CARGO_PKG_VERSION")));
+    &VERSION
+}
 
 /// Controls the usrdeck daemon.
 #[derive(Debug, Parser)]
 #[command(
     name = "usrdeckctl",
-    version,
+    version = version(),
     disable_help_subcommand = true,
     after_help = "\
 Profiles and pages can be given by name or id. Keys and dials count from 1, from the top left.

@@ -21,7 +21,6 @@ mod settings;
 mod spot;
 mod strip;
 mod theme;
-mod version;
 mod widgets;
 mod window;
 
@@ -41,7 +40,10 @@ fn main() {
         None => {}
         Some("--help" | "-h") => return println!("{HELP}"),
         Some("--version" | "-V") => {
-            return println!("usrdeck {}", version::version(env!("CARGO_PKG_VERSION")));
+            return println!(
+                "usrdeck {}",
+                usrdeck_core::version::version(env!("CARGO_PKG_VERSION"))
+            );
         }
         Some(other) => {
             eprintln!("usrdeck: unknown option {other}. Try usrdeck --help");

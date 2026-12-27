@@ -10,13 +10,13 @@ use gpui::{
     Stateful, canvas, div, img, relative,
 };
 use usrdeck_core::ipc::PluginKind;
+use usrdeck_core::version::version;
 
 use super::view::panel;
 use super::*;
 use crate::icon::Icon;
 use crate::settings::ThemeChoice;
 use crate::theme::{MONO, Theme};
-use crate::version::version;
 use crate::widgets::{
     action_button, button, keyboard, mono, segment, segments, setting, setting_label, setting_row,
     settings_panel, switch, wide_setting, window_glyph,

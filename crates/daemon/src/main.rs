@@ -23,6 +23,7 @@ use std::thread;
 
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use usrdeck_core::paths;
+use usrdeck_core::version::version;
 use usrdeck_device::{Screen, Simulated, Usb};
 
 use cli::Command;
@@ -40,7 +41,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Command::Version => {
-            println!("usrdeckd {}", env!("CARGO_PKG_VERSION"));
+            println!("usrdeckd {}", version(env!("CARGO_PKG_VERSION")));
             Ok(())
         }
         Command::CheckDeck { simulate: true } => {

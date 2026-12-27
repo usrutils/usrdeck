@@ -61,7 +61,8 @@ fn say(message: &Value) {
 
 fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("--version") {
-        println!("usrdeck-web {}", env!("CARGO_PKG_VERSION"));
+        let version = usrdeck_core::version::version(env!("CARGO_PKG_VERSION"));
+        println!("usrdeck-web {version}");
         return ExitCode::SUCCESS;
     }
     let mut input = BufReader::new(std::io::stdin());
