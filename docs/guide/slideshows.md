@@ -46,6 +46,17 @@ Going back turns the direction around. A slide moves over keys and strip as one 
 
 A transition takes 300 milliseconds, or as long as you like up to 2 seconds. It takes half of the time between two slides at most. How smooth it looks depends on the number of places. If the deck cannot take more, it shows fewer pictures, and the transition still ends on time.
 
+### Morph
+
+On a key, both slides need the same action, or two that look alike. On the touch strip, a widget with the same action is found again at any place, so it can move to the other end and get wider or narrower on the way.
+
+- Texts, icons, pictures, bars and backgrounds move and change their size and color.
+- A number counts to the new one, for example from 20 % to 60 %.
+- Other words, another icon and everything that only one slide has fade.
+- With another font on the next slide, the whole item fades.
+
+600 milliseconds or more look best.
+
 ## On all pages
 
 A slideshow can also be [pinned](pages-and-profiles.md#pinned-items). It is then on each page where all of its places are free.
