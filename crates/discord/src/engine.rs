@@ -449,7 +449,7 @@ impl Engine {
                 }
                 if let Err(error) = self.safe.put(token) {
                     self.out
-                        .log(&format!("Cannot save the sign-in of Discord: {error}"));
+                        .log(format!("Cannot save the sign-in of Discord: {error}"));
                 }
                 self.sign_in = false;
                 if waits && self.has_token() {
