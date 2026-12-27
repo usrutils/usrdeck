@@ -19,3 +19,6 @@ serde_json.workspace = true
 toml = "1.2"
 tungstenite = "0.30"
 usrdeck-core.workspace = true
+
+[dev-dependencies]
+png = "0.18.1"

@@ -4,6 +4,9 @@
 //! A host with plugins in a temporary folder. `USRDECK_HOME` belongs to the whole process, so
 //! each file with tests has one test, or tests that share a host.
 
+// Not every test needs all of it.
+#![allow(dead_code)]
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -143,7 +146,6 @@ impl Bench {
 
 /// Waits until something is true that no message tells.
 #[track_caller]
-#[allow(dead_code)]
 pub fn until(what: &str, mut is_true: impl FnMut() -> bool) {
     let end = Instant::now() + SOON;
     while !is_true() {

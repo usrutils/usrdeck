@@ -17,6 +17,10 @@ use crate::log::Log;
 
 /// How long a program may take to end by itself.
 const GRACE: Duration = Duration::from_secs(1);
+/// Waits until usrdeckd closes the pipe, which also happens when it crashes. Then it ends the
+/// group of the plugin. PR_SET_PDEATHSIG alone does not reach what a plugin started.
+const GUARD: &str = r#"read -r _; kill -TERM -- "-$1"; sleep 1; kill -KILL -- "-$1""#;
+
 /// Lines that wait for a program that does not read them.
 const WAITING: usize = 2000;
 
@@ -42,6 +46,7 @@ pub enum Heard {
 
 pub struct Program {
     child: Child,
+    guard: Option<Child>,
     input: Option<SyncSender<String>>,
     pub started: Instant,
 }
@@ -79,6 +84,10 @@ impl Program {
             });
         }
         let mut child = command.spawn()?;
+        let guard = guard(child.id());
+        if let Err(error) = &guard {
+            log.add(&format!("usrdeck: nobody looks after the plugin: {error}"));
+        }
         if let Some(errors) = child.stderr.take() {
             log.follow(errors);
         }
@@ -107,6 +116,7 @@ impl Program {
         });
         let program = Self {
             child,
+            guard: guard.ok(),
             input,
             started: Instant::now(),
         };
@@ -125,11 +135,13 @@ impl Program {
         }
     }
 
-    /// Asks it to end, and ends it with everything it started if it does not.
+    /// Asks it and what it started to end, and ends it with everything it started if it does not.
     pub fn stop(mut self) -> Option<ExitStatus> {
         self.input = None;
-        // SAFETY: takes only numbers. The program was not collected yet, so its number is its own.
-        unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
+        let group = -(self.child.id() as i32);
+        // SAFETY: takes only numbers. The program is the first of its own group, and was not
+        // collected yet, so the number belongs to it.
+        unsafe { libc::kill(group, libc::SIGTERM) };
         let until = Instant::now() + GRACE;
         while !is_over(self.child.id()) && Instant::now() < until {
             thread::sleep(Duration::from_millis(10));
@@ -139,10 +151,23 @@ impl Program {
 
     /// Ends what is left of it at once.
     pub fn collect(&mut self) -> Option<ExitStatus> {
-        // SAFETY: as above. The program is the first of its own group.
+        // First, because the number of the group can belong to somebody else afterwards.
+        if let Some(mut guard) = self.guard.take() {
+            let _ = guard.kill();
+            let _ = guard.wait();
+        }
+        // SAFETY: as above.
         unsafe { libc::kill(-(self.child.id() as i32), libc::SIGKILL) };
         self.child.wait().ok()
     }
+}
+
+fn guard(group: u32) -> io::Result<Child> {
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", GUARD, "sh", &group.to_string()]);
+    // The other end of the pipe closes with this process. Other programs do not get it.
+    command.stdin(Stdio::piped()).stdout(Stdio::null());
+    command.stderr(Stdio::null()).process_group(0).spawn()
 }
 
 /// Why it ended, for people.

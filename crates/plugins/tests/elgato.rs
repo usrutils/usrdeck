@@ -85,7 +85,8 @@ fn say(bench: &mut Bench, messages: Value) {
 fn heard(bench: &Bench, event: &str) -> Vec<Value> {
     let log = bench.log(ID);
     let events = log.lines().filter_map(|line| line.strip_prefix("got "));
-    let events = events.map(|line| serde_json::from_str::<Value>(line).unwrap());
+    // The last line may be written just now.
+    let events = events.filter_map(|line| serde_json::from_str::<Value>(line).ok());
     events.filter(|message| message["event"] == event).collect()
 }
 

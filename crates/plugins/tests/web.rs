@@ -100,6 +100,15 @@ fn png_size(png: &[u8]) -> (u32, u32) {
     (number(16), number(20))
 }
 
+fn corner(png: &[u8]) -> [u8; 3] {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+        .read_info()
+        .unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    reader.next_frame(&mut pixels).unwrap();
+    pixels[..3].try_into().unwrap()
+}
+
 #[test]
 #[ignore = "needs a desktop session and usrdeck-web, and opens a window"]
 fn html() {
@@ -146,6 +155,11 @@ fn html() {
     assert_eq!(png_size(&first), (200, 100));
     let second = picture(&bench.drawing("clock", |_| true));
     assert_ne!(first, second);
+    // Also what did not change since the last frame is there.
+    for _ in 0..3 {
+        let png = picture(&bench.drawing("clock", |_| true));
+        assert_eq!(corner(&png), [16, 22, 20]);
+    }
     if let Some(folder) = std::env::var_os("USRDECK_KEEP") {
         std::fs::write(Path::new(&folder).join("clock.png"), &second).unwrap();
     }
