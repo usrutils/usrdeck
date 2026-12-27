@@ -3,6 +3,8 @@
 
 //! What providers send.
 
+use usrdeck_core::provider::PanelChange;
+
 use super::*;
 
 impl Daemon {
@@ -70,6 +72,7 @@ impl Daemon {
                         eprintln!("usrdeckd: {name}: {error}");
                     }
                 }
+                FromProvider::Panel { item, change } => self.panel_from(&name, &item, change),
                 FromProvider::Log { message } => eprintln!("usrdeckd: {name}: {message}"),
                 // The plugin host passes these on itself.
                 FromProvider::Page { .. } => {}
@@ -87,6 +90,10 @@ impl Daemon {
                 | FromProvider::Draw { .. }
                 | FromProvider::Settings { .. } => {}
             }
+        }
+        // Last, because one may have been opened just now.
+        for ((name, item), drawing) in mail.panels {
+            self.panel_from(&name, &item, PanelChange::Draw { drawing });
         }
     }
 

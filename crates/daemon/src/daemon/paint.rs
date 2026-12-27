@@ -5,6 +5,7 @@
 
 use image::{GrayImage, Luma};
 
+use super::panel::Panel;
 use super::*;
 use crate::slides::{Piece, lay_over};
 
@@ -33,6 +34,7 @@ impl Daemon {
         }
         due.extend(self.desk.shows.due());
         due.extend(self.desk.menu.as_ref().and_then(OpenMenu::due));
+        due.extend(self.desk.panel.as_ref().and_then(Panel::due));
         if self.can_paint() || self.is_moving() {
             due.push(self.desk.next_paint);
         }
@@ -61,7 +63,13 @@ impl Daemon {
 
     /// Something needs a new picture all the time.
     fn is_moving(&self) -> bool {
-        self.desk.shows.is_moving() || self.desk.menu.as_ref().is_some_and(OpenMenu::is_moving)
+        self.desk.shows.is_moving() || self.is_cover_moving()
+    }
+
+    /// Something that comes up over the strip, or goes away.
+    fn is_cover_moving(&self) -> bool {
+        self.desk.menu.as_ref().is_some_and(OpenMenu::is_moving)
+            || self.desk.panel.as_ref().is_some_and(Panel::is_moving)
     }
 
     /// The most pictures of a part in a second.
@@ -104,6 +112,7 @@ impl Daemon {
         }
         self.do_what_is_due_for_shows(now);
         self.do_what_is_due_for_menu(now);
+        self.do_what_is_due_for_panel(now);
         let is_moving = self.is_moving();
         if (is_moving || self.can_paint()) && self.desk.next_paint <= now {
             let screen = self.desk.screen.as_ref();
@@ -123,6 +132,9 @@ impl Daemon {
         self.desk.is_strip_outdated = true;
         for shown in self.desk.shown.values_mut() {
             shown.is_outdated = true;
+        }
+        if let Some(panel) = &mut self.desk.panel {
+            panel.repaint();
         }
     }
 
@@ -149,7 +161,7 @@ impl Daemon {
             }
         }
 
-        if self.desk.menu.as_ref().is_some_and(OpenMenu::is_moving) {
+        if self.is_cover_moving() {
             self.desk.is_strip_outdated = true;
         }
         let turns = self
@@ -200,6 +212,7 @@ impl Daemon {
                 }
             }
             self.lay_menu_over(&mut strip, now);
+            self.lay_panel_over(&mut strip, now);
             new.push((Part::Strip, strip));
         }
         self.desk.dirty_keys.clear();

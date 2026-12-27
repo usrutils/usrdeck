@@ -3,6 +3,8 @@
 
 //! Somebody uses a deck.
 
+use usrdeck_core::provider::PanelEvent;
+
 use super::menu::Button;
 use super::*;
 
@@ -39,6 +41,9 @@ impl Daemon {
 
     pub(super) fn input(&mut self, input: Input, connection: Option<u64>) {
         self.tell_here(&Told::Input(input));
+        if self.panel_input(input, connection) {
+            return;
+        }
         match input {
             Input::KeyDown { key } => {
                 if self.desk.keys.contains_key(&key) {
@@ -232,15 +237,23 @@ impl Daemon {
         let Some(shown) = self.desk.shown.get(item).filter(|shown| shown.is_told) else {
             return;
         };
-        let action = &shown.slot.item.action;
-        let is_release = matches!(
+        let action = shown.slot.item.action.clone();
+        let is_use = !matches!(
             message,
-            ToProvider::KeyUp { .. } | ToProvider::DialUp { .. }
+            ToProvider::KeyUp { .. }
+                | ToProvider::DialUp { .. }
+                | ToProvider::Panel {
+                    event: PanelEvent::Opened { .. }
+                        | PanelEvent::Refused { .. }
+                        | PanelEvent::Closed,
+                    ..
+                }
         );
-        if self.is_counting && !is_release {
-            self.stats.count_action(action);
+        if self.is_counting && is_use {
+            self.stats.count_action(&action);
         }
-        let name = provider_of(action);
+        self.note_press(item, &message);
+        let name = provider_of(&action);
         if let Some(worker) = self.workers.iter_mut().find(|worker| worker.name == name) {
             worker.desk = self.desk.number;
             worker.send(named(self.desk.number, message));

@@ -18,6 +18,7 @@ mod mail;
 mod menu;
 mod pages;
 mod paint;
+mod panel;
 mod show;
 mod shows;
 mod tell;

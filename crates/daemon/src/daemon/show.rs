@@ -14,9 +14,11 @@ impl Daemon {
         let base = self.profile().zip(self.page());
         let base = base.map(|(profile, page)| page.with_pinned(&profile.pinned));
         let base = base.unwrap_or_default();
-        if base.id != self.desk.base.id && self.desk.menu.take().is_some() {
+        let is_other_page = base.id != self.desk.base.id;
+        if is_other_page && self.desk.menu.take().is_some() {
             self.desk.is_strip_outdated = true;
         }
+        self.check_panel(is_other_page, &deck);
         self.desk.base = base;
         self.arrange_shows(&deck);
         self.desk.now = self
@@ -61,6 +63,7 @@ impl Daemon {
         for id in moved {
             self.release_item(&id);
         }
+        let mut hidden = gone.clone();
         for id in gone {
             self.release_item(&id);
             if let Some(shown) = self.desk.shown.remove(&id) {
@@ -86,6 +89,7 @@ impl Daemon {
                 // Other code, or it may do something else now. The old page has to go first.
                 shown.pass = pass;
                 if std::mem::take(&mut shown.is_told) {
+                    hidden.push(id.clone());
                     let name = provider_of(&old.item.action);
                     let message = ToProvider::Hide { item: id.clone() };
                     if let Some(worker) = self.workers.iter_mut().find(|one| one.name == name) {
@@ -192,6 +196,7 @@ impl Daemon {
             }
         }
         self.draw_menu();
+        self.drop_panel_of(&hidden);
     }
 
     /// With nobody to see it, the actions can rest.

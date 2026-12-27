@@ -24,13 +24,58 @@ pub(super) struct OpenMenu {
     /// Where it is on the strip.
     x: u32,
     picture: RgbaImage,
-    /// When it began to open or to close.
-    since: Instant,
-    is_closing: bool,
-    /// A picture showed it as it stays. Without this, a busy computer could leave it half open.
-    is_whole: bool,
+    fade: Fade,
     until: Instant,
     lit: Option<(Button, Instant)>,
+}
+
+/// How something comes up over the strip, and goes away again.
+pub(super) struct Fade {
+    /// When it began to open or to close.
+    since: Instant,
+    pub(super) is_closing: bool,
+    /// A picture showed it as it stays. Without this, a busy computer could leave it half open.
+    is_whole: bool,
+}
+
+impl Fade {
+    pub(super) fn new(now: Instant) -> Self {
+        Self {
+            since: now,
+            is_closing: false,
+            is_whole: false,
+        }
+    }
+
+    /// Goes back from where it is now.
+    pub(super) fn close(&mut self, now: Instant) {
+        if !self.is_closing {
+            let missing = 1. - self.part_at(now);
+            self.is_closing = true;
+            self.since = now.checked_sub(FADE.mul_f32(missing)).unwrap_or(now);
+        }
+    }
+
+    pub(super) fn is_moving(&self) -> bool {
+        self.is_closing || !self.is_whole
+    }
+
+    pub(super) fn is_over(&self, now: Instant) -> bool {
+        self.is_closing && now.saturating_duration_since(self.since) >= FADE
+    }
+
+    /// How much of it to show in the next picture.
+    pub(super) fn part(&mut self, now: Instant) -> f32 {
+        let part = self.part_at(now);
+        self.is_whole = part >= 1.;
+        part
+    }
+
+    fn part_at(&self, now: Instant) -> f32 {
+        let passed = now.saturating_duration_since(self.since).as_secs_f32() / FADE.as_secs_f32();
+        let passed = passed.min(1.);
+        if self.is_closing { 1. - passed } else { passed }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,18 +88,12 @@ pub(super) enum Button {
 impl OpenMenu {
     pub(super) fn due(&self) -> Option<Instant> {
         let lit = self.lit.map(|(_, end)| end);
-        let until = (!self.is_closing).then_some(self.until);
+        let until = (!self.fade.is_closing).then_some(self.until);
         lit.into_iter().chain(until).min()
     }
 
     pub(super) fn is_moving(&self) -> bool {
-        self.is_closing || !self.is_whole
-    }
-
-    fn part(&self, now: Instant) -> f32 {
-        let passed = now.saturating_duration_since(self.since).as_secs_f32() / FADE.as_secs_f32();
-        let passed = passed.min(1.);
-        if self.is_closing { 1. - passed } else { passed }
+        self.fade.is_moving()
     }
 }
 
@@ -85,7 +124,7 @@ impl Daemon {
 
     pub(super) fn is_menu_open(&self, item: &str) -> bool {
         let menu = self.desk.menu.as_ref();
-        menu.is_some_and(|menu| menu.item == item && !menu.is_closing)
+        menu.is_some_and(|menu| menu.item == item && !menu.fade.is_closing)
     }
 
     fn open_menu(&mut self, item: &str) {
@@ -95,9 +134,7 @@ impl Daemon {
                 item: item.into(),
                 x,
                 picture,
-                since: now,
-                is_closing: false,
-                is_whole: false,
+                fade: Fade::new(now),
                 until: now + PATIENCE,
                 lit: None,
             });
@@ -105,10 +142,9 @@ impl Daemon {
         }
     }
 
-    fn close_menu(&mut self) {
-        if let Some(menu) = self.desk.menu.as_mut().filter(|menu| !menu.is_closing) {
-            menu.is_closing = true;
-            menu.since = Instant::now();
+    pub(super) fn close_menu(&mut self) {
+        if let Some(menu) = &mut self.desk.menu {
+            menu.fade.close(Instant::now());
             self.desk.is_strip_outdated = true;
         }
     }
@@ -161,18 +197,22 @@ impl Daemon {
         let menu = slot.item.menu.as_ref().filter(|_| has_menu(&slot.item))?;
         let face = |item: &Option<Box<Item>>| item.as_ref().map(|item| self.face(item));
         let buttons = [face(&menu.left), Some(drawings::close()), face(&menu.right)];
-        let accent = slot.item.look.accent.as_ref();
-        let accent = accent.or(self.settings.accent.as_ref());
-        let own = self.settings.decks.get(&self.desk.id);
-        let font = slot.item.look.font.as_ref();
-        let font = font.or_else(|| own?.font.as_ref());
-        let font = font.or(self.settings.font.as_ref()).cloned();
+        let (accent, font) = self.accent_and_font(&slot.item.look);
         let (width, height) = (slot.width, slot.height);
         let lit = lit.map(|button| button as usize);
         let mut drawing = drawings::menu(&buttons, lit, width, height);
-        drawing.set_accent(accent.map_or(GREEN, String::as_str));
+        drawing.set_accent(&accent);
         drawing.font = font;
         Some((x, self.painter.paint(&drawing, width, height)))
+    }
+
+    /// For something that belongs to an item with this look.
+    pub(super) fn accent_and_font(&self, look: &Look) -> (String, Option<String>) {
+        let accent = look.accent.as_ref().or(self.settings.accent.as_ref());
+        let own = self.settings.decks.get(&self.desk.id);
+        let font = look.font.as_ref().or_else(|| own?.font.as_ref());
+        let font = font.or(self.settings.font.as_ref()).cloned();
+        (accent.map_or(GREEN, String::as_str).to_owned(), font)
     }
 
     /// What the user chose, or how the action looks in the list of actions.
@@ -201,12 +241,12 @@ impl Daemon {
         let Some(menu) = &mut self.desk.menu else {
             return;
         };
-        if menu.is_closing && now.saturating_duration_since(menu.since) >= FADE {
+        if menu.fade.is_over(now) {
             self.desk.menu = None;
             self.desk.is_strip_outdated = true;
             return;
         }
-        let is_late = !menu.is_closing && menu.until <= now;
+        let is_late = !menu.fade.is_closing && menu.until <= now;
         if menu.lit.is_some_and(|(_, end)| end <= now) {
             menu.lit = None;
             self.draw_menu();
@@ -220,8 +260,7 @@ impl Daemon {
         let Some(menu) = &mut self.desk.menu else {
             return;
         };
-        let part = menu.part(now);
-        menu.is_whole = part >= 1.;
+        let part = menu.fade.part(now);
         let (width, height) = menu.picture.dimensions();
         let width = width.min(strip.width().saturating_sub(menu.x));
         if width == 0 {

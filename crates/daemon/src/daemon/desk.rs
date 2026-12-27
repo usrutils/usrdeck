@@ -4,6 +4,7 @@
 //! One for each deck: what is open on it and what it shows. The daemon works on one at a time,
 //! `Daemon::desk`, and turns to another one when something is about that.
 
+use super::panel::Panel;
 use super::*;
 use crate::state::Open;
 
@@ -25,6 +26,10 @@ pub(super) struct Desk {
     pub(super) now: Page,
     pub(super) shows: Shows,
     pub(super) menu: Option<OpenMenu>,
+    pub(super) panel: Option<Panel>,
+    /// The item that somebody pressed last, and when that was or when they let go. It may open a
+    /// panel.
+    pub(super) pressed: Option<(String, Instant)>,
     pub(super) shown: BTreeMap<String, Shown>,
     pub(super) pictures: HashMap<Part, Arc<RgbaImage>>,
     /// Keys to put together again, also when no item is there.
@@ -47,6 +52,8 @@ impl Desk {
             now: Page::default(),
             shows: Shows::default(),
             menu: None,
+            panel: None,
+            pressed: None,
             shown: BTreeMap::new(),
             pictures: HashMap::new(),
             dirty_keys: BTreeSet::new(),
@@ -90,7 +97,8 @@ pub(super) fn named(desk: usize, mut message: ToProvider) -> ToProvider {
         | ToProvider::DialUp { item, .. }
         | ToProvider::Tap { item, .. }
         | ToProvider::Swipe { item, .. }
-        | ToProvider::Page { item, .. } => *item = name(item, desk),
+        | ToProvider::Page { item, .. }
+        | ToProvider::Panel { item, .. } => *item = name(item, desk),
         ToProvider::Granted { item, .. }
         | ToProvider::Reply { item, .. }
         | ToProvider::Event { item, .. } => {
@@ -265,6 +273,7 @@ impl Daemon {
     /// Lets everything go that is on the current deck.
     pub(super) fn empty(&mut self) {
         self.release(|_| true);
+        self.desk.panel = None;
         for shown in std::mem::take(&mut self.desk.shown).into_values() {
             self.hide(&shown);
         }

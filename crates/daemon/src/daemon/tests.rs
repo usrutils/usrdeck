@@ -4,6 +4,7 @@
 //! The whole daemon with a simulated deck and made-up providers.
 
 mod decks;
+mod panel;
 
 use std::fs;
 use std::sync::mpsc::{Sender, channel, sync_channel};

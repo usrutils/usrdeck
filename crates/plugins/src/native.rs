@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use usrdeck_core::draw::{Drawing, Shape};
 use usrdeck_core::ipc::Outcome;
-use usrdeck_core::provider::{FromProvider, ToProvider};
+use usrdeck_core::provider::{FromProvider, PanelChange, ToProvider};
 
 use crate::limits::Pauses;
 use crate::manifest::{CUSTOM, Plugin, check_actions, icon};
@@ -284,6 +284,7 @@ impl Native {
             | FromProvider::Done { item }
             | FromProvider::Failed { item, .. }
             | FromProvider::Page { item, .. }
+            | FromProvider::Panel { item, .. }
             | FromProvider::Call {
                 item: Some(item), ..
             } => Some(item),
@@ -308,7 +309,11 @@ impl Native {
                     Err(problem) => return self.shared.set_problem(Some(problem)),
                 }
             }
-            FromProvider::Draw { drawing, .. } => find_images(folder, drawing),
+            FromProvider::Draw { drawing, .. }
+            | FromProvider::Panel {
+                change: PanelChange::Draw { drawing },
+                ..
+            } => find_images(folder, drawing),
             FromProvider::Settings { item, settings } => {
                 if let Some(ToProvider::Show { settings: old, .. }) = self.shown.get_mut(item) {
                     old.clone_from(settings);
@@ -329,12 +334,16 @@ impl Native {
                         .add(&format!("{}: {}", line.item, line.text));
                 }
             }
+            // Pages have no way to show one yet.
+            FromProvider::Panel { .. } if self.is_web => return,
             FromProvider::Page { .. }
             | FromProvider::Options(_)
             | FromProvider::Answer { .. }
             | FromProvider::Emit { .. }
             | FromProvider::Console(_) => return,
-            FromProvider::Done { .. } | FromProvider::Command { .. } => {}
+            FromProvider::Done { .. }
+            | FromProvider::Command { .. }
+            | FromProvider::Panel { .. } => {}
         }
         self.shared.send(message);
     }

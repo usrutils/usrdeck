@@ -26,7 +26,7 @@ pub(super) struct Shows {
 struct Open {
     index: usize,
     every: Option<u32>,
-    /// None: it does not change by itself, or nobody can see it.
+    /// None: it does not change by itself, nobody can see it, or a panel is open.
     next: Option<Instant>,
 }
 
@@ -138,6 +138,9 @@ impl Daemon {
     fn next_slide_at(&self, show: &Show) -> Option<Instant> {
         let every = show.every.filter(|_| show.slides.len() > 1)?;
         self.desk.deck.as_ref()?;
+        if self.is_panel_open() {
+            return None;
+        }
         Some(Instant::now() + Duration::from_secs(every.max(1).into()))
     }
 

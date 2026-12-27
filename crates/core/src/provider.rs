@@ -78,6 +78,12 @@ pub enum ToProvider {
         from: (u32, u32),
         to: (u32, u32),
     },
+    /// About the panel of the item, see `FromProvider::Panel`.
+    Panel {
+        item: String,
+        #[serde(flatten)]
+        event: PanelEvent,
+    },
     /// What is set in `FromProvider::Options`. Comes before the first `Show`, then without checks
     /// and also when it is empty, after `FromProvider::Options` and after a change.
     Options {
@@ -165,6 +171,13 @@ pub enum FromProvider {
         item: String,
         message: Value,
     },
+    /// A large control over the whole touch strip, for as long as the item needs it. The item
+    /// itself stays as it is.
+    Panel {
+        item: String,
+        #[serde(flatten)]
+        change: PanelChange,
+    },
     /// Something only the daemon can do.
     Command {
         command: Command,
@@ -214,6 +227,58 @@ pub enum Level {
     Log,
     Warning,
     Error,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "kebab-case")]
+pub enum PanelChange {
+    /// Only in answer to a press or a tap of the item: while it is held and shortly after. The
+    /// answer is `PanelEvent::Opened` or `PanelEvent::Refused`.
+    Open,
+    /// The panel appears with the first one, and goes away when that takes too long.
+    Draw {
+        drawing: Drawing,
+    },
+    Close,
+}
+
+/// While a panel is open, it gets all touches and all dials. Keys go to their items as always.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "kebab-case")]
+pub enum PanelEvent {
+    Opened {
+        width: u32,
+        height: u32,
+        /// How many dials the deck has.
+        dials: u8,
+    },
+    /// There is no touch strip, or nobody has pressed the item.
+    Refused {
+        /// For people.
+        message: String,
+    },
+    Tap {
+        x: u32,
+        y: u32,
+        long: bool,
+    },
+    /// Comes when the finger goes up. There is nothing before that.
+    Swipe {
+        from: (u32, u32),
+        to: (u32, u32),
+    },
+    /// Clockwise is positive.
+    Turn {
+        dial: u8,
+        steps: i32,
+        pressed: bool,
+    },
+    Press {
+        dial: u8,
+    },
+    /// Once for each `Opened`, whoever closed it. After `ToProvider::Hide` it is closed too, and
+    /// this does not come.
+    Closed,
 }
 
 /// Settings and buttons of a plugin itself, such as signing in.
@@ -295,4 +360,46 @@ pub trait Provider: Send {
     fn handle(&mut self, message: ToProvider);
     /// Stops threads and programs.
     fn stop(&mut self) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn messages_about_panels_as_json() {
+        let swipe = ToProvider::Panel {
+            item: "a".into(),
+            event: PanelEvent::Swipe {
+                from: (1, 2),
+                to: (3, 4),
+            },
+        };
+        let text =
+            json!({"type": "panel", "item": "a", "event": "swipe", "from": [1, 2], "to": [3, 4]});
+        assert_eq!(serde_json::to_value(&swipe).unwrap(), text);
+        assert_eq!(serde_json::from_value::<ToProvider>(text).unwrap(), swipe);
+
+        let draw = json!({"type": "panel", "item": "a", "change": "draw",
+            "drawing": {"background": "red", "shapes": []}});
+        let FromProvider::Panel {
+            change: PanelChange::Draw { drawing },
+            ..
+        } = serde_json::from_value(draw).unwrap()
+        else {
+            panic!("not a drawing");
+        };
+        assert_eq!(drawing.background.as_deref(), Some("red"));
+        let open = json!({"type": "panel", "item": "a", "change": "open"});
+        let open: FromProvider = serde_json::from_value(open).unwrap();
+        assert!(matches!(
+            open,
+            FromProvider::Panel {
+                change: PanelChange::Open,
+                ..
+            }
+        ));
+    }
 }
