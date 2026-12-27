@@ -65,6 +65,8 @@ pub enum News {
     ProfileDeleted(String),
     Picture(Part, RgbaImage),
     Input(Input),
+    /// One of the sounds that were tried is over, or cannot be played.
+    SoundOver(Option<String>),
     ActionFailed {
         item: String,
         message: String,
@@ -85,6 +87,7 @@ enum Asked {
     Fonts,
     Code,
     Details,
+    Sound,
     Save(Box<Profile>),
     Delete(String),
     Other,
@@ -97,6 +100,7 @@ enum Task {
     TryNow,
 }
 
+#[derive(Clone)]
 pub struct Link {
     tasks: Sender<Task>,
 }
@@ -260,6 +264,7 @@ fn talk(
             Call::Code => Asked::Code,
             Call::DeckDetails => Asked::Details,
             Call::Statistics { .. } => Asked::Statistics,
+            Call::TrySound { .. } => Asked::Sound,
             Call::SaveProfile(profile) => Asked::Save(Box::new(profile.clone())),
             Call::DeleteProfile { id } => Asked::Delete(id.clone()),
             _ => Asked::Other,
@@ -363,6 +368,9 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
         {
             return None;
         }
+        Outcome::Error(message) if matches!(asked, Asked::Sound) => {
+            return Some(News::SoundOver(Some(message)));
+        }
         Outcome::Error(message) => return Some(News::Refused(message)),
     };
     match asked {
@@ -379,6 +387,7 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
         Asked::Statistics => parsed(value, |all| News::Statistics(Box::new(all))),
         Asked::Save(profile) => Some(News::Profile(profile)),
         Asked::Delete(id) => Some(News::ProfileDeleted(id)),
+        Asked::Sound => Some(News::SoundOver(None)),
         Asked::Other => None,
     }
 }

@@ -83,6 +83,8 @@ enum Connection {
 struct Notice {
     text: SharedString,
     is_problem: bool,
+    /// Where the files are that it is about.
+    folder: Option<PathBuf>,
 }
 
 /// What the deck shows for an item.
@@ -140,6 +142,10 @@ pub struct Editor {
     fonts: Vec<String>,
     decks: Vec<DeckStatus>,
     details: Option<Box<DeckDetails>>,
+    /// The field whose sound is playing, to hear what it is like.
+    trying: Option<inspector::SettingKey>,
+    /// How many tried sounds have no reply yet. Only the last of them can still be playing.
+    sounds: usize,
     statistics: Option<Box<Statistics>>,
     /// None: this year.
     statistics_year: Option<i16>,
@@ -311,6 +317,8 @@ impl Editor {
             fonts: Vec::new(),
             decks: Vec::new(),
             details: None,
+            trying: None,
+            sounds: 0,
             statistics: None,
             statistics_year: None,
             deletes_statistics: false,
@@ -380,11 +388,13 @@ impl Editor {
             News::Connected => {
                 self.connection = Connection::Online;
                 self.sent.clear();
+                (self.trying, self.sounds) = (None, 0);
                 self.on_deck = None;
             }
             News::Offline(reason) => {
                 self.connection = Connection::Offline(reason);
                 self.status = None;
+                (self.trying, self.sounds) = (None, 0);
             }
             News::Status(status) => self.hear_status(status, cx),
             News::Profiles(profiles) => {
@@ -451,6 +461,15 @@ impl Editor {
                     None => message,
                 };
                 self.tell_problem(text, cx);
+            }
+            News::SoundOver(problem) => {
+                self.sounds = self.sounds.saturating_sub(1);
+                if self.sounds == 0 {
+                    self.trying = None;
+                }
+                if let Some(message) = problem {
+                    self.tell_problem(message, cx);
+                }
             }
             News::Refused(message) => {
                 self.sent.clear();
@@ -658,6 +677,7 @@ impl Editor {
         self.notice = Some(Notice {
             text: text.into(),
             is_problem,
+            folder: None,
         });
         self.notice_ends = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(NOTICE_SHOWN).await;

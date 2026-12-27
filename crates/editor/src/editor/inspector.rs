@@ -848,7 +848,8 @@ impl Editor {
             None => self.items().next(),
         };
         let current = item.and_then(|item| item.look.icon.clone());
-        let picker = cx.new(|cx| IconPicker::new(current, window, cx));
+        let daemon = self.link.clone();
+        let picker = cx.new(|cx| IconPicker::new(current, daemon, window, cx));
         self.popup = vec![cx.subscribe_in(
             &picker,
             window,
@@ -1346,9 +1347,11 @@ impl Editor {
                     div().flex().pl(px(LABEL + 2.)).child(link)
                 });
                 let reset = self.reset_slot(Key::Setting(key.clone()), theme, cx);
+                let play = self.play_button(item, &key, &value, theme, cx);
                 let control = self.control(key, field, value, theme, window, cx);
                 let row = row(field.label.clone(), field.note.clone(), theme);
-                div().child(row.child(control).child(reset)).children(help)
+                let row = row.child(control).children(play).child(reset);
+                div().child(row).children(help)
             })
             .collect();
         let page = info.settings_page.as_ref().filter(|_| !advanced).map(|_| {
@@ -1362,6 +1365,57 @@ impl Editor {
         });
         let code = (!advanced).then(|| self.code_row(item, theme, cx));
         list.children(code.flatten()).children(rows).children(page)
+    }
+
+    /// Plays the sound of a field, or stops it. Plugins can mean something else by these names.
+    fn play_button(
+        &self,
+        item: &Item,
+        key: &SettingKey,
+        value: &Value,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let is_sound = matches!(key.key.as_str(), "sound" | "sound_file");
+        if !is_sound || !item.action.starts_with("builtin/") {
+            return None;
+        }
+        // Without a sound its place stays, so that nothing moves.
+        if value.as_str().is_none_or(|value| value.trim().is_empty()) {
+            return Some(div().size(px(ROW)).flex_none().into_any_element());
+        }
+        let is_playing = self.trying.as_ref() == Some(key);
+        let (icon, text) = if is_playing {
+            (Icon::Stop, "Stop")
+        } else {
+            (Icon::Play, "Listen")
+        };
+        let mut settings = item.settings.as_object().cloned().unwrap_or_default();
+        // The file wins over the sound of the list, which would never be heard.
+        if key.key == "sound" {
+            settings.remove("sound_file");
+        }
+        // The default is not in the settings.
+        settings.insert(key.key.clone(), value.clone());
+        let own = key.clone();
+        let play = tool(format!("play {}", key.name()), icon, theme)
+            .tooltip(tip(text))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if this.connection != Connection::Online {
+                    return;
+                }
+                let is_playing = this.trying.as_ref() == Some(&own);
+                this.trying = (!is_playing).then(|| own.clone());
+                this.sounds += 1;
+                let settings = if is_playing {
+                    json!({})
+                } else {
+                    Value::Object(settings.clone())
+                };
+                this.link.send(Call::TrySound { settings });
+                cx.notify();
+            }));
+        Some(play.into_any_element())
     }
 
     fn control(

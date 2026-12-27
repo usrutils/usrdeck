@@ -732,6 +732,11 @@ impl Editor {
                     .line_height(px(19.))
                     .children(lines),
             )
+            .children(notice.folder.clone().map(|folder| {
+                keyboard(button("Open folder", theme), theme)
+                    .flex_none()
+                    .on_click(move |_, _, cx| cx.open_with_system(&folder))
+            }))
             .child(
                 tool("close notice", Icon::X, theme)
                     .bg(theme.raised)

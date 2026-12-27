@@ -86,6 +86,8 @@ icons! {
     PushPin = "push-pin",
     PushPinSlash = "push-pin-slash",
     CaretLeft = "caret-left",
+    Play = "play",
+    Stop = "stop",
 }
 
 impl Icon {

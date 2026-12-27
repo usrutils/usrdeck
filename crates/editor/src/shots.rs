@@ -479,8 +479,17 @@ fn end_shots() {
             this.change_show("change", morph, cx);
         });
         shots.take("slides");
+        shots.act(|this, _, cx| {
+            let timer = this.actions.iter().find(|info| info.id == "builtin/timer");
+            let timer = Rc::new(timer.cloned().unwrap());
+            this.add(&timer, Some(Spot::Key(7)), cx);
+            this.change_item("sound", |item| item.settings["sound"] = "bell".into(), cx);
+            this.select(vec![Spot::Key(7)], cx);
+        });
+        shots.settle(30);
+        shots.take("timer");
         shots.act(|this, window, cx| {
-            for _ in 0..6 {
+            for _ in 0..8 {
                 this.undo(&Undo, window, cx);
             }
         });

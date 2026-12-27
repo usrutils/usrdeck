@@ -583,7 +583,13 @@ impl Editor {
                     let files: Vec<_> = files.collect();
                     let mut lines = vec![format!("Saved {}", files.join(", "))];
                     lines.extend(report.notes);
+                    let first = report.files.first();
+                    let folder = first.and_then(|file| file.parent());
+                    let folder = folder.map(std::path::Path::to_path_buf);
                     this.tell(lines.join("\n"), false, cx);
+                    if let Some(notice) = &mut this.notice {
+                        notice.folder = folder;
+                    }
                 }
                 Err(error) => this.tell_problem(format!("Cannot export: {error}"), cx),
             })

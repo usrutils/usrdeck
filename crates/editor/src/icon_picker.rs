@@ -12,11 +12,13 @@ use gpui::{
     PathPromptOptions, ScrollHandle, ScrollStrategy, SharedString, Subscription, Task,
     UniformListScrollHandle, Window, deferred, div, prelude::*, px, uniform_list,
 };
+use usrdeck_core::ipc::Call;
 use usrdeck_pictures::packs;
 use usrdeck_render::PackInfo;
 
 use crate::icon::Icon;
 use crate::input::{Input, InputEvent};
+use crate::link::Link;
 use crate::motion::drop_in;
 use crate::pack::{HasIcons, Icons, is_file};
 use crate::theme::{MONO, Theme};
@@ -48,6 +50,8 @@ enum Line {
 }
 
 pub struct IconPicker {
+    /// The daemon draws with the same packs.
+    daemon: Link,
     line: Option<Line>,
     /// The packs that the user added.
     own: Vec<packs::Pack>,
@@ -77,7 +81,12 @@ impl HasIcons for IconPicker {
 }
 
 impl IconPicker {
-    pub fn new(current: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        current: Option<String>,
+        daemon: Link,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let input = cx.new(|cx| Input::new("", "Search icons", cx).tab_stop());
         window.focus(&input.focus_handle(cx), cx);
         let subscriptions = [
@@ -98,6 +107,7 @@ impl IconPicker {
         let named = current.as_ref().filter(|name| !is_file(name));
         let pack = named.and_then(|name| Some(name.split_once(':')?.0.to_string()));
         let mut this = Self {
+            daemon,
             line: None,
             own: Vec::new(),
             packs: Rc::default(),
@@ -235,10 +245,14 @@ impl IconPicker {
 
     fn add_pack(&mut self, path: PathBuf, replace: bool, cx: &mut Context<Self>) {
         self.say("Reading the icons…", false, cx);
+        let daemon = self.daemon.clone();
         cx.spawn(async move |this, cx| {
             let source = path.clone();
             let added = cx.background_spawn(async move {
                 let added = packs::add(&source, replace);
+                if added.is_ok() {
+                    daemon.send(Call::ReloadIcons);
+                }
                 (added, usrdeck_render::icon_packs().to_vec(), packs::own())
             });
             let (added, all, own) = added.await;
@@ -270,9 +284,13 @@ impl IconPicker {
 
     fn remove_pack(&mut self, family: String, cx: &mut Context<Self>) {
         self.line = None;
+        let daemon = self.daemon.clone();
         cx.spawn(async move |this, cx| {
             let removed = cx.background_spawn(async move {
                 let removed = packs::remove(&family);
+                if removed.is_ok() {
+                    daemon.send(Call::ReloadIcons);
+                }
                 (removed, usrdeck_render::icon_packs().to_vec(), packs::own())
             });
             let (removed, all, own) = removed.await;

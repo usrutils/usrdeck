@@ -347,6 +347,45 @@ fn selects_with_mouse_and_keys(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn sounds_can_be_tried(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    let mut clock = actions().remove(0);
+    let file = FieldKind::File {
+        extensions: Vec::new(),
+    };
+    let sound = FieldKind::Text {
+        placeholder: String::new(),
+    };
+    clock.fields = vec![
+        field("sound", json!("bell"), sound),
+        field("sound_file", json!(""), file),
+    ];
+    test.tell(News::Actions(vec![clock]));
+    test.click("key 0");
+    test.calls();
+    let play = "play sound";
+    assert!(test.is_drawn(play));
+    assert!(!test.is_drawn("play sound_file"));
+    let sent = |settings| [Call::TrySound { settings }];
+    test.click(play);
+    assert_eq!(test.calls(), sent(json!({"sound": "bell"})));
+    // Another click stops it, and the replies of both come after that.
+    test.click(play);
+    assert_eq!(test.calls(), sent(json!({})));
+    test.click(play);
+    test.tell(News::SoundOver(None));
+    test.tell(News::SoundOver(None));
+    let is_playing = |test: &mut Test| {
+        let editor = test.editor.clone();
+        editor.read_with(test.cx, |this, _| this.trying.is_some())
+    };
+    assert!(is_playing(&mut test));
+    test.tell(News::SoundOver(Some("There is no sound server.".into())));
+    assert!(!is_playing(&mut test));
+    assert!(test.is_drawn("notice"));
+}
+
+#[gpui::test]
 fn drags_keys(cx: &mut TestAppContext) {
     let mut test = open(cx);
     test.drag_to("key 0", "key 1", NONE);
