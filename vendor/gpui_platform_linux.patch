@@ -1,0 +1,60 @@
+--- a/src/linux/wayland/client.rs
++++ b/src/linux/wayland/client.rs
+@@ -549,6 +549,25 @@
+     delay: Duration,
+     current_id: u64,
+     current_keycode: Option<xkb::Keycode>,
++    pressed_at: Option<Instant>,
++}
++
++/// Nobody moves the mouse while holding a key for this long, so its release was lost.
++const LOST_RELEASE: Duration = Duration::from_secs(2);
++
++impl KeyRepeat {
++    /// The release of a key can get lost, for example when another program takes the keyboard
++    /// in between. Its repeats would never end, and as gpui ignores the mouse after a key, no
++    /// click would work any more. So the mouse ends them.
++    fn end_by_mouse(&mut self, is_click: bool) {
++        let is_lost = self
++            .pressed_at
++            .is_some_and(|pressed| pressed.elapsed() > LOST_RELEASE);
++        if self.current_keycode.is_some() && (is_click || is_lost) {
++            self.current_id += 1;
++            self.current_keycode = None;
++        }
++    }
+ }
+ 
+ pub(crate) enum PendingActivation {
+@@ -1109,6 +1128,7 @@
+                 delay: Duration::from_millis(500),
+                 current_id: 0,
+                 current_keycode: None,
++                pressed_at: None,
+             },
+             modifiers: Modifiers {
+                 shift: false,
+@@ -2221,6 +2241,7 @@
+ 
+                         state.repeat.current_id += 1;
+                         state.repeat.current_keycode = Some(keycode);
++                        state.repeat.pressed_at = Some(Instant::now());
+ 
+                         let rate = state.repeat.characters_per_second;
+                         let repeat_interval = Duration::from_secs(1) / rate.max(1);
+@@ -2487,6 +2508,7 @@
+                 }
+                 state.mouse_location = Some(point(px(surface_x as f32), px(surface_y as f32)));
+                 state.restore_cursor_after_hide();
++                state.repeat.end_by_mouse(false);
+ 
+                 if let Some(window) = state.mouse_focused_window.clone() {
+                     if window.is_blocked() {
+@@ -2556,6 +2578,7 @@
+                 }
+                 match button_state {
+                     wl_pointer::ButtonState::Pressed => {
++                        state.repeat.end_by_mouse(true);
+                         if let Some(window) = state.keyboard_focused_window.clone() {
+                             if state.composing && state.text_input.is_some() {
+                                 drop(state);
