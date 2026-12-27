@@ -1201,6 +1201,7 @@ fn new_item(action: &ActionInfo) -> Item {
         action: action.id.clone(),
         settings: serde_json::Value::Object(settings),
         look: Look::default(),
+        extras: Vec::new(),
     }
 }
 

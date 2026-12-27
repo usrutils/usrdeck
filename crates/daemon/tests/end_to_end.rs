@@ -164,6 +164,7 @@ fn item(id: &str, action: &str) -> Item {
         id: id.into(),
         action: action.into(),
         settings: json!({}),
+        extras: Vec::new(),
         look: Look {
             background: Some("#204060".into()),
             ..Look::default()

@@ -440,6 +440,7 @@ pub mod tests {
             action: "builtin/clock".into(),
             settings: Value::Null,
             look: Look::default(),
+            extras: Vec::new(),
         }
     }
 

@@ -214,6 +214,7 @@ fn item(id: &str, action: &str) -> Item {
         action: action.into(),
         settings: Value::Null,
         look: Look::default(),
+        extras: Vec::new(),
     }
 }
 
@@ -321,6 +322,89 @@ fn input_goes_to_the_widget_at_its_place() {
     }
     // The settings that the action changed are saved.
     wait(|| running.saved().pages[0].strip[0].item.settings == json!({ "level": -3 }));
+}
+
+#[test]
+fn extras_get_their_gestures_instead_of_the_item() {
+    let mut clock = widget("clock", 200, 200, &[3]);
+    let extra = |when, id: &str| usrdeck_core::model::Extra {
+        when,
+        item: item(id, "fake/extra"),
+    };
+    clock.item.extras = vec![
+        extra(Gesture::Press, "one"),
+        extra(Gesture::Press, "two"),
+        extra(Gesture::Tap, "tap"),
+        extra(Gesture::Swipe, "swipe"),
+    ];
+    let running = Running::start(&profile(vec![Page {
+        strip: vec![clock],
+        ..Page::default()
+    }]));
+    let mut shown: Vec<_> = (0..5)
+        .map(|_| match running.hear() {
+            ToProvider::Show { item, place, .. } => (item, place),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    shown.sort_by_key(|(item, _)| item.clone());
+    assert_eq!(shown[0], ("clock".into(), Place::Strip));
+    assert_eq!(shown[1], ("one".into(), Place::Dial));
+
+    let swipe = |from, to| Input::Swipe {
+        from: (from, 5),
+        to: (to, 5),
+    };
+    let tap = Input::Tap {
+        x: 250,
+        y: 20,
+        long: false,
+    };
+    for input in [
+        Input::DialDown { dial: 3 },
+        Input::DialUp { dial: 3 },
+        // Nothing else is there for turning, so the clock gets it.
+        Input::DialTurn { dial: 3, steps: 2 },
+        tap,
+        swipe(390, 210),
+        swipe(300, 305),
+    ] {
+        running.deck.input(input);
+    }
+    let down = |item: &str, dial| ToProvider::DialDown {
+        item: item.into(),
+        dial,
+    };
+    let up = |item: &str, dial| ToProvider::DialUp {
+        item: item.into(),
+        dial,
+    };
+    let turn = |item: &str, dial, steps| ToProvider::DialTurn {
+        item: item.into(),
+        dial,
+        steps,
+        pressed: false,
+    };
+    for message in [
+        down("one", 3),
+        down("two", 3),
+        up("one", 3),
+        up("two", 3),
+        turn("clock", 3, 2),
+        down("tap", 1),
+        up("tap", 1),
+        turn("swipe", 1, 1),
+        // Too short for a swipe.
+        down("tap", 1),
+        up("tap", 1),
+    ] {
+        assert_eq!(running.hear(), message);
+    }
+    // An extra can save its settings, too.
+    wait(|| {
+        let page = &running.saved().pages[0];
+        page.find("swipe").unwrap().settings == json!({ "level": 1 })
+    });
 }
 
 #[test]

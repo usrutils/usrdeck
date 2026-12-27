@@ -28,6 +28,7 @@ pub fn action(
         width: 200,
         fields,
         settings_page: None,
+        help: None,
     }
 }
 

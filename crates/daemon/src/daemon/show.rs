@@ -122,12 +122,12 @@ impl Daemon {
     }
 
     pub(super) fn release_item(&mut self, item: &str) {
-        let is_same = |held: &Held| held.item.as_deref() == Some(item);
+        let is_same = |held: &Held| held.items.iter().any(|held| held == item);
         for key in keys_of(&self.keys, is_same) {
             self.send(item, ToProvider::KeyUp { item: item.into() });
             // Still down, but nobody waits for the release.
             if let Some(held) = self.keys.get_mut(&key) {
-                held.item = None;
+                held.items.retain(|held| held != item);
             }
         }
         for dial in keys_of(&self.dials, is_same) {
@@ -137,7 +137,7 @@ impl Daemon {
             };
             self.send(item, message);
             if let Some(held) = self.dials.get_mut(&dial) {
-                held.item = None;
+                held.items.retain(|held| held != item);
             }
         }
     }
@@ -161,7 +161,7 @@ impl Daemon {
                 self.empty_keys.insert(key);
             }
             Spot::Strip(_) => self.is_strip_outdated = true,
-            Spot::Dial(_) => {}
+            Spot::Dial(_) | Spot::Extra(_) => {}
         }
     }
 }

@@ -119,24 +119,18 @@ impl Store {
     /// The item and the profile that it is in.
     pub fn item(&self, id: &str) -> Option<(&Profile, &Item)> {
         self.profiles.values().find_map(|profile| {
-            let mut items = profile.pages.iter().flat_map(Page::items);
-            items.find(|item| item.id == id).map(|item| (profile, item))
+            let mut pages = profile.pages.iter();
+            let item = pages.find_map(|page| page.find(id))?;
+            Some((profile, item))
         })
     }
 
     /// The place for the settings of an item, for a change that is written with `write_again`.
     pub fn item_mut(&mut self, id: &str) -> Option<(&str, &mut Item)> {
         self.profiles.iter_mut().find_map(|(profile, content)| {
-            let mut items = content.pages.iter_mut().flat_map(|page| {
-                let widgets = page.strip.iter_mut().map(|widget| &mut widget.item);
-                page.keys
-                    .values_mut()
-                    .chain(page.dials.values_mut())
-                    .chain(widgets)
-            });
-            items
-                .find(|item| item.id == id)
-                .map(|item| (profile.as_str(), item))
+            let mut pages = content.pages.iter_mut();
+            let item = pages.find_map(|page| page.find_mut(id))?;
+            Some((profile.as_str(), item))
         })
     }
 
@@ -232,6 +226,7 @@ fn check(profile: &Profile) -> Result<(), String> {
         }
         if let Some(item) = page
             .items()
+            .flat_map(Item::with_extras)
             .find(|item| item.id.is_empty() || !items.insert(&item.id))
         {
             return Err(format!(
@@ -257,14 +252,12 @@ fn repair(profile: &mut Profile) {
     let mut items = HashSet::new();
     for page in &mut profile.pages {
         make_unique(&mut page.id, &mut pages, "page");
-        let widgets = page.strip.iter_mut().map(|widget| &mut widget.item);
-        let all = page
-            .keys
-            .values_mut()
-            .chain(page.dials.values_mut())
-            .chain(widgets);
-        for item in all {
-            make_unique(&mut item.id, &mut items, &format!("{}-item", profile.id));
+        let name = format!("{}-item", profile.id);
+        for item in page.items_mut() {
+            make_unique(&mut item.id, &mut items, &name);
+            for extra in &mut item.extras {
+                make_unique(&mut extra.item.id, &mut items, &name);
+            }
         }
     }
 }
@@ -294,6 +287,7 @@ mod tests {
             action: "test/a".into(),
             settings: serde_json::Value::Null,
             look: Look::default(),
+            extras: Vec::new(),
         }
     }
 

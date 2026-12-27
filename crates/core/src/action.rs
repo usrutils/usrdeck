@@ -34,6 +34,9 @@ pub struct ActionInfo {
     /// An HTML settings page of an Elgato plugin. It opens in a window of its own.
     #[serde(default)]
     pub settings_page: Option<String>,
+    /// The address of a page that explains the settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
 }
 
 fn default_width() -> u32 {

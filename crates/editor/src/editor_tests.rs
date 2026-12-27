@@ -32,6 +32,7 @@ pub fn actions() -> Vec<ActionInfo> {
         width: 200,
         fields: Vec::new(),
         settings_page: None,
+        help: None,
     };
     let all = [Place::Key, Place::Dial, Place::Strip];
     let choice = |name: &str| Choice {
@@ -92,6 +93,7 @@ fn item(id: &str, action: &str) -> Item {
         action: format!("builtin/{action}"),
         settings: json!({}),
         look: Look::default(),
+        extras: Vec::new(),
     }
 }
 

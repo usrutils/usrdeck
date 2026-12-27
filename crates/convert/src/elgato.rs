@@ -285,6 +285,7 @@ fn item(
         id: new_id(),
         action,
         settings,
+        extras: Vec::new(),
         look: Look {
             title: foreign::text(&state["Title"]),
             icon,

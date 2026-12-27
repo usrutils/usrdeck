@@ -52,6 +52,7 @@ fn item(id: &str, action: &str, settings: Value) -> Item {
         action: action.into(),
         settings,
         look: Look::default(),
+        extras: Vec::new(),
     }
 }
 

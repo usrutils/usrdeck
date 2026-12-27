@@ -75,21 +75,17 @@ impl Daemon {
                     return;
                 }
                 let item = self.page().and_then(|page| page.keys.get(&key));
-                let item = item.map(|item| item.id.clone());
-                self.keys.insert(
-                    key,
-                    Held {
-                        item: item.clone(),
-                        connection,
-                    },
-                );
-                if let Some(item) = item {
-                    self.send(&item.clone(), ToProvider::KeyDown { item });
-                }
+                let items: Vec<_> = item.map(|item| item.id.clone()).into_iter().collect();
+                let held = Held {
+                    items: items.clone(),
+                    connection,
+                };
+                self.keys.insert(key, held);
+                self.send_all(items, |item| ToProvider::KeyDown { item });
             }
             Input::KeyUp { key } => {
-                if let Some(item) = self.keys.remove(&key).and_then(|held| held.item) {
-                    self.send(&item.clone(), ToProvider::KeyUp { item });
+                if let Some(held) = self.keys.remove(&key) {
+                    self.send_all(held.items, |item| ToProvider::KeyUp { item });
                 }
             }
             Input::DialDown { dial } => {
@@ -97,42 +93,53 @@ impl Daemon {
                     return;
                 }
                 let item = self.dial_item(dial);
-                self.dials.insert(
-                    dial,
-                    Held {
-                        item: item.clone(),
-                        connection,
-                    },
-                );
-                if let Some(item) = item {
-                    self.send(&item.clone(), ToProvider::DialDown { item, dial });
-                }
+                let items = item.map(|item| self.goals(&item, Gesture::Press).0);
+                let items = items.unwrap_or_default();
+                let held = Held {
+                    items: items.clone(),
+                    connection,
+                };
+                self.dials.insert(dial, held);
+                self.send_all(items, |item| ToProvider::DialDown { item, dial });
             }
             Input::DialUp { dial } => {
-                if let Some(item) = self.dials.remove(&dial).and_then(|held| held.item) {
-                    self.send(&item.clone(), ToProvider::DialUp { item, dial });
+                if let Some(held) = self.dials.remove(&dial) {
+                    self.send_all(held.items, |item| ToProvider::DialUp { item, dial });
                 }
             }
             Input::DialTurn { dial, steps } => {
                 let pressed = self.dials.contains_key(&dial);
                 if let Some(item) = self.dial_item(dial) {
-                    let message = ToProvider::DialTurn {
-                        item: item.clone(),
+                    let (items, _) = self.goals(&item, Gesture::Turn);
+                    self.send_all(items, |item| ToProvider::DialTurn {
+                        item,
                         dial,
                         steps,
                         pressed,
-                    };
-                    self.send(&item, message);
+                    });
                 }
             }
             Input::Tap { x, y, long } => {
                 if let Some((item, start, _)) = self.widget_at(x) {
-                    let x = x - start;
-                    self.send(&item.clone(), ToProvider::Tap { item, x, y, long });
+                    self.tap(&item, (x - start, y), long);
                 }
             }
             Input::Swipe { from, to } => match self.widget_at(from.0) {
                 Some((item, start, width)) => {
+                    let (items, has_extras) = self.goals(&item, Gesture::Swipe);
+                    if has_extras {
+                        if from.0.abs_diff(to.0) < SWIPE {
+                            return self.tap(&item, (from.0 - start, from.1), false);
+                        }
+                        let dial = self.position(&item);
+                        let steps = if to.0 < from.0 { 1 } else { -1 };
+                        return self.send_all(items, |item| ToProvider::DialTurn {
+                            item,
+                            dial,
+                            steps,
+                            pressed: false,
+                        });
+                    }
                     // A swipe can end outside of the widget.
                     let inside = |(x, y): (u32, u32)| {
                         (x.saturating_sub(start).min(width.saturating_sub(1)), y)
@@ -158,6 +165,43 @@ impl Daemon {
         }
     }
 
+    /// Who gets a gesture on an item: its extras for that, or the item itself. The second value
+    /// tells whether these are extras.
+    fn goals(&self, id: &str, gesture: Gesture) -> (Vec<String>, bool) {
+        let item = self.page().and_then(|page| page.find(id));
+        let extras = item.into_iter().flat_map(|item| item.extras_for(gesture));
+        let extras: Vec<_> = extras.map(|extra| extra.id.clone()).collect();
+        if extras.is_empty() {
+            (vec![id.to_owned()], false)
+        } else {
+            (extras, true)
+        }
+    }
+
+    /// The dial below an item.
+    fn position(&self, id: &str) -> u8 {
+        let deck = self.layout_deck();
+        self.shown
+            .get(id)
+            .map_or(0, |shown| shown.slot.position(&deck))
+    }
+
+    fn tap(&mut self, item: &str, (x, y): (u32, u32), long: bool) {
+        let (items, has_extras) = self.goals(item, Gesture::Tap);
+        if !has_extras {
+            return self.send_all(items, |item| ToProvider::Tap { item, x, y, long });
+        }
+        let dial = self.position(item);
+        self.send_all(items.clone(), |item| ToProvider::DialDown { item, dial });
+        self.send_all(items, |item| ToProvider::DialUp { item, dial });
+    }
+
+    fn send_all(&mut self, items: Vec<String>, message: impl Fn(String) -> ToProvider) {
+        for item in items {
+            self.send(&item.clone(), message(item));
+        }
+    }
+
     pub(super) fn dial_item(&self, dial: u8) -> Option<String> {
         Some(self.page()?.dial(dial)?.id.clone())
     }
@@ -172,14 +216,14 @@ impl Daemon {
     pub(super) fn release(&mut self, which: impl Fn(&Held) -> bool) {
         let keys: Vec<u8> = keys_of(&self.keys, &which);
         for key in keys {
-            if let Some(item) = self.keys.remove(&key).and_then(|held| held.item) {
-                self.send(&item.clone(), ToProvider::KeyUp { item });
+            if let Some(held) = self.keys.remove(&key) {
+                self.send_all(held.items, |item| ToProvider::KeyUp { item });
             }
         }
         let dials: Vec<u8> = keys_of(&self.dials, &which);
         for dial in dials {
-            if let Some(item) = self.dials.remove(&dial).and_then(|held| held.item) {
-                self.send(&item.clone(), ToProvider::DialUp { item, dial });
+            if let Some(held) = self.dials.remove(&dial) {
+                self.send_all(held.items, |item| ToProvider::DialUp { item, dial });
             }
         }
     }

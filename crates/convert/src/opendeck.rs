@@ -93,6 +93,7 @@ fn item(slot: &Value, at: usize, folders: &Folders, pictures: &mut Pictures) -> 
         id: new_id(),
         action,
         settings,
+        extras: Vec::new(),
         look: Look {
             title,
             icon,

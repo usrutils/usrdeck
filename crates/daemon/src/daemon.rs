@@ -27,7 +27,7 @@ use usrdeck_core::draw::Drawing;
 use usrdeck_core::ipc::{
     Call, Event as Told, Input, Message, Outcome, Part, PluginInfo, Request, Status,
 };
-use usrdeck_core::model::{DeckInfo, Look, Page, Profile};
+use usrdeck_core::model::{DeckInfo, Gesture, Look, Page, Profile};
 use usrdeck_core::provider::{Command, FromProvider, Provider, ToProvider};
 use usrdeck_device::{Event as DeckEvent, Screen, Simulated};
 
@@ -113,8 +113,8 @@ impl Shown {
 
 /// A key or dial that somebody holds down.
 struct Held {
-    /// The release goes to the same item, whatever is there by then.
-    item: Option<String>,
+    /// The release goes to the same items, whatever is there by then.
+    items: Vec<String>,
     /// None: the deck itself.
     connection: Option<u64>,
 }

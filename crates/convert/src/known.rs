@@ -339,6 +339,7 @@ mod tests {
             action: format!("builtin/{action}"),
             settings,
             look: Default::default(),
+            extras: Vec::new(),
         }
     }
 

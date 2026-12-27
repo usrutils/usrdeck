@@ -85,6 +85,31 @@ pub struct Item {
     pub settings: Value,
     #[serde(default)]
     pub look: Look,
+    /// Other actions that a dial or the strip starts instead of this one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extras: Vec<Extra>,
+}
+
+/// What somebody does with a dial or a widget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Gesture {
+    /// The dial is pressed.
+    Press,
+    /// The dial is turned.
+    Turn,
+    /// A tap on the widget, short or long.
+    Tap,
+    Swipe,
+}
+
+/// An action without a picture. It gets every gesture as if it was on a dial: a tap is a press,
+/// and a swipe is a turn by one step, where left is clockwise, like going forward.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Extra {
+    pub when: Gesture,
+    #[serde(flatten)]
+    pub item: Item,
 }
 
 /// What the user changed about the picture. Empty fields leave it to the action.
@@ -98,6 +123,21 @@ pub struct Look {
     pub color: Option<String>,
     pub background: Option<String>,
     pub hide_title: bool,
+}
+
+impl Item {
+    /// What a gesture starts. Nothing: the item itself gets it.
+    pub fn extras_for(&self, gesture: Gesture) -> impl Iterator<Item = &Item> {
+        let extras = self.extras.iter();
+        extras
+            .filter(move |extra| extra.when == gesture)
+            .map(|extra| &extra.item)
+    }
+
+    /// This one and its extras.
+    pub fn with_extras(&self) -> impl Iterator<Item = &Item> {
+        std::iter::once(self).chain(self.extras.iter().map(|extra| &extra.item))
+    }
 }
 
 impl Page {
@@ -130,9 +170,37 @@ impl Page {
             })
     }
 
+    /// Everything on the page, without the extras.
     pub fn items(&self) -> impl Iterator<Item = &Item> {
         let widgets = self.strip.iter().map(|widget| &widget.item);
         self.keys.values().chain(self.dials.values()).chain(widgets)
+    }
+
+    pub fn items_mut(&mut self) -> impl Iterator<Item = &mut Item> {
+        let widgets = self.strip.iter_mut().map(|widget| &mut widget.item);
+        self.keys
+            .values_mut()
+            .chain(self.dials.values_mut())
+            .chain(widgets)
+    }
+
+    /// Finds an item or an extra.
+    pub fn find(&self, id: &str) -> Option<&Item> {
+        let mut items = self.items().flat_map(Item::with_extras);
+        items.find(|item| item.id == id)
+    }
+
+    pub fn find_mut(&mut self, id: &str) -> Option<&mut Item> {
+        for item in self.items_mut() {
+            if item.id == id {
+                return Some(item);
+            }
+            let mut extras = item.extras.iter_mut().map(|extra| &mut extra.item);
+            if let Some(extra) = extras.find(|extra| extra.id == id) {
+                return Some(extra);
+            }
+        }
+        None
     }
 }
 
@@ -146,6 +214,7 @@ mod tests {
             action: "builtin/clock".into(),
             settings: Value::Null,
             look: Look::default(),
+            extras: Vec::new(),
         }
     }
 
@@ -179,6 +248,23 @@ mod tests {
         assert!(page.widget_at(199).is_none());
         assert_eq!(page.widget_at(799).unwrap().item.id, "wide");
         assert!(page.widget_at(800).is_none());
+    }
+
+    #[test]
+    fn extras_are_saved_and_found() {
+        let mut page = page();
+        page.strip[0].item.extras.push(Extra {
+            when: Gesture::Turn,
+            item: item("extra"),
+        });
+        let text = serde_json::to_string(&page).unwrap();
+        assert!(text.contains(r#""when":"turn""#), "{text}");
+        let mut again: Page = serde_json::from_str(&text).unwrap();
+        assert_eq!(again, page);
+        again.find_mut("extra").unwrap().action = "test/new".into();
+        assert_eq!(again.find("extra").unwrap().action, "test/new");
+        assert_eq!(again.strip[0].item.extras_for(Gesture::Press).count(), 0);
+        assert_eq!(again.items().count(), 3);
     }
 
     #[test]
