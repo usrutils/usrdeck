@@ -17,6 +17,7 @@
 #   ~/.local/share/fish/vendor_completions.d/usrdeckctl.fish
 #   ~/.local/share/zsh/site-functions/_usrdeckctl
 #   ~/.local/lib/udev/rules.d/70-usrdeck.rules
+#   ~/.local/share/usrutils/usrdeck/backups, a copy of your settings before an update
 # And only if you say yes, with sudo:
 #   /etc/udev/rules.d/70-usrdeck.rules
 #
@@ -441,6 +442,27 @@ for program in usrdeck usrdeckd usrdeckctl; do
 	"$new/bin/$program" --version >/dev/null ||
 		die "$program does not start here, so nothing was installed" "The message above names what is missing."
 done
+
+# A newer version may write files that this one cannot read, so keep them as they are now.
+settings=${XDG_CONFIG_HOME:-$HOME/.config}
+backups=${XDG_DATA_HOME:-$HOME/.local/share}/usrutils/usrdeck/backups
+if [ -d "$settings/usrutils/usrdeck" ]; then
+	backup=$backups/settings-$(date +%Y-%m-%d-%H%M%S).tar.gz
+	# -h, because the folder can be a link into a collection of dotfiles.
+	if ! { (umask 077 && mkdir -p -- "$backups" &&
+		tar -chzf "$backup.new" -C "$settings" usrutils/usrdeck) &&
+		tar -tzf "$backup.new" >/dev/null && mv -- "$backup.new" "$backup"; }; then
+		rm -f -- "$backup.new"
+		die "your settings cannot be copied to $(short "$backups"), so nothing was installed"
+	fi
+	ok "Saved a copy of your profiles and settings: $(short "$backup")"
+	# The names sort by date. Only the 10 newest stay.
+	set -- "$backups"/settings-[0-9]*.tar.gz
+	while [ $# -gt 10 ]; do
+		rm -f -- "$1"
+		shift
+	done
+fi
 
 mkdir -p -- "$bin" "$apps" "$icons/scalable/apps" "$units" "$rules"
 for program in usrdeck usrdeckd usrdeckctl usrdeck-web; do

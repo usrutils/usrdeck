@@ -17,6 +17,12 @@ curl -fsSL https://github.com/usrutils/usrdeck/raw/main/packaging/install.sh | s
 
 Run it again to update. A daemon that systemd started is restarted then.
 
+Before an update, the script saves a copy of your profiles and settings in `~/.local/share/usrutils/usrdeck/backups` and keeps the 10 newest. If that does not work, it installs nothing. To go back to a copy, quit usrdeck, move `~/.config/usrutils/usrdeck` out of the way and unpack the file:
+
+```sh
+tar -xzf ~/.local/share/usrutils/usrdeck/backups/settings-DATE.tar.gz -C ~/.config
+```
+
 One step needs root: the udev rule that lets you use the deck. The script shows the commands, says what the rule allows and asks before it runs them with `sudo`. If you say no, or if there is no terminal to ask in, it changes nothing as root, and you can run the commands later. If usrdeck does not find the deck afterwards, plug it in again, or log out and in.
 
 At the end, the script also says if `~/.local/bin` is not in your PATH, and if another program has the deck right now. It does not stop that program.
