@@ -7,10 +7,10 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use usrdeck_core::model::{FORMAT, Item, Profile};
+use usrdeck_core::model::{FORMAT, Profile};
 
 use crate::pictures::{self, Pictures};
-use crate::{Imported, Report, new_id, write_file};
+use crate::{Imported, Report, items, new_id, write_file};
 
 const VERSION: u32 = 1;
 
@@ -19,16 +19,6 @@ struct File {
     /// Goes up when old files need a conversion.
     usrdeck: u32,
     profile: Profile,
-}
-
-fn items(profile: &mut Profile) -> impl Iterator<Item = &mut Item> {
-    profile.pages.iter_mut().flat_map(|page| {
-        let widgets = page.strip.iter_mut().map(|widget| &mut widget.item);
-        page.keys
-            .values_mut()
-            .chain(page.dials.values_mut())
-            .chain(widgets)
-    })
 }
 
 pub fn read(value: Value, pictures: &mut Pictures) -> Result<Imported, String> {
@@ -55,7 +45,7 @@ pub fn read(value: Value, pictures: &mut Pictures) -> Result<Imported, String> {
         });
     }
     profile.id = new_id();
-    for item in items(&mut profile) {
+    for item in items(&mut profile.pages) {
         item.id = new_id();
         let Some(icon) = item.look.icon.take() else {
             continue;
@@ -79,7 +69,7 @@ pub fn read(value: Value, pictures: &mut Pictures) -> Result<Imported, String> {
 pub fn write(profile: &Profile, path: &Path) -> Result<Report, String> {
     let mut profile = profile.clone();
     let mut notes = Vec::new();
-    for item in items(&mut profile) {
+    for item in items(&mut profile.pages) {
         let picture = item.look.icon.as_deref().and_then(pictures::load);
         match picture {
             None => {}

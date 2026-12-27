@@ -464,8 +464,9 @@ impl PageWriter<'_> {
             "TitleAlignment": "bottom",
             "TitleColor": look.color.as_deref().unwrap_or("#ffffff"),
         });
-        if let Some(title) = &look.title {
-            state["Title"] = title.as_str().into();
+        let title = known::title(item).filter(|title| !title.is_empty());
+        if let Some(title) = title {
+            state["Title"] = title.into();
         }
         if look.background.is_some() {
             self.notes.push("Background colors are left out.".into());
@@ -490,7 +491,7 @@ impl PageWriter<'_> {
         let name = action.rsplit('.').next().unwrap_or(&action).to_owned();
         let mut value = json!({
             "ActionID": Uuid::new_v4().to_string(),
-            "LinkedTitle": look.title.is_none(),
+            "LinkedTitle": title.is_none(),
             "Name": name,
             "Plugin": { "Name": plugin, "UUID": plugin, "Version": "1.0" },
             "Resources": null,

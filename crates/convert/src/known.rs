@@ -2,25 +2,359 @@
 // SPDX-License-Identifier: EUPL-1.2
 
 //! Actions that mean the same in usrdeck and elsewhere.
+//!
+//! Only settings that fit exactly are taken over. Everything else keeps its id, so that it can go
+//! back to where it came from without a loss.
 
-use serde_json::Value;
-use usrdeck_core::model::Item;
+use std::collections::HashMap;
+
+use serde_json::{Value, json};
+use usrdeck_core::model::{Item, Profile};
 use uuid::Uuid;
 
-pub const OPENDECK_PLUGIN: &str = "com.amansprojects.starterpack";
+use crate::items;
 
-pub fn from_elgato(_id: &str, _settings: &Value) -> Option<(String, Value)> {
-    None
+pub const OPENDECK_PLUGIN: &str = "com.amansprojects.starterpack";
+const OPENDECK_RUN: &str = "com.amansprojects.starterpack.runcommand";
+
+const ELGATO_WEBSITE: &str = "com.elgato.streamdeck.system.website";
+const ELGATO_OPEN: &str = "com.elgato.streamdeck.system.open";
+const ELGATO_TEXT: &str = "com.elgato.streamdeck.system.text";
+const ELGATO_HOTKEY: &str = "com.elgato.streamdeck.system.hotkey";
+const ELGATO_FOLDER: &str = "com.elgato.streamdeck.profile.openchild";
+const ELGATO_BACK: &str = "com.elgato.streamdeck.profile.backtoparent";
+const ELGATO_PAGES: &str = "com.elgato.streamdeck.page";
+const ELGATO_NEXT: &str = "com.elgato.streamdeck.page.next";
+const ELGATO_PREVIOUS: &str = "com.elgato.streamdeck.page.previous";
+
+/// Stands for the page that opens this one, until `link_pages` knows all of them.
+const PARENT: &str = "parent";
+
+/// The code of an entry without a key, in Qt and in Windows.
+const NO_KEY: (u32, i64) = (0x01ff_ffff, -1);
+/// Our name, the code of Qt and the code of Windows.
+const KEYS: [(&str, u32, i64); 18] = [
+    ("escape", 0x0100_0000, 27),
+    ("tab", 0x0100_0001, 9),
+    ("backspace", 0x0100_0003, 8),
+    ("enter", 0x0100_0004, 13),
+    ("insert", 0x0100_0006, 45),
+    ("delete", 0x0100_0007, 46),
+    ("pause", 0x0100_0008, 19),
+    ("print", 0x0100_0009, 44),
+    ("home", 0x0100_0010, 36),
+    ("end", 0x0100_0011, 35),
+    ("left", 0x0100_0012, 37),
+    ("up", 0x0100_0013, 38),
+    ("right", 0x0100_0014, 39),
+    ("down", 0x0100_0015, 40),
+    ("pageup", 0x0100_0016, 33),
+    ("pagedown", 0x0100_0017, 34),
+    ("space", 0x20, 32),
+    ("menu", 0x0100_0055, 93),
+];
+const QT_F1: u32 = 0x0100_0030;
+const WINDOWS_F1: i64 = 112;
+
+pub fn from_elgato(id: &str, settings: &Value) -> Option<(String, Value)> {
+    let (action, settings) = match id {
+        // Without the browser it only sends a request.
+        ELGATO_WEBSITE if settings["openInBrowser"] != false => (
+            "open",
+            json!({ "target": settings["path"].as_str().filter(|path| path.contains("://"))? }),
+        ),
+        // Paths of Windows are no use here.
+        ELGATO_OPEN => (
+            "open",
+            json!({ "target": settings["path"].as_str().filter(|path| path.starts_with('/'))? }),
+        ),
+        ELGATO_TEXT => (
+            "text",
+            json!({
+                "text": settings["pastedText"].as_str()?,
+                "enter": settings["isSendingEnter"].as_bool()?,
+            }),
+        ),
+        ELGATO_HOTKEY => ("hotkey", json!({ "keys": shortcut(settings)? })),
+        ELGATO_FOLDER => {
+            let page = settings["ProfileUUID"].as_str()?.to_ascii_lowercase();
+            ("page", json!({ "to": page }))
+        }
+        ELGATO_BACK => ("page", json!({ "to": PARENT })),
+        ELGATO_NEXT => ("page", json!({ "to": "next" })),
+        ELGATO_PREVIOUS => ("page", json!({ "to": "previous" })),
+        _ => return None,
+    };
+    Some((format!("builtin/{action}"), settings))
 }
-pub fn from_opendeck(_id: &str, _settings: &Value) -> Option<(String, Value)> {
-    None
+
+pub fn from_opendeck(id: &str, settings: &Value) -> Option<(String, Value)> {
+    let settings = settings.as_object().filter(|_| id == OPENDECK_RUN)?;
+    // Commands for the release and for turning, output into files and output on the key.
+    let has_more = settings.iter().any(|(key, value)| {
+        key != "down" && value.as_str().is_none_or(|text| !text.is_empty()) && value != false
+    });
+    let command = settings.get("down")?.as_str()?;
+    (!has_more).then(|| ("builtin/run".into(), json!({ "command": command })))
 }
+
+/// The plugin, the action and its settings.
 pub fn to_elgato(
-    _item: &Item,
-    _page: &impl Fn(&str) -> Uuid,
+    item: &Item,
+    page: &impl Fn(&str) -> Uuid,
 ) -> Option<(&'static str, &'static str, Value)> {
-    None
+    let settings = &item.settings;
+    let text = |key: &str| settings[key].as_str().unwrap_or_default();
+    Some(match item.action.strip_prefix("builtin/")? {
+        "open" if text("target").contains("://") => (
+            ELGATO_WEBSITE,
+            ELGATO_WEBSITE,
+            json!({ "openInBrowser": true, "path": text("target") }),
+        ),
+        "open" if text("target").starts_with('/') => {
+            (ELGATO_OPEN, ELGATO_OPEN, json!({ "path": text("target") }))
+        }
+        "text" => (
+            ELGATO_TEXT,
+            ELGATO_TEXT,
+            json!({
+                "isSendingEnter": settings["enter"] == true,
+                "isTypingMode": true,
+                "pastedText": text("text"),
+            }),
+        ),
+        "hotkey" if text("left").is_empty() && text("right").is_empty() => {
+            (ELGATO_HOTKEY, ELGATO_HOTKEY, hotkey(text("keys"))?)
+        }
+        "page" => match text("to") {
+            "" | "next" => (ELGATO_PAGES, ELGATO_NEXT, json!({})),
+            "previous" => (ELGATO_PAGES, ELGATO_PREVIOUS, json!({})),
+            id => (
+                ELGATO_FOLDER,
+                ELGATO_FOLDER,
+                json!({ "ProfileUUID": page(id).to_string() }),
+            ),
+        },
+        _ => return None,
+    })
 }
-pub fn to_opendeck(_item: &Item) -> Option<(&'static str, Value)> {
-    None
+
+pub fn to_opendeck(item: &Item) -> Option<(&'static str, Value)> {
+    let settings = &item.settings;
+    let has_folder = settings["folder"]
+        .as_str()
+        .is_some_and(|folder| !folder.is_empty());
+    if item.action != "builtin/run" || has_folder || settings["report"] == true {
+        return None;
+    }
+    let down = settings["command"].as_str()?;
+    let settings = json!({ "down": down, "up": "", "rotate": "", "file": "", "show": false });
+    Some((OPENDECK_RUN, settings))
+}
+
+/// Our actions can have a name in their settings. Elsewhere that is the title.
+pub fn title(item: &Item) -> Option<&str> {
+    let name = || item.settings["name"].as_str().filter(|_| is_own(item));
+    item.look.title.as_deref().or_else(name)
+}
+
+fn is_own(item: &Item) -> bool {
+    item.action.starts_with("builtin/")
+}
+
+fn shortcut(settings: &Value) -> Option<String> {
+    let mut used = settings["Hotkeys"].as_array()?.iter().filter(|entry| {
+        entry["QTKeyCode"] != NO_KEY.0 && entry["VKeyCode"] != NO_KEY.1 && entry.is_object()
+    });
+    let (Some(entry), None) = (used.next(), used.next()) else {
+        return None;
+    };
+    let code = u32::try_from(entry["QTKeyCode"].as_u64()?).ok()?;
+    let key = match code {
+        0x30..=0x39 | 0x41..=0x5a => char::from_u32(code)?.to_ascii_lowercase().to_string(),
+        QT_F1..=0x0100_0047 => format!("f{}", code - QT_F1 + 1),
+        _ => KEYS.iter().find(|key| key.1 == code)?.0.to_string(),
+    };
+    let mut keys: Vec<&str> = [
+        ("KeyCtrl", "ctrl"),
+        ("KeyShift", "shift"),
+        ("KeyOption", "alt"),
+        ("KeyCmd", "super"),
+    ]
+    .into_iter()
+    .filter(|(name, _)| entry[*name] == true)
+    .map(|(_, name)| name)
+    .collect();
+    keys.push(&key);
+    Some(keys.join("+"))
+}
+
+fn hotkey(keys: &str) -> Option<Value> {
+    let (mut shift, mut ctrl, mut alt, mut cmd) = (false, false, false, false);
+    let mut key = None;
+    for name in keys.split('+').map(|name| name.trim().to_lowercase()) {
+        match name.as_str() {
+            "ctrl" | "control" => ctrl = true,
+            "shift" => shift = true,
+            "alt" => alt = true,
+            "super" | "meta" | "cmd" | "win" | "platform" => cmd = true,
+            _ if key.is_some() => return None,
+            name => key = Some(codes(name)?),
+        }
+    }
+    let (qt, windows) = key?;
+    let modifiers = [(shift, 1), (ctrl, 2), (alt, 4), (cmd, 8)];
+    let modifiers: u32 = modifiers.iter().filter(|(on, _)| *on).map(|(_, n)| n).sum();
+    let entry = |(qt, windows): (u32, i64), native: i64| {
+        let used = windows != NO_KEY.1;
+        json!({
+            "KeyCmd": used && cmd,
+            "KeyCtrl": used && ctrl,
+            "KeyModifiers": if used { modifiers } else { 0 },
+            "KeyOption": used && alt,
+            "KeyShift": used && shift,
+            "NativeCode": native,
+            "QTKeyCode": qt,
+            "VKeyCode": windows,
+        })
+    };
+    let empty = entry(NO_KEY, 146);
+    Some(json!({
+        "Coalesce": true,
+        "Hotkeys": [entry((qt, windows), windows), empty, empty, empty],
+    }))
+}
+
+fn codes(name: &str) -> Option<(u32, i64)> {
+    let mut letters = name.chars();
+    if let (Some(letter), None) = (letters.next(), letters.next()) {
+        let code = u32::from(letter.to_ascii_uppercase());
+        return letter.is_ascii_alphanumeric().then(|| (code, code.into()));
+    }
+    let number = name.strip_prefix('f').and_then(|rest| rest.parse().ok());
+    if let Some(number @ 1..=24) = number {
+        return Some((QT_F1 + number - 1, WINDOWS_F1 + i64::from(number) - 1));
+    }
+    let name = match name {
+        "return" => "enter",
+        "esc" => "escape",
+        "del" => "delete",
+        "printscreen" => "print",
+        name => name,
+    };
+    let key = KEYS.iter().find(|key| key.0 == name)?;
+    Some((key.1, key.2))
+}
+
+/// Gives the pages new ids, because the same profile can be there already, and corrects the
+/// actions that open them.
+pub fn link_pages(profile: &mut Profile) {
+    let ids: HashMap<String, String> = profile
+        .pages
+        .iter()
+        .map(|page| (page.id.clone(), crate::new_id()))
+        .collect();
+    let mut parents: HashMap<String, String> = HashMap::new();
+    for page in &profile.pages {
+        for item in page.items().filter(|item| item.action == "builtin/page") {
+            let to = item.settings["to"].as_str().unwrap_or_default();
+            if to != page.id && ids.contains_key(to) {
+                parents
+                    .entry(to.to_owned())
+                    .or_insert_with(|| page.id.clone());
+            }
+        }
+    }
+    let first = profile.pages.first().map(|page| page.id.clone());
+    for page in &mut profile.pages {
+        let parent = parents.get(&page.id).or(first.as_ref()).cloned();
+        for item in items(std::slice::from_mut(page)) {
+            let is_multi = item.action == "builtin/multi";
+            if item.action != "builtin/page" && !is_multi {
+                continue;
+            }
+            let Some(settings) = item.settings.as_object_mut() else {
+                continue;
+            };
+            let pages: Vec<String> = if is_multi {
+                let steps = settings.iter().filter(|(_, value)| *value == "page");
+                let steps = steps.filter_map(|(key, _)| key.strip_prefix("do"));
+                steps.map(|step| format!("with{step}")).collect()
+            } else {
+                vec!["to".into()]
+            };
+            for key in pages {
+                let Some(Value::String(to)) = settings.get_mut(&key) else {
+                    continue;
+                };
+                if to == PARENT
+                    && let Some(parent) = &parent
+                {
+                    to.clone_from(parent);
+                }
+                if let Some(id) = ids.get(to.trim()) {
+                    to.clone_from(id);
+                }
+            }
+        }
+        if let Some(id) = ids.get(&page.id) {
+            page.id.clone_from(id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(action: &str, settings: Value) -> Item {
+        Item {
+            id: "1".into(),
+            action: format!("builtin/{action}"),
+            settings,
+            look: Default::default(),
+        }
+    }
+
+    #[test]
+    fn known_actions_come_back_the_same() {
+        let page = |id: &str| Uuid::parse_str(id).unwrap();
+        let id = "9478e015-4a88-4b07-8d44-f57ab28ea25d";
+        for (action, settings) in [
+            ("open", json!({"target": "https://example.org/a?b=c"})),
+            ("open", json!({"target": "/srv/music"})),
+            ("text", json!({"text": "Hello ", "enter": true})),
+            ("hotkey", json!({"keys": "ctrl+shift+alt+super+m"})),
+            ("hotkey", json!({"keys": "f13"})),
+            ("hotkey", json!({"keys": "alt+pagedown"})),
+            ("page", json!({"to": "next"})),
+            ("page", json!({"to": "previous"})),
+            ("page", json!({"to": id})),
+        ] {
+            let (_, there, theirs) = to_elgato(&item(action, settings.clone()), &page).unwrap();
+            let back = from_elgato(there, &theirs).unwrap();
+            assert_eq!(back, (format!("builtin/{action}"), settings));
+        }
+        let command = json!({"command": "notify-send hi"});
+        let (there, theirs) = to_opendeck(&item("run", command.clone())).unwrap();
+        let back = from_opendeck(there, &theirs).unwrap();
+        assert_eq!(back, ("builtin/run".into(), command));
+    }
+
+    #[test]
+    fn what_does_not_fit_stays_foreign() {
+        let run = |settings| from_opendeck(OPENDECK_RUN, &settings);
+        assert!(run(json!({"down": "a", "up": "b", "show": false})).is_none());
+        assert!(run(json!({"down": "a", "show": true})).is_none());
+        assert!(from_elgato(ELGATO_OPEN, &json!({"path": "C:\\a.exe"})).is_none());
+        let request = json!({"path": "https://example.org", "openInBrowser": false});
+        assert!(from_elgato(ELGATO_WEBSITE, &request).is_none());
+        assert!(from_elgato(ELGATO_HOTKEY, &json!({"Hotkeys": []})).is_none());
+        let page = |_: &str| Uuid::nil();
+        for keys in ["", "ctrl", "a+b", "ctrl++", "f25"] {
+            assert!(to_elgato(&item("hotkey", json!({"keys": keys})), &page).is_none());
+        }
+        let dial = json!({"keys": "a", "left": "b"});
+        assert!(to_elgato(&item("hotkey", dial), &page).is_none());
+    }
 }

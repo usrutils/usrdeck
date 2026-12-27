@@ -234,7 +234,7 @@ fn slot(item: &Item, at: usize, controller: &str, notes: &mut Vec<String>) -> Va
             "stroke_size": 3,
         })
     };
-    let title = look.title.as_deref().unwrap_or_default();
+    let title = known::title(item).unwrap_or_default();
     json!({
         "action": {
             "name": action.rsplit('.').next().unwrap_or(&action),

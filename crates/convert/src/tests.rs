@@ -98,6 +98,9 @@ fn profile(place: &Place) -> Profile {
 fn comparable(profile: &Profile) -> Value {
     let mut value = serde_json::to_value(profile).unwrap();
     value["id"] = Value::Null;
+    for page in value["pages"].as_array_mut().unwrap() {
+        page["id"] = Value::Null;
+    }
     fn clean(value: &mut Value) {
         match value {
             Value::Object(object) => {
@@ -136,7 +139,6 @@ fn every_format_survives_a_round_trip() {
             // A page has no name there.
             for value in [&mut expected, &mut found] {
                 value["pages"][0]["name"] = Value::Null;
-                value["pages"][0]["id"] = Value::Null;
             }
         }
         assert_eq!(found, expected, "{format:?}");
@@ -251,7 +253,8 @@ fn elgato_files(page: &Value) -> Vec<(String, Vec<u8>)> {
     let manifest = json!({"Device": {"Model": "20GAA9901"}, "Name": "Studio", "Version": "3.0",
         "Pages": {"Current": first, "Default": first, "Pages": [first]}});
     let child = json!({"Controllers": [{"Type": "Keypad", "Actions": {
-        "0,0": {"UUID": "com.example.a.b", "Settings": null, "States": [{}]}}}]});
+        "0,0": {"UUID": "com.example.a.b", "Settings": null, "States": [{}]},
+        "1,0": {"UUID": "com.elgato.streamdeck.profile.backtoparent", "Settings": {}}}}]});
     let page_path = |id: &str| format!("{root}/Profiles/{}", id.to_uppercase());
     vec![
         (format!("{root}/manifest.json"), manifest.to_string().into()),
@@ -285,13 +288,20 @@ fn reads_elgato_pages_folders_and_steps() {
             "1,2": {"UUID": "com.example.a.b", "Plugin": {"UUID": "com.example.a"}, "Name": "Both",
                 "Settings": {"n": 1}, "State": 0, "Actions": steps,
                 "States": [{"Title": "Hi", "Image": "Images/A.png", "ShowTitle": false}]},
+            "0,0": {"UUID": "com.elgato.streamdeck.profile.openchild",
+                "Settings": {"ProfileUUID": "CCCCCCCC-0000-4000-8000-000000000002"}},
             "x": {"UUID": "com.example.a.b"}}},
         {"Type": "Encoder", "Actions": null}]});
     let after = place.import(&zip_of(&place, &elgato_files(&page))).unwrap();
     let profile = &after.profiles[0];
     assert_eq!(profile.name, "Studio");
     assert_eq!(profile.pages.len(), 2);
-    let key = &profile.pages[0].keys[&11];
+    let [main, folder] = &profile.pages[..] else {
+        panic!("{:?}", profile.pages);
+    };
+    assert_eq!(main.keys[&0].settings["to"], folder.id);
+    assert_eq!(folder.keys[&1].settings["to"], main.id);
+    let key = &main.keys[&11];
     assert_eq!(key.action, "com.example.a/com.example.a.b");
     assert!(key.look.hide_title && key.look.icon.is_some());
     // Unknown place, steps and another deck.
