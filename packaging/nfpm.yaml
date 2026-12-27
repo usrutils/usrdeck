@@ -60,7 +60,7 @@ contents:
 overrides:
   deb:
     depends:
-      - libc6 (>= 2.35)
+      - libc6 (>= 2.39)
       - libgcc-s1
       - libudev1
       - libvulkan1
@@ -81,7 +81,7 @@ overrides:
   rpm:
     # The names of the libraries are the same on Fedora and openSUSE, those of the packages differ.
     depends:
-      - glibc >= 2.35
+      - glibc >= 2.39
       - libgcc_s.so.1()(64bit)
       - libudev.so.1()(64bit)
       - libvulkan.so.1()(64bit)

@@ -51,8 +51,6 @@
             webkitgtk_6_0
           ];
 
-          env.USRDECK_COMMIT = self.shortRev or "";
-
           # GitHub runs them for every commit.
           doCheck = false;
 

@@ -59,14 +59,14 @@ jobs:
     if: ${{ !cancelled() && needs.version.result != 'failure' }}
     strategy:
       matrix:
-        # The oldest Ubuntu of GitHub: programs built here need glibc 2.35 or newer. GitHub removes
-        # it on 17 April 2027. ubuntu-24.04 means glibc 2.39: then change GLIBC in
-        # packaging/install.sh, packaging/nfpm.yaml and packaging/release-notes.md too.
+        # The oldest Ubuntu with GTK 4.12, which usrdeck-web needs. Programs built here need glibc
+        # 2.39 or newer. After a change of the system, change GLIBC in packaging/install.sh,
+        # packaging/nfpm.yaml, packaging/release-notes.md and docs/guide/install.md too.
         include:
           - arch: x86_64
-            os: ubuntu-22.04
+            os: ubuntu-24.04
           - arch: aarch64
-            os: ubuntu-22.04-arm
+            os: ubuntu-24.04-arm
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:

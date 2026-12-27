@@ -44,22 +44,16 @@ Code that has proven itself can get more letters and then keeps its number: 13.1
 
 usrdeck starts with `1-r`.
 
-## The exact build
+## In bug reports
 
-`usrdeck --version` and Settings > About also show the commit it was built from:
-
-```
-13.1-rwx@a1b2c3d
-```
-
-Please copy this into bug reports.
+`usrdeck --version` writes the version of the program, and Settings > About shows it too. Please copy it into bug reports.
 
 ## Where it is written
 
 | Place | Form | Why |
 |---|---|---|
-| Program, Git tags, downloads | `13.1-rwx` | |
+| Git tags, downloads | `13.1-rwx` | |
 | Packages for pacman, apt and dnf | `13.1rwx` | A hyphen has another meaning there |
-| `Cargo.toml` | `13.1.0-rwx` | Cargo needs three numbers. The last one is always 0 |
+| `Cargo.toml`, `--version` | `13.1.0-rwx` | Cargo needs three numbers. The last one is always 0 |
 
 All three forms sort in the right order: first by number, then `r`, `rw`, `rwx`.

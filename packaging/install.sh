@@ -24,7 +24,7 @@ REPO=usrutils/usrdeck
 ID=org.usrutils.usrdeck
 RULE=70-usrdeck.rules
 # The programs are built on Ubuntu 22.04.
-GLIBC=2.35
+GLIBC=2.39
 # For tests with another server.
 API=${USRDECK_INSTALL_API:-https://api.github.com/repos/$REPO/releases?per_page=100}
 DOWNLOAD=${USRDECK_INSTALL_DOWNLOAD:-https://github.com/$REPO/releases/download}

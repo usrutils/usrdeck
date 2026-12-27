@@ -82,8 +82,4 @@ The .deb and .rpm do not come from a repository, so apt and dnf do not update th
 
 No package starts `usrdeckd` by itself. Everybody does that once with `systemctl --user enable --now usrdeckd`.
 
-The programs need glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 or later.
-
-## Dates to know
-
-GitHub removes the Ubuntu 22.04 runners on 17 April 2027. Then the release workflow has to build on 24.04, and the programs need glibc 2.39. A comment in `.github/workflows/release.yml` lists the places to change.
+The programs need glibc 2.39 or newer: Ubuntu 24.04, Debian 13, Fedora 40 or later. That comes from the Ubuntu that the release workflow builds on. It is the oldest one of GitHub with GTK 4.12, which `usrdeck-web` needs.

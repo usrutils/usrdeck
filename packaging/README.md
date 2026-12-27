@@ -24,7 +24,7 @@
 | Building | Rust, and what `linux/build-packages.sh` lists for Ubuntu |
 | `usrdeck` | libxcb, libxkbcommon, Vulkan or OpenGL |
 | `usrdeckd` | libudev |
-| `usrdeck-web` | WebKitGTK for GTK 4 (`webkitgtk-6.0`), version 2.40 or newer. Optional: only HTML widgets and the settings pages of plugins use it |
+| `usrdeck-web` | WebKitGTK for GTK 4 (`webkitgtk-6.0`), and GTK 4.12 or newer. Optional: only HTML widgets and the settings pages of plugins use it |
 
 ## Versions
 

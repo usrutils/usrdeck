@@ -18,7 +18,7 @@ This installs the `.tar.gz` for your user:
 curl -fsSL https://github.com/usrutils/usrdeck/raw/main/packaging/install.sh | sh
 ```
 
-usrdeck needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36). [What to do after installing](https://deck.usrutils.org/guide/install/).
+usrdeck needs glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40). [What to do after installing](https://deck.usrutils.org/guide/install/).
 
 `SHA256SUMS` has the checksum of every file. [What the letters in the version mean](https://github.com/usrutils/usrdeck/blob/main/docs/versions.md).
 

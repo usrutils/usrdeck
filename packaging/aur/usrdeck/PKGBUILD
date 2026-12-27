@@ -52,10 +52,6 @@ prepare() {
 }
 
 build() {
-	# Git leaves the commit in the archive, and usrdeck shows it.
-	local commit
-	commit=$(gzip -dc "usrdeck-$_version-source.tar.gz" | git get-tar-commit-id)
-	export USRDECK_COMMIT=${commit:0:7}
 	cd "usrdeck-$_version"
 	export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
 	cargo build --frozen --release --workspace
