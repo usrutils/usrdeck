@@ -5,5 +5,5 @@ body {
   place-items: center;
   background: black;
   color: white;
-  font: bold 30px sans-serif;
+  font: bold min(22vw, 44px) sans-serif;
 }
