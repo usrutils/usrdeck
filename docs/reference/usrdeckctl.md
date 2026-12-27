@@ -176,6 +176,7 @@ Conditions and the items under them are changed in the window. `item` commands s
 | `settings list` | [All settings](settings.md) of the daemon with their values |
 | `settings get NAME`, `settings set NAME VALUE`, `settings reset NAME` | |
 | `show-time` | [Announce the time](../guide/clock.md#time-signal) now, to see how it looks |
+| `standby on`, `standby off`, `standby` | Darken the deck now, wake it, or ask whether it is in [standby](../guide/decks.md#standby) |
 | `statistics show [YEAR]` | How the deck was used |
 | `statistics delete` | Delete the statistics of all years |
 | `watch` | Print what happens until ++ctrl+c++ |
@@ -190,6 +191,7 @@ usrdeckctl settings set slow_rate 10
 usrdeckctl settings set time_signal quarter
 usrdeckctl settings set key_effect ripple
 usrdeckctl settings set dial_effect glow
+usrdeckctl settings set standby.on on
 ```
 
 ### Plugins and code

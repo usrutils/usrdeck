@@ -44,6 +44,46 @@ On a Stream Deck +, one key takes about 5 ms and the whole strip about 30 ms. So
 
 **Fewer pictures when the computer is busy** goes down to 5 pictures a second while the processor is above a limit of 80 %. You can change both: 2, 5, 10, 15 or 20 pictures, and the limit. With 2, animations look like jumps. It starts after 3 seconds above the limit and ends after 5 seconds at more than 10 % below it. usrdeck only looks at the processor while this is on. Keys and dials react as before, but you can see the change on the deck a little later, at most half a second with 2 pictures.
 
+## Standby
+
+After some time without use, a deck can get dark and show only a clock, or nothing. Turn on **Standby** in the settings under Deck. At first it is off.
+
+| Setting | |
+|---|---|
+| After | 1 minute to 24 hours without use, at first 10 minutes |
+| Shows | A clock, black or another profile |
+| Brightness in standby | At first 15 %. A deck that is darker in normal use stays as it is |
+| Items work in standby | Only with another profile, see below |
+| Only for this deck | Gives this deck its own settings, at first a copy of the ones for all decks |
+
+**Start standby** shows at once how it looks, also while the switch is off.
+
+The clock is large on the touch strip. On a deck without a strip it is on the keys of a row in the middle. It moves a little every minute, so that no part of the screen always shows the same.
+
+Every key, dial or touch wakes the deck, and does nothing else that time. The profile, page, folder and brightness are the ones from before.
+
+Presses, turns and touches count as use, and so do a change in the window and a profile, page or slide that you change with the tray icon or `usrdeckctl`. Songs, slideshows and [conditions](conditions.md) do not. The standby waits while a timer rings, the deck flashes, or a menu or the bar of a timer is open. When a timer in the open profile ends, it wakes the deck.
+
+With **Another profile**, the deck shows the first page of a profile that you choose. **Make one with a clock** adds one to start with, which you can change like any other. If you turn on **Items work in standby**, its keys, dials and widgets do what they always do, and a touch on an empty place wakes the deck. A clock without an action counts as an empty place. Without a profile, or when it is deleted, the deck shows the clock.
+
+The window goes on showing the normal page, and you can edit it. A note above the deck says that it is in standby, and has a button to wake it. What only that page needs rests as on a page that is not open, unless the window is open. A new brightness during the standby is forgotten when the deck wakes. After a restart the deck is awake.
+
+The action **Standby** starts it with a key. In a terminal:
+
+```sh
+usrdeckctl standby on
+usrdeckctl settings set standby.on on
+usrdeckctl settings set standby.minutes 30
+usrdeckctl settings set standby.shows black
+```
+
+With several decks, each goes into standby on its own. In a terminal, the settings of one deck have its serial number in their names, which `usrdeckctl deck list` prints:
+
+```sh
+usrdeckctl settings set decks.AL12H1A00001.standby.minutes 60
+usrdeckctl settings reset decks.AL12H1A00001.standby
+```
+
 ## Fonts
 
 The settings have a font for everything and one for the deck, and an item can have its own. The one of the item comes first, then the one of the deck. A wide font is drawn a little smaller, so that texts fit as before.

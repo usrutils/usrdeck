@@ -35,7 +35,7 @@ You can drop a PNG, JPEG, WebP or SVG file from your file manager onto a key tha
 | Time | [Clock](clock.md), timer, stopwatch |
 | System | Run a command, open a program, file or address, several actions, system monitor |
 | Keyboard | Shortcut, text, media key |
-| Deck | Page, profile, brightness |
+| Deck | Page, profile, brightness, standby |
 | Sound | Volume of a device, volume of an app |
 | [Spotify](spotify.md) | Now playing, play, next, previous, shuffle, repeat, volume, cover |
 | [OpenXLR](openxlr.md) | Channel, mix, microphone gain, output, soundboard |

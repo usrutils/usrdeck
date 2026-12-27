@@ -177,7 +177,7 @@ Every message has a `type` and an `item`. An item is one action on one key, dial
 | `command` | `command` | Does something with the deck, see below |
 | `log` | `message` | Writes a line into the log |
 
-Commands are `{"name": "next-page"}`, `{"name": "previous-page"}`, `{"name": "page", "id": "…"}`, `{"name": "profile", "id": "…"}`, `{"name": "brightness", "value": 70}` and `{"name": "change-brightness", "by": -10}`.
+Commands are `{"name": "next-page"}`, `{"name": "previous-page"}`, `{"name": "page", "id": "…"}`, `{"name": "profile", "id": "…"}`, `{"name": "brightness", "value": 70}`, `{"name": "change-brightness", "by": -10}` and `{"name": "standby", "is_on": true}`.
 
 An item on a key also gets `dial-turn`, `dial-down` and `dial-up` when the user [links a dial](../guide/touch-strip.md#links) to it.
 
