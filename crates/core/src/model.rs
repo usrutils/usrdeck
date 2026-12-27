@@ -10,10 +10,11 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::block::{Block, Branch};
+use crate::effect::Effect;
 use crate::show::{Show, Slide};
 
 /// The format of the profile files. Goes up when old files need a conversion.
-pub const FORMAT: u32 = 3;
+pub const FORMAT: u32 = 4;
 
 /// What a deck has. Sizes are in pixels.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -198,6 +199,9 @@ pub struct Look {
     /// The family of the font. Without it the one of the deck, and then the one of the settings.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<String>,
+    /// When somebody presses, turns or touches it. Without it the one of the settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effect: Option<Effect>,
     pub hide_title: bool,
 }
 

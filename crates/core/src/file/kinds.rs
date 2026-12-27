@@ -14,7 +14,7 @@ use crate::{model, stats};
 /// Of the list of pictures, which is in SQLite and has it as `user_version`.
 pub const PICTURES: u32 = 1;
 
-pub const PROFILE: Kind = Kind::new(model::FORMAT, &[same, same, same]).with_own_format();
+pub const PROFILE: Kind = Kind::new(model::FORMAT, &[same, same, same, same]).with_own_format();
 /// `.usrdeckprofile`, a profile to pass on.
 pub const EXPORT: Kind = Kind::new(1, &[same]);
 /// One year.
@@ -84,6 +84,7 @@ fn several_decks(content: Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::effect::Effect;
     use crate::ipc::Settings;
     use crate::signal::TimeSignal;
     use serde::de::DeserializeOwned;
@@ -96,17 +97,19 @@ mod tests {
     #[test]
     fn profiles() {
         let profile: model::Profile = old(&PROFILE, "profile-0.json");
-        assert_eq!((profile.format, profile.name.as_str()), (3, "Games"));
+        assert_eq!((profile.format, profile.name.as_str()), (4, "Games"));
         assert_eq!(profile, old(&PROFILE, "profile-1.json"));
         let linked: model::Profile = old(&PROFILE, "profile-2.json");
         assert_eq!(linked.pages[0].keys[&0].links, [model::Link::Dial(2)]);
         assert_eq!(linked.pages[0].shows[0].time_of(1), Some(20));
-        let newest: model::Profile = old(&PROFILE, "profile-3.json");
-        let block = &newest.pages[0].blocks[0];
+        let blocks: model::Profile = old(&PROFILE, "profile-3.json");
+        let block = &blocks.pages[0].blocks[0];
         assert_eq!(block.choose(|test| Some(test.id == "t2")), Some(0));
         assert_eq!(block.otherwise(), Some(1));
-        let mut held = newest.pages[0].dials[&0].extras_for(model::Gesture::TurnPressed);
+        let mut held = blocks.pages[0].dials[&0].extras_for(model::Gesture::TurnPressed);
         assert_eq!(held.next().unwrap().id, "d2");
+        let newest: model::Profile = old(&PROFILE, "profile-4.json");
+        assert_eq!(newest.pages[0].keys[&0].look.effect, Some(Effect::Sparks));
         let text = PROFILE.to_text(&profile).unwrap();
         assert_eq!(text.matches("\"format\"").count(), 1);
         assert_eq!(PROFILE.parse(text.as_bytes()), Ok(profile));
@@ -141,6 +144,7 @@ mod tests {
         assert_eq!(settings, old(&SETTINGS, "settings-1.json"));
         let newest: Settings = old(&SETTINGS, "settings-2.json");
         assert_eq!(newest.time_signal, TimeSignal::HalfHour);
+        assert_eq!(newest.dial_effect, Effect::Glow);
         let text = SETTINGS.to_text(&settings).unwrap();
         assert_eq!(SETTINGS.parse(text.as_bytes()), Ok(settings));
     }

@@ -12,6 +12,7 @@ use crate::action::ActionInfo;
 use crate::api::Api;
 use crate::block::{BlockState, ConditionInfo};
 use crate::deck::{DeckSettings, DeckStatus};
+use crate::effect::Effect;
 use crate::grant::{CodeState, Permission, SubjectKind};
 use crate::model::{DeckInfo, Profile};
 use crate::provider::{Command, Line, Options};
@@ -212,6 +213,12 @@ pub struct Settings {
     /// Shows the time from shortly before each of these marks until shortly after it.
     pub time_signal: TimeSignal,
     pub time_signal_animation: DigitAnimation,
+    /// What a pressed key shows, if its item has no `Look::effect`.
+    pub key_effect: Effect,
+    /// The same for dials, on the strip above them, and for a finger on the strip.
+    pub dial_effect: Effect,
+    /// `#rrggbb`. None: the accent color of the item.
+    pub effect_color: Option<String>,
     /// By serial number, only of decks that have settings of their own.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub decks: BTreeMap<String, DeckSettings>,
@@ -236,6 +243,9 @@ impl Default for Settings {
             slow_rate: 5,
             time_signal: TimeSignal::default(),
             time_signal_animation: DigitAnimation::default(),
+            key_effect: Effect::default(),
+            dial_effect: Effect::default(),
+            effect_color: None,
             decks: BTreeMap::new(),
         }
     }
