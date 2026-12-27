@@ -111,6 +111,12 @@ pub enum FieldKind {
     Folder,
     /// A key combination, written like `ctrl+shift+m`.
     Shortcut,
+    /// Many lines of code, a string. An action with such a field is run only after the user
+    /// allowed what is in it, see `grant`.
+    Code {
+        /// `html`, `css` or `js`
+        language: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
