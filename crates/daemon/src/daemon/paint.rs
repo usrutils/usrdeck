@@ -11,27 +11,36 @@ const BUSY: Duration = Duration::from_millis(5);
 
 impl Daemon {
     /// When to wake up without an event.
-    pub(super) fn due(&self) -> Option<Instant> {
+    pub(super) fn due(&mut self) -> Option<Instant> {
         let mut due: Vec<Instant> = self.save_at.into_iter().collect();
-        for shown in self.shown.values() {
+        due.extend(self.stats.due());
+        due.extend(self.busy.due());
+        self.on_all(|daemon| due.extend(daemon.due_here()));
+        due.into_iter().min()
+    }
+
+    /// On the current deck.
+    fn due_here(&self) -> Option<Instant> {
+        let mut due = Vec::new();
+        for shown in self.desk.shown.values() {
             due.extend(shown.mark.map(|(_, end)| end));
             if shown.is_waiting() {
                 due.extend(shown.wait);
             }
         }
-        due.extend(self.shows.due());
-        due.extend(self.stats.due());
-        due.extend(self.menu.as_ref().and_then(OpenMenu::due));
-        if self.can_paint() || self.is_moving(Instant::now()) {
-            due.push(self.next_paint);
+        due.extend(self.desk.shows.due());
+        due.extend(self.desk.menu.as_ref().and_then(OpenMenu::due));
+        if self.can_paint() || self.is_moving() {
+            due.push(self.desk.next_paint);
         }
         due.into_iter().min()
     }
 
     fn can_paint(&self) -> bool {
-        !self.dirty_keys.is_empty()
+        !self.desk.dirty_keys.is_empty()
             || self.can_paint_strip()
             || self
+                .desk
                 .shown
                 .values()
                 .any(|shown| shown.is_outdated && !shown.is_waiting())
@@ -39,16 +48,32 @@ impl Daemon {
 
     /// The strip waits for all of its widgets.
     fn can_paint_strip(&self) -> bool {
-        self.is_strip_outdated
+        self.desk.is_strip_outdated
             && !self
+                .desk
                 .shown
                 .values()
                 .any(|shown| shown.slot.part() == Some(Part::Strip) && shown.is_waiting())
     }
 
     /// Something needs a new picture all the time.
-    fn is_moving(&self, now: Instant) -> bool {
-        self.shows.is_moving() || self.menu.as_ref().is_some_and(|menu| menu.is_moving(now))
+    fn is_moving(&self) -> bool {
+        self.desk.shows.is_moving() || self.desk.menu.as_ref().is_some_and(OpenMenu::is_moving)
+    }
+
+    /// The most pictures of a part in a second.
+    pub(super) fn rate(&self) -> u8 {
+        let wanted = self.settings.pictures_per_second;
+        if self.busy.is_slow() {
+            wanted.min(SLOW_RATE)
+        } else {
+            wanted
+        }
+    }
+
+    /// From one picture of a part to the next one.
+    pub(super) fn frame(&self) -> Duration {
+        Duration::from_secs(1) / u32::from(self.rate().max(1))
     }
 
     pub(super) fn do_what_is_due(&mut self) {
@@ -59,7 +84,12 @@ impl Daemon {
         if self.stats.due().is_some_and(|at| at <= now) {
             self.stats.write();
         }
-        for shown in self.shown.values_mut() {
+        self.busy.look(self.settings.busy_limit, now);
+        self.on_all(|daemon| daemon.do_what_is_due_here(now));
+    }
+
+    fn do_what_is_due_here(&mut self, now: Instant) {
+        for shown in self.desk.shown.values_mut() {
             if shown.mark.is_some_and(|(_, end)| end <= now) {
                 shown.mark = None;
                 shown.is_outdated = true;
@@ -70,13 +100,14 @@ impl Daemon {
         }
         self.do_what_is_due_for_shows(now);
         self.do_what_is_due_for_menu(now);
-        let is_moving = self.is_moving(now);
-        if (is_moving || self.can_paint()) && self.next_paint <= now {
-            if is_moving && self.screen.is_busy() {
+        let is_moving = self.is_moving();
+        if (is_moving || self.can_paint()) && self.desk.next_paint <= now {
+            let screen = self.desk.screen.as_ref();
+            if is_moving && screen.is_some_and(|screen| screen.is_busy()) {
                 // A slow deck gets fewer pictures of a movement, and none that is late.
-                self.next_paint = now + BUSY;
+                self.desk.next_paint = now + BUSY;
             } else {
-                self.next_paint = now + FRAME;
+                self.desk.next_paint = now + self.frame();
                 self.paint(now);
             }
         }
@@ -84,9 +115,9 @@ impl Daemon {
 
     pub(super) fn paint_all(&mut self) {
         let deck = self.layout_deck();
-        self.dirty_keys.extend(0..layout::keys(&deck));
-        self.is_strip_outdated = true;
-        for shown in self.shown.values_mut() {
+        self.desk.dirty_keys.extend(0..deck.keys());
+        self.desk.is_strip_outdated = true;
+        for shown in self.desk.shown.values_mut() {
             shown.is_outdated = true;
         }
     }
@@ -94,7 +125,10 @@ impl Daemon {
     fn paint(&mut self, now: Instant) {
         let deck = self.layout_deck();
         let accent = self.settings.accent.as_ref();
-        for shown in self.shown.values_mut() {
+        let own = self.settings.decks.get(&self.desk.id);
+        let font = own.and_then(|own| own.font.as_ref());
+        let font = font.or(self.settings.font.as_ref());
+        for shown in self.desk.shown.values_mut() {
             if !shown.is_outdated || shown.is_waiting() {
                 continue;
             }
@@ -102,43 +136,48 @@ impl Daemon {
             let Some(part) = shown.slot.part() else {
                 continue;
             };
-            shown.picture = Some(paint(self.painter.as_mut(), shown, accent));
+            shown.picture = Some(paint(self.painter.as_mut(), shown, accent, font));
             match part {
                 Part::Key(key) => {
-                    self.dirty_keys.insert(key);
+                    self.desk.dirty_keys.insert(key);
                 }
-                Part::Strip => self.is_strip_outdated = true,
+                Part::Strip => self.desk.is_strip_outdated = true,
             }
         }
 
-        if self.menu.as_ref().is_some_and(|menu| menu.is_moving(now)) {
-            self.is_strip_outdated = true;
+        if self.desk.menu.as_ref().is_some_and(OpenMenu::is_moving) {
+            self.desk.is_strip_outdated = true;
         }
-        let turns = self.shows.turns.values().filter(|turn| !turn.is_waiting());
+        let turns = self
+            .desk
+            .shows
+            .turns
+            .values()
+            .filter(|turn| !turn.is_waiting());
         for piece in turns.flat_map(|turn| &turn.area.pieces) {
             match piece.part {
                 Part::Key(key) => {
-                    self.dirty_keys.insert(key);
+                    self.desk.dirty_keys.insert(key);
                 }
-                Part::Strip => self.is_strip_outdated = true,
+                Part::Strip => self.desk.is_strip_outdated = true,
             }
         }
-        self.shows.turns.retain(|_, turn| !turn.is_over(now));
+        self.desk.shows.turns.retain(|_, turn| !turn.is_over(now));
 
         let mut strip = None;
         if self.can_paint_strip() {
-            self.is_strip_outdated = false;
+            self.desk.is_strip_outdated = false;
             strip = deck.strip.map(|_| self.strip(&deck));
         }
         let mut frames: Vec<(&Piece, RgbaImage)> = Vec::new();
-        for (id, turn) in &self.shows.turns {
+        for (id, turn) in &self.desk.shows.turns {
             let frame = turn.frame(&self.canvas(id, &turn.area, strip.as_ref()), now);
             let pieces = turn.area.pieces.iter();
             frames.extend(pieces.map(|piece| (piece, piece.cut(&frame))));
         }
 
         let mut new: Vec<(Part, RgbaImage)> = Vec::new();
-        for key in &self.dirty_keys {
+        for key in &self.desk.dirty_keys {
             let part = Part::Key(*key);
             if let Some((_, frame)) = frames.iter().find(|(piece, _)| piece.part == part) {
                 new.push((part, frame.clone()));
@@ -159,14 +198,14 @@ impl Daemon {
             self.lay_menu_over(&mut strip, now);
             new.push((Part::Strip, strip));
         }
-        self.dirty_keys.clear();
+        self.desk.dirty_keys.clear();
         for (part, picture) in new {
             self.publish(part, picture);
         }
     }
 
     fn on_key(&self, key: u8) -> Option<&Shown> {
-        let mut shown = self.shown.values();
+        let mut shown = self.desk.shown.values();
         shown.find(|shown| shown.slot.spot == Spot::Key(key))
     }
 
@@ -178,7 +217,11 @@ impl Daemon {
             return picture.clone();
         }
         let part = Part::Key(key);
-        let ground = self.shows.pieces().find(|(piece, _)| piece.part == part);
+        let ground = self
+            .desk
+            .shows
+            .pieces()
+            .find(|(piece, _)| piece.part == part);
         let mut ground = ground.map_or_else(
             || blank(size(part, &self.layout_deck())),
             |(piece, picture)| piece.cut(picture),
@@ -191,16 +234,16 @@ impl Daemon {
 
     /// The strip with its items, without slides that move and without the menu.
     pub(super) fn strip(&self, deck: &DeckInfo) -> RgbaImage {
-        let mut shown = self.shown.values();
+        let mut shown = self.desk.shown.values();
         let behind = shown.find(|shown| shown.slot.spot == Spot::Behind);
         let behind = behind.and_then(|shown| shown.picture.clone());
         let mut strip = behind.unwrap_or_else(|| blank(size(Part::Strip, deck)));
-        for (piece, picture) in self.shows.pieces() {
+        for (piece, picture) in self.desk.shows.pieces() {
             if piece.part == Part::Strip {
                 imageops::replace(&mut strip, &piece.cut(picture), piece.column.into(), 0);
             }
         }
-        for shown in self.shown.values() {
+        for shown in self.desk.shown.values() {
             if let (Spot::Strip(x), Some(picture)) = (shown.slot.spot, &shown.picture) {
                 if shown.is_clear {
                     lay_over(&mut strip, picture, x);
@@ -212,24 +255,32 @@ impl Daemon {
         strip
     }
 
-    pub(super) fn publish(&mut self, part: Part, picture: RgbaImage) {
-        if self.pictures.get(&part).is_some_and(|old| **old == picture) {
+    fn publish(&mut self, part: Part, picture: RgbaImage) {
+        // The keys of a pedal.
+        if picture.is_empty() {
+            return;
+        }
+        if self
+            .desk
+            .pictures
+            .get(&part)
+            .is_some_and(|old| **old == picture)
+        {
             return;
         }
         let picture = Arc::new(picture);
-        self.pictures.insert(part, picture.clone());
-        if self.is_watched()
+        self.desk.pictures.insert(part, picture.clone());
+        if self.is_watched(self.desk.number)
             && let Some(line) = line(part, &picture)
         {
-            for connection in self.connections.values() {
-                if connection.is_subscribed {
-                    connection.output.send_picture(part, line.clone());
-                }
+            for output in self.watchers(self.desk.number) {
+                output.send_picture(part, line.clone());
             }
         }
-        match part {
-            Part::Key(key) => self.screen.set_key(key, picture),
-            Part::Strip => self.screen.set_strip(picture),
+        match (part, &self.desk.screen) {
+            (Part::Key(key), Some(screen)) => screen.set_key(key, picture),
+            (Part::Strip, Some(screen)) => screen.set_strip(picture),
+            (_, None) => {}
         }
     }
 }
@@ -245,7 +296,12 @@ pub(super) fn blank((width, height): (u32, u32)) -> RgbaImage {
     RgbaImage::from_pixel(width, height, image::Rgba([0, 0, 0, 255]))
 }
 
-fn paint(painter: &mut dyn Painter, shown: &Shown, accent: Option<&String>) -> RgbaImage {
+fn paint(
+    painter: &mut dyn Painter,
+    shown: &Shown,
+    accent: Option<&String>,
+    font: Option<&String>,
+) -> RgbaImage {
     let (slot, item) = (&shown.slot, &shown.slot.item);
     let (width, height) = (slot.width, slot.height);
     let drawing = match &shown.drawing {
@@ -255,6 +311,7 @@ fn paint(painter: &mut dyn Painter, shown: &Shown, accent: Option<&String>) -> R
     };
     let mut look = item.look.clone();
     look.accent = look.accent.or_else(|| accent.cloned());
+    look.font = look.font.or_else(|| font.cloned());
     let mut drawing = painter.apply(drawing, &look, width, height);
     if let Some((has_failed, _)) = shown.mark {
         drawing
@@ -288,6 +345,9 @@ fn clear(painter: &mut dyn Painter, mut drawing: Drawing, width: u32, height: u3
 pub(super) fn line(part: Part, picture: &RgbaImage) -> Option<Arc<str>> {
     use base64::Engine;
     use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    if picture.is_empty() {
+        return None;
+    }
     let mut png = Vec::new();
     let encoder =
         PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Adaptive);

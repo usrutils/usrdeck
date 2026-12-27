@@ -1,18 +1,20 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! A deck in memory, a Stream Deck + if nothing else is chosen.
+//! Decks in memory, of any model.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use elgato_streamdeck::info::Kind;
 use image::{RgbaImage, imageops};
+use usrdeck_core::deck::Facts;
 use usrdeck_core::ipc::Input;
 use usrdeck_core::model::DeckInfo;
 
-use crate::{Deck, Listener, Signal, Source};
+use crate::{Blocked, Deck, Found, Listener, Signal, Source, models};
 
 /// Clones are the same deck, so a test can keep one and look at what arrived.
 #[derive(Clone)]
@@ -20,7 +22,7 @@ pub struct Simulated(Arc<Mutex<State>>);
 
 impl Default for Simulated {
     fn default() -> Self {
-        Self::new(info())
+        Self::new(Self::info())
     }
 }
 
@@ -47,17 +49,28 @@ pub enum Sent {
     Reset,
 }
 
-pub fn info() -> DeckInfo {
+/// What `Simulated::several` understands.
+const MODELS: [(&str, Kind); 7] = [
+    ("plus", Kind::Plus),
+    ("plus-xl", Kind::PlusXl),
+    ("neo", Kind::Neo),
+    ("mini", Kind::MiniMk2),
+    ("mk2", Kind::Mk2),
+    ("xl", Kind::XlV2),
+    ("pedal", Kind::Pedal),
+];
+
+fn simulated(name: &str, kind: Kind) -> DeckInfo {
+    let info = models::info(kind, "");
     DeckInfo {
-        id: "simulated".into(),
-        name: "Simulated Stream Deck +".into(),
-        columns: 4,
-        rows: 2,
-        key_size: 120,
-        dials: 4,
-        touch_keys: 0,
-        strip: Some((800, 100)),
+        // The oldest one keeps its name, because its page is remembered.
+        id: match kind {
+            Kind::Plus => "simulated".into(),
+            _ => format!("simulated-{name}"),
+        },
+        name: format!("Simulated {}", info.name),
         simulated: true,
+        ..info
     }
 }
 
@@ -87,8 +100,35 @@ impl Simulated {
         self.state().pause = pause;
     }
 
+    /// Some decks from the names of their models, such as `plus,neo`.
+    pub fn several(names: &str) -> Result<Vec<Self>, String> {
+        let mut infos: Vec<DeckInfo> = Vec::new();
+        for name in names.split(',').map(str::trim) {
+            let model = MODELS.iter().find(|(model, _)| *model == name);
+            let Some((name, kind)) = model else {
+                let models: Vec<&str> = MODELS.iter().map(|(name, _)| *name).collect();
+                let models = models.join(", ");
+                return Err(format!("There is no model {name}. Models: {models}"));
+            };
+            let mut info = simulated(name, *kind);
+            let same = infos.iter().filter(|other| other.name == info.name);
+            // The names stay the same, as with real decks.
+            match same.count() {
+                0 => {}
+                count => info.id = format!("{}-{}", info.id, count + 1),
+            }
+            infos.push(info);
+        }
+        Ok(infos.into_iter().map(Self::new).collect())
+    }
+
+    /// Of the default one.
     pub fn info() -> DeckInfo {
-        info()
+        simulated("plus", Kind::Plus)
+    }
+
+    pub fn deck_info(&self) -> DeckInfo {
+        self.state().info.clone()
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -119,6 +159,11 @@ impl Simulated {
     pub fn unplug(&self) {
         self.state().is_unplugged = true;
         self.signal(Signal::Lost);
+    }
+
+    /// Like `unplug`, but nothing tells about it.
+    pub fn fail(&self) {
+        self.state().is_unplugged = true;
     }
 
     pub fn plug_in(&self) {
@@ -159,27 +204,53 @@ impl Simulated {
 }
 
 impl Source for Simulated {
-    fn open(&mut self, listener: Listener) -> Result<Option<Box<dyn Deck>>, String> {
+    fn open(&mut self, open: &[String], listener: &dyn Fn(&str) -> Listener) -> Found {
+        let mut found = Found::default();
         let mut state = self.state();
-        if let Some(problem) = &state.problem {
-            return Err(problem.clone());
+        if state.is_unplugged || open.contains(&state.info.id) {
+            return found;
         }
-        if state.is_unplugged {
-            return Ok(None);
-        }
-        state.listener = Some(listener);
-        state.keys.clear();
-        state.strip = blank(&state.info);
         let info = state.info.clone();
+        if let Some(problem) = &state.problem {
+            found.blocked.push(Blocked {
+                deck: Some(info),
+                problem: problem.clone(),
+            });
+            return found;
+        }
+        state.listener = Some(listener(&info.id));
+        state.keys.clear();
+        state.strip = blank(&info);
         drop(state);
-        Ok(Some(Box::new(SimulatedDeck {
-            deck: self.clone(),
-            info,
-        })))
+        let deck = self.clone();
+        found.decks.push(Box::new(SimulatedDeck { deck, info }));
+        found
     }
 
     fn watch(&mut self, changed: Box<dyn Fn() + Send>) {
         self.state().changed = Some(changed);
+    }
+}
+
+impl Source for Vec<Simulated> {
+    fn open(&mut self, open: &[String], listener: &dyn Fn(&str) -> Listener) -> Found {
+        let mut all = Found::default();
+        for deck in self {
+            let found = deck.open(open, listener);
+            all.decks.extend(found.decks);
+            all.blocked.extend(found.blocked);
+        }
+        all
+    }
+
+    fn watch(&mut self, changed: Box<dyn Fn() + Send>) {
+        let changed = Arc::new(Mutex::new(changed));
+        for deck in self {
+            let changed = changed.clone();
+            deck.watch(Box::new(move || {
+                changed.lock().unwrap_or_else(PoisonError::into_inner)();
+            }));
+        }
     }
 }
 
@@ -193,17 +264,21 @@ impl Deck for SimulatedDeck {
         &self.info
     }
 
-    fn set_key(&mut self, key: u8, picture: &RgbaImage) -> Result<(), String> {
-        let mut state = self.deck.send(Sent::Key(key))?;
-        state.keys.insert(key, picture.clone());
-        Ok(())
+    fn facts(&self) -> Facts {
+        Facts::default()
     }
 
-    fn set_strip(&mut self, x: u32, picture: &RgbaImage) -> Result<(), String> {
+    fn set_key(&mut self, key: u8, picture: &RgbaImage) -> Result<usize, String> {
+        let mut state = self.deck.send(Sent::Key(key))?;
+        state.keys.insert(key, picture.clone());
+        Ok(picture.len())
+    }
+
+    fn set_strip(&mut self, x: u32, picture: &RgbaImage) -> Result<usize, String> {
         let width = picture.width();
         let mut state = self.deck.send(Sent::Strip { x, width })?;
         imageops::replace(&mut state.strip, picture, x.into(), 0);
-        Ok(())
+        Ok(picture.len())
     }
 
     fn set_brightness(&mut self, percent: u8) -> Result<(), String> {
@@ -216,5 +291,27 @@ impl Deck for SimulatedDeck {
         state.keys.clear();
         state.strip = blank(&state.info);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn models_by_name() {
+        let ids = |names| {
+            let decks = Simulated::several(names).unwrap();
+            let ids = decks.iter().map(|deck| deck.deck_info().id);
+            ids.collect::<Vec<_>>()
+        };
+        assert_eq!(ids("plus"), [Simulated::info().id]);
+        let several = ["simulated-neo", "simulated-xl", "simulated-neo-2"];
+        assert_eq!(ids("neo, xl,neo"), several);
+        for (name, _) in MODELS {
+            assert!(Simulated::several(name).is_ok());
+        }
+        let error = Simulated::several("plus,mega").err().unwrap();
+        assert!(error.contains("mega") && error.contains("plus-xl"));
     }
 }

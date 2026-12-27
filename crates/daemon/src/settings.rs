@@ -7,9 +7,12 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use usrdeck_core::ipc::Settings;
+use usrdeck_core::ipc::{RATES, Settings};
 
 use crate::store::{keep_aside, write};
+
+const LIMITS: std::ops::RangeInclusive<u8> = 20..=100;
+const LONGEST_FONT: usize = 200;
 
 pub fn load(path: &Path) -> Settings {
     let text = match fs::read(path) {
@@ -25,7 +28,7 @@ pub fn load(path: &Path) -> Settings {
         Ok(mut settings) => {
             if let Err(problem) = check(&settings) {
                 eprintln!("usrdeckd: {}: {problem}", path.display());
-                settings.accent = None;
+                repair(&mut settings);
             }
             settings
         }
@@ -47,11 +50,51 @@ pub fn save(path: &Path, settings: &Settings) -> Result<(), String> {
 }
 
 pub fn check(settings: &Settings) -> Result<(), String> {
-    match &settings.accent {
-        Some(color) if !is_color(color) => Err(format!(
+    if let Some(color) = settings.accent.as_ref().filter(|color| !is_color(color)) {
+        return Err(format!(
             "{color} is not a color such as #4a9c6d for the accent"
-        )),
-        _ => Ok(()),
+        ));
+    }
+    let rate = settings.pictures_per_second;
+    if !RATES.contains(&rate) {
+        let rates = RATES.map(|rate| rate.to_string()).join(", ");
+        return Err(format!("{rate} pictures per second is not one of {rates}"));
+    }
+    if !LIMITS.contains(&settings.busy_limit) {
+        return Err(format!(
+            "{} % is not a limit from {} to {} %",
+            settings.busy_limit,
+            LIMITS.start(),
+            LIMITS.end()
+        ));
+    }
+    let own = settings.decks.values().map(|deck| &deck.font);
+    let mut fonts = own.chain([&settings.font]).flatten();
+    if fonts.any(|font| font.trim().is_empty() || font.len() > LONGEST_FONT) {
+        return Err("the name of a font is empty or too long".into());
+    }
+    Ok(())
+}
+
+/// Keeps what is fine of a file that somebody changed by hand.
+fn repair(settings: &mut Settings) {
+    let good = Settings::default();
+    if settings
+        .accent
+        .as_ref()
+        .is_some_and(|color| !is_color(color))
+    {
+        settings.accent = None;
+    }
+    if !RATES.contains(&settings.pictures_per_second) {
+        settings.pictures_per_second = good.pictures_per_second;
+    }
+    if !LIMITS.contains(&settings.busy_limit) {
+        settings.busy_limit = good.busy_limit;
+    }
+    if check(settings).is_err() {
+        settings.font = None;
+        settings.decks.clear();
     }
 }
 
@@ -83,6 +126,29 @@ mod tests {
         assert_eq!(load(&path), Settings::default());
         assert!(!path.exists());
         assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_wrong_value_does_not_cost_the_others() {
+        let folder = Folder::new();
+        let path = folder.0.join("daemon.json");
+        let text = r#"{"tray":false,"pictures_per_second":25,"busy_limit":5,"font":"Hack"}"#;
+        fs::write(&path, text).unwrap();
+        let expected = Settings {
+            tray: false,
+            font: Some("Hack".into()),
+            ..Settings::default()
+        };
+        assert_eq!(load(&path), expected);
+        let wrong = |change: fn(&mut Settings)| {
+            let mut settings = Settings::default();
+            change(&mut settings);
+            check(&settings).is_err()
+        };
+        assert!(wrong(|settings| settings.pictures_per_second = 0));
+        assert!(wrong(|settings| settings.busy_limit = 101));
+        assert!(wrong(|settings| settings.font = Some(" ".into())));
+        assert!(!wrong(|settings| settings.busy_limit = 20));
     }
 
     #[test]

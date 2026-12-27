@@ -1,50 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! The deck comes and goes, and somebody uses it.
+//! Somebody uses a deck.
 
 use super::menu::Button;
 use super::*;
 
 impl Daemon {
-    pub(super) fn deck_event(&mut self, event: DeckEvent) {
-        match event {
-            DeckEvent::Connected(info) => {
-                self.problem = None;
-                if self.layout_deck() != info {
-                    self.pictures.clear();
-                }
-                self.stats.connected(&info);
-                self.deck = Some(info);
-                self.arrange();
-                self.paint_all();
-                self.tell_status();
-            }
-            DeckEvent::Disconnected(problem) => {
-                if let Some(problem) = &problem {
-                    eprintln!("usrdeckd: {problem}");
-                }
-                self.release(|held| held.connection.is_none());
-                self.stats.disconnected();
-                self.deck = None;
-                self.problem = problem;
-                self.arrange();
-                self.tell_status();
-            }
-            DeckEvent::Input(input) => {
-                if self.check(input).is_ok() {
-                    let deck = self.layout_deck();
-                    self.is_counting = self.stats.count(input, &deck);
-                    self.input(input, None);
-                    self.is_counting = false;
-                }
-            }
-        }
-    }
-
     /// Without a deck, the editor still gets pictures as a Stream Deck + would show them.
     pub(super) fn layout_deck(&self) -> DeckInfo {
-        self.deck.clone().unwrap_or_else(Simulated::info)
+        self.desk.deck.clone().unwrap_or_else(Simulated::info)
     }
 
     pub(super) fn check(&self, input: Input) -> Result<(), String> {
@@ -54,10 +19,9 @@ impl Daemon {
             x < width && y < height
         };
         let (what, is_there) = match input {
-            Input::KeyDown { key } | Input::KeyUp { key } => (
-                format!("key {}", u32::from(key) + 1),
-                key < layout::keys(&deck),
-            ),
+            Input::KeyDown { key } | Input::KeyUp { key } => {
+                (format!("key {}", u32::from(key) + 1), key < deck.keys())
+            }
             Input::DialTurn { dial, .. } | Input::DialDown { dial } | Input::DialUp { dial } => {
                 (format!("dial {}", u32::from(dial) + 1), dial < deck.dials)
             }
@@ -74,28 +38,31 @@ impl Daemon {
     }
 
     pub(super) fn input(&mut self, input: Input, connection: Option<u64>) {
-        self.tell(&Told::Input(input));
+        self.tell_here(&Told::Input(input));
         match input {
             Input::KeyDown { key } => {
-                if self.keys.contains_key(&key) {
+                if self.desk.keys.contains_key(&key) {
                     return;
                 }
-                let item = self.now.keys.get(&key);
+                let item = self.desk.now.keys.get(&key);
                 let items: Vec<_> = item.map(|item| item.id.clone()).into_iter().collect();
                 let held = Held {
                     items: items.clone(),
                     connection,
                 };
-                self.keys.insert(key, held);
+                self.desk.keys.insert(key, held);
+                if items.is_empty() {
+                    self.turn_page_by_touch(key);
+                }
                 self.send_all(items, |item| ToProvider::KeyDown { item });
             }
             Input::KeyUp { key } => {
-                if let Some(held) = self.keys.remove(&key) {
+                if let Some(held) = self.desk.keys.remove(&key) {
                     self.send_all(held.items, |item| ToProvider::KeyUp { item });
                 }
             }
             Input::DialDown { dial } => {
-                if self.dials.contains_key(&dial) {
+                if self.desk.dials.contains_key(&dial) {
                     return;
                 }
                 let item = self.dial_item(dial);
@@ -105,16 +72,16 @@ impl Daemon {
                     items: items.clone(),
                     connection,
                 };
-                self.dials.insert(dial, held);
+                self.desk.dials.insert(dial, held);
                 self.send_all(items, |item| ToProvider::DialDown { item, dial });
             }
             Input::DialUp { dial } => {
-                if let Some(held) = self.dials.remove(&dial) {
+                if let Some(held) = self.desk.dials.remove(&dial) {
                     self.send_all(held.items, |item| ToProvider::DialUp { item, dial });
                 }
             }
             Input::DialTurn { dial, steps } => {
-                let pressed = self.dials.contains_key(&dial);
+                let pressed = self.desk.dials.contains_key(&dial);
                 if let Some(item) = self.dial_item(dial) {
                     let (items, _) = self.goals(&item, Gesture::Turn);
                     self.send_all(items, |item| ToProvider::DialTurn {
@@ -182,10 +149,24 @@ impl Daemon {
         }
     }
 
+    /// The two touch keys of a Neo turn pages while nothing else is on them.
+    fn turn_page_by_touch(&mut self, key: u8) {
+        let deck = self.layout_deck();
+        let first = deck.columns.saturating_mul(deck.rows);
+        if key >= first {
+            let is_forward = key + 1 == deck.keys();
+            let _ = self.command(if is_forward {
+                Command::NextPage
+            } else {
+                Command::PreviousPage
+            });
+        }
+    }
+
     /// Who gets a gesture on an item: its extras for that, or the item itself. The second value
     /// tells whether these are extras.
     fn goals(&self, id: &str, gesture: Gesture) -> (Vec<String>, bool) {
-        let item = self.now.find(id);
+        let item = self.desk.now.find(id);
         let extras = item.into_iter().flat_map(|item| item.extras_for(gesture));
         let extras: Vec<_> = extras.map(|extra| extra.id.clone()).collect();
         if extras.is_empty() {
@@ -198,7 +179,8 @@ impl Daemon {
     /// The dial below an item.
     pub(super) fn position(&self, id: &str) -> u8 {
         let deck = self.layout_deck();
-        self.shown
+        self.desk
+            .shown
             .get(id)
             .map_or(0, |shown| shown.slot.position(&deck))
     }
@@ -220,26 +202,26 @@ impl Daemon {
     }
 
     pub(super) fn dial_item(&self, dial: u8) -> Option<String> {
-        Some(self.now.dial(dial)?.id.clone())
+        Some(self.desk.now.dial(dial)?.id.clone())
     }
 
     /// The item, where it starts, and its width.
     pub(super) fn widget_at(&self, x: u32) -> Option<(String, u32, u32)> {
-        let widget = self.now.widget_at(x)?;
+        let widget = self.desk.now.widget_at(x)?;
         Some((widget.item.id.clone(), widget.x, widget.width))
     }
 
     /// Lets go of keys and dials, so that no action believes it is held forever.
     pub(super) fn release(&mut self, which: impl Fn(&Held) -> bool) {
-        let keys: Vec<u8> = keys_of(&self.keys, &which);
+        let keys: Vec<u8> = keys_of(&self.desk.keys, &which);
         for key in keys {
-            if let Some(held) = self.keys.remove(&key) {
+            if let Some(held) = self.desk.keys.remove(&key) {
                 self.send_all(held.items, |item| ToProvider::KeyUp { item });
             }
         }
-        let dials: Vec<u8> = keys_of(&self.dials, &which);
+        let dials: Vec<u8> = keys_of(&self.desk.dials, &which);
         for dial in dials {
-            if let Some(held) = self.dials.remove(&dial) {
+            if let Some(held) = self.desk.dials.remove(&dial) {
                 self.send_all(held.items, |item| ToProvider::DialUp { item, dial });
             }
         }
@@ -247,7 +229,7 @@ impl Daemon {
 
     /// To the provider of an item that is shown.
     pub(super) fn send(&mut self, item: &str, message: ToProvider) {
-        let Some(shown) = self.shown.get(item).filter(|shown| shown.is_told) else {
+        let Some(shown) = self.desk.shown.get(item).filter(|shown| shown.is_told) else {
             return;
         };
         let action = &shown.slot.item.action;
@@ -260,7 +242,16 @@ impl Daemon {
         }
         let name = provider_of(action);
         if let Some(worker) = self.workers.iter_mut().find(|worker| worker.name == name) {
-            worker.send(message);
+            worker.desk = self.desk.number;
+            worker.send(named(self.desk.number, message));
+        }
+    }
+
+    /// About an item of the current deck.
+    pub(super) fn send_to(&mut self, provider: &str, message: ToProvider) {
+        let mut workers = self.workers.iter_mut();
+        if let Some(worker) = workers.find(|worker| worker.name == provider) {
+            worker.send(named(self.desk.number, message));
         }
     }
 }

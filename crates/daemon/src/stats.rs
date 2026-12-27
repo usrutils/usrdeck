@@ -4,7 +4,7 @@
 //! Counts how the deck is used, when the user wants that. One file for each year, only on this
 //! computer.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -31,10 +31,13 @@ pub struct Stats {
     is_on: bool,
     /// What is not in the files yet.
     new: BTreeMap<i16, Year>,
+    /// The largest of the decks that are or were connected.
     deck: Option<Shape>,
+    /// By serial number. The time with several decks counts only once.
+    decks: BTreeSet<String>,
     /// The time from here on is not counted yet. The clock stands still while the computer sleeps.
     since: Option<Instant>,
-    turned: HashMap<u8, Instant>,
+    turned: HashMap<(String, u8), Instant>,
     write_at: Option<Instant>,
 }
 
@@ -45,20 +48,23 @@ impl Stats {
             is_on,
             new: BTreeMap::new(),
             deck: None,
+            decks: BTreeSet::new(),
             since: None,
             turned: HashMap::new(),
             write_at: None,
         }
     }
 
-    /// `deck` is the one that is connected.
-    pub fn turn(&mut self, on: bool, deck: Option<&DeckInfo>) {
+    /// `decks` are those that are connected.
+    pub fn turn(&mut self, on: bool, decks: &[DeckInfo]) {
         if on == self.is_on {
             return;
         }
-        self.disconnected();
+        self.write();
+        self.decks.clear();
+        (self.since, self.write_at) = (None, None);
         self.is_on = on;
-        if let Some(deck) = deck {
+        for deck in decks {
             self.connected(deck);
         }
     }
@@ -67,19 +73,32 @@ impl Stats {
         if !self.is_on || deck.simulated {
             return;
         }
-        self.deck = Some(Shape {
+        let shape = Shape {
             name: deck.name.clone(),
             columns: deck.columns,
             rows: deck.rows,
             dials: deck.dials,
             has_strip: deck.strip.is_some(),
-        });
+        };
+        let keys = |shape: &Shape| u32::from(shape.columns) * u32::from(shape.rows);
+        let is_first = self.decks.is_empty();
+        self.decks.insert(deck.id.clone());
+        let old = self.deck.as_ref().filter(|_| !is_first);
+        if old.is_none_or(|old| keys(old) < keys(&shape)) {
+            self.deck = Some(shape);
+        }
+        if !is_first {
+            return;
+        }
         let now = Instant::now();
         self.since = Some(now);
         self.write_at = Some(now + WRITE_TIME);
     }
 
-    pub fn disconnected(&mut self) {
+    pub fn disconnected(&mut self, deck: &str) {
+        if !self.decks.remove(deck) || !self.decks.is_empty() {
+            return;
+        }
         self.write();
         self.since = None;
         self.write_at = None;
@@ -94,7 +113,7 @@ impl Stats {
         let is_new_turn = match input {
             Input::DialTurn { dial, .. } => self
                 .turned
-                .insert(dial, now)
+                .insert((deck.id.clone(), dial), now)
                 .is_none_or(|last| now - last > TURN),
             _ => false,
         };
@@ -297,7 +316,7 @@ mod tests {
             long: true,
         };
         stats.count(tap, &deck());
-        stats.disconnected();
+        stats.disconnected(&deck().id);
 
         let mut stats = Stats::new(path, true);
         stats.connected(&deck());
@@ -328,10 +347,10 @@ mod tests {
         let mut stats = Stats::new(path.clone(), false);
         stats.connected(&deck());
         assert!(!stats.count(Input::KeyDown { key: 0 }, &deck()));
-        stats.turn(true, Some(&Simulated::info()));
+        stats.turn(true, &[Simulated::info()]);
         assert!(!stats.count(Input::KeyDown { key: 0 }, &Simulated::info()));
         assert_eq!(stats.due(), None);
-        stats.disconnected();
+        stats.disconnected(&deck().id);
         assert!(!path.exists());
     }
 

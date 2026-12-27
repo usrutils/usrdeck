@@ -5,6 +5,7 @@
 //!
 //! It sleeps until an event arrives or something is due, such as saving.
 
+mod desk;
 mod input;
 mod mail;
 mod menu;
@@ -19,23 +20,28 @@ mod tests;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel};
 use std::time::{Duration, Instant};
 
 use image::{RgbaImage, imageops};
 use serde_json::Value;
 use usrdeck_core::action::ActionInfo;
+use usrdeck_core::deck::{DeckDetails, DeckStatus};
 use usrdeck_core::draw::Drawing;
 use usrdeck_core::ipc::{
-    Call, Event as Told, Input, Message, Outcome, Part, PluginInfo, Request, Settings, Status,
+    Call, Event as Told, Input, Message, Outcome, Part, PluginInfo, Request, SLOW_RATE, Settings,
+    Status,
 };
 use usrdeck_core::model::{DeckInfo, Gesture, Look, Page, Profile};
 use usrdeck_core::provider::{Command, FromProvider, Provider, ToProvider};
-use usrdeck_device::{Event as DeckEvent, Screen, Simulated};
+use usrdeck_device::{Blocked, Decks, Event as DeckEvent, Screen, Simulated};
+use usrdeck_pictures::Store as Pictures;
 
+use self::desk::{Desk, named};
 use self::menu::OpenMenu;
 use self::paint::{blank, line, size};
 use self::shows::Shows;
+use crate::busy::Busy;
 use crate::drawings;
 use crate::layout::{self, Slot, Spot};
 use crate::mailbox::Mailbox;
@@ -47,8 +53,6 @@ use crate::store::Store;
 use crate::tray::View;
 use crate::worker::Worker;
 
-/// Not more than about 30 pictures of a part in a second.
-const FRAME: Duration = Duration::from_millis(33);
 /// The old page stays this long while the actions of the new one draw, so nothing flickers.
 const FIRST_DRAWING: Duration = Duration::from_millis(120);
 /// How long the mark for success or failure is there.
@@ -68,6 +72,9 @@ pub enum Event {
     Request(u64, Request),
     Closed(u64),
     Crashed(String),
+    /// Something that took a while. The connection and the request get the result.
+    Answered(u64, u64, Result<Value, String>),
+    IconsReloaded,
     Stop,
 }
 
@@ -103,6 +110,12 @@ pub trait Tray {
 struct Connection {
     output: Output,
     is_subscribed: bool,
+    /// The deck that it wants. None: the first one.
+    deck: Option<String>,
+    /// The number of the deck that it got everything about, after subscribing.
+    desk: Option<usize>,
+    /// What it was told about the decks.
+    decks: Option<Vec<DeckStatus>>,
 }
 
 /// An item that is on the deck.
@@ -140,12 +153,13 @@ pub struct Paths {
     pub settings: PathBuf,
     /// A folder of its own.
     pub stats: PathBuf,
+    /// None in tests.
+    pub pictures: Option<Pictures>,
 }
 
 pub struct Daemon {
     events: SyncSender<Event>,
     mailbox: Mailbox,
-    screen: Screen,
     painter: Box<dyn Painter>,
     plugins: Box<dyn Plugins>,
     tray: Option<Box<dyn Tray>>,
@@ -161,24 +175,19 @@ pub struct Daemon {
     is_counting: bool,
     connections: HashMap<u64, Connection>,
 
-    deck: Option<DeckInfo>,
-    problem: Option<String>,
-    /// What the plugins know. Without a deck, but with the editor open, it is a simulated one.
+    /// The deck that everything is about at this moment, see `Desk`.
+    desk: Desk,
+    others: Vec<Desk>,
+    /// Finds decks. None: it stops.
+    finder: Option<Decks>,
+    /// Decks that cannot be used.
+    blocked: Vec<Blocked>,
+    busy: Busy,
+    /// What the plugins know: the first deck. Without a deck, but with the editor open, it is a
+    /// simulated one.
     plugin_deck: Option<DeckInfo>,
-    /// The open page with what is pinned.
-    base: Page,
-    /// The same with the open slides in place of the slideshows.
-    now: Page,
-    shows: Shows,
-    menu: Option<OpenMenu>,
-    shown: BTreeMap<String, Shown>,
-    pictures: HashMap<Part, Arc<RgbaImage>>,
-    /// Keys to put together again, also when no item is there.
-    dirty_keys: BTreeSet<u8>,
-    is_strip_outdated: bool,
-    next_paint: Instant,
-    keys: BTreeMap<u8, Held>,
-    dials: BTreeMap<u8, Held>,
+    /// For the names of pictures that are in use.
+    used: Option<Sender<BTreeSet<String>>>,
 
     /// Profiles to write, and when.
     unsaved: BTreeSet<String>,
@@ -191,19 +200,19 @@ impl Daemon {
         paths: Paths,
         events: SyncSender<Event>,
         mailbox: Mailbox,
-        screen: Screen,
+        finder: Decks,
         painter: Box<dyn Painter>,
         plugins: Box<dyn Plugins>,
         tray: Option<Box<dyn Tray>>,
     ) -> Result<Self, String> {
         let store = Store::open(paths.profiles)?;
-        let state = State::load(&paths.state);
+        let mut state = State::load(&paths.state);
         let settings = settings::load(&paths.settings);
-        screen.set_brightness(state.brightness);
+        let last = state.last.clone();
+        let desk = Desk::new(0, last.clone(), state.take(&last));
         let mut daemon = Self {
             events,
             mailbox,
-            screen,
             painter,
             plugins,
             tray,
@@ -216,25 +225,21 @@ impl Daemon {
             settings_path: paths.settings,
             is_counting: false,
             connections: HashMap::new(),
-            deck: None,
-            problem: None,
+            desk,
+            others: Vec::new(),
+            finder: Some(finder),
+            blocked: Vec::new(),
+            busy: Busy::default(),
             plugin_deck: None,
-            base: Page::default(),
-            now: Page::default(),
-            shows: Shows::default(),
-            menu: None,
-            shown: BTreeMap::new(),
-            pictures: HashMap::new(),
-            dirty_keys: BTreeSet::new(),
-            is_strip_outdated: false,
-            next_paint: Instant::now(),
-            keys: BTreeMap::new(),
-            dials: BTreeMap::new(),
+            used: paths.pictures.and_then(remember_used),
             unsaved: BTreeSet::new(),
             is_state_unsaved: false,
             save_at: None,
         };
         daemon.settle();
+        if let Some(profile) = daemon.profile() {
+            daemon.mark_used(profile);
+        }
         Ok(daemon)
     }
 
@@ -263,7 +268,7 @@ impl Daemon {
     pub fn run(mut self, events: Receiver<Event>) {
         let new = self.plugins.take_providers();
         self.add_providers(new, true);
-        self.arrange();
+        self.arrange_all();
         self.show_tray();
         'run: loop {
             let event = match self.due() {
@@ -293,16 +298,16 @@ impl Daemon {
     fn stop(mut self, events: Receiver<Event>) {
         // Nobody may wait for room in the channel from here on.
         drop(events);
-        self.release(|_| true);
-        for shown in std::mem::take(&mut self.shown).into_values() {
-            self.hide(&shown);
-        }
+        self.on_all(Self::empty);
         self.save();
-        self.stats.disconnected();
+        self.stats.write();
         if let Some(tray) = &self.tray {
             tray.show(None);
         }
-        self.screen.stop();
+        // Each deck goes back to what it shows without a program.
+        self.finder = None;
+        self.desk.screen = None;
+        self.others.clear();
         let until = Instant::now() + STOP;
         for worker in std::mem::take(&mut self.workers) {
             let name = worker.name.clone();
@@ -326,37 +331,46 @@ impl Daemon {
                 let connection = Connection {
                     output,
                     is_subscribed: false,
+                    deck: None,
+                    desk: None,
+                    decks: None,
                 };
                 self.connections.insert(number, connection);
             }
             Event::Request(number, request) => {
+                self.turn_to(self.desk_of(number));
+                if matches!(request.call, Call::Fonts | Call::ReloadIcons) {
+                    self.answer_later(number, request.id, &request.call);
+                    return false;
+                }
                 let is_quit = request.call == Call::Quit;
                 let is_subscribing = request.call == Call::Subscribe;
-                let result = match self.answer(number, request.call) {
-                    Ok(value) => Outcome::Ok(value),
-                    Err(error) => Outcome::Error(error),
-                };
-                if let Some(connection) = self.connections.get(&number) {
-                    connection.output.send(&Message::Reply {
-                        id: request.id,
-                        result,
-                    });
-                }
+                let is_choosing = matches!(request.call, Call::UseDeck { .. });
+                let result = self.answer(number, request.call);
+                let is_done = result.is_ok();
+                self.reply(number, request.id, result);
                 if is_subscribing {
                     self.subscribe(number);
+                } else if is_choosing && is_done {
+                    self.move_connection(number, true);
                 }
                 return is_quit;
             }
+            Event::Answered(number, id, result) => self.reply(number, id, result),
+            Event::IconsReloaded => self.on_all(|daemon| {
+                daemon.paint_all();
+                daemon.draw_menu();
+            }),
             Event::Closed(number) => {
                 self.connections.remove(&number);
-                self.release(|held| held.connection == Some(number));
-                self.arrange();
+                self.on_all(|daemon| daemon.release(|held| held.connection == Some(number)));
+                self.arrange_all();
             }
             Event::Crashed(name) => {
                 eprintln!("usrdeckd: {name} crashed, its actions are off until the next start");
                 self.workers.retain(|worker| worker.name != name);
                 self.tell_actions();
-                self.arrange();
+                self.arrange_all();
             }
             Event::Stop => return true,
         }
@@ -368,12 +382,13 @@ impl Daemon {
             serde_json::to_value(value).map_err(|error| error.to_string())
         }
         match call {
-            Call::Status => return json(self.status()),
+            Call::Status => return json(self.status(&self.desk)),
             Call::Profiles => return json(self.store.all()),
             Call::Actions => return json(self.actions()),
             Call::Plugins => return json(self.plugins.list()),
             Call::SaveProfile(profile) => {
                 let id = profile.id.clone();
+                self.mark_used(&profile);
                 self.store.save(profile)?;
                 self.unsaved.remove(&id);
                 self.tell_profile(&id);
@@ -382,8 +397,13 @@ impl Daemon {
             Call::DeleteProfile { id } => {
                 self.store.delete(&id)?;
                 self.unsaved.remove(&id);
-                self.state.pages.remove(&id);
-                self.state_changed();
+                for open in self.state.decks.values_mut() {
+                    open.pages.remove(&id);
+                }
+                self.on_all(|daemon| {
+                    daemon.desk.state.pages.remove(&id);
+                    daemon.state_changed();
+                });
                 self.tell(&Told::ProfileDeleted { id: id.clone() });
                 // The last one was replaced by an empty one.
                 if let [only] = self.store.all()[..] {
@@ -404,12 +424,13 @@ impl Daemon {
                     .store
                     .item(&item)
                     .ok_or_else(|| format!("there is no item {item}"))?;
-                self.plugins
-                    .open_settings_page(&item, &found.action, &found.settings)?;
+                let (action, settings) = (found.action.clone(), found.settings.clone());
+                let name = self.name_of(&item);
+                self.plugins.open_settings_page(&name, &action, &settings)?;
             }
-            Call::Decks | Call::UseDeck { .. } | Call::DeckDetails | Call::Fonts => {
-                return Err("this version of usrdeckd cannot do that yet".into());
-            }
+            Call::Decks => return json(self.decks(self.desk.number)),
+            Call::DeckDetails => return json(self.details()),
+            Call::UseDeck { deck } => self.use_deck(number, deck)?,
             Call::Settings => return json(&self.settings),
             Call::SaveSettings(settings) => self.save_settings(settings)?,
             Call::Statistics { year } => return json(self.stats.read(year)?),
@@ -425,8 +446,8 @@ impl Daemon {
             | Call::PressPluginButton { .. } => {
                 return Err("this version of usrdeckd cannot do that yet".into());
             }
-            // `handle` looks for it.
-            Call::Quit => {}
+            // `handle` looks for them.
+            Call::Quit | Call::Fonts | Call::ReloadIcons => {}
         }
         Ok(Value::Null)
     }
@@ -438,42 +459,79 @@ impl Daemon {
         }
         settings::save(&self.settings_path, &settings)?;
         let old = std::mem::replace(&mut self.settings, settings);
-        self.stats
-            .turn(self.settings.statistics, self.deck.as_ref());
+        let decks: Vec<DeckInfo> = self
+            .in_order()
+            .iter()
+            .filter_map(|d| d.deck.clone())
+            .collect();
+        self.stats.turn(self.settings.statistics, &decks);
+        self.watch_processor();
         let units = self.settings.units.resolve();
         if units != old.units.resolve() {
             for worker in &mut self.workers {
                 worker.send(ToProvider::Units(units));
             }
         }
-        if self.settings.accent != old.accent {
-            self.paint_all();
-            self.draw_menu();
+        let looks = |settings: &Settings| {
+            let (accent, font) = (settings.accent.clone(), settings.font.clone());
+            (accent, font, settings.decks.clone())
+        };
+        if looks(&self.settings) != looks(&old) {
+            self.on_all(|daemon| {
+                daemon.paint_all();
+                daemon.draw_menu();
+            });
         }
         self.tell(&Told::Settings(self.settings.clone()));
         self.show_tray();
         Ok(())
     }
 
-    fn subscribe(&mut self, number: u64) {
-        let Some(connection) = self.connections.get_mut(&number) else {
-            return;
+    fn reply(&self, connection: u64, id: u64, result: Result<Value, String>) {
+        let result = match result {
+            Ok(value) => Outcome::Ok(value),
+            Err(error) => Outcome::Error(error),
         };
-        connection.is_subscribed = true;
-        let output = connection.output.clone();
-        self.arrange();
-        let deck = self.layout_deck();
-        let parts = (0..layout::keys(&deck))
-            .map(Part::Key)
-            .chain(deck.strip.map(|_| Part::Strip));
-        for part in parts {
-            let picture = self.pictures.get(&part).cloned();
-            let picture = picture.unwrap_or_else(|| Arc::new(blank(size(part, &deck))));
-            if let Some(line) = line(part, &picture) {
-                output.send_picture(part, line);
-            }
+        if let Some(connection) = self.connections.get(&connection) {
+            connection.output.send(&Message::Reply { id, result });
         }
-        self.tell_slides(&output);
+    }
+
+    /// Reading all fonts or icon packs takes too long for this thread.
+    fn answer_later(&self, connection: u64, id: u64, call: &Call) {
+        let events = self.events.clone();
+        let is_for_icons = *call == Call::ReloadIcons;
+        let work = move || {
+            let result = if is_for_icons {
+                usrdeck_render::reload_icon_packs();
+                let _ = events.send(Event::IconsReloaded);
+                Ok(Value::Null)
+            } else {
+                serde_json::to_value(usrdeck_render::font_families())
+                    .map_err(|error| error.to_string())
+            };
+            let _ = events.send(Event::Answered(connection, id, result));
+        };
+        let thread = std::thread::Builder::new().name("answer".into());
+        if let Err(error) = thread.spawn(work) {
+            self.reply(
+                connection,
+                id,
+                Err(format!("cannot start a thread: {error}")),
+            );
+        }
+    }
+
+    fn subscribe(&mut self, number: u64) {
+        if let Some(connection) = self.connections.get_mut(&number) {
+            connection.is_subscribed = true;
+            connection.desk = Some(self.desk.number);
+        }
+        self.arrange_all();
+        self.tell_decks();
+        if let Some(connection) = self.connections.get(&number) {
+            self.tell_everything(&connection.output);
+        }
     }
 
     fn reload_plugins(&mut self) {
@@ -482,7 +540,7 @@ impl Daemon {
             .into_iter()
             .partition(|worker| worker.is_plugin);
         self.workers = kept;
-        self.arrange();
+        self.arrange_all();
         let until = Instant::now() + STOP;
         for worker in old {
             let _: bool = worker.stop(until);
@@ -491,8 +549,21 @@ impl Daemon {
         let new = self.plugins.take_providers();
         self.add_providers(new, true);
         self.tell_actions();
-        self.arrange();
+        self.arrange_all();
     }
+}
+
+/// A thread that writes down which pictures are in use. Losing that costs nothing.
+fn remember_used(store: Pictures) -> Option<Sender<BTreeSet<String>>> {
+    let (sender, names) = channel::<BTreeSet<String>>();
+    let work = move || {
+        while let Ok(mut all) = names.recv() {
+            all.extend(names.try_iter().flatten());
+            let _ = store.mark_used(&all);
+        }
+    };
+    let thread = std::thread::Builder::new().name("pictures".into());
+    thread.spawn(work).ok().map(|_| sender)
 }
 
 fn keys_of(held: &BTreeMap<u8, Held>, which: impl Fn(&Held) -> bool) -> Vec<u8> {

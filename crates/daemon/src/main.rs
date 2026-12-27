@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
+mod busy;
 mod check;
 mod cli;
 mod daemon;
@@ -22,13 +23,13 @@ mod worker;
 use std::fs::{File, TryLockError};
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::mpsc::{SyncSender, channel, sync_channel};
 use std::thread;
 
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use usrdeck_core::paths;
 use usrdeck_core::version::version;
-use usrdeck_device::{Screen, Simulated, Usb};
+use usrdeck_device::{Decks, Event as DeckEvent, Simulated, Usb};
 
 use cli::Command;
 use daemon::{Daemon, Event};
@@ -50,12 +51,7 @@ fn main() -> ExitCode {
             println!("usrdeckd {}", version(env!("CARGO_PKG_VERSION")));
             Ok(())
         }
-        Command::CheckDeck { simulate: true } => {
-            check::run(Simulated::default(), &mut parts::Pixels::new())
-        }
-        Command::CheckDeck { simulate: false } => {
-            check::run(Usb::default(), &mut parts::Pixels::new())
-        }
+        Command::CheckDeck { simulate } => check(simulate.as_deref()),
         Command::Run { simulate } => run(simulate),
     };
     match result {
@@ -67,7 +63,28 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(simulate: bool) -> Result<(), String> {
+/// None: real ones.
+fn start_decks(
+    simulate: Option<&str>,
+    report: impl Fn(DeckEvent) + Send + Sync + 'static,
+) -> Result<Decks, String> {
+    Ok(match simulate {
+        Some(models) => Decks::start(Simulated::several(models)?, report),
+        None => Decks::start(Usb::default(), report),
+    })
+}
+
+fn check(simulate: Option<&str>) -> Result<(), String> {
+    let (sender, events) = channel();
+    let decks = start_decks(simulate, move |event| {
+        let _ = sender.send(event);
+    })?;
+    let result = check::run(&events, &mut parts::Pixels::new());
+    drop(decks);
+    result
+}
+
+fn run(simulate: Option<String>) -> Result<(), String> {
     let socket = paths::socket();
     if let Some(folder) = socket.parent() {
         server::private_folder(folder)?;
@@ -85,11 +102,7 @@ fn run(simulate: bool) -> Result<(), String> {
             let _ = sender.send(Event::Deck(event));
         }
     };
-    let screen = if simulate {
-        Screen::start(Simulated::default(), report)
-    } else {
-        Screen::start(Usb::default(), report)
-    };
+    let decks = start_decks(simulate.as_deref(), report)?;
 
     let mail = sender.clone();
     let (mailbox, outbox) = Mailbox::start(move || {
@@ -102,16 +115,17 @@ fn run(simulate: bool) -> Result<(), String> {
         state: paths::state().join("daemon.json"),
         settings: paths::config().join("daemon.json"),
         stats: paths::state().join("stats"),
+        pictures: Some(usrdeck_pictures::Store::default()),
     };
     // A test must not put a second icon into the tray of the user.
-    let has_tray = !simulate || std::env::var_os("USRDECK_TRAY").is_some();
+    let has_tray = simulate.is_none() || std::env::var_os("USRDECK_TRAY").is_some();
     let tray = has_tray.then(|| Box::new(Tray::start(sender.clone())) as Box<dyn daemon::Tray>);
     let plugins = parts::Plugins::start(outbox.clone());
     let mut daemon = Daemon::new(
         paths,
         sender.clone(),
         mailbox,
-        screen,
+        decks,
         Box::new(parts::Pixels::new()),
         Box::new(plugins),
         tray,

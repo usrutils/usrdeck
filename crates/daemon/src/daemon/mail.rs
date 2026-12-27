@@ -25,13 +25,16 @@ impl Daemon {
         }
         if are_actions_new {
             self.tell_actions();
-            self.arrange();
+            self.arrange_all();
         }
         for ((name, id), settings) in mail.settings {
             self.settings_from(&name, &id, settings);
         }
         for ((name, id), drawing) in mail.drawings {
-            if let Some(shown) = self.shown.get_mut(&id)
+            let Some(id) = self.turn_to_item(&id) else {
+                continue;
+            };
+            if let Some(shown) = self.desk.shown.get_mut(&id)
                 && shown.is_told
                 && provider_of(&shown.slot.item.action) == name
                 && shown.drawing.as_ref() != Some(&drawing)
@@ -46,9 +49,16 @@ impl Daemon {
                 FromProvider::Failed { item, message } => {
                     eprintln!("usrdeckd: {name}: {message}");
                     self.mark(&name, &item, true);
+                    let item = self.split(&item).0;
                     self.tell(&Told::Failed { item, message });
                 }
                 FromProvider::Command { command } => {
+                    // It does not say which deck it means, so it is the one that was used last.
+                    let worker = self.workers.iter().find(|worker| worker.name == name);
+                    let desk = worker.map(|worker| worker.desk);
+                    if !desk.is_some_and(|desk| self.turn_to(desk)) {
+                        self.turn_to(self.first().number);
+                    }
                     if let Err(error) = self.command(command) {
                         eprintln!("usrdeckd: {name}: {error}");
                     }
@@ -69,8 +79,9 @@ impl Daemon {
         }
     }
 
-    pub(super) fn settings_from(&mut self, provider: &str, id: &str, settings: Value) {
-        let Some((profile, item)) = self.store.item_mut(id) else {
+    pub(super) fn settings_from(&mut self, provider: &str, name: &str, settings: Value) {
+        let (id, source) = self.split(name);
+        let Some((profile, item)) = self.store.item_mut(&id) else {
             return;
         };
         if provider_of(&item.action) != provider || item.settings == settings {
@@ -79,14 +90,26 @@ impl Daemon {
         item.settings = settings.clone();
         self.unsaved.insert(profile.to_owned());
         self.save_soon();
-        // It knows them already, so `arrange` should not see a difference.
-        if let Some(shown) = self.shown.get_mut(id) {
-            shown.slot.item.settings = settings;
-        }
+        self.on_all(|daemon| {
+            // `arrange` should not see a difference.
+            let Some(shown) = daemon.desk.shown.get_mut(&id) else {
+                return;
+            };
+            shown.slot.item.settings = settings.clone();
+            // The same item on another deck does not know them yet.
+            if shown.is_told && daemon.desk.number != source {
+                let message = ToProvider::Settings {
+                    item: id.clone(),
+                    settings: settings.clone(),
+                };
+                daemon.send_to(provider, message);
+            }
+        });
     }
 
-    pub(super) fn mark(&mut self, provider: &str, id: &str, has_failed: bool) {
-        if let Some(shown) = self.shown.get_mut(id)
+    pub(super) fn mark(&mut self, provider: &str, name: &str, has_failed: bool) {
+        if let Some(id) = self.turn_to_item(name)
+            && let Some(shown) = self.desk.shown.get_mut(&id)
             && provider_of(&shown.slot.item.action) == provider
         {
             shown.mark = Some((has_failed, Instant::now() + MARK));

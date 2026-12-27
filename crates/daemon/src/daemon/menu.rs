@@ -27,6 +27,8 @@ pub(super) struct OpenMenu {
     /// When it began to open or to close.
     since: Instant,
     is_closing: bool,
+    /// A picture showed it as it stays. Without this, a busy computer could leave it half open.
+    is_whole: bool,
     until: Instant,
     lit: Option<(Button, Instant)>,
 }
@@ -45,9 +47,8 @@ impl OpenMenu {
         lit.into_iter().chain(until).min()
     }
 
-    pub(super) fn is_moving(&self, now: Instant) -> bool {
-        // One picture more, so that the last one is the whole menu.
-        self.is_closing || now.saturating_duration_since(self.since) < FADE + FRAME * 2
+    pub(super) fn is_moving(&self) -> bool {
+        self.is_closing || !self.is_whole
     }
 
     fn part(&self, now: Instant) -> f32 {
@@ -74,7 +75,7 @@ impl Daemon {
             });
             return true;
         }
-        let shown = self.shown.get(item);
+        let shown = self.desk.shown.get(item);
         let is_wanted = long && shown.is_some_and(|shown| has_menu(&shown.slot.item));
         if is_wanted {
             self.open_menu(item);
@@ -83,40 +84,43 @@ impl Daemon {
     }
 
     pub(super) fn is_menu_open(&self, item: &str) -> bool {
-        let menu = self.menu.as_ref();
+        let menu = self.desk.menu.as_ref();
         menu.is_some_and(|menu| menu.item == item && !menu.is_closing)
     }
 
     fn open_menu(&mut self, item: &str) {
         let now = Instant::now();
         if let Some((x, picture)) = self.menu_picture(item, None) {
-            self.menu = Some(OpenMenu {
+            self.desk.menu = Some(OpenMenu {
                 item: item.into(),
                 x,
                 picture,
                 since: now,
                 is_closing: false,
+                is_whole: false,
                 until: now + PATIENCE,
                 lit: None,
             });
-            self.is_strip_outdated = true;
+            self.desk.is_strip_outdated = true;
         }
     }
 
     fn close_menu(&mut self) {
-        if let Some(menu) = self.menu.as_mut().filter(|menu| !menu.is_closing) {
+        if let Some(menu) = self.desk.menu.as_mut().filter(|menu| !menu.is_closing) {
             menu.is_closing = true;
             menu.since = Instant::now();
-            self.is_strip_outdated = true;
+            self.desk.is_strip_outdated = true;
         }
     }
 
     pub(super) fn press_button(&mut self, button: Button) {
         let now = Instant::now();
-        let Some(menu) = &mut self.menu else { return };
+        let Some(menu) = &mut self.desk.menu else {
+            return;
+        };
         menu.until = now + PATIENCE;
         let id = menu.item.clone();
-        let shown = self.shown.get(&id);
+        let shown = self.desk.shown.get(&id);
         let Some(buttons) = shown.and_then(|shown| shown.slot.item.menu.as_ref()) else {
             return;
         };
@@ -139,18 +143,18 @@ impl Daemon {
 
     /// Draws it again, or takes it away when its widget is gone.
     pub(super) fn draw_menu(&mut self) {
-        let Some(menu) = &self.menu else { return };
+        let Some(menu) = &self.desk.menu else { return };
         let (id, lit) = (menu.item.clone(), menu.lit.map(|(button, _)| button));
         let new = self.menu_picture(&id, lit);
-        self.is_strip_outdated = true;
-        match (&mut self.menu, new) {
+        self.desk.is_strip_outdated = true;
+        match (&mut self.desk.menu, new) {
             (Some(menu), Some((x, picture))) => (menu.x, menu.picture) = (x, picture),
-            _ => self.menu = None,
+            _ => self.desk.menu = None,
         }
     }
 
     fn menu_picture(&mut self, id: &str, lit: Option<Button>) -> Option<(u32, RgbaImage)> {
-        let slot = &self.shown.get(id)?.slot;
+        let slot = &self.desk.shown.get(id)?.slot;
         let Spot::Strip(x) = slot.spot else {
             return None;
         };
@@ -159,10 +163,15 @@ impl Daemon {
         let buttons = [face(&menu.left), Some(drawings::close()), face(&menu.right)];
         let accent = slot.item.look.accent.as_ref();
         let accent = accent.or(self.settings.accent.as_ref());
+        let own = self.settings.decks.get(&self.desk.id);
+        let font = slot.item.look.font.as_ref();
+        let font = font.or_else(|| own?.font.as_ref());
+        let font = font.or(self.settings.font.as_ref()).cloned();
         let (width, height) = (slot.width, slot.height);
         let lit = lit.map(|button| button as usize);
         let mut drawing = drawings::menu(&buttons, lit, width, height);
         drawing.set_accent(accent.map_or(GREEN, String::as_str));
+        drawing.font = font;
         Some((x, self.painter.paint(&drawing, width, height)))
     }
 
@@ -189,10 +198,12 @@ impl Daemon {
     }
 
     pub(super) fn do_what_is_due_for_menu(&mut self, now: Instant) {
-        let Some(menu) = &mut self.menu else { return };
+        let Some(menu) = &mut self.desk.menu else {
+            return;
+        };
         if menu.is_closing && now.saturating_duration_since(menu.since) >= FADE {
-            self.menu = None;
-            self.is_strip_outdated = true;
+            self.desk.menu = None;
+            self.desk.is_strip_outdated = true;
             return;
         }
         let is_late = !menu.is_closing && menu.until <= now;
@@ -205,8 +216,12 @@ impl Daemon {
         }
     }
 
-    pub(super) fn lay_menu_over(&self, strip: &mut RgbaImage, now: Instant) {
-        let Some(menu) = &self.menu else { return };
+    pub(super) fn lay_menu_over(&mut self, strip: &mut RgbaImage, now: Instant) {
+        let Some(menu) = &mut self.desk.menu else {
+            return;
+        };
+        let part = menu.part(now);
+        menu.is_whole = part >= 1.;
         let (width, height) = menu.picture.dimensions();
         let width = width.min(strip.width().saturating_sub(menu.x));
         if width == 0 {
@@ -214,7 +229,7 @@ impl Daemon {
         }
         let mut below = imageops::crop_imm(strip, menu.x, 0, width, height).to_image();
         let above = imageops::crop_imm(&menu.picture, 0, 0, width, height).to_image();
-        blend(&mut below, &above, menu.part(now));
+        blend(&mut below, &above, part);
         imageops::replace(strip, &below, menu.x.into(), 0);
     }
 }

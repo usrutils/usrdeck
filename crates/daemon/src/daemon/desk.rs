@@ -1,0 +1,342 @@
+// SPDX-FileCopyrightText: 2026 Arne K.
+// SPDX-License-Identifier: EUPL-1.2
+
+//! One for each deck: what is open on it and what it shows. The daemon works on one at a time,
+//! `Daemon::desk`, and turns to another one when something is about that.
+
+use super::*;
+use crate::state::Open;
+
+/// Between the id of an item and the number of its deck.
+const SEPARATOR: char = '~';
+
+pub(super) struct Desk {
+    /// Stays the same while the deck is there. Providers know items on number 0 by their ids, and
+    /// those on others by names such as `id~2`, because one item can be on several decks.
+    pub(super) number: usize,
+    /// The serial number of the deck, also when it is gone. Empty: there never was one.
+    pub(super) id: String,
+    pub(super) deck: Option<DeckInfo>,
+    pub(super) screen: Option<Box<Screen>>,
+    pub(super) state: Open,
+    /// The open page with what is pinned.
+    pub(super) base: Page,
+    /// The same with the open slides in place of the slideshows.
+    pub(super) now: Page,
+    pub(super) shows: Shows,
+    pub(super) menu: Option<OpenMenu>,
+    pub(super) shown: BTreeMap<String, Shown>,
+    pub(super) pictures: HashMap<Part, Arc<RgbaImage>>,
+    /// Keys to put together again, also when no item is there.
+    pub(super) dirty_keys: BTreeSet<u8>,
+    pub(super) is_strip_outdated: bool,
+    pub(super) next_paint: Instant,
+    pub(super) keys: BTreeMap<u8, Held>,
+    pub(super) dials: BTreeMap<u8, Held>,
+}
+
+impl Desk {
+    pub(super) fn new(number: usize, id: String, state: Open) -> Self {
+        Self {
+            number,
+            id,
+            deck: None,
+            screen: None,
+            state,
+            base: Page::default(),
+            now: Page::default(),
+            shows: Shows::default(),
+            menu: None,
+            shown: BTreeMap::new(),
+            pictures: HashMap::new(),
+            dirty_keys: BTreeSet::new(),
+            is_strip_outdated: false,
+            next_paint: Instant::now(),
+            keys: BTreeMap::new(),
+            dials: BTreeMap::new(),
+        }
+    }
+}
+
+/// How providers know an item on this deck.
+fn name(item: &str, desk: usize) -> String {
+    match desk {
+        0 => item.to_owned(),
+        // People count from one.
+        _ => format!("{item}{SEPARATOR}{}", desk + 1),
+    }
+}
+
+/// The reverse of `name`.
+fn parse(name: &str) -> (&str, usize) {
+    let parts = name.rsplit_once(SEPARATOR);
+    let parts = parts.and_then(|(item, number)| Some((item, number.parse::<usize>().ok()?)));
+    match parts {
+        Some((item, number)) if number > 1 => (item, number - 1),
+        _ => (name, 0),
+    }
+}
+
+/// The message with the name of the item on this deck.
+pub(super) fn named(desk: usize, mut message: ToProvider) -> ToProvider {
+    match &mut message {
+        ToProvider::Show { item, .. }
+        | ToProvider::Hide { item }
+        | ToProvider::Settings { item, .. }
+        | ToProvider::KeyDown { item }
+        | ToProvider::KeyUp { item }
+        | ToProvider::DialTurn { item, .. }
+        | ToProvider::DialDown { item, .. }
+        | ToProvider::DialUp { item, .. }
+        | ToProvider::Tap { item, .. }
+        | ToProvider::Swipe { item, .. }
+        | ToProvider::Page { item, .. } => *item = name(item, desk),
+        ToProvider::Granted { item, .. }
+        | ToProvider::Reply { item, .. }
+        | ToProvider::Event { item, .. } => {
+            if let Some(item) = item {
+                *item = name(item, desk);
+            }
+        }
+        ToProvider::Units(_)
+        | ToProvider::Options { .. }
+        | ToProvider::Button { .. }
+        | ToProvider::Ask { .. } => {}
+    }
+    message
+}
+
+impl Daemon {
+    fn desks(&self) -> impl Iterator<Item = &Desk> {
+        std::iter::once(&self.desk).chain(&self.others)
+    }
+
+    /// False: there is no such deck, and nothing changes.
+    pub(super) fn turn_to(&mut self, number: usize) -> bool {
+        if self.desk.number == number {
+            return true;
+        }
+        let mut others = self.others.iter_mut();
+        let Some(other) = others.find(|desk| desk.number == number) else {
+            return false;
+        };
+        std::mem::swap(&mut self.desk, other);
+        true
+    }
+
+    /// Turns to each deck, and back.
+    pub(super) fn on_all(&mut self, mut work: impl FnMut(&mut Self)) {
+        let current = self.desk.number;
+        let numbers: Vec<usize> = self.desks().map(|desk| desk.number).collect();
+        for number in numbers {
+            if self.turn_to(number) {
+                work(self);
+            }
+        }
+        self.turn_to(current);
+    }
+
+    /// The one that is connected for the longest time comes first.
+    pub(super) fn in_order(&self) -> Vec<&Desk> {
+        let mut desks: Vec<&Desk> = self.desks().collect();
+        desks.sort_by_key(|desk| desk.number);
+        desks
+    }
+
+    /// The deck for everybody who does not choose one.
+    pub(super) fn first(&self) -> &Desk {
+        let first = self.desks().min_by_key(|desk| desk.number);
+        first.unwrap_or(&self.desk)
+    }
+
+    /// The number of the deck that a connection is about.
+    pub(super) fn desk_of(&self, connection: u64) -> usize {
+        let connection = self.connections.get(&connection);
+        let wanted = connection.and_then(|connection| connection.deck.as_ref());
+        let chosen = wanted.and_then(|id| self.desks().find(|desk| desk.id == *id));
+        chosen.unwrap_or_else(|| self.first()).number
+    }
+
+    /// The id of an item and the number of its deck, from the name that a provider uses.
+    pub(super) fn split(&self, name: &str) -> (String, usize) {
+        // Somebody can write an id that looks like the name of an item on another deck.
+        match parse(name) {
+            (item, desk) if desk > 0 && self.store.item(name).is_none() => (item.to_owned(), desk),
+            _ => (name.to_owned(), 0),
+        }
+    }
+
+    /// Turns to the deck of an item and returns its id. None: that deck is gone.
+    pub(super) fn turn_to_item(&mut self, name: &str) -> Option<String> {
+        let (item, desk) = self.split(name);
+        self.turn_to(desk).then_some(item)
+    }
+
+    /// How providers know an item, on the current deck if it is there.
+    pub(super) fn name_of(&self, item: &str) -> String {
+        let mut desks = self.desks();
+        let desk = desks.find(|desk| desk.shown.get(item).is_some_and(|shown| shown.is_told));
+        name(item, desk.map_or(0, |desk| desk.number))
+    }
+
+    pub(super) fn deck_event(&mut self, event: DeckEvent) {
+        match event {
+            DeckEvent::Connected(screen) => self.deck_connected(screen),
+            DeckEvent::Disconnected(id) => self.deck_gone(&id),
+            DeckEvent::Blocked(blocked) => {
+                for new in blocked.iter().filter(|new| !self.blocked.contains(new)) {
+                    eprintln!("usrdeckd: {}", new.problem);
+                }
+                self.blocked = blocked;
+                self.on_all(|daemon| daemon.tell_status());
+            }
+            DeckEvent::Input(id, input) => {
+                let desk = self.desks().find(|desk| desk.id == id);
+                let desk = desk.filter(|desk| desk.deck.is_some());
+                let Some(number) = desk.map(|desk| desk.number) else {
+                    return;
+                };
+                self.turn_to(number);
+                if self.check(input).is_ok() {
+                    let deck = self.layout_deck();
+                    self.is_counting = self.stats.count(input, &deck);
+                    self.input(input, None);
+                    self.is_counting = false;
+                }
+            }
+        }
+    }
+
+    fn deck_connected(&mut self, screen: Box<Screen>) {
+        let info = screen.info().clone();
+        let has_other = self.desk.deck.is_some() || !self.others.is_empty();
+        if has_other {
+            let is_free = |number: &usize| self.desks().all(|desk| desk.number != *number);
+            let number = (0..).find(is_free).unwrap_or_default();
+            let state = self.state.take(&info.id);
+            let desk = Desk::new(number, info.id.clone(), state);
+            self.others.push(std::mem::replace(&mut self.desk, desk));
+        } else if self.desk.id != info.id {
+            // Until now this one was for a deck that is not there.
+            self.release(|_| true);
+            self.desk.state = self.state.take(&info.id);
+            self.desk.id = info.id.clone();
+        }
+        self.state.last = info.id.clone();
+        self.stats.connected(&info);
+        screen.set_brightness(self.desk.state.brightness);
+        // The deck is empty, so it needs all of them again.
+        self.desk.pictures.clear();
+        self.desk.deck = Some(info);
+        self.desk.screen = Some(screen);
+        self.settle();
+        self.state_changed();
+        self.decks_changed();
+        self.paint_all();
+        self.tell_status();
+    }
+
+    fn deck_gone(&mut self, id: &str) {
+        let desk = self.desks().find(|desk| desk.id == id);
+        let Some(number) = desk.map(|desk| desk.number) else {
+            return;
+        };
+        self.turn_to(number);
+        self.stats.disconnected(id);
+        self.desk.deck = None;
+        self.desk.screen = None;
+        if self.others.is_empty() {
+            // The editor goes on without a deck, see `layout_deck`.
+            self.release(|held| held.connection.is_none());
+        } else {
+            self.empty();
+            self.desk = self.others.swap_remove(0);
+        }
+        self.decks_changed();
+        self.tell_status();
+    }
+
+    /// Lets everything go that is on the current deck.
+    pub(super) fn empty(&mut self) {
+        self.release(|_| true);
+        for shown in std::mem::take(&mut self.desk.shown).into_values() {
+            self.hide(&shown);
+        }
+    }
+
+    fn decks_changed(&mut self) {
+        let numbers: Vec<u64> = self.connections.keys().copied().collect();
+        for number in numbers {
+            self.move_connection(number, false);
+        }
+        self.arrange_all();
+        self.watch_processor();
+    }
+
+    pub(super) fn arrange_all(&mut self) {
+        let first = self.first();
+        let (number, deck) = (first.number, first.deck.clone());
+        let deck = deck.or_else(|| self.is_watched(number).then(Simulated::info));
+        if self.plugin_deck != deck {
+            self.plugins.set_deck(deck.clone());
+            self.plugin_deck = deck;
+        }
+        self.on_all(Self::arrange);
+    }
+
+    /// Without a deck there is nothing to slow down.
+    pub(super) fn watch_processor(&mut self) {
+        let has_deck = self.desks().any(|desk| desk.deck.is_some());
+        let is_wanted = self.settings.slow_when_busy && has_deck;
+        self.busy.turn(is_wanted, Instant::now());
+    }
+
+    /// From now on the connection is about this deck.
+    pub(super) fn use_deck(&mut self, number: u64, deck: Option<String>) -> Result<(), String> {
+        if let Some(id) = &deck
+            && !self.state.decks.contains_key(id)
+        {
+            return Err(format!("there is no deck {id}"));
+        }
+        if let Some(connection) = self.connections.get_mut(&number) {
+            connection.deck = deck;
+        }
+        Ok(())
+    }
+
+    /// Tells a connection everything about its deck, when that is another one now.
+    pub(super) fn move_connection(&mut self, number: u64, is_forced: bool) {
+        let desk = self.desk_of(number);
+        let Some(connection) = self.connections.get_mut(&number) else {
+            return;
+        };
+        if !connection.is_subscribed || (connection.desk == Some(desk) && !is_forced) {
+            return;
+        }
+        connection.desk = Some(desk);
+        let output = connection.output.clone();
+        let current = self.desk.number;
+        // The items there may rest until now, or have to go on for nobody.
+        self.arrange_all();
+        self.turn_to(desk);
+        output.send(&Message::Event(Told::Status(self.status(&self.desk))));
+        self.tell_everything(&output);
+        self.tell_decks();
+        self.turn_to(current);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_of_items_on_other_decks() {
+        assert_eq!(name("a1", 0), "a1");
+        assert_eq!(name("a1", 1), "a1~2");
+        assert_eq!(parse("a1~2"), ("a1", 1));
+        for own in ["a1", "a~", "a~1", "a~0", "a~b", "~"] {
+            assert_eq!(parse(own), (own, 0));
+        }
+    }
+}

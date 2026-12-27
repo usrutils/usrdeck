@@ -6659,6 +6659,7 @@ dependencies = [
  "usrdeck-builtin",
  "usrdeck-core",
  "usrdeck-device",
+ "usrdeck-pictures",
  "usrdeck-plugins",
  "usrdeck-render",
  "zbus 6.9.0",

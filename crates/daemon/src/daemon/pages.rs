@@ -8,12 +8,20 @@ use super::*;
 
 impl Daemon {
     pub(super) fn profile(&self) -> Option<&Profile> {
-        self.store.get(&self.state.profile)
+        self.profile_of(&self.desk)
     }
 
     pub(super) fn page(&self) -> Option<&Page> {
-        let profile = self.profile()?;
-        let open = self.state.pages.get(&profile.id);
+        self.page_of(&self.desk)
+    }
+
+    pub(super) fn profile_of(&self, desk: &Desk) -> Option<&Profile> {
+        self.store.get(&desk.state.profile)
+    }
+
+    pub(super) fn page_of(&self, desk: &Desk) -> Option<&Page> {
+        let profile = self.profile_of(desk)?;
+        let open = desk.state.pages.get(&profile.id);
         let page = profile.pages.iter().find(|page| Some(&page.id) == open);
         page.or(profile.pages.first())
     }
@@ -23,37 +31,44 @@ impl Daemon {
         if self.profile().is_none()
             && let Some(first) = self.store.all().first()
         {
-            self.state.profile = first.id.clone();
+            self.desk.state.profile = first.id.clone();
             self.state_changed();
         }
     }
 
     pub(super) fn after_change(&mut self) {
-        let before = self.state.profile.clone();
-        self.settle();
-        self.arrange();
-        if before == self.state.profile {
-            // A name may be new.
-            self.show_tray();
-        } else {
-            self.tell_status();
-        }
+        self.on_all(|daemon| {
+            let before = daemon.desk.state.profile.clone();
+            daemon.settle();
+            if before != daemon.desk.state.profile {
+                daemon.tell_status();
+            }
+        });
+        self.arrange_all();
+        // A name may be new.
+        self.show_tray();
     }
 
     pub(super) fn command(&mut self, command: Command) -> Result<(), String> {
         match command {
             Command::Profile { id } => {
-                if self.store.get(&id).is_none() {
+                let Some(profile) = self.store.get(&id) else {
                     return Err(format!("there is no profile {id}"));
+                };
+                if id != self.desk.state.profile {
+                    self.mark_used(profile);
                 }
-                self.state.profile = id;
+                self.desk.state.profile = id;
             }
             Command::Page { id } => {
                 let profile = self.profile().ok_or("no profile is open")?;
                 if !profile.pages.iter().any(|page| page.id == id) {
                     return Err(format!("there is no page {id} in {}", profile.name));
                 }
-                self.state.pages.insert(self.state.profile.clone(), id);
+                self.desk
+                    .state
+                    .pages
+                    .insert(self.desk.state.profile.clone(), id);
             }
             Command::NextSlide { show } => {
                 return self.change_slides(show.as_deref(), &Step::Next);
@@ -67,14 +82,17 @@ impl Daemon {
             Command::ParentPage => {
                 let parent = self.page().and_then(|page| page.parent.clone());
                 if let Some(parent) = parent {
-                    self.state.pages.insert(self.state.profile.clone(), parent);
+                    self.desk
+                        .state
+                        .pages
+                        .insert(self.desk.state.profile.clone(), parent);
                 }
             }
             Command::NextPage => self.turn_page(true),
             Command::PreviousPage => self.turn_page(false),
             Command::Brightness { value } => self.set_brightness(value),
             Command::ChangeBrightness { by } => {
-                self.set_brightness(self.state.brightness.saturating_add_signed(by));
+                self.set_brightness(self.desk.state.brightness.saturating_add_signed(by));
             }
         }
         self.state_changed();
@@ -94,15 +112,29 @@ impl Daemon {
         let step = if is_forward { 1 } else { count - 1 };
         let next = (position.unwrap_or_default() + step) % count;
         let next = pages[next].id.clone();
-        self.state.pages.insert(self.state.profile.clone(), next);
+        self.desk
+            .state
+            .pages
+            .insert(self.desk.state.profile.clone(), next);
     }
 
     pub(super) fn set_brightness(&mut self, percent: u8) {
-        self.state.brightness = percent.min(100);
-        self.screen.set_brightness(self.state.brightness);
+        self.desk.state.brightness = percent.min(100);
+        if let Some(screen) = &self.desk.screen {
+            screen.set_brightness(self.desk.state.brightness);
+        }
+    }
+
+    /// Pictures that no profile uses can be deleted some day, so somebody has to know which are used.
+    pub(super) fn mark_used(&self, profile: &Profile) {
+        if let Some(used) = &self.used {
+            let _ = used.send(usrdeck_pictures::names_in(profile));
+        }
     }
 
     pub(super) fn state_changed(&mut self) {
+        let desk = &self.desk;
+        self.state.decks.insert(desk.id.clone(), desk.state.clone());
         self.is_state_unsaved = true;
         self.save_soon();
     }

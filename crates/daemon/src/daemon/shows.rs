@@ -9,6 +9,8 @@ use usrdeck_core::show::Show;
 use super::*;
 use crate::slides::{Area, Piece, Turn};
 
+const FIRST_STEP: Duration = Duration::from_millis(33);
+
 /// All slideshows, by their ids.
 #[derive(Default)]
 pub(super) struct Shows {
@@ -70,7 +72,7 @@ impl Shows {
 
 impl Daemon {
     pub(super) fn change_slides(&mut self, show: Option<&str>, step: &Step) -> Result<(), String> {
-        let shows = self.base.shows.iter();
+        let shows = self.desk.base.shows.iter();
         let shows = shows.filter(|own| show.is_none_or(|id| own.id == id));
         let ids: Vec<String> = shows.map(|show| show.id.clone()).collect();
         if let Some(id) = show.filter(|_| ids.is_empty()) {
@@ -78,6 +80,7 @@ impl Daemon {
         }
         if let (Step::To(index), Some(id)) = (step, show)
             && self
+                .desk
                 .base
                 .show(id)
                 .is_some_and(|show| *index >= show.slides.len())
@@ -93,14 +96,14 @@ impl Daemon {
 
     /// `arrange` has to follow.
     fn change_slide(&mut self, id: &str, step: &Step) {
-        let Some(show) = self.base.show(id).cloned() else {
+        let Some(show) = self.desk.base.show(id).cloned() else {
             return;
         };
         let count = show.slides.len();
         if count == 0 {
             return;
         }
-        let old = self.shows.index(id);
+        let old = self.desk.shows.index(id);
         let (new, is_back) = match step {
             Step::Next => ((old + 1) % count, false),
             Step::Previous => ((old + count - 1) % count, true),
@@ -118,14 +121,14 @@ impl Daemon {
         {
             let from = self.canvas_now(id, &area, &deck);
             match Turn::new(&show, area, from, is_back) {
-                Some(turn) => self.shows.turns.insert(id.to_owned(), turn),
-                None => self.shows.turns.remove(id),
+                Some(turn) => self.desk.shows.turns.insert(id.to_owned(), turn),
+                None => self.desk.shows.turns.remove(id),
             };
         }
-        let open = self.shows.open.entry(id.to_owned()).or_default();
+        let open = self.desk.shows.open.entry(id.to_owned()).or_default();
         (open.index, open.next) = (new, next);
         if is_new {
-            self.tell(&Told::Slide {
+            self.tell_here(&Told::Slide {
                 show: id.to_owned(),
                 index: new as u32,
             });
@@ -134,19 +137,25 @@ impl Daemon {
 
     fn next_slide_at(&self, show: &Show) -> Option<Instant> {
         let every = show.every.filter(|_| show.slides.len() > 1)?;
-        self.deck.as_ref()?;
+        self.desk.deck.as_ref()?;
         Some(Instant::now() + Duration::from_secs(every.max(1).into()))
     }
 
     /// The spaces as they look at this moment.
     fn canvas_now(&self, id: &str, area: &Area, deck: &DeckInfo) -> RgbaImage {
-        if let Some(turn) = self.shows.turns.get(id).filter(|turn| turn.area == *area) {
+        if let Some(turn) = self
+            .desk
+            .shows
+            .turns
+            .get(id)
+            .filter(|turn| turn.area == *area)
+        {
             let strip = self.strip(deck);
             return turn.frame(&self.canvas(id, area, Some(&strip)), Instant::now());
         }
-        let mut canvas = area.canvas(self.shows.ground(id));
+        let mut canvas = area.canvas(self.desk.shows.ground(id));
         for piece in &area.pieces {
-            if let Some(picture) = self.pictures.get(&piece.part) {
+            if let Some(picture) = self.desk.pictures.get(&piece.part) {
                 let (width, height) = (piece.width, piece.height);
                 let own = imageops::crop_imm(picture.as_ref(), piece.column, 0, width, height);
                 piece.put(&mut canvas, &own.to_image());
@@ -157,7 +166,7 @@ impl Daemon {
 
     /// The spaces with the open slide.
     pub(super) fn canvas(&self, id: &str, area: &Area, strip: Option<&RgbaImage>) -> RgbaImage {
-        let mut canvas = area.canvas(self.shows.ground(id));
+        let mut canvas = area.canvas(self.desk.shows.ground(id));
         for piece in &area.pieces {
             match (piece.part, strip) {
                 (Part::Key(key), _) => piece.put(&mut canvas, &self.key(key)),
@@ -174,15 +183,15 @@ impl Daemon {
 
     /// After a change of the page. Items are not told here.
     pub(super) fn arrange_shows(&mut self, deck: &DeckInfo) {
-        for (id, open) in &mut self.shows.open {
-            if self.base.show(id).is_none() {
+        for (id, open) in &mut self.desk.shows.open {
+            if self.desk.base.show(id).is_none() {
                 open.next = None;
             }
         }
-        let shows: Vec<_> = self.base.shows.iter().collect();
+        let shows: Vec<_> = self.desk.base.shows.iter().collect();
         let nexts: Vec<_> = shows.iter().map(|show| self.next_slide_at(show)).collect();
         for (show, next) in shows.into_iter().zip(nexts) {
-            let open = self.shows.open.entry(show.id.clone()).or_default();
+            let open = self.desk.shows.open.entry(show.id.clone()).or_default();
             open.index = open.index.min(show.slides.len().saturating_sub(1));
             if open.every != show.every || open.next.is_some() != next.is_some() {
                 open.every = show.every;
@@ -191,14 +200,14 @@ impl Daemon {
         }
 
         let is_visible = self.is_visible();
-        let base = &self.base;
-        self.shows.turns.retain(|id, turn| {
+        let base = &self.desk.base;
+        self.desk.shows.turns.retain(|id, turn| {
             let area = base.show(id).and_then(|show| Area::of(show, deck));
             is_visible && area.as_ref() == Some(&turn.area)
         });
         let mut wanted = Vec::new();
-        for show in self.base.shows.iter().filter(|_| is_visible) {
-            let slide = show.slide(self.shows.index(&show.id));
+        for show in self.desk.base.shows.iter().filter(|_| is_visible) {
+            let slide = show.slide(self.desk.shows.index(&show.id));
             let picture = slide.and_then(|slide| slide.picture.as_ref());
             if let (Some(source), Some(area)) = (picture, Area::of(show, deck)) {
                 wanted.push((show.id.clone(), source.clone(), area));
@@ -207,11 +216,11 @@ impl Daemon {
         let is_like = |old: &Ground, new: &(String, String, Area)| {
             (&old.show, &old.source, &old.area) == (&new.0, &new.1, &new.2)
         };
-        let old = &self.shows.grounds;
+        let old = &self.desk.shows.grounds;
         if wanted.len() == old.len() && wanted.iter().zip(old).all(|(new, old)| is_like(old, new)) {
             return;
         }
-        let mut old = std::mem::take(&mut self.shows.grounds);
+        let mut old = std::mem::take(&mut self.desk.shows.grounds);
         for new in wanted {
             let known = old.iter().position(|old| is_like(old, &new));
             let ground = match known {
@@ -226,10 +235,10 @@ impl Daemon {
                     }
                 }
             };
-            self.shows.grounds.push(ground);
+            self.desk.shows.grounds.push(ground);
         }
-        self.dirty_keys.extend(0..layout::keys(deck));
-        self.is_strip_outdated = true;
+        self.desk.dirty_keys.extend(0..deck.keys());
+        self.desk.is_strip_outdated = true;
     }
 
     fn picture_file(&mut self, source: &str, width: u32, height: u32) -> RgbaImage {
@@ -253,11 +262,11 @@ impl Daemon {
 
     /// Whether something is behind an item at this place.
     pub(super) fn has_ground(&self, slot: &Slot) -> bool {
-        let mut pieces = self.shows.pieces().map(|(piece, _)| piece);
+        let mut pieces = self.desk.shows.pieces().map(|(piece, _)| piece);
         match slot.spot {
             Spot::Key(key) => pieces.any(|piece| piece.part == Part::Key(key)),
             Spot::Strip(x) => {
-                self.now.strip_background.is_some()
+                self.desk.now.strip_background.is_some()
                     || pieces.any(|piece| {
                         piece.part == Part::Strip
                             && x < piece.column + piece.width
@@ -270,7 +279,7 @@ impl Daemon {
 
     /// Turns to the next slide where it is time, and lets slides in that are drawn.
     pub(super) fn do_what_is_due_for_shows(&mut self, now: Instant) {
-        let open = self.shows.open.iter();
+        let open = self.desk.shows.open.iter();
         let due = open.filter(|(_, open)| open.next.is_some_and(|at| at <= now));
         let due: Vec<String> = due.map(|(id, _)| id.clone()).collect();
         if !due.is_empty() {
@@ -279,8 +288,11 @@ impl Daemon {
             }
             self.arrange();
         }
-        let shown = &self.shown;
+        // The first picture shows that it moves, but does not jump when there are few pictures.
+        let start = now.checked_sub(self.frame().min(FIRST_STEP)).unwrap_or(now);
+        let shown = &self.desk.shown;
         for turn in self
+            .desk
             .shows
             .turns
             .values_mut()
@@ -298,17 +310,16 @@ impl Daemon {
                     })
             });
             if is_drawn {
-                // The first picture shows that it moves.
-                turn.start(now.checked_sub(FRAME).unwrap_or(now));
+                turn.start(start);
             }
         }
     }
 
     pub(super) fn tell_slides(&self, output: &Output) {
-        for show in &self.base.shows {
+        for show in &self.desk.base.shows {
             output.send(&Message::Event(Told::Slide {
                 show: show.id.clone(),
-                index: self.shows.index(&show.id) as u32,
+                index: self.desk.shows.index(&show.id) as u32,
             }));
         }
     }

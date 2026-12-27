@@ -5,52 +5,49 @@
 //! moment, and then the columns of the strip that changed. Pictures that were replaced before their
 //! turn are never sent.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::ops::Range;
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Instant, SystemTime};
 
 use image::{RgbaImage, imageops};
-use usrdeck_core::ipc::Input;
+use usrdeck_core::deck::{Facts, Traffic};
 use usrdeck_core::model::DeckInfo;
 
-use crate::{Deck, Listener, Signal, Source};
+use crate::Deck;
+use crate::decks::{Closed, Event, Message, Report};
+use crate::traffic::Counter;
 
-/// How often to look whether another program gave the deck back.
-const LOOK_AGAIN: Duration = Duration::from_secs(2);
 /// JPEG works in blocks of eight pixels, so parts of the strip start and end at such a block.
 const BLOCK: u32 = 8;
 /// Two changes closer than this are sent as one.
 const GAP: u32 = 64;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Event {
-    Connected(DeckInfo),
-    /// No deck. The text says why a deck that is plugged in cannot be used.
-    Disconnected(Option<String>),
-    Input(Input),
-}
 
 #[derive(Default)]
 struct Wanted {
     keys: BTreeMap<u8, Arc<RgbaImage>>,
     strip: Option<Arc<RgbaImage>>,
     brightness: Option<u8>,
+    /// Keys and the strip (None) with a picture that did not get its turn yet.
+    waiting: BTreeSet<Option<u8>>,
     has_changed: bool,
     /// Pictures are on their way.
     is_sending: bool,
-    is_connected: bool,
+    /// The program knows about the deck.
+    has_begun: bool,
     is_lost: bool,
-    /// A deck may have been plugged in.
-    look: bool,
     stop: bool,
 }
 
+/// Between the program, the thread that sends and the one that reads.
 #[derive(Default)]
-struct Shared {
+pub struct Shared {
     wanted: Mutex<Wanted>,
     wake: Condvar,
+    counter: Mutex<Counter>,
 }
 
 impl Shared {
@@ -58,53 +55,99 @@ impl Shared {
         self.wanted.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn counter(&self) -> MutexGuard<'_, Counter> {
+        self.counter.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn change(&self, change: impl FnOnce(&mut Wanted)) {
         change(&mut self.wanted());
         self.wake.notify_one();
     }
+
+    pub fn lose(&self) {
+        self.change(|wanted| wanted.is_lost = true);
+    }
+
+    /// From now on the deck gets pictures.
+    pub fn begin(&self) {
+        self.change(|wanted| wanted.has_begun = true);
+    }
 }
 
-/// Never blocks. Pictures can be set at any time, also while no deck is there.
+/// An open deck. Setting something never waits for the deck.
 pub struct Screen {
+    info: DeckInfo,
+    facts: Facts,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Screen {
-    /// `report` is called from other threads.
-    pub fn start(
-        source: impl Source + 'static,
-        report: impl Fn(Event) + Send + Sync + 'static,
-    ) -> Self {
-        let shared = Arc::new(Shared::default());
-        let worker = Worker {
-            shared: shared.clone(),
-            report: Arc::new(report),
+    /// `error` is why it was lost the last time.
+    pub(crate) fn start(
+        deck: Box<dyn Deck>,
+        shared: &Arc<Shared>,
+        report: &Report,
+        finder: &Sender<Message>,
+        error: Option<String>,
+    ) -> io::Result<Self> {
+        let info = deck.info().clone();
+        let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+        let facts = Facts {
+            connected: since.ok().map(|since| since.as_secs()),
+            ..deck.facts()
         };
-        let thread = thread::Builder::new()
-            .name("deck".into())
-            .spawn(move || worker.run(source));
-        Self {
-            shared,
-            thread: thread
-                .inspect_err(|error| eprintln!("usrdeck: cannot start a thread: {error}"))
-                .ok(),
-        }
+        shared.counter().failed(error);
+        let worker = Worker(shared.clone());
+        let (id, report, finder) = (info.id.clone(), report.clone(), finder.clone());
+        let thread = thread::Builder::new().name("deck".into()).spawn(move || {
+            let closed = worker.run(deck);
+            if let Closed::Lost(_) = closed {
+                report(Event::Disconnected(id.clone()));
+            }
+            let _ = finder.send(Message::Closed(id, closed));
+        })?;
+        Ok(Self {
+            info,
+            facts,
+            shared: shared.clone(),
+            thread: Some(thread),
+        })
+    }
+
+    pub fn info(&self) -> &DeckInfo {
+        &self.info
+    }
+
+    pub fn facts(&self) -> &Facts {
+        &self.facts
+    }
+
+    pub fn traffic(&self) -> Traffic {
+        self.shared.counter().get(Instant::now())
     }
 
     pub fn set_key(&self, key: u8, picture: Arc<RgbaImage>) {
-        self.shared.change(|wanted| {
+        self.set(Some(key), |wanted| {
             wanted.keys.insert(key, picture);
-            wanted.has_changed = true;
         });
     }
 
     /// The whole strip.
     pub fn set_strip(&self, picture: Arc<RgbaImage>) {
+        self.set(None, |wanted| wanted.strip = Some(picture));
+    }
+
+    fn set(&self, part: Option<u8>, set: impl FnOnce(&mut Wanted)) {
+        let mut is_new = true;
         self.shared.change(|wanted| {
-            wanted.strip = Some(picture);
+            set(wanted);
+            is_new = wanted.waiting.insert(part);
             wanted.has_changed = true;
         });
+        if !is_new {
+            self.shared.counter().dropped();
+        }
     }
 
     pub fn set_brightness(&self, percent: u8) {
@@ -118,11 +161,13 @@ impl Screen {
     /// picture, so that a slow deck shows fewer pictures and not late ones.
     pub fn is_busy(&self) -> bool {
         let wanted = self.shared.wanted();
-        wanted.is_connected && (wanted.has_changed || wanted.is_sending)
+        !wanted.is_lost && (wanted.has_changed || wanted.is_sending)
     }
+}
 
-    /// Sends what is left, resets the deck and lets it go.
-    pub fn stop(&mut self) {
+impl Drop for Screen {
+    /// Resets the deck and lets it go.
+    fn drop(&mut self) {
         self.shared.change(|wanted| wanted.stop = true);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -130,16 +175,7 @@ impl Screen {
     }
 }
 
-impl Drop for Screen {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
-struct Worker {
-    shared: Arc<Shared>,
-    report: Arc<dyn Fn(Event) + Send + Sync>,
-}
+struct Worker(Arc<Shared>);
 
 /// What the deck shows now.
 #[derive(Default)]
@@ -150,128 +186,85 @@ struct Shown {
 }
 
 impl Worker {
-    fn run(self, mut source: impl Source) {
-        let shared = self.shared.clone();
-        source.watch(Box::new(move || shared.change(|wanted| wanted.look = true)));
-        let mut told = None;
-        loop {
-            let mut was_lost = false;
-            let problem = match source.open(self.listener()) {
-                Ok(Some(deck)) => {
-                    (self.report)(Event::Connected(deck.info().clone()));
-                    told = None;
-                    self.shared.wanted().is_connected = true;
-                    let is_over = self.serve(deck);
-                    self.shared.wanted().is_connected = false;
-                    if is_over {
-                        return;
-                    }
-                    was_lost = true;
-                    None
-                }
-                Ok(None) => None,
-                Err(problem) => Some(problem),
-            };
-            if told.as_ref() != Some(&problem) {
-                (self.report)(Event::Disconnected(problem.clone()));
-                told = Some(problem.clone());
-            }
-            // A lost deck may still be plugged in, and then nothing would tell that it is there.
-            if self.wait_for_deck(problem.is_some() || was_lost) {
-                return;
-            }
-        }
-    }
-
-    fn listener(&self) -> Listener {
-        let (shared, report) = (self.shared.clone(), self.report.clone());
-        Arc::new(move |signal| match signal {
-            Signal::Input(input) => report(Event::Input(input)),
-            Signal::Lost => shared.change(|wanted| wanted.is_lost = true),
-        })
-    }
-
-    /// True: stop.
-    fn wait_for_deck(&self, look_again: bool) -> bool {
-        let is_waiting = |wanted: &mut Wanted| !wanted.look && !wanted.stop;
-        let wanted = self.shared.wanted();
-        let mut wanted = if look_again {
-            let result = self
-                .shared
-                .wake
-                .wait_timeout_while(wanted, LOOK_AGAIN, is_waiting);
-            result.unwrap_or_else(PoisonError::into_inner).0
-        } else {
-            let result = self.shared.wake.wait_while(wanted, is_waiting);
-            result.unwrap_or_else(PoisonError::into_inner)
-        };
-        wanted.look = false;
-        wanted.stop
-    }
-
-    /// Until the deck is gone or the program stops. True: stop.
-    fn serve(&self, mut deck: Box<dyn Deck>) -> bool {
+    /// Until the deck is gone or nobody wants it.
+    fn run(&self, mut deck: Box<dyn Deck>) -> Closed {
         let mut shown = Shown::default();
-        {
-            let mut wanted = self.shared.wanted();
-            wanted.is_lost = false;
-            wanted.has_changed = true;
-        }
         loop {
             {
-                let is_idle =
-                    |wanted: &mut Wanted| !wanted.has_changed && !wanted.is_lost && !wanted.stop;
-                let mut wanted = self.shared.wanted();
+                let is_idle = |wanted: &mut Wanted| {
+                    let is_ready = wanted.has_begun && (wanted.has_changed || wanted.is_lost);
+                    !is_ready && !wanted.stop
+                };
+                let mut wanted = self.0.wanted();
                 wanted.is_sending = false;
-                let result = self.shared.wake.wait_while(wanted, is_idle);
+                let result = self.0.wake.wait_while(wanted, is_idle);
                 wanted = result.unwrap_or_else(PoisonError::into_inner);
-                if wanted.is_lost {
-                    return wanted.stop;
-                }
                 if wanted.stop {
+                    let is_lost = wanted.is_lost;
                     drop(wanted);
-                    let _ = deck.reset();
-                    return true;
+                    if !is_lost {
+                        let _ = deck.reset();
+                    }
+                    return Closed::Left;
+                }
+                if wanted.is_lost {
+                    return Closed::Lost(None);
                 }
                 wanted.has_changed = false;
                 wanted.is_sending = true;
             }
             if let Err(error) = self.send(deck.as_mut(), &mut shown) {
-                eprintln!("usrdeck: lost the deck: {error}");
-                return self.shared.wanted().stop;
+                self.0.wanted().is_lost = true;
+                eprintln!("usrdeck: lost the {}: {error}", deck.info().name);
+                return Closed::Lost(Some(error));
             }
         }
     }
 
     /// One round.
     fn send(&self, deck: &mut dyn Deck, shown: &mut Shown) -> Result<(), String> {
-        let brightness = self.shared.wanted().brightness;
+        let brightness = self.0.wanted().brightness;
         if let Some(percent) = brightness.filter(|_| brightness != shown.brightness) {
             deck.set_brightness(percent)?;
             shown.brightness = brightness;
         }
-        let info = deck.info();
-        let (count, strip_size) = (info.columns * info.rows, info.strip);
+        let (count, strip_size) = (deck.info().keys(), deck.info().strip);
         for key in 0..count {
-            let Some(picture) = self.shared.wanted().keys.get(&key).cloned() else {
+            let picture = {
+                let mut wanted = self.0.wanted();
+                wanted.waiting.remove(&Some(key));
+                wanted.keys.get(&key).cloned()
+            };
+            let Some(picture) = picture else {
                 continue;
             };
             if shown.keys.get(&key).is_some_and(|old| same(old, &picture)) {
                 continue;
             }
-            deck.set_key(key, &picture)?;
+            self.count(|| deck.set_key(key, &picture))?;
             shown.keys.insert(key, picture);
         }
-        let strip = self.shared.wanted().strip.clone();
+        let strip = {
+            let mut wanted = self.0.wanted();
+            wanted.waiting.remove(&None);
+            wanted.strip.clone()
+        };
         if let Some(strip) = strip.filter(|strip| Some(strip.dimensions()) == strip_size) {
             for part in changes(shown.strip.as_deref(), &strip) {
                 let width = part.end - part.start;
                 let picture =
                     imageops::crop_imm(strip.as_ref(), part.start, 0, width, strip.height());
-                deck.set_strip(part.start, &picture.to_image())?;
+                self.count(|| deck.set_strip(part.start, &picture.to_image()))?;
             }
             shown.strip = Some(strip);
         }
+        Ok(())
+    }
+
+    fn count(&self, send: impl FnOnce() -> Result<usize, String>) -> Result<(), String> {
+        let start = Instant::now();
+        let bytes = send()?;
+        self.0.counter().sent(bytes, start, Instant::now());
         Ok(())
     }
 }
@@ -314,21 +307,29 @@ fn changes(old: Option<&RgbaImage>, new: &RgbaImage) -> Vec<Range<u32>> {
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc::{Receiver, channel};
-    use std::time::Instant;
+    use std::time::Duration;
 
     use image::Rgba;
 
     use super::*;
-    use crate::{Sent, Simulated};
+    use crate::{Decks, Sent, Simulated};
 
     const PATIENCE: Duration = Duration::from_secs(5);
 
-    fn start(deck: &Simulated) -> (Screen, Receiver<Event>) {
+    fn start(deck: &Simulated) -> (Decks, Receiver<Event>) {
         let (sender, events) = channel();
-        let screen = Screen::start(deck.clone(), move |event| {
+        let decks = Decks::start(deck.clone(), move |event| {
             let _ = sender.send(event);
         });
-        (screen, events)
+        (decks, events)
+    }
+
+    fn screen(events: &Receiver<Event>) -> Box<Screen> {
+        loop {
+            if let Event::Connected(screen) = events.recv_timeout(PATIENCE).unwrap() {
+                return screen;
+            }
+        }
     }
 
     fn picture(width: u32, height: u32, value: u8) -> Arc<RgbaImage> {
@@ -350,11 +351,9 @@ mod tests {
     #[test]
     fn sends_only_what_changed() {
         let deck = Simulated::default();
-        let (screen, events) = start(&deck);
-        assert_eq!(
-            events.recv_timeout(PATIENCE),
-            Ok(Event::Connected(Simulated::info()))
-        );
+        let (_decks, events) = start(&deck);
+        let screen = screen(&events);
+        assert_eq!(screen.info(), &Simulated::info());
         screen.set_key(2, picture(120, 120, 9));
         screen.set_strip(picture(800, 100, 1));
         wait(|| deck.key(2).is_some() && deck.strip().get_pixel(799, 99)[0] == 1);
@@ -370,14 +369,19 @@ mod tests {
         let mut sent = deck.take_sent();
         sent.sort_by_key(|sent| matches!(sent, Sent::Key(_)));
         assert_eq!(sent, [Sent::Strip { x: 200, width: 8 }, Sent::Key(3)]);
+        wait(|| !screen.is_busy());
+        let traffic = screen.traffic();
+        assert_eq!(traffic.pictures, 4);
+        assert_eq!(traffic.bytes, 4 * (120 * 120 * 2 + 800 * 100 + 8 * 100));
+        assert!(screen.facts().connected.is_some());
     }
 
     #[test]
     fn no_key_starves_while_all_of_them_move() {
         let deck = Simulated::default();
         deck.set_pause(Duration::from_millis(1));
-        let (screen, events) = start(&deck);
-        events.recv_timeout(PATIENCE).unwrap();
+        let (_decks, events) = start(&deck);
+        let screen = screen(&events);
         for value in 0..100 {
             for key in 0..8 {
                 screen.set_key(key, picture(120, 120, value));
@@ -391,6 +395,11 @@ mod tests {
         let (most, least) = (counts.iter().max().unwrap(), counts.iter().min().unwrap());
         assert!(*least > 1 && most - least <= 1, "{counts:?}");
         assert!((0..8).all(|key| deck.key(key).unwrap().get_pixel(0, 0)[0] == 99));
+        // Everything was either sent or replaced by something newer.
+        let traffic = screen.traffic();
+        assert_eq!(traffic.pictures, counts.iter().sum::<usize>() as u64);
+        assert_eq!(traffic.pictures + traffic.dropped, 800);
+        assert!(traffic.average_ms >= 1.);
     }
 
     #[test]
@@ -409,54 +418,24 @@ mod tests {
     }
 
     #[test]
-    fn shows_everything_again_after_plugging_in() {
+    fn an_error_is_told_after_plugging_in() {
         let deck = Simulated::default();
-        let (screen, events) = start(&deck);
-        events.recv_timeout(PATIENCE).unwrap();
-        screen.set_brightness(40);
-        screen.set_key(0, picture(120, 120, 5));
-        wait(|| deck.key(0).is_some());
-
-        deck.unplug();
-        assert_eq!(events.recv_timeout(PATIENCE), Ok(Event::Disconnected(None)));
-        screen.set_key(0, picture(120, 120, 6));
-        deck.take_sent();
+        let (_decks, events) = start(&deck);
+        let first = screen(&events);
+        assert_eq!(first.traffic().last_error, None);
+        // Without a notice from the deck, only sending shows that it is gone.
+        deck.fail();
+        first.set_key(0, picture(120, 120, 5));
+        while !matches!(
+            events.recv_timeout(PATIENCE).unwrap(),
+            Event::Disconnected(_)
+        ) {}
+        assert!(!first.is_busy());
+        drop(first);
         deck.plug_in();
-        assert!(matches!(
-            events.recv_timeout(PATIENCE),
-            Ok(Event::Connected(_))
-        ));
-        wait(|| deck.key(0).is_some_and(|key| key.get_pixel(0, 0)[0] == 6));
-        assert_eq!(deck.take_sent(), [Sent::Brightness(40), Sent::Key(0)]);
-    }
-
-    #[test]
-    fn takes_over_when_the_other_program_is_gone() {
-        let deck = Simulated::default();
-        deck.set_problem(Some("other is using the deck"));
-        let (_screen, events) = start(&deck);
-        assert_eq!(
-            events.recv_timeout(PATIENCE),
-            Ok(Event::Disconnected(Some("other is using the deck".into())))
-        );
-        deck.set_problem(None);
-        assert!(matches!(
-            events.recv_timeout(PATIENCE),
-            Ok(Event::Connected(_))
-        ));
-        deck.input(Input::KeyDown { key: 1 });
-        assert_eq!(
-            events.recv_timeout(PATIENCE),
-            Ok(Event::Input(Input::KeyDown { key: 1 }))
-        );
-    }
-
-    #[test]
-    fn a_stopped_deck_is_reset() {
-        let deck = Simulated::default();
-        let (mut screen, events) = start(&deck);
-        events.recv_timeout(PATIENCE).unwrap();
-        screen.stop();
-        assert_eq!(deck.take_sent().last(), Some(&Sent::Reset));
+        let second = screen(&events);
+        let error = second.traffic().last_error;
+        assert_eq!(error.as_deref(), Some("the deck was unplugged"));
+        assert_eq!(second.traffic().pictures, 0);
     }
 }

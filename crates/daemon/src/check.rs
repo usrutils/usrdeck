@@ -4,62 +4,83 @@
 //! `--check-deck`: shows what the deck can do, without profiles and actions.
 
 use std::sync::Arc;
-use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use usrdeck_core::draw::{Align, Area, Drawing, Shape};
 use usrdeck_core::ipc::Input;
 use usrdeck_core::model::DeckInfo;
-use usrdeck_device::{Event, Screen, Source};
+use usrdeck_device::{Event, Screen};
 
 use crate::daemon::Painter;
-use crate::layout;
 
 const TIME: Duration = Duration::from_secs(20);
 const STEP: Duration = Duration::from_millis(100);
 const COLORS: [&str; 4] = ["#8a3b3b", "#3b6a8a", "#4d7a3b", "#7a5a2e"];
 
-pub fn run(source: impl Source + 'static, painter: &mut dyn Painter) -> Result<(), String> {
-    let (sender, events) = channel();
-    let screen = Screen::start(source, move |event| {
-        let _ = sender.send(event);
-    });
-    screen.set_brightness(70);
-    let mut deck: Option<DeckInfo> = None;
+struct Checked {
+    screen: Box<Screen>,
+    /// Counts the pictures of the strip.
+    step: u32,
+}
+
+pub fn run(events: &Receiver<Event>, painter: &mut dyn Painter) -> Result<(), String> {
+    let mut decks: Vec<Checked> = Vec::new();
     let start = Instant::now();
-    let mut step: u32 = 0;
-    loop {
+    while start.elapsed() < TIME {
         match events.recv_timeout(STEP) {
-            Ok(Event::Connected(info)) => {
+            Ok(Event::Connected(screen)) => {
+                let info = screen.info();
                 println!("Found {} with the serial number {}.", info.name, info.id);
                 println!("Press keys, turn and press dials, tap and swipe. This ends after 20 s.");
-                for key in 0..layout::keys(&info) {
+                screen.set_brightness(70);
+                for key in (0..info.keys()).filter(|_| info.key_size > 0) {
                     let picture =
-                        painter.paint(&key_picture(key, &info), info.key_size, info.key_size);
+                        painter.paint(&key_picture(key, info), info.key_size, info.key_size);
                     screen.set_key(key, Arc::new(picture));
                 }
-                deck = Some(info);
+                decks.push(Checked { screen, step: 0 });
             }
-            Ok(Event::Disconnected(problem)) => {
-                if deck.take().is_none() {
+            Ok(Event::Disconnected(id)) => {
+                decks.retain(|deck| deck.screen.info().id != id);
+                println!("The deck {id} is gone. Plug it in again to go on.");
+            }
+            Ok(Event::Blocked(blocked)) => {
+                for blocked in &blocked {
+                    println!("{}", blocked.problem);
+                }
+                // This comes after all decks that were found.
+                if decks.is_empty() {
+                    let problem = blocked.into_iter().next().map(|blocked| blocked.problem);
                     return Err(problem.unwrap_or_else(|| "there is no deck".into()));
                 }
-                println!("The deck is gone. Plug it in again to go on.");
             }
-            Ok(Event::Input(input)) => println!("{}", words(input)),
+            Ok(Event::Input(id, input)) if decks.len() > 1 => println!("{id}: {}", words(input)),
+            Ok(Event::Input(_, input)) => println!("{}", words(input)),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return Err("the deck thread ended".into()),
         }
-        if start.elapsed() > TIME {
-            return Ok(());
-        }
         // The line moves, so only small parts of the strip are sent.
-        if let Some((width, height)) = deck.as_ref().and_then(|deck| deck.strip) {
-            step += 1;
-            let picture = painter.paint(&strip_picture(step, width, height), width, height);
-            screen.set_strip(Arc::new(picture));
+        for deck in &mut decks {
+            if let Some((width, height)) = deck.screen.info().strip {
+                deck.step += 1;
+                let picture = strip_picture(deck.step, width, height);
+                let picture = painter.paint(&picture, width, height);
+                deck.screen.set_strip(Arc::new(picture));
+            }
         }
     }
+    for deck in &decks {
+        let (name, traffic) = (&deck.screen.info().name, deck.screen.traffic());
+        println!(
+            "{name}: {} pictures with {} kB, {:.1} ms for each, at most {:.1} ms.",
+            traffic.pictures,
+            traffic.bytes / 1000,
+            traffic.average_ms,
+            traffic.longest_ms
+        );
+    }
+    Ok(())
 }
 
 fn number(number: u32, area: Area) -> Shape {

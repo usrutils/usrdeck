@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde_json::{Value, json};
-use usrdeck_core::ipc::{Call, Event, Input, Message, Outcome, Part, Request, Status};
+use usrdeck_core::deck::{DeckDetails, DeckStatus};
+use usrdeck_core::ipc::{Call, Event, Input, Message, Outcome, Part, Request, Settings, Status};
 use usrdeck_core::model::{FORMAT, Item, Look, Page, Profile, Widget};
 use usrdeck_core::provider::Command as Order;
 
@@ -32,22 +33,30 @@ impl Daemon {
         Self::start_with(|_| {})
     }
 
+    fn start_decks(models: &str) -> Self {
+        Self::start_all(models, |_| {})
+    }
+
     /// `prepare` gets the folder before the daemon does.
     fn start_with(prepare: impl FnOnce(&Path)) -> Self {
+        Self::start_all("plus", prepare)
+    }
+
+    fn start_all(models: &str, prepare: impl FnOnce(&Path)) -> Self {
         static NUMBER: AtomicU32 = AtomicU32::new(0);
         let number = NUMBER.fetch_add(1, Ordering::Relaxed);
         let home =
             std::env::temp_dir().join(format!("usrdeck-e2e-{}-{number}", std::process::id()));
         fs::create_dir_all(&home).unwrap();
         prepare(&home);
-        let child = Self::command(&home).spawn().unwrap();
+        let child = Self::command(&home, models).spawn().unwrap();
         Self { child, home }
     }
 
-    fn command(home: &Path) -> Command {
+    fn command(home: &Path, models: &str) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_usrdeckd"));
         command
-            .arg("--simulate")
+            .arg(format!("--simulate={models}"))
             .env("USRDECK_HOME", home)
             .stdin(Stdio::null());
         command
@@ -258,7 +267,7 @@ fn from_a_saved_profile_to_pictures() {
     );
 
     // The next start opens the same page.
-    daemon.child = Daemon::command(&daemon.home).spawn().unwrap();
+    daemon.child = Daemon::command(&daemon.home, "plus").spawn().unwrap();
     let mut client = daemon.connect();
     let status: Status = serde_json::from_value(client.call(Call::Status)).unwrap();
     assert_eq!(
@@ -278,7 +287,7 @@ fn only_one_runs_and_only_the_user_gets_in() {
     assert_eq!(mode("run"), 0o700);
     assert_eq!(mode("run/usrdeckd.sock"), 0o600);
 
-    let second = Daemon::command(&daemon.home).output().unwrap();
+    let second = Daemon::command(&daemon.home, "plus").output().unwrap();
     assert!(!second.status.success());
     assert!(String::from_utf8_lossy(&second.stderr).contains("already running"));
 
@@ -366,4 +375,99 @@ fn a_stop_ends_plugins_but_not_what_a_key_started() {
     Command::new("kill").arg(&command).status().unwrap();
     assert!(!plugin, "the plugin still runs");
     assert!(command_runs, "the command was ended too");
+}
+
+#[test]
+fn programs_choose_a_deck() {
+    let daemon = Daemon::start_decks("plus,plus-xl");
+    let (mut first, mut second) = (daemon.connect(), daemon.connect());
+    let decks = |client: &mut Client| -> Vec<DeckStatus> {
+        serde_json::from_value(client.call(Call::Decks)).unwrap()
+    };
+    let start = Instant::now();
+    while decks(&mut first).len() < 2 {
+        assert!(start.elapsed() < PATIENCE);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let all = decks(&mut first);
+    let ids: Vec<&str> = all.iter().map(|deck| deck.deck.id.as_str()).collect();
+    assert_eq!(ids, ["simulated", "simulated-plus-xl"]);
+    assert!(all[0].is_chosen && !all[1].is_chosen);
+
+    first.call(Call::Subscribe);
+    second.call(Call::Subscribe);
+    let deck = Some("simulated-plus-xl".to_owned());
+    second.call(Call::UseDeck { deck });
+    assert!(decks(&mut second)[1].is_chosen);
+    let unknown = Some("nothing".to_owned());
+    let result = second.try_call(Call::UseDeck { deck: unknown });
+    assert!(matches!(result, Outcome::Error(_)));
+
+    // All pictures of the new one come, also those that are empty.
+    let mut keys = 0;
+    let strip = loop {
+        if let Event::Picture { part, png } = second.event() {
+            match part {
+                Part::Key(key) if key >= 8 => keys += 1,
+                Part::Strip if keys > 0 => break decode(&png),
+                _ => {}
+            }
+        }
+    };
+    assert_eq!((keys, strip.dimensions()), (28, (1200, 100)));
+
+    // Input and pages belong to one deck.
+    second.call(Call::SaveProfile(profile()));
+    second.call(Call::Command(Order::Profile { id: "games".into() }));
+    second.call(Call::Input(Input::KeyDown { key: 35 }));
+    let result = first.try_call(Call::Input(Input::KeyDown { key: 35 }));
+    assert!(matches!(result, Outcome::Error(_)));
+    let status = |client: &mut Client| -> Status {
+        serde_json::from_value(client.call(Call::Status)).unwrap()
+    };
+    assert_eq!(status(&mut first).profile, "default");
+    let own = status(&mut second);
+    assert_eq!((own.profile.as_str(), own.page.as_str()), ("games", "one"));
+    assert!(
+        !first
+            .events
+            .contains(&Event::Input(Input::KeyDown { key: 35 }))
+    );
+
+    let details: DeckDetails = serde_json::from_value(second.call(Call::DeckDetails)).unwrap();
+    assert_eq!((details.deck.dials, details.limit), (6, 30));
+    assert!(details.traffic.pictures >= 37 && details.traffic.bytes > 0);
+    assert_eq!((details.is_slowed, details.processor), (false, None));
+    assert!(details.facts.connected.is_some());
+}
+
+#[test]
+fn the_processor_is_watched_only_when_somebody_wants_it() {
+    let daemon = Daemon::start();
+    let mut client = daemon.connect();
+    let settings = Settings {
+        slow_when_busy: true,
+        busy_limit: 100,
+        ..Settings::default()
+    };
+    client.call(Call::SaveSettings(settings));
+    let start = Instant::now();
+    loop {
+        let details: DeckDetails = serde_json::from_value(client.call(Call::DeckDetails)).unwrap();
+        if let Some(percent) = details.processor {
+            assert!(percent <= 100);
+            break;
+        }
+        assert!(start.elapsed() < PATIENCE);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn lists_fonts_and_reads_icon_packs_again() {
+    let daemon = Daemon::start();
+    let mut client = daemon.connect();
+    let fonts: Vec<String> = serde_json::from_value(client.call(Call::Fonts)).unwrap();
+    assert!(fonts.is_sorted_by_key(|font| font.to_lowercase()));
+    assert_eq!(client.call(Call::ReloadIcons), Value::Null);
 }

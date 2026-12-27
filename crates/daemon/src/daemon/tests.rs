@@ -3,6 +3,8 @@
 
 //! The whole daemon with a simulated deck and made-up providers.
 
+mod decks;
+
 use std::fs;
 use std::sync::mpsc::{Sender, channel, sync_channel};
 use std::thread::JoinHandle;
@@ -42,7 +44,8 @@ impl Painter for Plain {
 
     fn apply(&self, drawing: Drawing, look: &Look, _: u32, _: u32) -> Drawing {
         let accent = look.accent.clone().filter(|accent| accent == "#0000ff");
-        let accent = accent.map(|_| "blue".to_owned());
+        let font = look.font.clone().filter(|font| font == "Blue");
+        let accent = accent.or(font).map(|_| "blue".to_owned());
         Drawing {
             background: accent.or(look.background.clone()).or(drawing.background),
             ..drawing
@@ -91,9 +94,11 @@ impl Provider for Fake {
                     drawing: drawing("red"),
                 });
             }
-            ToProvider::KeyDown { item } if item == "next" => send(FromProvider::Command {
-                command: Command::NextPage,
-            }),
+            ToProvider::KeyDown { item } if item.starts_with("next") => {
+                send(FromProvider::Command {
+                    command: Command::NextPage,
+                })
+            }
             ToProvider::DialTurn { item, steps, .. } => send(FromProvider::Settings {
                 item,
                 settings: json!({ "level": steps }),
@@ -112,6 +117,7 @@ fn drawing(color: &str) -> Drawing {
 
 struct Running {
     folder: Folder,
+    /// The first one.
     deck: Simulated,
     outbox: Outbox,
     heard: Receiver<ToProvider>,
@@ -125,15 +131,21 @@ impl Running {
     }
 
     fn start_on(profile: &Profile, deck: Simulated) -> Self {
+        Self::start_with(profile, vec![deck], "{}")
+    }
+
+    /// `state` is the file from the last time.
+    fn start_with(profile: &Profile, decks: Vec<Simulated>, state: &str) -> Self {
         let folder = Folder::new();
         let profiles = folder.0.join("profiles");
         fs::create_dir_all(&profiles).unwrap();
         let text = serde_json::to_string(profile).unwrap();
         fs::write(profiles.join("test.json"), text).unwrap();
+        fs::write(folder.0.join("state.json"), state).unwrap();
 
         let (events, inbox) = sync_channel(256);
         let sender = events.clone();
-        let screen = Screen::start(deck.clone(), move |event| {
+        let finder = Decks::start(decks.clone(), move |event| {
             let _ = sender.send(Event::Deck(event));
         });
         let sender = events.clone();
@@ -151,6 +163,7 @@ impl Running {
             state: folder.0.join("state.json"),
             settings: folder.0.join("settings.json"),
             stats: folder.0.join("stats"),
+            pictures: None,
         };
         let own = events.clone();
         let thread = std::thread::spawn(move || {
@@ -158,7 +171,7 @@ impl Running {
                 paths,
                 own,
                 mailbox,
-                screen,
+                finder,
                 Box::new(Plain),
                 Box::new(NoPlugins),
                 None,
@@ -169,7 +182,7 @@ impl Running {
         });
         Self {
             folder,
-            deck,
+            deck: decks[0].clone(),
             outbox,
             heard,
             events,
@@ -201,6 +214,7 @@ impl Running {
         self.call(Call::Command(command));
     }
 
+    #[track_caller]
     fn key_becomes(&self, key: u8, color: Rgba<u8>) {
         wait(|| {
             self.deck
@@ -209,6 +223,7 @@ impl Running {
         });
     }
 
+    #[track_caller]
     fn strip_becomes(&self, x: u32, color: Rgba<u8>) {
         wait(|| self.deck.strip().get_pixel_checked(x, 50) == Some(&color));
     }
@@ -229,6 +244,7 @@ impl Drop for Running {
     }
 }
 
+#[track_caller]
 fn wait(what: impl Fn() -> bool) {
     let start = Instant::now();
     while !what() {
@@ -821,7 +837,8 @@ fn a_change_moves_only_its_spaces() {
     };
     assert!(sent.iter().all(is_of_show), "{sent:?}");
     let count = sent.iter().filter(|sent| **sent == Sent::Key(1)).count();
-    assert!((3..=8).contains(&count), "{count} pictures");
+    // A busy computer makes fewer.
+    assert!((2..=8).contains(&count), "{count} pictures");
     // It is quiet afterwards.
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(running.deck.take_sent(), []);

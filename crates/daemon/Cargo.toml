@@ -16,6 +16,7 @@ usrdeck-builtin.workspace = true
 usrdeck-core.workspace = true
 usrdeck-device.workspace = true
 usrdeck-plugins.workspace = true
+usrdeck-pictures.workspace = true
 usrdeck-render.workspace = true
 async-channel = "2.5.0"
 base64.workspace = true

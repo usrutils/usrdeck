@@ -20,6 +20,8 @@ pub struct Worker {
     /// None: it has not said yet.
     pub actions: Option<Vec<ActionInfo>>,
     pub is_plugin: bool,
+    /// The number of the deck whose input it got last.
+    pub desk: usize,
     messages: SyncSender<ToProvider>,
     ended: Receiver<()>,
     is_stuck: bool,
@@ -50,6 +52,7 @@ impl Worker {
             name,
             actions: None,
             is_plugin,
+            desk: 0,
             messages,
             ended,
             is_stuck: false,

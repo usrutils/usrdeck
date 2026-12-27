@@ -52,7 +52,8 @@ impl Slot {
     /// None: it has no picture.
     pub fn part(&self) -> Option<Part> {
         match self.spot {
-            Spot::Key(key) => Some(Part::Key(key)),
+            // The keys of a pedal have no screens.
+            Spot::Key(key) => (self.width > 0).then_some(Part::Key(key)),
             Spot::Dial(_) | Spot::Extra(_) => None,
             Spot::Strip(_) | Spot::Behind => Some(Part::Strip),
         }
@@ -66,14 +67,10 @@ impl Slot {
     }
 }
 
-pub fn keys(deck: &DeckInfo) -> u8 {
-    deck.columns.saturating_mul(deck.rows)
-}
-
 /// `page` is without slideshows, see `Page::with_slides`. It can be made for a larger deck. What has no place on this one is left out.
 pub fn of(page: &Page, deck: &DeckInfo) -> Vec<Slot> {
     let mut slots = Vec::new();
-    for (key, item) in page.keys.range(..keys(deck)) {
+    for (key, item) in page.keys.range(..deck.keys()) {
         slots.push(Slot {
             spot: Spot::Key(*key),
             width: deck.key_size,

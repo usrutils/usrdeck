@@ -42,6 +42,8 @@ pub enum Call {
     DeckDetails,
     /// The families of the fonts that are installed, sorted by name.
     Fonts,
+    /// Reads the icon packs again after a change in their folder, and draws everything again.
+    ReloadIcons,
     Profiles,
     Actions,
     Plugins,
