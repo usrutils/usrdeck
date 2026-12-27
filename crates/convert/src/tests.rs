@@ -365,7 +365,7 @@ fn bad_archives_are_refused() {
 fn own_files_cannot_name_pictures_of_the_reader() {
     let place = Place::new();
     let mut profile = profile(&place);
-    let path = place.path("a.usrdeck");
+    let path = place.path("a.usrdeckprofile");
     export(&profile, Format::Usrdeck, &path).unwrap();
     let mut file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     file["profile"]["pages"][0]["keys"]["5"]["look"]["icon"] = "/etc/passwd".into();
@@ -405,7 +405,7 @@ fn widgets_of_own_files_never_overlap() {
     let mut second = profile.pages[0].strip[0].clone();
     second.x += 100;
     profile.pages[0].strip.push(second);
-    let path = place.path("a.usrdeck");
+    let path = place.path("a.usrdeckprofile");
     export(&profile, Format::Usrdeck, &path).unwrap();
     let after = place.import(&path).unwrap();
     assert_eq!(after.profiles[0].pages[0].strip.len(), 1);

@@ -76,7 +76,7 @@ impl Format {
 
     pub fn extension(self) -> &'static str {
         match self {
-            Self::Usrdeck => "usrdeck",
+            Self::Usrdeck => "usrdeckprofile",
             Self::OpenDeck | Self::MandoDeck => "json",
             Self::Elgato => "streamDeckProfile",
         }
@@ -179,7 +179,7 @@ fn find_profiles(folder: &Path, depth: u8, found: &mut Vec<PathBuf>) {
 fn is_profile(path: &Path) -> bool {
     match path.extension().and_then(|extension| extension.to_str()) {
         Some("json") => !path.with_extension("").is_dir(),
-        Some("usrdeck" | "streamDeckProfile") => true,
+        Some("usrdeckprofile" | "streamDeckProfile") => true,
         _ => false,
     }
 }

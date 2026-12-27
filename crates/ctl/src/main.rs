@@ -343,7 +343,7 @@ mod tests {
 
     #[test]
     fn guesses_only_what_is_clear() {
-        assert_eq!(guess(Path::new("a.usrdeck")), Some(Format::Usrdeck));
+        assert_eq!(guess(Path::new("a.usrdeckprofile")), Some(Format::Usrdeck));
         assert_eq!(
             guess(Path::new("a.streamDeckProfile")),
             Some(Format::Elgato)

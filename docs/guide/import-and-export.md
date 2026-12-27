@@ -9,14 +9,14 @@ The menu with the profile name has **Import…** and **Export for**. [`usrdeckct
 
 | Program | Files | Import | Export |
 |---|---|---|---|
-| usrdeck | `.usrdeck` | Yes | Yes |
+| usrdeck | `.usrdeckprofile` | Yes | Yes |
 | OpenDeck | `.json`, or a folder of them | Yes | Yes |
 | mandoDeck | The same as OpenDeck | Yes | Yes |
 | Elgato Stream Deck | `.streamDeckProfile` | Yes | Yes |
 
 An import always adds new profiles. It never changes the ones you have.
 
-A `.usrdeck` file has your own pictures inside. Use it for backups and to give a profile to somebody. Icons of your own [icon packs](../customize/icon-packs.md) are not in it, only their names.
+A `.usrdeckprofile` file has your own pictures inside. Use it for backups and to give a profile to somebody. Icons of your own [icon packs](../customize/icon-packs.md) are not in it, only their names.
 
 !!! warning "Look at what you import"
     A profile can have keys that run commands. Look at the keys of a profile from somebody else before you press them.
