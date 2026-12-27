@@ -530,3 +530,83 @@ fn plugin_shots() {
         shots.take("question");
     }
 }
+
+/// The window for code, with a real page in the simulated deck.
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn code_shots() {
+    let code = |cx: &mut HeadlessAppContext, window: WindowHandle<CodeWindow>, file: PathBuf| {
+        for _ in 0..12 {
+            cx.update_window(window.into(), |_, window, _| window.refresh())
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+            cx.run_until_parked();
+            cx.advance_clock(Duration::from_millis(50));
+        }
+        let picture = cx.capture_screenshot(window.into()).unwrap();
+        picture.save(file).unwrap();
+    };
+    for (theme, spot) in [
+        ("dark", Spot::Key(6)),
+        ("light", Spot::Key(6)),
+        ("dark", Spot::Gap(0)),
+    ] {
+        let mut shots = Shots::new(theme, 1180., 820.);
+        let is_key = spot == Spot::Key(6);
+        shots.name += if is_key { "-code" } else { "-code-strip" };
+        shots.act(|this, _, cx| {
+            this.document.change_page(None, |page| {
+                page.keys.remove(&6);
+                if !is_key {
+                    page.strip.clear();
+                }
+            });
+            let action = this.info("web/custom").expect("it is there").clone();
+            this.add(&action, Some(spot), cx);
+            if !is_key {
+                let id = this.only_item().unwrap().id.clone();
+                this.document.change_page(None, |page| {
+                    page.strip.iter_mut().for_each(|widget| {
+                        if widget.item.id == id {
+                            widget.width = 800;
+                        }
+                    });
+                });
+                this.changed(cx);
+            }
+        });
+        shots.settle(80);
+        shots.take("item");
+        let id = shots.cx.update(|cx| {
+            let editor = shots
+                .window
+                .read_with(cx, |this, _| this.only_item().unwrap().id.clone());
+            editor.unwrap()
+        });
+        shots.act(|this, _, cx| this.open_code(&id, cx));
+        let window = shots.cx.update(|cx| {
+            let window = shots
+                .window
+                .read_with(cx, |this, _| this.own_code.windows[&id]);
+            window.unwrap()
+        });
+        let file =
+            |shots: &Shots, what: &str| shots.folder.join(format!("{}-{what}.png", shots.name));
+        let to = file(&shots, "html");
+        code(&mut shots.cx, window, to);
+        let js = "// A comment\nconst time = document.querySelector(\"#time\");\nlet count = 0;\n\nfunction show(now) {\n  if (now > 1.5 && /[a-z]+/i.test(`${count} clicks`)) {\n    time.textContent = count.toString();\n  }\n}\n\nconsole.log(\"The page has started\");\nconsole.warn(\"This line is long enough to need a second row, because it does not fit beside the others in this window, and nothing may be cut off\");\nshow(performance.now());\nmissing.function();\n";
+        shots.act(|this, _, cx| {
+            this.set_code(&id, &[("js".into(), js.into())], cx);
+        });
+        shots.settle(120);
+        for (ix, name) in [(1, "css"), (2, "js"), (3, "permissions")] {
+            shots.cx.update(|cx| {
+                window
+                    .update(cx, |this, window, cx| this.shoot(ix, window, cx))
+                    .unwrap();
+            });
+            let to = file(&shots, name);
+            code(&mut shots.cx, window, to);
+        }
+    }
+}

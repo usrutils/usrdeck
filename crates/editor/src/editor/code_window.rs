@@ -328,6 +328,17 @@ impl CodeWindow {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub(super) fn shoot(&mut self, part: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_part(part, window, cx);
+        if part == 2 {
+            self.start_find(&FindAction, window, cx);
+            let find = self.find.clone();
+            find.unwrap()
+                .update(cx, |find, cx| find.set_text("count", cx));
+        }
+    }
+
     fn step(&mut self, by: usize, window: &mut Window, cx: &mut Context<Self>) {
         let open = (self.open + by) % (self.parts.len() + 1);
         self.open_part(open, window, cx);

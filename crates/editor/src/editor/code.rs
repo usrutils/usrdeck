@@ -260,14 +260,15 @@ impl Editor {
     ) -> Option<AnyElement> {
         let info = self.info(&item.action)?;
         let fields = info.fields.iter();
-        let keys: Vec<String> = fields
-            .filter(|field| matches!(field.kind, FieldKind::Code { .. }))
-            .map(|field| field.key.clone())
-            .collect();
+        let fields = fields.filter(|field| matches!(field.kind, FieldKind::Code { .. }));
+        let keys: Vec<String> = fields.clone().map(|field| field.key.clone()).collect();
         if keys.is_empty() {
             return None;
         }
-        let is_own = keys.iter().any(|key| item.settings.get(key).is_some());
+        let is_own = fields.into_iter().any(|field| {
+            let own = item.settings.get(&field.key);
+            own.is_some_and(|own| *own != field.default)
+        });
         let (open, reset) = (item.id.clone(), item.id.clone());
         let edit = keyboard(button("Edit code…", theme), theme)
             .on_click(cx.listener(move |this, _, _, cx| this.open_code(&open, cx)));
