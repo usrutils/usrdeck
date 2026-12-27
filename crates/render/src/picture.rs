@@ -28,25 +28,39 @@ const MAX_CACHE: usize = 48 * 1024 * 1024;
 /// What an entry takes when there is no picture in it.
 const ENTRY: usize = 256;
 
+/// Whole pictures that are kept because somebody wants them in one size after the other.
+const MOST_WHOLE: usize = 4;
+const LARGEST_WHOLE: usize = 16 * 1024 * 1024;
+
 pub struct Pictures {
     cache: Cache<Key, Option<Arc<Picture>>>,
+    /// Those that were read last, the newest at the end. Some only by name.
+    whole: Vec<(Source, Option<Whole>)>,
     hasher: RandomState,
 }
 
-#[derive(PartialEq, Eq, Hash)]
-struct Key {
+struct Whole {
+    image: DynamicImage,
+    /// It is good enough up to this size.
+    side: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Source {
     /// Of the path or the whole `data:` address, which can be long.
-    source: u64,
+    hash: u64,
     length: usize,
     /// So that a changed file is read again.
     changed: Option<(u64, SystemTime)>,
-    size: (u32, u32),
 }
+
+type Key = (Source, (u32, u32));
 
 impl Pictures {
     pub fn new() -> Self {
         Self {
             cache: Cache::new(MAX_CACHE),
+            whole: Vec::new(),
             hasher: RandomState::new(),
         }
     }
@@ -61,25 +75,71 @@ impl Pictures {
             let info = fs::metadata(source).ok()?;
             Some((info.len(), info.modified().ok()?))
         };
-        let key = Key {
-            source: self.hasher.hash_one(source),
+        let name = Source {
+            hash: self.hasher.hash_one(source),
             length: source.len(),
             changed,
-            size: (width, height),
         };
+        let key = (name, (width, height));
         if let Some(picture) = self.cache.get(&key) {
             return picture;
         }
-        let bytes = if is_data {
-            from_address(source).map(Cow::into_owned)
-        } else {
-            from_file(Path::new(source))
-        };
-        let picture = bytes.and_then(|bytes| decode(&bytes, width, height, Fit::Cover));
-        let picture = picture.map(Arc::new);
+        let picture = self.read(name, source, width, height).map(Arc::new);
         let size = picture.as_ref().map_or(0, |picture| picture.pixels.len());
         self.cache.insert(key, picture.clone(), size + ENTRY);
         picture
+    }
+}
+
+impl Pictures {
+    fn read(&mut self, name: Source, source: &str, width: u32, height: u32) -> Option<Picture> {
+        let known = self.whole.iter().position(|(known, _)| *known == name);
+        let known = known.map(|at| self.whole.remove(at));
+        let is_known = known.is_some();
+        if let Some((_, Some(whole))) = known
+            && width.max(height) <= whole.side
+        {
+            let picture = fitted(&whole.image, width, height, Fit::Cover);
+            self.whole.push((name, Some(whole)));
+            return picture;
+        }
+        let bytes = if source.starts_with("data:") {
+            from_address(source).map(Cow::into_owned)
+        } else {
+            from_file(Path::new(source))
+        }?;
+        if is_svg(&bytes) {
+            return decode(&bytes, width, height, Fit::Cover);
+        }
+        let image = decode_pixels(&bytes)?;
+        let picture = fitted(&image, width, height, Fit::Cover);
+        // Most pictures only ever have one size.
+        let whole = is_known.then(|| Whole::new(image, width.max(height)));
+        let whole = whole.filter(|whole| whole.image.as_bytes().len() <= LARGEST_WHOLE);
+        if self.whole.len() >= MOST_WHOLE {
+            self.whole.remove(0);
+        }
+        self.whole.push((name, whole));
+        picture
+    }
+}
+
+impl Whole {
+    /// Three times as large as it is drawn, it still looks the same, see `resize`. A little more
+    /// is there for pictures that grow.
+    fn new(image: DynamicImage, side: u32) -> Self {
+        let scale = f64::from(side) * 4. / f64::from(image.width().min(image.height()));
+        if scale >= 1. {
+            return Self {
+                image,
+                side: u32::MAX,
+            };
+        }
+        let part = |side: u32| (f64::from(side) * scale).ceil() as u32;
+        Self {
+            image: image.thumbnail_exact(part(image.width()), part(image.height())),
+            side: side + side / 3,
+        }
     }
 }
 
@@ -137,11 +197,18 @@ fn without_percent(text: &[u8]) -> Cow<'_, [u8]> {
 }
 
 pub fn decode(bytes: &[u8], width: u32, height: u32, fit: Fit) -> Option<Picture> {
-    let start = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
-    if start.trim_ascii_start().starts_with(b"<") {
+    if is_svg(bytes) {
         return svg::draw(std::str::from_utf8(bytes).ok()?, width, height, fit);
     }
-    let image = decode_pixels(bytes)?;
+    fitted(&decode_pixels(bytes)?, width, height, fit)
+}
+
+fn is_svg(bytes: &[u8]) -> bool {
+    let start = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    start.trim_ascii_start().starts_with(b"<")
+}
+
+fn fitted(image: &DynamicImage, width: u32, height: u32, fit: Fit) -> Option<Picture> {
     let scale = (
         f64::from(width) / f64::from(image.width()),
         f64::from(height) / f64::from(image.height()),
@@ -163,7 +230,7 @@ pub fn decode(bytes: &[u8], width: u32, height: u32, fit: Fit) -> Option<Picture
                 part(image.width(), scale).min(width),
                 part(image.height(), scale).min(height),
             );
-            let small = resize(&image, size.0, size.1);
+            let small = resize(image, size.0, size.1);
             let small = RgbaImage::from_raw(size.0, size.1, small.pixels)?;
             let mut whole = RgbaImage::new(width, height);
             let x = i64::from((width - size.0) / 2);
@@ -278,6 +345,22 @@ mod tests {
     fn broken_pictures() {
         assert!(decode(b"", 10, 10, Fit::Cover).is_none());
         assert!(decode(b"\x89PNG\r\n\x1a\nnothing", 10, 10, Fit::Cover).is_none());
+    }
+
+    #[test]
+    fn a_picture_in_many_sizes_is_read_twice_at_most() {
+        let mut png = Cursor::new(Vec::new());
+        let image = RgbaImage::from_pixel(40, 40, image::Rgba([9, 80, 7, 255]));
+        image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let text = base64::engine::general_purpose::STANDARD.encode(png.into_inner());
+        let source = format!("data:image/png;base64,{text}");
+        let mut pictures = Pictures::new();
+        for side in [10, 20, 30] {
+            let picture = pictures.get(&source, side, side).unwrap();
+            assert_eq!((picture.width, picture.pixels[1]), (side, 80));
+            assert_eq!(pictures.whole.len(), 1);
+            assert_eq!(pictures.whole[0].1.is_some(), side > 10);
+        }
     }
 
     #[test]

@@ -148,6 +148,7 @@ impl Daemon {
     fn paint(&mut self, now: Instant) {
         let deck = self.layout_deck();
         let (accent, font) = style(&self.settings, &self.desk.id);
+        let mut painted = Vec::new();
         for shown in self.desk.shown.values_mut() {
             if !shown.is_outdated || shown.is_waiting() {
                 continue;
@@ -157,6 +158,7 @@ impl Daemon {
                 continue;
             };
             shown.picture = Some(paint(self.painter.as_mut(), shown, accent, font));
+            painted.push(part);
             match part {
                 Part::Key(key) => {
                     self.desk.dirty_keys.insert(key);
@@ -184,7 +186,7 @@ impl Daemon {
             }
         }
         self.desk.shows.turns.retain(|_, turn| !turn.is_over(now));
-        self.plan_glides();
+        self.plan_glides(&painted);
 
         let mut strip = None;
         if self.can_paint_strip() {

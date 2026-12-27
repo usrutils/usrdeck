@@ -5,6 +5,7 @@
 
 use usrdeck_core::draw::{Area as Place, Shape};
 use usrdeck_core::show::{ChangeKind, Show};
+use usrdeck_render::Scene;
 
 use super::paint::paint_scene;
 use super::*;
@@ -212,6 +213,7 @@ impl Daemon {
                 _ => return None,
             };
             Some(Sprite {
+                id: slot.item.id.clone(),
                 part,
                 x: piece.x + x,
                 y: piece.y,
@@ -225,23 +227,33 @@ impl Daemon {
         }
     }
 
-    /// Finds out which items become each other, as soon as the new slide is drawn.
-    pub(super) fn plan_glides(&mut self) {
+    /// Finds out which items become each other, as soon as the new slide is drawn. `painted` are
+    /// the places with something new.
+    pub(super) fn plan_glides(&mut self, painted: &[Part]) {
         let turns = self.desk.shows.turns.iter();
-        let waiting = turns.filter(|(_, turn)| {
-            !turn.is_waiting() && matches!(turn.glide, Some(Glide::Waiting(_)))
+        let due = turns.filter(|(_, turn)| match turn.glide {
+            Some(Glide::Waiting(_)) => !turn.is_waiting(),
+            Some(Glide::Going(_)) => {
+                let mut pieces = turn.area.pieces.iter();
+                pieces.any(|piece| painted.contains(&piece.part))
+            }
+            None => false,
         });
-        let ids: Vec<String> = waiting.map(|(id, _)| id.clone()).collect();
+        let ids: Vec<String> = due.map(|(id, _)| id.clone()).collect();
         for id in ids {
             let new = self.parts(&id, &self.desk.shows.turns[&id].area);
             let Some(turn) = self.desk.shows.turns.get_mut(&id) else {
                 continue;
             };
-            if let Some(Glide::Waiting(old)) = turn.glide.take() {
-                let painter = self.painter.as_mut();
-                let way = Way::new(old, new, &mut |scene| paint_scene(painter, scene));
-                turn.glide = Some(Glide::Going(way));
-            }
+            let painter = self.painter.as_mut();
+            let mut draw = |scene: &Scene| paint_scene(painter, scene);
+            turn.glide = turn.glide.take().map(|glide| match glide {
+                Glide::Waiting(old) => Glide::Going(Way::new(old, new, &mut draw)),
+                Glide::Going(mut way) => {
+                    way.update(new, &mut draw);
+                    Glide::Going(way)
+                }
+            });
         }
     }
 

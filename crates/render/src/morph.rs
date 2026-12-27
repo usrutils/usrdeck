@@ -14,8 +14,8 @@ const MOST_COMPARED: usize = 40;
 /// Two shapes further apart than this are not partners, see `distance`.
 const FARTHEST: f32 = 0.8;
 /// Something that fades out is gone after this part, and what comes in starts that late before
-/// the end. So two texts are never in the way of each other for long.
-const FADE: f32 = 0.6;
+/// the end. So two texts are not in the way of each other for long.
+const FADE: f32 = 0.8;
 
 /// A drawing in its size.
 #[derive(Clone, Debug, PartialEq)]
@@ -72,6 +72,10 @@ impl Morph {
     /// At least half of the shapes have a partner.
     pub fn fits(&self) -> bool {
         self.fits
+    }
+
+    pub fn from(&self) -> &Scene {
+        &self.from
     }
 
     pub fn to(&self) -> &Scene {
@@ -566,11 +570,11 @@ fn cross(old: &Shape, new: &Shape, place: Area, part: f32, shapes: &mut Vec<Shap
     };
     let sizes = size(old).zip(size(new));
     let size = sizes.map(|(old, new)| mix(old, new, part));
-    for (shape, alpha) in [(old, out), (new, into)] {
+    for (source, alpha) in [(old, out), (new, into)] {
         if alpha <= 0. {
             continue;
         }
-        let mut shape = fade(shape, alpha);
+        let mut shape = fade(source, alpha);
         match &mut shape {
             Shape::Text {
                 area, size: own, ..
@@ -584,7 +588,42 @@ fn cross(old: &Shape, new: &Shape, place: Area, part: f32, shapes: &mut Vec<Shap
             Shape::Icon { area, .. } | Shape::Image { area, .. } => *area = place,
             _ => {}
         }
+        if let Some(size) = size {
+            widen(&mut shape, source, size);
+        }
         shapes.push(shape);
+    }
+}
+
+/// Makes room for a text that was whole, so that it does not get an ellipsis on its way.
+fn widen(shape: &mut Shape, source: &Shape, now: f32) {
+    let (
+        Shape::Text { area, align, .. },
+        Shape::Text {
+            area: own,
+            text,
+            size,
+            bold,
+            mono,
+            ..
+        },
+    ) = (shape, source)
+    else {
+        return;
+    };
+    let width = crate::text_width(text, *size, *bold, *mono);
+    // The writer has the same tolerance.
+    if width > own.width + 0.5 || *size <= 0. {
+        return;
+    }
+    let more = width * now / *size + 1. - area.width;
+    if more > 0. {
+        area.width += more;
+        area.x -= match align {
+            Align::Left => 0.,
+            Align::Center => more / 2.,
+            Align::Right => more,
+        };
     }
 }
 
@@ -916,6 +955,21 @@ mod tests {
                 "{shape:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_whole_text_stays_whole() {
+        let width = crate::text_width("Wednesday", 20., false, false);
+        let old = text(area(0., 0., width, 20.), "Wednesday", 20., Align::Center);
+        let new = text(area(0., 0., 30., 20.), "Sun", 40., Align::Center);
+        let morph = Morph::new(scene(vec![old]), scene(vec![new])).unwrap();
+        let Shape::Text { area, size, .. } = &morph.at(0.3).drawing.shapes[0] else {
+            panic!("no text");
+        };
+        assert!(crate::text_width("Wednesday", *size, false, false) <= area.width);
+        // Its middle takes the same way as before.
+        let middle = mix(width / 2., 15., ease(0.3));
+        assert!((area.x + area.width / 2. - middle).abs() < 0.01);
     }
 
     #[test]

@@ -742,3 +742,119 @@ fn unknown_fonts_become_ours() {
         assert!(with(font) == ours, "{font:.20}");
     }
 }
+
+/// Run it in release: `cargo test --release -p usrdeck-render -- --ignored --nocapture morph`.
+#[test]
+#[ignore = "it only measures"]
+fn how_long_a_morph_takes() {
+    let noise = RgbaImage::from_fn(640, 640, |x, y| {
+        Rgba([
+            (x * 7 % 256) as u8,
+            (y * 5 % 256) as u8,
+            (x * y % 256) as u8,
+            255,
+        ])
+    });
+    let mut png = Cursor::new(Vec::new());
+    noise.write_to(&mut png, ImageFormat::Png).unwrap();
+    let cover = format!(
+        "data:image/png;base64,{}",
+        BASE64_STANDARD.encode(png.into_inner())
+    );
+    let player = |width: u32, side: f32, size: f32| Scene {
+        drawing: Drawing {
+            shapes: vec![
+                Shape::Image {
+                    area: area(8., 8., side, side),
+                    source: cover.clone(),
+                    radius: 6.,
+                    opacity: 1.,
+                },
+                text(
+                    "A rather long title of a song",
+                    area(side + 16., 8., width as f32 - side - 24., 30.),
+                    size,
+                ),
+                text(
+                    "The artist",
+                    area(side + 16., 40., width as f32 - side - 24., 24.),
+                    size * 0.8,
+                ),
+                Shape::Bar {
+                    area: area(side + 16., 80., width as f32 - side - 24., 8.),
+                    part: 0.4,
+                    color: RED.into(),
+                    track: "#333333".into(),
+                },
+            ],
+            ..Drawing::default()
+        },
+        width,
+        height: 100,
+        is_clear: false,
+    };
+    let key = |size: f32, icon: &str| Scene {
+        drawing: Drawing {
+            shapes: vec![
+                Shape::Icon {
+                    area: area(30., 20., size, size),
+                    name: icon.into(),
+                    color: RED.into(),
+                },
+                text("Sunday", area(0., 85., 120., 30.), size / 2.),
+            ],
+            ..Drawing::default()
+        },
+        width: 120,
+        height: 120,
+        is_clear: false,
+    };
+    let part = |mut scene: Scene, range: std::ops::Range<usize>| {
+        scene.drawing.shapes = scene.drawing.shapes.drain(range).collect();
+        scene
+    };
+    let only = |range| part(player(500, 84., 20.), range);
+    let only_to = |range| part(player(300, 60., 16.), range);
+    let cases = [
+        ("widget", player(500, 84., 20.), player(300, 60., 16.), 1),
+        ("texts", only(1..3), only_to(1..3), 1),
+        ("cover", only(0..1), only_to(0..1), 1),
+        ("strip", player(800, 84., 26.), player(800, 50., 18.), 1),
+        (
+            "8 keys",
+            key(40., "ph-bold:play"),
+            key(60., "ph-bold:pause"),
+            8,
+        ),
+    ];
+    for (name, from, to, count) in cases {
+        let mut renderer = Renderer::new();
+        renderer.draw(&from.drawing, from.width, from.height);
+        renderer.draw(&to.drawing, to.width, to.height);
+        let morph = Morph::new(from, to).unwrap();
+        for round in ["first", "again"] {
+            let mut times: Vec<f64> = (1..30)
+                .map(|frame| {
+                    let start = busy();
+                    for _ in 0..count {
+                        let scene = morph.at(frame as f32 / 30.);
+                        renderer.draw(&scene.drawing, scene.width, scene.height);
+                    }
+                    (busy() - start) * 1000.
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            println!(
+                "{name}, {round}: median {:.2} ms, longest {:.2} ms",
+                times[14], times[28]
+            );
+        }
+    }
+}
+
+/// Seconds that this thread was computing. Other programs do not count.
+fn busy() -> f64 {
+    let text = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap();
+    let time = text.split(' ').next().unwrap();
+    time.parse::<f64>().unwrap() / 1e9
+}

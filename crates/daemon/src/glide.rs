@@ -14,6 +14,7 @@ use crate::slides::{blend, lay_over};
 /// An item of a slide, at its place on the canvas of the slideshow.
 #[derive(Clone)]
 pub struct Sprite {
+    pub id: String,
     pub part: Part,
     pub x: u32,
     pub y: u32,
@@ -43,6 +44,8 @@ pub struct Way {
 }
 
 struct Pair {
+    /// Of the new item.
+    id: String,
     morph: Morph,
     from: (u32, u32),
     to: (u32, u32),
@@ -94,6 +97,7 @@ impl Way {
                 continue;
             }
             pairs.push(Pair {
+                id: sprite.id,
                 morph,
                 from: (old.x, old.y),
                 to: place,
@@ -106,6 +110,24 @@ impl Way {
             put(&mut from, &sprite.scene, (sprite.x, sprite.y), draw);
         }
         Self { from, to, pairs }
+    }
+
+    /// Items of the new slide have drawn something else in the meantime, such as a cover that has
+    /// just arrived.
+    pub fn update(&mut self, new: Look, draw: Draw) {
+        let mut to = new.ground;
+        for sprite in new.sprites {
+            let Some(pair) = self.pairs.iter_mut().find(|pair| pair.id == sprite.id) else {
+                put(&mut to, &sprite.scene, (sprite.x, sprite.y), draw);
+                continue;
+            };
+            if *pair.morph.to() != sprite.scene
+                && let Some(morph) = Morph::new(pair.morph.from().clone(), sprite.scene)
+            {
+                pair.morph = morph;
+            }
+        }
+        self.to = to;
     }
 
     /// The canvas after a part of the time.
@@ -128,6 +150,7 @@ impl Way {
         let sprites = self.pairs.iter().map(|pair| {
             let (x, y) = pair.place(part);
             Sprite {
+                id: pair.id.clone(),
                 part: pair.part,
                 x,
                 y,
@@ -187,6 +210,7 @@ mod tests {
 
     fn sprite(part: Part, x: u32, width: u32, action: &str, color: &str) -> Sprite {
         Sprite {
+            id: format!("{action}{x}{color}"),
             part,
             x,
             y: 0,
@@ -230,6 +254,25 @@ mod tests {
         let back = sprite(Part::Strip, 0, 20, "a", "#ff0000");
         let way = Way::new(way.look(0.5), look(vec![back]), &mut draw);
         assert_eq!(way.frame(0., &mut draw), frame);
+    }
+
+    #[test]
+    fn a_late_drawing_is_the_new_goal() {
+        let sprites = |color: &str| {
+            let mut all = [
+                sprite(Part::Strip, 0, 20, "a", color),
+                sprite(Part::Strip, 50, 20, "b", color),
+            ];
+            all[0].id = "a".into();
+            all.to_vec()
+        };
+        let old = vec![sprite(Part::Strip, 30, 20, "a", "#000000")];
+        let mut way = Way::new(look(old), look(sprites("#111111")), &mut draw);
+        way.update(look(sprites("#ff0000")), &mut draw);
+        let end = way.frame(1., &mut draw);
+        for x in [5, 55] {
+            assert_eq!(*end.get_pixel(x, 5), Rgba([255, 0, 0, 255]), "{x}");
+        }
     }
 
     #[test]
