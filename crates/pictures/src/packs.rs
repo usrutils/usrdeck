@@ -30,6 +30,8 @@ const LARGEST_SIDE: u32 = 1024;
 const MOST_NOTES: usize = 20;
 const DEPTH: u8 = 6;
 const ABOUT: &str = "pack.json";
+/// Beside new packs that are not in place yet: the ones that they replace.
+const OLD: &str = ".old";
 
 /// A pack that the user added.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -298,33 +300,70 @@ fn save(folder: &Path, content: Content, replace: bool, notes: Notes) -> Result<
             pack.icons += style.icons.len();
             pack.styles.push((id, style.name.clone()));
         }
-        // The old ones move away and only go when the new ones are in place.
-        let aside = work.join(".old");
-        fs::create_dir_all(&aside)?;
-        for path in &old {
-            fs::rename(path, aside.join(path.file_name().unwrap_or_default()))?;
-        }
-        let mut done = Vec::new();
-        for (id, _) in &pack.styles {
-            let moved = fs::rename(work.join(id), folder.join(id));
-            if let Err(error) = moved {
-                for id in done {
-                    let _ = fs::remove_dir_all(folder.join(id));
-                }
-                for path in &old {
-                    let _ = fs::rename(aside.join(path.file_name().unwrap_or_default()), path);
-                }
-                return Err(error);
-            }
-            done.push(id);
-        }
         Ok(())
     })();
-    let _ = fs::remove_dir_all(&work);
-    saved.map_err(|error| format!("The pack cannot be saved: {error}"))?;
+    let new: Vec<&str> = pack.styles.iter().map(|(id, _)| id.as_str()).collect();
+    let moved = match saved {
+        Ok(()) => swap(&work, folder, &new, &old, &mut |from, to| {
+            fs::rename(from, to)
+        }),
+        Err(error) => Err((error, true)),
+    };
+    let lost = matches!(moved, Err((_, false)));
+    if !lost {
+        let _ = fs::remove_dir_all(&work);
+    }
+    moved.map_err(|(error, _)| {
+        let mut text = format!("The pack cannot be saved: {error}");
+        if lost {
+            let place = work.join(OLD);
+            text += &format!(". What was there before is in {}", place.display());
+        }
+        text
+    })?;
     Ok(Added {
         pack,
         notes: notes.0,
+    })
+}
+
+/// Moves the old packs into `work` and the new ones from there into `folder`. After an error
+/// everything is as before if the second value is true. If not, old packs are still in `work`.
+fn swap(
+    work: &Path,
+    folder: &Path,
+    new: &[&str],
+    old: &[PathBuf],
+    rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
+) -> Result<(), (std::io::Error, bool)> {
+    let aside = work.join(OLD);
+    let place = |path: &Path| aside.join(path.file_name().unwrap_or_default());
+    fs::create_dir_all(&aside).map_err(|error| (error, true))?;
+    let mut away = Vec::new();
+    let mut done = Vec::new();
+    let mut moved = Ok(());
+    for path in old {
+        moved = moved.and_then(|()| rename(path, &place(path)));
+        if moved.is_ok() {
+            away.push(path);
+        }
+    }
+    for id in new {
+        let path = folder.join(id);
+        moved = moved.and_then(|()| rename(&work.join(id), &path));
+        if moved.is_ok() {
+            done.push(path);
+        }
+    }
+    moved.map_err(|error| {
+        for path in done {
+            let _ = fs::remove_dir_all(path);
+        }
+        let mut is_back = true;
+        for path in away {
+            is_back &= rename(&place(path), path).is_ok();
+        }
+        (error, is_back)
     })
 }
 
@@ -828,6 +867,39 @@ mod tests {
         assert_eq!(own_in(&icons), []);
         for wrong in ["set", "", "..", "ph", "../linked"] {
             assert!(remove_from(&icons, wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn old_packs_survive_every_failed_move() {
+        // Two old and two new packs are four moves. After a failed one the rest goes back.
+        for (fails, back_works) in (0..4).flat_map(|at| [(at, true), (at, false)]) {
+            let place = Place::new();
+            place.write("icons/set/old.svg", SVG);
+            place.write("icons/set-bold/old.svg", SVG);
+            place.write("work/set/new.svg", SVG);
+            place.write("work/set-thin/new.svg", SVG);
+            let icons = place.path("icons");
+            let old = [icons.join("set"), icons.join("set-bold")];
+            let mut count = 0;
+            let mut rename = |from: &Path, to: &Path| {
+                count += 1;
+                if count == fails + 1 || (count > fails && !back_works) {
+                    return Err(std::io::Error::other("no"));
+                }
+                fs::rename(from, to)
+            };
+            let work = place.path("work");
+            let new = ["set", "set-thin"];
+            let (_, is_back) = swap(&work, &icons, &new, &old, &mut rename).unwrap_err();
+            assert_eq!(is_back, back_works || fails == 0, "{fails}");
+            assert!(!icons.join("set-thin").exists());
+            for path in old {
+                let aside = work.join(OLD).join(path.file_name().unwrap());
+                let kept = if path.exists() { &path } else { &aside };
+                assert!(kept.join("old.svg").exists(), "{fails} {back_works}");
+                assert!(!is_back || path.exists());
+            }
         }
     }
 
