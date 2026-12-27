@@ -52,14 +52,6 @@ pub fn start_system(outbox: Outbox) -> Box<dyn Provider> {
     builtin::start(outbox)
 }
 
-/// All of them.
-pub fn start(outbox: Outbox) -> Vec<Box<dyn Provider>> {
-    let bundled = BUNDLED.iter().map(|one| (one.start)(outbox.clone()));
-    let mut all: Vec<_> = bundled.collect();
-    all.insert(0, start_system(outbox));
-    all
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -67,6 +59,14 @@ mod tests {
     use std::sync::mpsc::{RecvTimeoutError, channel};
     use std::time::Duration;
     use usrdeck_core::provider::FromProvider;
+
+    /// All providers of this crate.
+    fn start(outbox: Outbox) -> Vec<Box<dyn Provider>> {
+        let bundled = BUNDLED.iter().map(|one| (one.start)(outbox.clone()));
+        let mut all: Vec<_> = bundled.collect();
+        all.push(start_system(outbox));
+        all
+    }
 
     /// The anchor that MkDocs makes for a heading, or the one that the heading names itself.
     fn anchor(heading: &str) -> String {
