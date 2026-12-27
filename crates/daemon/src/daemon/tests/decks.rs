@@ -162,13 +162,8 @@ fn every_model_shows_a_page_that_is_too_large_for_it() {
         let deck = decks(model).remove(0);
         let info = deck.deck_info();
         assert_eq!(info.keys(), count, "{model}");
-        let running = Running::start_on(&profile(vec![page.clone()]), deck.clone());
-        if info.key_size > 0 {
-            wait(|| (0..count).all(|key| is_red(&deck, key)));
-        } else {
-            running.hear();
-            assert!(deck.key(0).is_none());
-        }
+        let _running = Running::start_on(&profile(vec![page.clone()]), deck.clone());
+        wait(|| (0..count).all(|key| is_red(&deck, key)));
         if let Some((width, height)) = info.strip {
             wait(|| deck.strip().get_pixel_checked(width - 1, height - 1) == Some(&RED));
             assert_eq!(deck.strip().dimensions(), (width, height));

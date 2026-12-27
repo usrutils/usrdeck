@@ -32,9 +32,11 @@ pub fn run(events: &Receiver<Event>, painter: &mut dyn Painter) -> Result<(), St
             Ok(Event::Connected(screen)) => {
                 let info = screen.info();
                 println!("Found {} with the serial number {}.", info.name, info.id);
-                println!("Press keys, turn and press dials, tap and swipe. This ends after 20 s.");
+                if decks.is_empty() {
+                    println!("Press keys, turn dials, tap and swipe. This ends after 20 s.");
+                }
                 screen.set_brightness(70);
-                for key in (0..info.keys()).filter(|_| info.key_size > 0) {
+                for key in 0..info.keys() {
                     let picture =
                         painter.paint(&key_picture(key, info), info.key_size, info.key_size);
                     screen.set_key(key, Arc::new(picture));

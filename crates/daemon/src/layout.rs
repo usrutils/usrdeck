@@ -52,8 +52,7 @@ impl Slot {
     /// None: it has no picture.
     pub fn part(&self) -> Option<Part> {
         match self.spot {
-            // The keys of a pedal have no screens.
-            Spot::Key(key) => (self.width > 0).then_some(Part::Key(key)),
+            Spot::Key(key) => Some(Part::Key(key)),
             Spot::Dial(_) | Spot::Extra(_) => None,
             Spot::Strip(_) | Spot::Behind => Some(Part::Strip),
         }

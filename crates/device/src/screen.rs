@@ -264,7 +264,10 @@ impl Worker {
     fn count(&self, send: impl FnOnce() -> Result<usize, String>) -> Result<(), String> {
         let start = Instant::now();
         let bytes = send()?;
-        self.0.counter().sent(bytes, start, Instant::now());
+        // Nothing goes to the keys of a pedal.
+        if bytes > 0 {
+            self.0.counter().sent(bytes, start, Instant::now());
+        }
         Ok(())
     }
 }

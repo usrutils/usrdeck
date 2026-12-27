@@ -256,10 +256,6 @@ impl Daemon {
     }
 
     fn publish(&mut self, part: Part, picture: RgbaImage) {
-        // The keys of a pedal.
-        if picture.is_empty() {
-            return;
-        }
         if self
             .desk
             .pictures
@@ -345,9 +341,6 @@ fn clear(painter: &mut dyn Painter, mut drawing: Drawing, width: u32, height: u3
 pub(super) fn line(part: Part, picture: &RgbaImage) -> Option<Arc<str>> {
     use base64::Engine;
     use image::codecs::png::{CompressionType, FilterType, PngEncoder};
-    if picture.is_empty() {
-        return None;
-    }
     let mut png = Vec::new();
     let encoder =
         PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Adaptive);
