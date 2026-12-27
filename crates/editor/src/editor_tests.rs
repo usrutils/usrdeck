@@ -1916,6 +1916,43 @@ fn plugin(id: &str, kind: usrdeck_core::ipc::PluginKind) -> PluginInfo {
 }
 
 #[gpui::test]
+fn plugins_run_while_their_settings_are_open(cx: &mut TestAppContext) {
+    use usrdeck_core::ipc::PluginKind;
+    let mut test = open(cx);
+    let mut weather = plugin("weather", PluginKind::BuiltIn);
+    weather.changed = true;
+    weather.problem = Some("Its files were changed, so it is off.".into());
+    let all = vec![
+        plugin("discord", PluginKind::BuiltIn),
+        plugin("other", PluginKind::Native),
+        weather.clone(),
+    ];
+    test.tell(News::Plugins(all.clone()));
+    let looks = |test: &mut Test<'_>| {
+        let calls = test.calls().into_iter().filter_map(|call| match call {
+            Call::LookAtPlugins { ids } => Some(ids),
+            _ => None,
+        });
+        calls.collect::<Vec<_>>()
+    };
+    assert!(looks(&mut test).is_empty());
+    open_page(&mut test, "Plugins");
+    assert_eq!(looks(&mut test), [["discord"]]);
+    assert!(!test.is_drawn("restore discord"));
+    test.click("restore weather");
+    let add = Call::AddPlugin {
+        id: "weather".into(),
+    };
+    assert!(test.calls().contains(&add));
+    let mut restored = all;
+    (restored[2].changed, restored[2].problem) = (false, None);
+    test.tell(News::Plugins(restored));
+    assert_eq!(looks(&mut test), [["discord", "weather"]]);
+    test.keys("escape");
+    assert_eq!(looks(&mut test), [Vec::<String>::new()]);
+}
+
+#[gpui::test]
 fn plugins_have_settings_and_can_be_removed(cx: &mut TestAppContext) {
     use usrdeck_core::ipc::PluginKind;
     let mut test = open(cx);

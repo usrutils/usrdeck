@@ -219,6 +219,8 @@ pub struct Editor {
     settings: Settings,
     settings_file: PathBuf,
     settings_open: Option<Category>,
+    /// The plugins that run because their settings are open.
+    looks_at: Vec<String>,
     shortcuts: Entity<KeymapPage>,
     accent: Entity<Input>,
     accent_seen: String,
@@ -384,6 +386,7 @@ impl Editor {
             settings,
             settings_file,
             settings_open: None,
+            looks_at: Vec::new(),
             shortcuts,
             accent,
             accent_seen: accent_text,
@@ -407,6 +410,8 @@ impl Editor {
             _listen: listen,
             _subscriptions: subscriptions,
         };
+        // The settings can close in many ways.
+        cx.observe_self(|this, _| this.look_at_plugins()).detach();
         if let Some(problem) = problem {
             this.tell_problem(problem, cx);
         }
@@ -424,6 +429,7 @@ impl Editor {
                 self.on_deck = None;
                 self.panel = None;
                 self.held = None;
+                self.looks_at.clear();
                 self.block_states.clear();
             }
             News::Offline(reason) => {

@@ -11,7 +11,9 @@ use usrdeck_core::ipc::PluginKind;
 
 use super::*;
 use crate::theme::Theme;
-use crate::widgets::{action_button, button, keyboard, mono, setting, setting_row, settings_panel};
+use crate::widgets::{
+    action_button, button, keyboard, mono, setting, setting_row, settings_panel, tip,
+};
 
 /// The ids of plugins in `plugin_items` start with it. Items never have a space in their id.
 pub(super) const PLUGIN: &str = "plugin ";
@@ -63,6 +65,23 @@ impl Editor {
             }
         }
         self.refresh_fields(cx);
+    }
+
+    /// Those that come with usrdeck run only when something needs them, and can say how they are
+    /// only then.
+    pub(super) fn look_at_plugins(&mut self) {
+        if self.connection != Connection::Online {
+            return;
+        }
+        let is_open = self.settings_open == Some(settings_page::Category::Plugins);
+        let plugins = self.plugins.iter().filter(|plugin| {
+            is_open && plugin.kind == PluginKind::BuiltIn && !plugin.removed && !plugin.changed
+        });
+        let ids: Vec<String> = plugins.map(|plugin| plugin.id.clone()).collect();
+        if self.looks_at != ids {
+            self.looks_at.clone_from(&ids);
+            self.link.send(Call::LookAtPlugins { ids });
+        }
     }
 
     /// `item` is the id in `plugin_items`.
@@ -204,12 +223,17 @@ impl Editor {
         let status = options.map(|options| options.status.clone());
         let status = status.filter(|status| !status.is_empty());
         let (state, color): (SharedString, _) = match (&plugin.problem, plugin.running) {
+            // Its files are not the ones that came with usrdeck. Nothing is broken.
+            _ if plugin.changed => ("Changed, off".into(), theme.track),
             (Some(_), _) => ("Problem".into(), theme.danger),
             (None, true) => match status {
                 // It says itself how it is, good or bad.
                 Some(status) => (status.into(), theme.track),
                 None => ("Running".into(), theme.accent),
             },
+            (None, false) if plugin.kind == PluginKind::BuiltIn => {
+                ("Starts when needed".into(), theme.track)
+            }
             (None, false) => ("Not running".into(), theme.track),
         };
         let small = |text: String, color| {
@@ -239,12 +263,14 @@ impl Editor {
                     }),
             )
             .child(small(author, theme.muted))
-            .children(
-                plugin
-                    .problem
-                    .clone()
-                    .map(|problem| small(problem, theme.danger)),
-            );
+            .children(plugin.problem.clone().map(|problem| {
+                let color = if plugin.changed {
+                    theme.text
+                } else {
+                    theme.danger
+                };
+                small(problem, color)
+            }));
         let is_asked = self.removes_plugin.as_ref() == Some(&plugin.id);
         let remove = (plugin.kind == PluginKind::BuiltIn && !is_asked).then(|| {
             let id = plugin.id.clone();
@@ -255,6 +281,27 @@ impl Editor {
                     cx.notify();
                 }));
             keyboard(remove, theme)
+        });
+        let restore = plugin.changed.then(|| {
+            let id = plugin.id.clone();
+            let restore = button("Restore", theme)
+                .debug_selector(|| format!("restore {}", plugin.id))
+                .tooltip(tip(
+                    "Puts the original files back and keeps yours beside them",
+                ))
+                .on_click(cx.listener(move |this, _, _, _| {
+                    this.link.send(Call::AddPlugin { id: id.clone() });
+                }));
+            keyboard(restore, theme)
+        });
+        // Without one, the state stands at the edge.
+        let buttons = (remove.is_some() || restore.is_some()).then(|| {
+            div()
+                .flex()
+                .flex_none()
+                .gap(px(8.))
+                .children(restore)
+                .children(remove)
         });
         let head = div()
             .w_full()
@@ -273,7 +320,7 @@ impl Editor {
                     .child(div().size(px(8.)).bg(color))
                     .child(state),
             )
-            .children(remove);
+            .children(buttons);
         let question = is_asked.then(|| self.remove_question(plugin, theme, cx));
         let grants = self.code_state(SubjectKind::Plugin, &plugin.id).map(|state| {
             let text = if plugin.kind == PluginKind::Native {

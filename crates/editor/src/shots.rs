@@ -570,8 +570,18 @@ fn plugin_shots() {
     });
     let mut openxlr = plugin("openxlr", "OpenXLR", PluginKind::BuiltIn);
     openxlr.removed = true;
+    let mut weather = plugin("weather", "Weather", PluginKind::BuiltIn);
+    weather.running = false;
+    weather.changed = true;
+    weather.problem = Some(
+        "Its files were changed, so it is off. Restore it, or rename its folder to keep yours."
+            .into(),
+    );
+    let mut spotify = plugin("spotify", "Spotify", PluginKind::BuiltIn);
+    spotify.running = false;
     let plugins = vec![
-        plugin("spotify", "Spotify", PluginKind::BuiltIn),
+        spotify,
+        weather,
         discord,
         plugin("lights", "Lights", PluginKind::Web),
         openxlr,
