@@ -134,11 +134,11 @@ impl Editor {
             // As wide as it was drawn, also while the widget is being resized.
             let width = i32::from(size.width) as f32 / i32::from(size.height).max(1) as f32;
             return img(Arc::clone(&picture.image))
-                .h(scale.of(height))
-                .w(scale.of(width * height))
+                // Inside of the border. The tile cuts off what is outside, but not in its corners.
+                .h(scale.of(height) - px(2.))
+                .w(scale.of(width * height) - px(2.))
                 .flex_none()
-                // The corners of the tile do not cut off a picture.
-                .rounded(px(8.))
+                .rounded(px(7.))
                 .into_any_element();
         }
         let color = item.look.color.as_deref().and_then(theme::color);
