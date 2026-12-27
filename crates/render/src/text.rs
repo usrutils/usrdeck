@@ -258,7 +258,7 @@ impl Writer {
                         ..*area
                     };
                     let clip = crate::canvas::Rounded::new(&area, 0.);
-                    canvas.picture(picture, corner, None, Some(&clip), 255);
+                    canvas.picture(picture, corner, None, Some(&clip), color.alpha);
                 }
             }
         }

@@ -166,7 +166,8 @@ pub enum Shape {
 }
 
 impl Shape {
-    fn each_color(&mut self, change: &mut impl FnMut(&mut String)) {
+    /// Not for pictures, which have none.
+    pub fn each_color(&mut self, change: &mut impl FnMut(&mut String)) {
         match self {
             Self::Box { color, .. }
             | Self::Text { color, .. }

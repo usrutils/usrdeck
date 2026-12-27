@@ -9,6 +9,7 @@ mod canvas;
 mod fonts;
 mod icons;
 mod look;
+mod morph;
 mod picture;
 mod svg;
 mod text;
@@ -22,6 +23,7 @@ use cache::Cache;
 use canvas::{Canvas, Color, Rounded};
 pub use icons::{PackInfo, icon_names, icon_packs, icon_svg, reload_icon_packs};
 pub use look::apply_look;
+pub use morph::{Morph, Scene, ease};
 use picture::Pictures;
 pub use text::families as font_families;
 use text::{Style, Writer};
@@ -248,7 +250,9 @@ impl Renderer {
             let x = (area.x + (area.width - side) / 2.).round() as i32;
             let y = (area.y + (area.height - side) / 2.).round() as i32;
             let tint = icon.one_color.then_some(color);
-            canvas.picture(&icon.picture, (x, y), tint, None, 255);
+            // Icons with colors of their own can still fade.
+            let opacity = if icon.one_color { 255 } else { color.alpha };
+            canvas.picture(&icon.picture, (x, y), tint, None, opacity);
         }
     }
 
