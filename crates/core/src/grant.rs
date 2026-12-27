@@ -64,7 +64,8 @@ impl Permission {
             Self::Sound => "Read and change volumes and mutes",
             Self::Notify => "Show notifications",
             Self::Deck => {
-                "See the names of profiles and pages, and change page, slides and brightness"
+                "See the names of profiles and pages, change page, slides and brightness, and \
+                 make the whole deck flash"
             }
             Self::Actions => "Press keys and turn dials of the deck like you, and see when you do",
             Self::Open => "Open pages in your browser, and send data with their address",

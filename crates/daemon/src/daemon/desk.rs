@@ -4,6 +4,7 @@
 //! One for each deck: what is open on it and what it shows. The daemon works on one at a time,
 //! `Daemon::desk`, and turns to another one when something is about that.
 
+use super::flash::Flash;
 use super::panel::Panel;
 use super::*;
 use crate::state::Open;
@@ -30,7 +31,11 @@ pub(super) struct Desk {
     /// The item that somebody pressed last, and when that was or when they let go. It may open a
     /// panel.
     pub(super) pressed: Option<(String, Instant)>,
+    pub(super) flash: Flash,
     pub(super) shown: BTreeMap<String, Shown>,
+    /// The items that providers got to know on this deck, with the provider of each, until
+    /// `ToProvider::Away`.
+    pub(super) known: BTreeMap<String, String>,
     pub(super) pictures: HashMap<Part, Arc<RgbaImage>>,
     /// Keys to put together again, also when no item is there.
     pub(super) dirty_keys: BTreeSet<u8>,
@@ -54,7 +59,9 @@ impl Desk {
             menu: None,
             panel: None,
             pressed: None,
+            flash: Flash::default(),
             shown: BTreeMap::new(),
+            known: BTreeMap::new(),
             pictures: HashMap::new(),
             dirty_keys: BTreeSet::new(),
             is_strip_outdated: false,
@@ -98,7 +105,9 @@ pub(super) fn named(desk: usize, mut message: ToProvider) -> ToProvider {
         | ToProvider::Tap { item, .. }
         | ToProvider::Swipe { item, .. }
         | ToProvider::Page { item, .. }
-        | ToProvider::Panel { item, .. } => *item = name(item, desk),
+        | ToProvider::Panel { item, .. }
+        | ToProvider::FlashEnded { item }
+        | ToProvider::Away { item, .. } => *item = name(item, desk),
         ToProvider::Granted { item, .. }
         | ToProvider::Reply { item, .. }
         | ToProvider::Event { item, .. } => {

@@ -207,6 +207,12 @@ impl Daemon {
         })
     }
 
+    /// What the user allowed a native plugin.
+    pub(super) fn granted_to(&self, plugin: &str) -> Result<Vec<Permission>, String> {
+        let who = (plugin.to_owned(), None);
+        self.caller(&who).map(|caller| caller.granted)
+    }
+
     pub(super) fn page_calls(
         &mut self,
         provider: &str,

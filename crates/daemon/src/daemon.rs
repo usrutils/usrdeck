@@ -13,6 +13,7 @@ mod code;
 #[cfg(test)]
 mod code_tests;
 mod desk;
+mod flash;
 mod input;
 mod mail;
 mod menu;

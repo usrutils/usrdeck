@@ -196,7 +196,39 @@ impl Daemon {
             }
         }
         self.draw_menu();
+        self.check_flash();
+        self.say_who_is_away();
         self.drop_panel_of(&hidden);
+    }
+
+    /// After hiding: an item that comes back with its page is not away.
+    fn say_who_is_away(&mut self) {
+        let mut away = Vec::new();
+        let told = self.desk.shown.iter().filter(|(_, shown)| shown.is_told);
+        for (id, shown) in told {
+            let provider = provider_of(&shown.slot.item.action).to_owned();
+            if self.desk.known.get(id) != Some(&provider)
+                && let Some(old) = self.desk.known.insert(id.clone(), provider)
+            {
+                away.push((id.clone(), old, true));
+            }
+        }
+        let (store, shown, open) = (&self.store, &self.desk.shown, &self.desk.state.profile);
+        self.desk.known.retain(|id, provider| {
+            if shown.contains_key(id) {
+                return true;
+            }
+            let found = store.item(id);
+            let found = found.filter(|(_, item)| provider_of(&item.action) == provider);
+            let is_here = found.is_some_and(|(profile, _)| profile.id == *open);
+            if !is_here {
+                away.push((id.clone(), provider.clone(), found.is_none()));
+            }
+            is_here
+        });
+        for (item, provider, is_deleted) in away {
+            self.send_to(&provider, ToProvider::Away { item, is_deleted });
+        }
     }
 
     /// With nobody to see it, the actions can rest.

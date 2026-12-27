@@ -334,8 +334,8 @@ impl Native {
                         .add(&format!("{}: {}", line.item, line.text));
                 }
             }
-            // Pages have no way to show one yet.
-            FromProvider::Panel { .. } if self.is_web => return,
+            // Pages have no way to use them yet.
+            FromProvider::Panel { .. } | FromProvider::Flash { .. } if self.is_web => return,
             FromProvider::Page { .. }
             | FromProvider::Options(_)
             | FromProvider::Answer { .. }
@@ -343,7 +343,8 @@ impl Native {
             | FromProvider::Console(_) => return,
             FromProvider::Done { .. }
             | FromProvider::Command { .. }
-            | FromProvider::Panel { .. } => {}
+            | FromProvider::Panel { .. }
+            | FromProvider::Flash { .. } => {}
         }
         self.shared.send(message);
     }

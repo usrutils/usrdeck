@@ -222,6 +222,7 @@ fn it_ends_with_its_item_and_with_its_provider() {
     // Hide says it all.
     assert!(matches!(running.hear(), ToProvider::Hide { item } if item == "timer"));
     running.strip_becomes(400, RED);
+    assert!(matches!(running.hear(), ToProvider::Away { item, .. } if item == "timer"));
     running.hears_nothing();
 
     running.call(Call::SaveProfile(pages()));

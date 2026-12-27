@@ -41,7 +41,7 @@ impl Daemon {
 
     pub(super) fn input(&mut self, input: Input, connection: Option<u64>) {
         self.tell_here(&Told::Input(input));
-        if self.panel_input(input, connection) {
+        if self.flash_input(input, connection) || self.panel_input(input, connection) {
             return;
         }
         match input {

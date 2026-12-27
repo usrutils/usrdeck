@@ -4,13 +4,15 @@
 //! When something is due, and the pictures.
 
 use image::{GrayImage, Luma};
+use usrdeck_render::Scene;
 
 use super::panel::Panel;
 use super::*;
+use crate::glide::Glide;
 use crate::slides::{Piece, lay_over};
 
 /// Until it looks again whether the deck has everything.
-const BUSY: Duration = Duration::from_millis(5);
+pub(super) const BUSY: Duration = Duration::from_millis(5);
 
 impl Daemon {
     /// When to wake up without an event.
@@ -35,6 +37,7 @@ impl Daemon {
         due.extend(self.desk.shows.due());
         due.extend(self.desk.menu.as_ref().and_then(OpenMenu::due));
         due.extend(self.desk.panel.as_ref().and_then(Panel::due));
+        due.extend(self.desk.flash.due());
         if self.can_paint() || self.is_moving() {
             due.push(self.desk.next_paint);
         }
@@ -113,6 +116,7 @@ impl Daemon {
         self.do_what_is_due_for_shows(now);
         self.do_what_is_due_for_menu(now);
         self.do_what_is_due_for_panel(now);
+        self.do_what_is_due_for_flash(now);
         let is_moving = self.is_moving();
         if (is_moving || self.can_paint()) && self.desk.next_paint <= now {
             let screen = self.desk.screen.as_ref();
@@ -140,10 +144,7 @@ impl Daemon {
 
     fn paint(&mut self, now: Instant) {
         let deck = self.layout_deck();
-        let accent = self.settings.accent.as_ref();
-        let own = self.settings.decks.get(&self.desk.id);
-        let font = own.and_then(|own| own.font.as_ref());
-        let font = font.or(self.settings.font.as_ref());
+        let (accent, font) = style(&self.settings, &self.desk.id);
         for shown in self.desk.shown.values_mut() {
             if !shown.is_outdated || shown.is_waiting() {
                 continue;
@@ -179,6 +180,7 @@ impl Daemon {
             }
         }
         self.desk.shows.turns.retain(|_, turn| !turn.is_over(now));
+        self.plan_glides();
 
         let mut strip = None;
         if self.can_paint_strip() {
@@ -187,7 +189,13 @@ impl Daemon {
         }
         let mut frames: Vec<(&Piece, RgbaImage)> = Vec::new();
         for (id, turn) in &self.desk.shows.turns {
-            let frame = turn.frame(&self.canvas(id, &turn.area, strip.as_ref()), now);
+            let frame = match (&turn.glide, turn.part(now)) {
+                (Some(Glide::Going(way)), Some(part)) => {
+                    let painter = self.painter.as_mut();
+                    way.frame(part, &mut |scene| paint_scene(painter, scene))
+                }
+                _ => turn.frame(&self.canvas(id, &turn.area, strip.as_ref()), now),
+            };
             let pieces = turn.area.pieces.iter();
             frames.extend(pieces.map(|piece| (piece, piece.cut(&frame))));
         }
@@ -218,6 +226,17 @@ impl Daemon {
         self.desk.dirty_keys.clear();
         for (part, picture) in new {
             self.publish(part, picture);
+        }
+    }
+
+    /// What an item shows, for the way to another slide.
+    pub(super) fn scene(&self, shown: &Shown) -> Scene {
+        let (accent, font) = style(&self.settings, &self.desk.id);
+        Scene {
+            drawing: drawing_of(self.painter.as_ref(), shown, accent, font),
+            width: shown.slot.width,
+            height: shown.slot.height,
+            is_clear: shown.is_clear,
         }
     }
 
@@ -290,11 +309,7 @@ impl Daemon {
                 output.send_picture(part, line.clone());
             }
         }
-        match (part, &self.desk.screen) {
-            (Part::Key(key), Some(screen)) => screen.set_key(key, picture),
-            (Part::Strip, Some(screen)) => screen.set_strip(picture),
-            (_, None) => {}
-        }
+        self.send_picture(part, picture);
     }
 }
 
@@ -309,12 +324,20 @@ pub(super) fn blank((width, height): (u32, u32)) -> RgbaImage {
     RgbaImage::from_pixel(width, height, image::Rgba([0, 0, 0, 255]))
 }
 
-fn paint(
-    painter: &mut dyn Painter,
+/// The accent color and the font for a deck.
+fn style<'a>(settings: &'a Settings, deck: &str) -> (Option<&'a String>, Option<&'a String>) {
+    let own = settings.decks.get(deck);
+    let font = own.and_then(|own| own.font.as_ref());
+    (settings.accent.as_ref(), font.or(settings.font.as_ref()))
+}
+
+/// With what the user changed.
+fn drawing_of(
+    painter: &dyn Painter,
     shown: &Shown,
     accent: Option<&String>,
     font: Option<&String>,
-) -> RgbaImage {
+) -> Drawing {
     let (slot, item) = (&shown.slot, &shown.slot.item);
     let (width, height) = (slot.width, slot.height);
     let drawing = match &shown.drawing {
@@ -332,7 +355,17 @@ fn paint(
     let mut look = item.look.clone();
     look.accent = look.accent.or_else(|| accent.cloned());
     look.font = look.font.or_else(|| font.cloned());
-    let mut drawing = painter.apply(drawing, &look, width, height);
+    painter.apply(drawing, &look, width, height)
+}
+
+fn paint(
+    painter: &mut dyn Painter,
+    shown: &Shown,
+    accent: Option<&String>,
+    font: Option<&String>,
+) -> RgbaImage {
+    let (width, height) = (shown.slot.width, shown.slot.height);
+    let mut drawing = drawing_of(painter, shown, accent, font);
     if let Some((has_failed, _)) = shown.mark {
         drawing
             .shapes
@@ -342,6 +375,15 @@ fn paint(
         clear(painter, drawing, width, height)
     } else {
         painter.paint(&drawing, width, height)
+    }
+}
+
+/// In the way that `Draw` wants it.
+pub(super) fn paint_scene(painter: &mut dyn Painter, scene: &Scene) -> RgbaImage {
+    if scene.is_clear {
+        clear(painter, scene.drawing.clone(), scene.width, scene.height)
+    } else {
+        painter.paint(&scene.drawing, scene.width, scene.height)
     }
 }
 

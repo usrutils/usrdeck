@@ -73,6 +73,9 @@ impl Daemon {
                     }
                 }
                 FromProvider::Panel { item, change } => self.panel_from(&name, &item, change),
+                FromProvider::Flash { item, is_on, color } => {
+                    self.flash_from(&name, &item, is_on, color.as_deref());
+                }
                 FromProvider::Log { message } => eprintln!("usrdeckd: {name}: {message}"),
                 // The plugin host passes these on itself.
                 FromProvider::Page { .. } => {}

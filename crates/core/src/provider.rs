@@ -84,6 +84,18 @@ pub enum ToProvider {
         #[serde(flatten)]
         event: PanelEvent,
     },
+    /// Somebody touched the deck, or it was long enough. It is meant for all that calls for
+    /// somebody, so a sound should end too. That touch goes to nobody. After
+    /// `FromProvider::Flash` with `is_on: false` this does not come.
+    FlashEnded {
+        item: String,
+    },
+    /// Comes once after `Hide`, or later, when the item does not come back with its page.
+    Away {
+        item: String,
+        /// It is in no profile any more. False: another profile is open on its deck.
+        is_deleted: bool,
+    },
     /// What is set in `FromProvider::Options`. Comes before the first `Show`, then without checks
     /// and also when it is empty, after `FromProvider::Options` and after a change.
     Options {
@@ -177,6 +189,16 @@ pub enum FromProvider {
         item: String,
         #[serde(flatten)]
         change: PanelChange,
+    },
+    /// The whole deck pulses in a color, also when the item is hidden, as long as it is in the
+    /// open profile. A touch ends it, and it ends by itself after a minute. How fast it pulses is
+    /// not for a provider to choose. A plugin needs `Permission::Deck`.
+    Flash {
+        item: String,
+        is_on: bool,
+        /// `#rrggbb`. None: red.
+        #[serde(default)]
+        color: Option<String>,
     },
     /// Something only the daemon can do.
     Command {

@@ -120,9 +120,7 @@ impl Daemon {
 
     pub(super) fn set_brightness(&mut self, percent: u8) {
         self.desk.state.brightness = percent.min(100);
-        if let Some(screen) = &self.desk.screen {
-            screen.set_brightness(self.desk.state.brightness);
-        }
+        self.send_brightness();
     }
 
     /// Pictures that no profile uses can be deleted some day, so somebody has to know which are used.
