@@ -1,0 +1,39 @@
+{
+  "format": 2,
+  "app": "1.0.0",
+  "id": "games",
+  "name": "Games",
+  "pages": [
+    {
+      "id": "one",
+      "name": "One",
+      "keys": {
+        "0": {
+          "id": "k1",
+          "action": "builtin/timer",
+          "settings": {},
+          "look": { "title": "Tea" },
+          "links": [{ "dial": 2 }]
+        }
+      },
+      "dials": {},
+      "strip": [
+        { "x": 0, "width": 200, "dials": [0], "id": "w1", "action": "spotify/player", "links": [{ "key": 5 }] }
+      ],
+      "shows": [
+        {
+          "id": "s1",
+          "name": "Pictures",
+          "keys": [1],
+          "strip": null,
+          "every": 5,
+          "change": { "kind": "fade", "ms": 300 },
+          "slides": [
+            { "keys": {}, "strip": [], "picture": null },
+            { "keys": {}, "strip": [], "picture": null, "stay": 20 }
+          ]
+        }
+      ]
+    }
+  ]
+}

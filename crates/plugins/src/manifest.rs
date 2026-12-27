@@ -165,6 +165,7 @@ pub fn plugin(folder: &Path, id: &str) -> Result<Plugin, String> {
             settings_page: None,
             help: None,
             menu: None,
+            ignores_press: false,
         });
     }
     let (program, arguments) = file.command.split_first().ok_or("The command is empty")?;
@@ -274,6 +275,7 @@ pub fn widget(folder: &Path, id: &str) -> Result<Plugin, String> {
         settings_page: None,
         help: None,
         menu: None,
+        ignores_press: false,
     };
     let start = json!({
         "mode": "widget",

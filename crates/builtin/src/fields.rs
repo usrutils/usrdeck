@@ -30,6 +30,7 @@ pub fn action(
         settings_page: None,
         help: None,
         menu: None,
+        ignores_press: false,
     }
 }
 

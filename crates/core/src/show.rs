@@ -43,6 +43,10 @@ pub struct Slide {
     /// The path of one picture for all spaces together, behind the items. It shows through items
     /// without a `Look::background`.
     pub picture: Option<String>,
+    /// Seconds until the next slide, in place of `Show::every`. It does nothing in a slideshow
+    /// that changes only by hand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stay: Option<u32>,
 }
 
 /// How one slide becomes the next.
@@ -91,6 +95,12 @@ impl Show {
     /// The index can be one from before slides were removed.
     pub fn slide(&self, index: usize) -> Option<&Slide> {
         self.slides.get(index).or(self.slides.last())
+    }
+
+    /// Seconds until the slide after this one. None: only by hand.
+    pub fn time_of(&self, index: usize) -> Option<u32> {
+        let own = self.slide(index).and_then(|slide| slide.stay);
+        self.every.map(|every| own.unwrap_or(every).max(1))
     }
 
     fn overlaps(&self, x: u32, width: u32) -> bool {
@@ -172,6 +182,7 @@ mod tests {
             look: Look::default(),
             extras: Vec::new(),
             menu: None,
+            links: Vec::new(),
         }
     }
 
@@ -185,6 +196,7 @@ mod tests {
                 item: item(widget),
             }],
             picture: None,
+            stay: None,
         };
         Page {
             keys: [(0, item("fixed"))].into(),
@@ -209,6 +221,29 @@ mod tests {
         assert_eq!(ids(&second), ["fixed", "c", "d"]);
         assert_eq!(second.dial(2).unwrap().id, "d");
         assert_eq!(ids(&page), ["fixed", "a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn a_slide_can_have_its_own_time() {
+        let mut show = page().shows.remove(0);
+        show.slides[1].stay = Some(20);
+        assert_eq!(
+            [0, 1, 9].map(|at| show.time_of(at)),
+            [Some(5), Some(20), Some(20)]
+        );
+        show.slides[0].stay = Some(0);
+        assert_eq!(show.time_of(0), Some(1));
+        show.every = None;
+        assert_eq!(show.time_of(1), None);
+        let text = serde_json::to_string(&show).unwrap();
+        assert!(text.contains(r#""stay":20"#), "{text}");
+        let old = r#"{"keys":{},"strip":[],"picture":null}"#;
+        let old: Slide = serde_json::from_str(old).unwrap();
+        assert_eq!(old, Slide::default());
+        assert_eq!(
+            serde_json::to_string(&old).unwrap().matches("stay").count(),
+            0
+        );
     }
 
     #[test]

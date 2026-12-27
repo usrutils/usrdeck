@@ -37,6 +37,7 @@ pub fn actions() -> Vec<ActionInfo> {
         settings_page: None,
         help: None,
         menu: None,
+        ignores_press: false,
     };
     let all = [Place::Key, Place::Dial, Place::Strip];
     let choice = |name: &str| Choice {
@@ -99,6 +100,7 @@ pub(super) fn item(id: &str, action: &str) -> Item {
         look: Look::default(),
         extras: Vec::new(),
         menu: None,
+        links: Vec::new(),
     }
 }
 

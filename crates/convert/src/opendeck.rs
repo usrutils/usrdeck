@@ -97,6 +97,7 @@ fn item(slot: &Value, at: usize, folders: &Folders, pictures: &mut Pictures) -> 
         settings,
         extras: Vec::new(),
         menu: None,
+        links: Vec::new(),
         look: Look {
             title,
             icon,

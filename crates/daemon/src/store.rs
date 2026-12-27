@@ -368,6 +368,7 @@ mod tests {
             look: Look::default(),
             extras: Vec::new(),
             menu: None,
+            links: Vec::new(),
         }
     }
 
@@ -544,6 +545,7 @@ mod tests {
                 keys: [(1, item("a"))].into(),
                 strip: vec![widget("b", 200, 100), widget("c", 300, 100)],
                 picture: None,
+                stay: None,
             }],
             ..Show::default()
         };

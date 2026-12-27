@@ -263,6 +263,7 @@ fn item(id: &str, action: &str) -> Item {
         look: Look::default(),
         extras: Vec::new(),
         menu: None,
+        links: Vec::new(),
     }
 }
 
@@ -729,6 +730,7 @@ fn slideshow(every: Option<u32>, kind: ChangeKind) -> Profile {
         keys: [(1, item(key, "fake/key"))].into(),
         strip: vec![widget(right, 400, 400, &[3])],
         picture: None,
+        stay: None,
     };
     profile(vec![Page {
         strip: vec![widget("left", 0, 200, &[])],

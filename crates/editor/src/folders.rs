@@ -87,6 +87,7 @@ fn new_folder() -> Page {
         look: Look::default(),
         extras: Vec::new(),
         menu: None,
+        links: Vec::new(),
     };
     Page {
         keys: [(0, back)].into(),

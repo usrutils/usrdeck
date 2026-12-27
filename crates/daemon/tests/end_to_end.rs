@@ -177,6 +177,7 @@ fn item(id: &str, action: &str) -> Item {
         settings: json!({}),
         extras: Vec::new(),
         menu: None,
+        links: Vec::new(),
         look: Look {
             background: Some("#204060".into()),
             ..Look::default()

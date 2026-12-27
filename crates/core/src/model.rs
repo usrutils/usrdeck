@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::show::{Show, Slide};
 
 /// The format of the profile files. Goes up when old files need a conversion.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 
 /// What a deck has. Sizes are in pixels.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,6 +114,20 @@ pub struct Item {
     /// Two buttons that come up over a widget when somebody holds a finger on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub menu: Option<Menu>,
+    /// Where else it gets its input from, if nothing is there. An item on a key can have a dial,
+    /// and a widget can have a key. Others are ignored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<Link>,
+}
+
+/// Something that controls an item in another place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Link {
+    /// Does the same as pressing a dial of the widget.
+    Key(u8),
+    /// Its turns and presses. The item gets them as if it was on that dial, with its extras.
+    Dial(u8),
 }
 
 /// The left and the right button. The one in the middle closes the menu. A widget with a menu gets
@@ -234,6 +248,20 @@ impl Page {
             .or_else(|| self.dials.get(&dial))
     }
 
+    /// The items that want the input of this key or dial, in the order of their places. The first
+    /// one gets it, but only when nothing on the page has the key or dial itself.
+    pub fn linked(&self, link: Link) -> impl Iterator<Item = &Item> {
+        let (keys, strip) = match link {
+            Link::Dial(_) => (Some(self.keys.values()), None),
+            Link::Key(_) => (None, Some(&self.strip)),
+        };
+        let mut strip: Vec<&Widget> = strip.into_iter().flatten().collect();
+        strip.sort_by_key(|widget| widget.x);
+        let widgets = strip.into_iter().map(|widget| &widget.item);
+        let items = keys.into_iter().flatten().chain(widgets);
+        items.filter(move |item| item.links.contains(&link))
+    }
+
     /// The widget at a place on the strip.
     pub fn widget_at(&self, x: u32) -> Option<&Widget> {
         self.strip
@@ -307,6 +335,7 @@ mod tests {
             look: Look::default(),
             extras: Vec::new(),
             menu: None,
+            links: Vec::new(),
         }
     }
 
@@ -362,6 +391,33 @@ mod tests {
         assert_eq!(again.find_mut("button").unwrap().id, "button");
         assert_eq!(again.strip[0].item.extras_for(Gesture::Press).count(), 0);
         assert_eq!(again.items().count(), 3);
+    }
+
+    #[test]
+    fn links_are_saved_and_found_in_order() {
+        let mut page = page();
+        page.strip[0].item.links = vec![Link::Key(4)];
+        page.strip.insert(
+            0,
+            Widget {
+                x: 700,
+                ..page.strip[0].clone()
+            },
+        );
+        for (key, dial) in [(5, 2), (3, 2), (1, 1)] {
+            let mut item = item(&format!("key-{key}"));
+            item.links = vec![Link::Dial(dial)];
+            page.keys.insert(key, item);
+        }
+        let ids = |link| -> Vec<&str> { page.linked(link).map(|item| &item.id[..]).collect() };
+        assert_eq!(ids(Link::Dial(2)), ["key-3", "key-5"]);
+        assert_eq!(ids(Link::Key(4)).len(), 2);
+        assert_eq!(page.linked(Link::Key(4)).count(), 2);
+        assert!(ids(Link::Dial(4)).is_empty());
+        let text = serde_json::to_string(&page).unwrap();
+        assert!(text.contains(r#""links":[{"dial":2}]"#), "{text}");
+        assert_eq!(serde_json::from_str::<Page>(&text).unwrap(), page);
+        assert!(!serde_json::to_string(&item("a")).unwrap().contains("links"));
     }
 
     #[test]

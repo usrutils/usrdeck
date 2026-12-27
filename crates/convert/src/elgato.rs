@@ -292,6 +292,7 @@ fn item(
         settings,
         extras: Vec::new(),
         menu: None,
+        links: Vec::new(),
         look: Look {
             title: foreign::text(&state["Title"]),
             icon,

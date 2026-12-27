@@ -1427,6 +1427,7 @@ fn new_item(action: &ActionInfo) -> Item {
         look: Look::default(),
         extras: Vec::new(),
         menu: None,
+        links: Vec::new(),
     }
 }
 

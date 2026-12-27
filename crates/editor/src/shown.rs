@@ -254,6 +254,7 @@ mod tests {
             keys: [(1, item(id))].into(),
             strip: Vec::new(),
             picture: Some(format!("/{id}.png")),
+            stay: None,
         };
         let page = Page {
             id: "p".into(),

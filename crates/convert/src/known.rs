@@ -388,6 +388,7 @@ mod tests {
             look: Default::default(),
             extras: Vec::new(),
             menu: None,
+            links: Vec::new(),
         }
     }
 

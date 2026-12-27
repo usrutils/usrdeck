@@ -28,6 +28,7 @@ fn plugin_item(plugin: &PluginInfo) -> Option<(Item, ActionInfo)> {
         look: Look::default(),
         extras: Vec::new(),
         menu: None,
+        links: Vec::new(),
     };
     let info = ActionInfo {
         id,
@@ -41,6 +42,7 @@ fn plugin_item(plugin: &PluginInfo) -> Option<(Item, ActionInfo)> {
         settings_page: None,
         help: None,
         menu: None,
+        ignores_press: false,
     };
     Some((item, info))
 }

@@ -69,6 +69,7 @@ fn item(id: &str, action: &str, settings: Value) -> Item {
         look: Look::default(),
         extras: Vec::new(),
         menu: None,
+        links: Vec::new(),
     }
 }
 
@@ -478,6 +479,7 @@ fn rich(place: &Place) -> Profile {
         keys: [(3, item(id, "com.example.a/com.example.a.b", Value::Null))].into(),
         strip: Vec::new(),
         picture: Some(picture.clone()),
+        stay: Some(20),
     };
     main.shows.push(Show {
         id: "show".into(),

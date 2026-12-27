@@ -40,6 +40,10 @@ pub struct ActionInfo {
     /// Buttons that fit this action when somebody turns on `Item::menu`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub menu: Option<MenuHint>,
+    /// It only shows something, and a press of its key does nothing. So the key is free for
+    /// `Item::links`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ignores_press: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
