@@ -27,7 +27,7 @@ What you have allowed is in `~/.local/state/usrutils/usrdeck/grants.json`. Only 
 | `player` | What plays, and control of it |
 | `sound` | Volumes and mutes |
 | `notify` | Notifications |
-| `deck` | Names of profiles and pages, and switching between them. Slides and brightness |
+| `deck` | Names of profiles and pages, and switching between them. Slides and brightness. Plugins can also make the deck [flash](../guide/touch-strip.md#flash) |
 | `actions` | Pressing keys and turning dials like you, and seeing when you do. It starts whatever you have put there |
 | `open` | Opening pages in your browser. Data can leave your computer in the address |
 | `network:example.org` | Talking to this server. `*.example.org` and `localhost:8080` work too |

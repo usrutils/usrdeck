@@ -277,7 +277,8 @@ pub struct PanelKey {
     pub drawing: Drawing,
 }
 
-/// While a panel is open, it gets all touches and all dials. Keys go to their items as always.
+/// While a panel is open, it gets all touches and all dials. Keys go to their items as always, unless it
+/// borrows them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "kebab-case")]
 pub enum PanelEvent {

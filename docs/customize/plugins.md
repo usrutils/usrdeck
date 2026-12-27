@@ -150,6 +150,9 @@ Every message has a `type` and an `item`. An item is one action on one key, dial
 | `dial-down`, `dial-up` | `dial` | |
 | `tap` | `x`, `y`, `long` | A place inside the widget |
 | `swipe` | `from`, `to` | Two places, each as `[x, y]` |
+| `panel` | `event` | See [Large controls](#large-controls) |
+| `flash-ended` | | Somebody touched the deck, or it flashed for a minute. End your sound too |
+| `away` | `is_deleted` | Comes once after `hide` when the item does not come back with its page. With `true` it is in no profile any more, with `false` another profile is open |
 | `units` | `temperature`, `distance`, `data`, `wind`, `rain` | Which units to show: `"celsius"` or `"fahrenheit"`, `"km"` or `"miles"`, `"gb"` or `"gib"`, `"kmh"`, `"mph"`, `"ms"` or `"knots"`, `"mm"` or `"inch"`. Comes before the first `show` and again after a change. There is no `item` |
 
 `action` is written as `plugin/action`, such as `counter/count`. An item on a dial has no picture, so its width and height are 0. Ignore types that you do not know, because there can be new ones.
@@ -163,10 +166,45 @@ Every message has a `type` and an `item`. An item is one action on one key, dial
 | `done` | `item` | Shows for a moment that it worked |
 | `failed` | `item`, `message` | Shows for a moment that it did not work |
 | `actions` | `actions` | Replaces the list of actions, for example when a choice has new options |
+| `panel` | `item`, `change` | See [Large controls](#large-controls) |
+| `flash` | `item`, `is_on`, `color` | The whole deck pulses, in red or in a color such as `"#3080ff"`. Needs the permission `deck` |
 | `command` | `command` | Does something with the deck, see below |
 | `log` | `message` | Writes a line into the log |
 
 Commands are `{"name": "next-page"}`, `{"name": "previous-page"}`, `{"name": "page", "id": "…"}`, `{"name": "profile", "id": "…"}`, `{"name": "brightness", "value": 70}` and `{"name": "change-brightness", "by": -10}`.
+
+An item on a key also gets `dial-turn`, `dial-down` and `dial-up` when the user [links a dial](../guide/touch-strip.md#links) to it.
+
+`flash` also works while the item is hidden, but not when another profile is open. The deck pulses once in two seconds, and you cannot change that, because fast flashing can trigger seizures. Any touch ends it and goes to nobody. After that, the same item has to wait for 10 seconds.
+
+## Large controls
+
+An item can open a large control over the whole touch strip, such as a bar to set a time. Its own picture stays as it is. Send this when somebody presses the item:
+
+```json
+{"type": "panel", "item": "…", "change": "open"}
+```
+
+It works while the item is held and for 2 seconds after that, once for each press. The answer is `opened` or `refused`.
+
+| `event` | More keys | |
+|---|---|---|
+| `opened` | `width`, `height`, `dials`, `columns`, `rows`, `key_size` | The size of the strip, how many dials and keys there are, and the size of a key. Draw now. After a second without a drawing the control closes |
+| `refused` | `message` | The deck has no touch strip, or nobody pressed the item |
+| `tap` | `x`, `y`, `long` | |
+| `swipe` | `from`, `to` | Comes when the finger goes up. There is nothing before that, so nobody can drag |
+| `turn` | `dial`, `steps`, `pressed` | From all dials of the deck |
+| `press` | `dial` | |
+| `key-down`, `key-up` | `key` | Only while you use the keys. They count from 0, row by row |
+| `closed` | | Also when the user did not say yes. Then change nothing |
+
+| `change` | More keys | |
+|---|---|---|
+| `draw` | `drawing` | Replaces the picture on the strip |
+| `keys` | `keys` | Uses all keys of the deck. Each entry of the list has a `key` and a `drawing`, and all other keys are black. A new list replaces the old one. `null` gives the keys back |
+| `close` | | |
+
+Unless you use the keys, they work as always, so a second press of the item comes as `key-down`. The control closes by itself when the page changes, when another one opens, and after 15 seconds without a touch. After `hide` it is closed without another message. When it closes while a key is held, `key-up` does not come.
 
 ## Plugins that come with usrdeck
 

@@ -57,6 +57,18 @@ To turn it on, select the widget and use the switch at **Menu on hold**. You cho
 
 The Spotify widget starts with this menu, with the previous and the next song. Others get it when you turn it on. A widget with a menu does not get long taps itself.
 
+## Large controls { #panel }
+
+Some actions can use the whole strip for a moment. A [timer](clock.md#set-time) shows a bar to set its time, for example. While such a control is open, all touches and dials belong to it, and slideshows wait. It can also use the keys. Then the keys that it does not need are black, and your own come back when it closes.
+
+It closes with its own button, when you go to another page, and after 15 seconds without a touch. The deck does not report a finger while it moves, only where it went down and up. So tap a place on a bar, swipe to it, or turn a dial.
+
+## When the deck flashes { #flash }
+
+An action such as a timer can make the whole deck pulse in a color when its time is up. Any press, tap or turn ends it and does nothing else, so you do not start something by accident. It ends by itself after a minute. A very dark deck gets brighter while it flashes.
+
+Fast flashing, above all in red, can trigger seizures. So the deck pulses only once in two seconds and changes softly. No action or plugin can make it faster.
+
 ## Background
 
 An item can lie behind the whole strip. To put one there, right-click a free part of the strip and choose **Behind the touch strip…**, or click a free part and use the button in its settings. It shows through widgets without a background color of their own. It has no touch and takes no place, so the strip above it stays free. An [equalizer](equalizer.md) is made for this place.
