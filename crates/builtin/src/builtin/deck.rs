@@ -141,6 +141,18 @@ pub fn back_info() -> ActionInfo {
     )
 }
 
+pub fn standby_info() -> ActionInfo {
+    fields::action(
+        "builtin/standby",
+        "Standby",
+        CATEGORY,
+        "moon",
+        fields::ALL,
+        "Darkens the deck until somebody touches it. The settings of usrdeck say what it shows.",
+        vec![],
+    )
+}
+
 fn page_name(page: &model::Page, number: usize) -> String {
     if page.name.is_empty() {
         format!("Page {}", number + 1)
@@ -407,6 +419,21 @@ impl Action for Back {
 
     fn draw(&mut self, pen: &mut Pen, _now: Now) {
         pen.button("arrow-bend-up-left", TEXT, "");
+    }
+}
+
+#[derive(Default)]
+pub struct Standby;
+
+impl Action for Standby {
+    fn settings(&mut self, _settings: &Value) {}
+
+    fn press(&mut self, cx: &Context) {
+        cx.out.command(Command::Standby { is_on: true });
+    }
+
+    fn draw(&mut self, pen: &mut Pen, _now: Now) {
+        pen.button("moon", TEXT, "");
     }
 }
 

@@ -24,6 +24,8 @@ use decode::Samples;
 
 /// Nobody is there to stop it.
 const LONGEST: Duration = Duration::from_secs(10 * 60);
+/// No sound of usrdeck that plays once is longer.
+const ONCE: Duration = Duration::from_secs(10);
 /// Enough to hear what a sound is like.
 const TRIAL: Duration = Duration::from_secs(5);
 const VOLUME: u32 = 80;
@@ -187,6 +189,16 @@ pub fn start(settings: &Value, problem: impl Fn(String) + Send + 'static) -> Opt
         }
     });
     start_for(settings, LONGEST, end)
+}
+
+/// How long it may be heard.
+pub fn length(settings: &Value) -> Duration {
+    match Source::read(settings) {
+        Ok(Some(Source::Known(sound))) if sound.loops => LONGEST,
+        Ok(Some(Source::Own(_))) => LONGEST,
+        Ok(Some(Source::Known(_))) => ONCE,
+        Ok(None) | Err(_) => Duration::ZERO,
+    }
 }
 
 /// The same for a few seconds, for somebody who chooses a sound. `done` is called once, when the

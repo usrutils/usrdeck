@@ -262,6 +262,8 @@ impl Timer {
             self.close(cx);
         }
         self.ring = (self.start_ring)(&self.settings, cx);
+        let sound = alarms::length(&self.settings);
+        wake(cx, if self.flash { sound.max(FLASH) } else { sound });
         if self.flash {
             self.flashes = Some(cx.now.boot);
             flash(cx, true);
@@ -286,6 +288,7 @@ impl Timer {
             flash(cx, false);
         }
         if rang || flashed {
+            wake(cx, Duration::ZERO);
             self.reset();
         }
         rang || flashed
@@ -730,6 +733,14 @@ fn flash(cx: &Context, is_on: bool) {
     });
 }
 
+/// Keeps the deck from its standby for this time.
+fn wake(cx: &Context, time: Duration) {
+    cx.out.send(FromProvider::Wake {
+        item: cx.item.into(),
+        seconds: time.as_secs() as u32,
+    });
+}
+
 fn tell(cx: &Context, change: PanelChange) {
     let item = cx.item.to_string();
     cx.out.send(FromProvider::Panel { item, change });
@@ -970,7 +981,10 @@ mod tests {
                 sound: None,
             };
             act(&mut self.timer, &cx);
-            let sent = self.inbox.try_iter().map(|(_, message)| match message {
+            let sent = self.inbox.try_iter().map(|(_, message)| message);
+            // `it_wakes_the_deck` is about that.
+            let sent = sent.filter(|message| !matches!(message, FromProvider::Wake { .. }));
+            let sent = sent.map(|message| match message {
                 FromProvider::Panel { change, .. } => match change {
                     PanelChange::Open => "open".into(),
                     PanelChange::Close => "close".into(),
@@ -1070,6 +1084,40 @@ mod tests {
         fn tick(&mut self, seconds: f64) -> Vec<String> {
             self.act(seconds, |timer, cx| timer.tick(cx))
         }
+    }
+
+    #[test]
+    fn it_wakes_the_deck() {
+        let wakes = |stage: &Stage, act: fn(&mut Timer, &Context), timer: &mut Timer| {
+            let cx = Context {
+                item: "a",
+                now: at(302.0),
+                out: &stage.out,
+                keyboard: &stage.keyboard,
+                link: None,
+                sound: None,
+            };
+            act(timer, &cx);
+            let sent = stage.inbox.try_iter().filter_map(|(_, one)| match one {
+                FromProvider::Wake { seconds, .. } => Some(seconds),
+                _ => None,
+            });
+            sent.collect::<Vec<_>>()
+        };
+        let stage = Stage::new("toggle");
+        let mut timer = Timer::new();
+        timer.start_ring = |_, _| Some(Box::new(Fake));
+        let first = |sound: &str, flash: bool| json!({"minutes": 5, "sound": sound, "flash": flash, "notify": false});
+        let mut wake = |settings: Value, act| {
+            timer.settings(&settings);
+            wakes(&stage, act, &mut timer)
+        };
+        let call: fn(&mut Timer, &Context) = |timer, cx| timer.call(cx);
+        assert_eq!(wake(first("", false), call), [0]);
+        assert_eq!(wake(first("", true), call), [FLASH.as_secs() as u32]);
+        assert_eq!(wake(first("siren", true), call), [600]);
+        let press: fn(&mut Timer, &Context) = |timer, cx| timer.press(cx);
+        assert_eq!(wake(first("siren", true), press), [0]);
     }
 
     #[test]
