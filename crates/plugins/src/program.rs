@@ -18,8 +18,9 @@ use crate::log::Log;
 /// How long a program may take to end by itself.
 const GRACE: Duration = Duration::from_secs(1);
 /// Waits until usrdeckd closes the pipe, which also happens when it crashes. Then it ends the
-/// group of the plugin. PR_SET_PDEATHSIG alone does not reach what a plugin started.
-const GUARD: &str = r#"read -r _; kill -TERM -- "-$1"; sleep 1; kill -KILL -- "-$1""#;
+/// group of the plugin. PR_SET_PDEATHSIG alone does not reach what a plugin started. There is no
+/// `--` before the number, because dash, the shell of Debian and Ubuntu, ends with an error there.
+const GUARD: &str = r#"read -r _; kill -TERM "-$1"; sleep 1; kill -KILL "-$1""#;
 
 /// Lines that wait for a program that does not read them.
 const WAITING: usize = 2000;
