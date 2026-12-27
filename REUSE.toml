@@ -159,3 +159,9 @@ SPDX-License-Identifier = "Apache-2.0"
 path = "crates/plugins/src/custom/start.*"
 SPDX-FileCopyrightText = "2026 Arne K."
 SPDX-License-Identifier = "CC0-1.0"
+
+# Files of older versions that the tests read. A comment in them would change what is tested.
+[[annotations]]
+path = "crates/core/tests/files/**"
+SPDX-FileCopyrightText = "2026 Arne K."
+SPDX-License-Identifier = "EUPL-1.2"
