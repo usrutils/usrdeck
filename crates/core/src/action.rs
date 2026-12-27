@@ -80,6 +80,9 @@ pub struct Field {
     /// Rarely needed. The editor shows it in the section "Advanced", which is closed at first.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub advanced: bool,
+    /// The address of a page that explains more than the note can. The editor links to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
     #[serde(flatten)]
     pub kind: FieldKind,
 }
@@ -121,12 +124,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fields_are_advanced_only_when_they_say_so() {
+    fn fields_mention_only_what_they_use() {
         let plain = r#"{"key":"a","label":"A","note":"","default":null,"type":"switch"}"#;
         let mut field: Field = serde_json::from_str(plain).unwrap();
-        assert!(!field.advanced);
+        assert!(!field.advanced && field.help.is_none());
         assert_eq!(serde_json::to_string(&field).unwrap(), plain);
         field.advanced = true;
+        field.help = Some("https://example.org".into());
         let text = serde_json::to_string(&field).unwrap();
         assert_eq!(serde_json::from_str::<Field>(&text).unwrap(), field);
     }
