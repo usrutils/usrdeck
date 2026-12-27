@@ -12,7 +12,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError, RwLock};
 use std::{env, fs, panic, process, thread};
 
-use jiff::{Zoned, fmt::strtime};
+use jiff::ZonedDateTime;
+use jiff::fmt::strtime;
 
 use crate::{paths, version};
 
@@ -136,7 +137,7 @@ fn reports_in(folder: &Path) -> Vec<PathBuf> {
 }
 
 fn time(format: &str) -> String {
-    strtime::format(format, &Zoned::now()).unwrap_or_default()
+    strtime::format(format, &ZonedDateTime::now()).unwrap_or_default()
 }
 
 fn write(folder: &Path, program: &str, text: &str) -> io::Result<PathBuf> {
