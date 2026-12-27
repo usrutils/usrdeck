@@ -8,6 +8,7 @@ use gpui::{
     Stateful, canvas, div, img, rgb,
 };
 use usrdeck_core::model::Widget;
+use usrdeck_core::show::Show;
 
 use super::drag::{AnyIcon, Dragged, target};
 use super::*;
@@ -26,6 +27,8 @@ const LINK: f32 = 20.;
 const BEND: f32 = 6.;
 const DIAL: f32 = 96.;
 const EDGE: f32 = 30.;
+/// Icons beside places that belong to a slideshow or to all pages.
+const MARK: f32 = 12.;
 
 /// Keys that are off are black on the real deck, in both themes.
 const OFF: u32 = 0x0c0c0c;
@@ -82,9 +85,15 @@ impl Editor {
                 let key = row * shape.columns + column;
                 div()
                     .w(scale.of(width_of(shape) / f32::from(shape.columns)))
+                    .relative()
                     .flex()
                     .justify_center()
                     .child(self.key(key, page.keys.get(&key), scale, theme, cx))
+                    .children(self.key_mark(page, key, theme).map(|mark| {
+                        // In the space between two keys.
+                        let edge = scale.of((PITCH - KEY) / 2.) - px(MARK + 3.);
+                        mark.absolute().top_0().right(edge.max(px(0.)))
+                    }))
             });
             let keys: Vec<_> = keys.collect();
             div().h(scale.of(ROW)).flex().children(keys)
@@ -212,12 +221,55 @@ impl Editor {
             .size(size)
             .rounded(px(10.));
         let Some(item) = item else {
-            return tile;
+            // The picture of a slide.
+            let picture = self.chosen_or_any_show(key);
+            let picture = picture.and_then(|show| self.pictures.get(&empty_key(&show, key)));
+            return tile.children(picture.map(|picture| {
+                img(Arc::clone(&picture.image))
+                    .size(size - px(2.))
+                    .flex_none()
+                    .rounded(px(9.))
+            }));
         };
         let picture = self.pictures.get(&item.id).map(|p| Arc::clone(&p.image));
         let ghost = self.ghost(self.icon_of(item), picture, (size, size));
         tile.child(self.face(item, scale, KEY))
             .on_drag(Dragged::Item(spot), ghost)
+    }
+
+    /// The slideshow of a key when its open slide has a picture.
+    fn chosen_or_any_show(&self, key: u8) -> Option<String> {
+        let show = self.document.page()?.show_on_key(key)?;
+        let show = self.document.show(&show.id)?;
+        let slide = show.slide(self.document.open_slide(&show.id))?;
+        slide.picture.is_some().then(|| show.id.clone())
+    }
+
+    /// Whether a key belongs to a slideshow or is on all pages.
+    fn key_mark(&self, page: &Page, key: u8, theme: Theme) -> Option<Stateful<Div>> {
+        if let Some(show) = page.show_on_key(key) {
+            return Some(self.show_mark(show, ("show on key", usize::from(key)), theme));
+        }
+        let item = page.keys.get(&key)?;
+        self.document
+            .is_pinned(&item.id)
+            .then(|| pin_mark(("pin on key", usize::from(key)), theme))
+    }
+
+    fn show_mark(
+        &self,
+        show: &Show,
+        id: impl Into<gpui::ElementId>,
+        theme: Theme,
+    ) -> Stateful<Div> {
+        let is_chosen = self
+            .chosen_show()
+            .is_some_and(|chosen| chosen.id == show.id);
+        let color = if is_chosen { theme.accent } else { theme.muted };
+        div()
+            .id(id)
+            .child(Icon::Slideshow.draw(MARK, color))
+            .tooltip(tip(show.name.clone()))
     }
 
     /// What keys and dials have in common: selection, menu and dropping on `target_spot`.
@@ -269,7 +321,7 @@ impl Editor {
             }))
             .drag_over::<ExternalPaths>(move |style, _, _, _| target(style, theme))
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
-                this.drop_file(file_spot.clone(), paths, cx);
+                this.drop_files(file_spot.clone(), paths, cx);
             }))
     }
 
@@ -327,8 +379,71 @@ impl Editor {
                 Some((widget.x, widget.width))
             }
         });
+        // Above the strip, over the whole part of a slideshow.
+        let marks = page.shows.iter().filter_map(|show| {
+            let part = show.strip?;
+            let is_chosen = self
+                .chosen_show()
+                .is_some_and(|chosen| chosen.id == show.id);
+            let color = if is_chosen { theme.accent } else { theme.track };
+            let icon = self.show_mark(show, SharedString::from(show.id.clone()), theme);
+            Some(
+                div()
+                    .absolute()
+                    .top(px(-MARK - 4.))
+                    .left(scale.of(part.x as f32))
+                    .w(scale.of(part.width as f32))
+                    .h(px(MARK))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(icon)
+                    .child(div().flex_1().h(px(2.)).bg(color)),
+            )
+        });
+        let marks: Vec<_> = marks.collect();
+        let pins = page
+            .strip
+            .iter()
+            .filter(|widget| self.document.is_pinned(&widget.item.id));
+        let pins: Vec<_> = pins
+            .map(|widget| {
+                pin_mark(
+                    SharedString::from(format!("pin of {}", widget.item.id)),
+                    theme,
+                )
+                .absolute()
+                .top(px(-MARK - 4.))
+                .left(scale.of((widget.x + widget.width) as f32) - px(MARK + 2.))
+            })
+            .collect();
+        let has_picture = page.strip_background.is_some()
+            || page.shows.iter().any(|show| {
+                let open = self.document.open_slide(&show.id);
+                let slide = self
+                    .document
+                    .show(&show.id)
+                    .and_then(|show| show.slide(open));
+                show.strip.is_some() && slide.is_some_and(|slide| slide.picture.is_some())
+            });
+        let behind = has_picture
+            .then(|| self.pictures.get(&whole_strip(&page.id)))
+            .flatten();
+        let behind = behind.map(|picture| {
+            img(Arc::clone(&picture.image))
+                .absolute()
+                .top_0()
+                .left_0()
+                .w(scale.of(strip.width as f32))
+                .h(scale.of(height))
+                .rounded(px(8.))
+        });
+        let is_behind_selected = self.selected.contains(&Spot::Background);
         div()
             .id("strip")
+            .when(is_behind_selected, |strip| {
+                strip.shadow(ring(theme.accent, theme.raised))
+            })
             .debug_selector(|| "strip".into())
             .relative()
             .flex_none()
@@ -341,7 +456,10 @@ impl Editor {
                     .absolute()
                     .size_full(),
             )
+            .children(behind)
             .children(lines)
+            .children(marks)
+            .children(pins)
             .children(gap.map(|gap| {
                 mark(gap)
                     .shadow(ring(theme.accent, theme.raised))
@@ -370,6 +488,18 @@ impl Editor {
                     }
                 }),
             )
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                let Some(x) = this.on_strip(window.mouse_position().x) else {
+                    return;
+                };
+                let x = x.max(0.) as u32;
+                let page = this.document.page();
+                let spot = match page.and_then(|page| page.widget_at(x)) {
+                    Some(widget) => Spot::Widget(widget.item.id.clone()),
+                    None => Spot::Gap(x),
+                };
+                this.drop_files(spot, paths, cx);
+            }))
             .on_drag_move(cx.listener(Self::drag_over_strip))
             .on_drop(cx.listener(|this, dragged: &Dragged, window, cx| {
                 this.drop_on_strip(dragged, window, cx);
@@ -656,6 +786,13 @@ impl Editor {
         let dials: Vec<_> = dials.collect();
         div().flex().flex_none().children(dials)
     }
+}
+
+fn pin_mark(id: impl Into<gpui::ElementId>, theme: Theme) -> Stateful<Div> {
+    div()
+        .id(id)
+        .child(Icon::PushPin.draw(MARK, theme.muted))
+        .tooltip(tip("On all pages"))
 }
 
 /// Around something selected, with a small gap.

@@ -454,8 +454,35 @@ impl Editor {
             return bar;
         };
         let (_, open) = self.open_ids();
-        let count = profile.pages.len();
-        let pages = profile.pages.iter().enumerate();
+        let level = self.document.level();
+        let count = level.len();
+        let parent = profile
+            .page(&open)
+            .and_then(|page| profile.page(page.parent.as_ref()?));
+        let is_folder = parent.is_some();
+        let out = parent.map(|parent| {
+            let id = parent.id.clone();
+            let out = no_drag(div().id("out of the folder"))
+                .debug_selector(|| "out of the folder".into())
+                .h(px(34.))
+                .max_w(px(160.))
+                .flex_none()
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .rounded(px(9.))
+                .bg(theme.frame)
+                .text_color(theme.muted)
+                .cursor_pointer()
+                .hover(|out| out.bg(theme.raised).text_color(theme.text))
+                .child(Icon::ArrowLeft.draw(14., theme.muted))
+                .child(div().min_w_0().truncate().child(parent.name.clone()))
+                .tooltip(tip("Out of this folder"))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_page(&id, cx)));
+            keyboard(out, theme)
+        });
+        let pages = level.into_iter().enumerate();
         let tabs: Vec<_> = pages
             .map(|(ix, page)| {
                 if let Some(Rename {
@@ -472,23 +499,25 @@ impl Editor {
             })
             .collect();
         let settings_open = self.settings_open.is_some();
-        bar.child(
-            div()
-                .id("pages")
-                .min_w_0()
-                .flex()
-                .flex_shrink(1.)
-                .gap(px(4.))
-                .overflow_x_scroll()
-                .children(tabs),
-        )
-        .when(!settings_open, |bar| {
-            bar.child(
-                self.bar_tool("new page", Icon::Plus, true, theme)
-                    .tooltip(tip("New page"))
-                    .on_click(cx.listener(|this, _, _, cx| this.new_page(cx))),
+        bar.children(out)
+            .child(
+                div()
+                    .id("pages")
+                    .min_w_0()
+                    .flex()
+                    .flex_shrink(1.)
+                    .gap(px(4.))
+                    .overflow_x_scroll()
+                    .children(tabs),
             )
-        })
+            // A folder is one page. More room is in another folder.
+            .when(!settings_open && !is_folder, |bar| {
+                bar.child(
+                    self.bar_tool("new page", Icon::Plus, true, theme)
+                        .tooltip(tip("New page"))
+                        .on_click(cx.listener(|this, _, _, cx| this.new_page(cx))),
+                )
+            })
     }
 
     fn page_tab(
@@ -600,8 +629,8 @@ impl Editor {
     /// Without a question, because undo brings it back.
     fn close_page(&mut self, id: &str, cx: &mut Context<Self>) {
         let page = self.document.profile().and_then(|profile| {
-            let page = profile.pages.iter().find(|page| page.id == id)?;
-            (profile.pages.len() > 1).then(|| (page.name.clone(), page.items().count()))
+            let page = profile.page(id)?;
+            (profile.level(page).count() > 1).then(|| (page.name.clone(), page.items().count()))
         });
         let Some((name, items)) = page else { return };
         self.delete_page(id, cx);

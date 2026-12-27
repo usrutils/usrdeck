@@ -20,6 +20,8 @@ pub enum Spot {
     Widget(String),
     /// A free part of the strip, somewhere around this place.
     Gap(u32),
+    /// Behind the whole touch strip.
+    Background,
 }
 
 impl Spot {
@@ -27,7 +29,7 @@ impl Spot {
         match self {
             Self::Key(_) => Place::Key,
             Self::Dial(_) => Place::Dial,
-            Self::Widget(_) | Self::Gap(_) => Place::Strip,
+            Self::Widget(_) | Self::Gap(_) | Self::Background => Place::Strip,
         }
     }
 }
@@ -108,6 +110,7 @@ pub fn item<'a>(page: &'a Page, spot: &Spot) -> Option<&'a Item> {
             .iter()
             .map(|widget| &widget.item)
             .find(|item| item.id == *id),
+        Spot::Background => page.strip_background.as_ref(),
         Spot::Gap(_) => None,
     }
 }
@@ -121,6 +124,7 @@ pub fn item_mut<'a>(page: &'a mut Page, spot: &Spot) -> Option<&'a mut Item> {
             .iter_mut()
             .map(|widget| &mut widget.item)
             .find(|item| item.id == *id),
+        Spot::Background => page.strip_background.as_mut(),
         Spot::Gap(_) => None,
     }
 }
@@ -133,6 +137,7 @@ pub fn remove(page: &mut Page, spot: &Spot) -> Option<Item> {
             let ix = page.strip.iter().position(|widget| widget.item.id == *id)?;
             Some(page.strip.remove(ix).item)
         }
+        Spot::Background => page.strip_background.take(),
         Spot::Gap(_) => None,
     }
 }
@@ -168,6 +173,7 @@ pub fn put(
             let place = strip::fit(page, strip?, left, width, None, true)?;
             return Some(add_widget(page, strip?, item, place));
         }
+        Spot::Background => page.strip_background = Some(item),
     }
     Some(spot.clone())
 }
@@ -302,6 +308,9 @@ pub fn move_keys(
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Copied {
     pub usrdeck_items: Vec<CopiedItem>,
+    /// What is in the folders among them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<Page>,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -321,7 +330,7 @@ pub fn copy(page: &Page, spots: &[Spot]) -> Copied {
                 let widget = page.strip.iter().find(|widget| widget.item.id == *id)?;
                 (widget.x, widget.width)
             }
-            Spot::Gap(_) => return None,
+            Spot::Gap(_) | Spot::Background => return None,
         };
         Some(CopiedItem {
             place: spot.place(),
@@ -333,6 +342,7 @@ pub fn copy(page: &Page, spots: &[Spot]) -> Copied {
     let mut items: Vec<_> = spots.iter().filter_map(one).collect();
     items.sort_by_key(|item| (item.place as u8, item.at));
     Copied {
+        folders: Vec::new(),
         usrdeck_items: items,
     }
 }
@@ -421,7 +431,7 @@ pub fn duplicate(page: &mut Page, shape: Shape, spots: &[Spot]) -> Vec<Spot> {
                 let middle = widget.x + widget.width + widget.width / 2;
                 (Some(Spot::Gap(middle)), widget.width)
             }
-            Spot::Gap(_) => continue,
+            Spot::Gap(_) | Spot::Background => continue,
         };
         if let Some(target) = target {
             new.extend(put(page, shape.strip, &target, item, width));

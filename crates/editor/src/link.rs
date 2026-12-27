@@ -21,6 +21,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use usrdeck_core::action::ActionInfo;
 use usrdeck_core::deck::{DeckDetails, DeckStatus};
+use usrdeck_core::grant::CodeState;
 use usrdeck_core::ipc::{
     Call, Event, Input, Message, Outcome, Part, PluginInfo, Request, Settings, Status,
 };
@@ -43,6 +44,7 @@ pub enum News {
     Profiles(Vec<Profile>),
     Actions(Vec<ActionInfo>),
     Plugins(Vec<PluginInfo>),
+    Code(Vec<CodeState>),
     /// Those of the daemon.
     Settings(Settings),
     Statistics(Box<Statistics>),
@@ -324,6 +326,9 @@ fn from_event(event: Event) -> Option<News> {
         Event::ProfileDeleted { id } => News::ProfileDeleted(id),
         Event::Actions(actions) => News::Actions(actions),
         Event::Picture { part, png } => News::Picture(part, decode(&png)?),
+        Event::Plugins(plugins) => News::Plugins(plugins),
+        Event::Code(code) => News::Code(code),
+        Event::Console(_) => return None,
         Event::Decks(decks) => News::Decks(decks),
         Event::Settings(settings) => News::Settings(settings),
         Event::Slide { show, index } => News::Slide { show, index },

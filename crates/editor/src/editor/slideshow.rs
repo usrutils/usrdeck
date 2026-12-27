@@ -1,0 +1,778 @@
+// SPDX-FileCopyrightText: 2026 Arne K.
+// SPDX-License-Identifier: EUPL-1.2
+
+//! Slideshows: making them from what is selected, going through the slides and changing them. The
+//! items of the open slide are on the deck like all others.
+
+use std::path::Path;
+
+use gpui::{Animation, AnimationExt, AnyElement, ClickEvent, Div, PathPromptOptions, div};
+use usrdeck_core::show::{Change as Turn, ChangeKind, Show, Slide, Stretch};
+
+use super::inspector::{Key, ROW, drop_button, row, tool};
+use super::*;
+use crate::icon::Icon;
+use crate::menu::Item as Entry;
+use crate::theme::Theme;
+use crate::widgets::{button, heading, keyboard, mono, reset_slot, segment, segments, tip};
+
+/// Seconds for a new slideshow.
+const EVERY: u32 = 10;
+
+const KINDS: [(ChangeKind, &str); 8] = [
+    (ChangeKind::None, "None"),
+    (ChangeKind::Fade, "Fade"),
+    (ChangeKind::SlideLeft, "Slide left"),
+    (ChangeKind::SlideRight, "Slide right"),
+    (ChangeKind::SlideUp, "Slide up"),
+    (ChangeKind::SlideDown, "Slide down"),
+    (ChangeKind::Cover, "Cover"),
+    (ChangeKind::KeyByKey, "Key by key"),
+];
+
+const SPEEDS: [(u32, &str); 3] = [(150, "Fast"), (300, "Normal"), (800, "Slow")];
+
+fn name_of_kind(kind: ChangeKind) -> &'static str {
+    let mut kinds = KINDS.iter();
+    kinds
+        .find(|(other, _)| *other == kind)
+        .map_or("Fade", |(_, name)| name)
+}
+
+/// The slideshow that has all of these places.
+fn show_of<'a>(page: &'a Page, spots: &[Spot]) -> Option<&'a Show> {
+    let one = |spot: &Spot| match spot {
+        Spot::Key(key) => page.show_on_key(*key),
+        Spot::Gap(x) => page.show_at(*x),
+        Spot::Widget(id) => {
+            let widget = page.strip.iter().find(|widget| widget.item.id == *id)?;
+            page.show_at(widget.x)
+        }
+        Spot::Dial(_) | Spot::Background => None,
+    };
+    let mut shows = spots.iter().map(one);
+    let first = shows.next()??;
+    shows
+        .all(|show| show.is_some_and(|show| show.id == first.id))
+        .then_some(first)
+}
+
+/// What a slideshow from these places would have. Whole widgets, and what is between them.
+fn spaces(page: &Page, strip: Option<strip::Strip>, spots: &[Spot]) -> (Vec<u8>, Option<Stretch>) {
+    let keys = spots.iter().filter_map(|spot| match spot {
+        Spot::Key(key) => Some(*key),
+        _ => None,
+    });
+    let mut keys: Vec<u8> = keys.collect();
+    keys.sort_unstable();
+    let parts = spots.iter().filter_map(|spot| match spot {
+        Spot::Widget(id) => {
+            let widget = page.strip.iter().find(|widget| widget.item.id == *id)?;
+            Some((widget.x, widget.x + widget.width))
+        }
+        Spot::Gap(x) => {
+            // As much as is marked on the deck.
+            let strip = strip?;
+            let left = i64::from(*x) - i64::from(strip.grid) / 2;
+            let (x, width) = strip::fit(page, strip, left, strip.grid, None, true)?;
+            Some((x, x + width))
+        }
+        _ => None,
+    });
+    let range = parts.reduce(|one, other| (one.0.min(other.0), one.1.max(other.1)));
+    let stretch = range.map(|(x, end)| Stretch { x, width: end - x });
+    (keys, stretch)
+}
+
+impl Editor {
+    /// The slideshow that is selected, with its slides.
+    pub(super) fn chosen_show(&self) -> Option<&Show> {
+        let show = show_of(self.document.page()?, &self.selected)?;
+        self.document.show(&show.id)
+    }
+
+    /// Whether one of the selected places belongs to a slideshow.
+    pub(super) fn has_show(&self) -> bool {
+        let Some(page) = self.document.page() else {
+            return false;
+        };
+        let mut spots = self.selected.iter();
+        spots.any(|spot| show_of(page, std::slice::from_ref(spot)).is_some())
+    }
+
+    fn slide_of(&self, show: &Show) -> usize {
+        let open = self.document.open_slide(&show.id);
+        open.min(show.slides.len().saturating_sub(1))
+    }
+
+    /// The window goes along with the deck, but not away from a slide that is being changed.
+    pub(super) fn hear_slide(&mut self, show: &str, index: usize, cx: &mut Context<Self>) {
+        self.document.deck_has_slide(show, index);
+        let is_held = self.chosen_show().is_some_and(|chosen| chosen.id == show);
+        let is_busy = self.resizing.is_some() || cx.has_active_drag();
+        if !is_held && !is_busy && self.document.open_slide(show) != index {
+            self.document.go_to_slide(show, index);
+            self.changed(cx);
+        }
+    }
+
+    pub(super) fn make_show(&mut self, cx: &mut Context<Self>) {
+        let Some(page) = self.document.page() else {
+            return;
+        };
+        let (keys, stretch) = spaces(page, self.shape.strip, &self.selected);
+        if keys.is_empty() && stretch.is_none() {
+            let text = "Select keys or a part of the touch strip for the slideshow first.";
+            return self.tell_problem(text, cx);
+        }
+        let is_in = |widget: &usrdeck_core::model::Widget| {
+            stretch
+                .is_some_and(|part| widget.x < part.range().end && part.x < widget.x + widget.width)
+        };
+        let overlaps = page.shows.iter().any(|show| {
+            let strip = show.strip.zip(stretch);
+            keys.iter().any(|key| show.keys.contains(key))
+                || strip.is_some_and(|(one, other)| {
+                    one.x < other.range().end && other.x < one.range().end
+                })
+        });
+        if overlaps {
+            return self.tell_problem("One of these places has a slideshow already.", cx);
+        }
+        let widgets = page.strip.iter().filter(|widget| is_in(widget));
+        let mut items = widgets
+            .map(|widget| &widget.item)
+            .chain(keys.iter().filter_map(|key| page.keys.get(key)));
+        if items.any(|item| self.document.is_pinned(&item.id)) {
+            let text = "One of these items is on all pages. Unpin it first.";
+            return self.tell_problem(text, cx);
+        }
+        self.document.change_raw_page(|page| {
+            let taken = keys
+                .iter()
+                .filter_map(|key| page.keys.remove(key).map(|item| (*key, item)));
+            let mut slide = Slide {
+                keys: taken.collect(),
+                ..Slide::default()
+            };
+            (slide.strip, page.strip) = page.strip.drain(..).partition(is_in);
+            page.shows.push(Show {
+                id: spot::new_id(),
+                name: format!("Slideshow {}", page.shows.len() + 1),
+                keys,
+                strip: stretch,
+                every: Some(EVERY),
+                change: Turn::default(),
+                slides: vec![slide, Slide::default()],
+            });
+        });
+        self.show_open = true;
+        self.changed(cx);
+    }
+
+    pub(super) fn change_show(
+        &mut self,
+        field: &str,
+        change: impl FnOnce(&mut Show),
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(id) = self.chosen_show().map(|show| show.id.clone()) {
+            self.document.change_show(Some(field), &id, change);
+            self.changed(cx);
+        }
+    }
+
+    /// Opens a slide here and on the deck.
+    fn go_to_slide(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(show) = self.chosen_show() else {
+            return;
+        };
+        let id = show.id.clone();
+        // Widgets are gone on the other slide, places are not.
+        let place = match (show.keys.first(), show.strip) {
+            (Some(key), _) => Some(Spot::Key(*key)),
+            (None, Some(strip)) => Some(Spot::Gap(strip.x + strip.width / 2)),
+            (None, None) => None,
+        };
+        self.document.go_to_slide(&id, index);
+        self.changed(cx);
+        if self.selected.is_empty() {
+            let page = self.document.page();
+            let place = place.map(|spot| match &spot {
+                Spot::Gap(x) => match page.and_then(|page| page.widget_at(*x)) {
+                    Some(widget) => Spot::Widget(widget.item.id.clone()),
+                    None => spot,
+                },
+                _ => spot,
+            });
+            self.select(place.into_iter().collect(), cx);
+        }
+        if self.connection == Connection::Online {
+            // The deck has to know a new slide before it can show it.
+            self.save_now();
+            let index = index as u32;
+            let command = Command::Slide {
+                show: Some(id),
+                index,
+            };
+            self.link.send(Call::Command(command));
+        }
+    }
+
+    fn step_slide(&mut self, by: isize, cx: &mut Context<Self>) {
+        if let Some(show) = self.chosen_show() {
+            let count = show.slides.len().max(1) as isize;
+            let next = (self.slide_of(show) as isize + by).rem_euclid(count);
+            self.go_to_slide(next as usize, cx);
+        }
+    }
+
+    /// Behind the open one.
+    fn add_slides(&mut self, slides: Vec<Slide>, cx: &mut Context<Self>) {
+        let Some(show) = self.chosen_show() else {
+            return;
+        };
+        let (id, at) = (show.id.clone(), self.slide_of(show) + 1);
+        self.document.change_show(None, &id, |show| {
+            let at = at.min(show.slides.len());
+            show.slides.splice(at..at, slides);
+        });
+        self.go_to_slide(at, cx);
+    }
+
+    fn duplicate_slide(&mut self, cx: &mut Context<Self>) {
+        let Some(show) = self.chosen_show() else {
+            return;
+        };
+        let Some(mut slide) = show.slide(self.slide_of(show)).cloned() else {
+            return;
+        };
+        for item in slide.items_mut() {
+            *item = spot::copy_of(item);
+        }
+        self.add_slides(vec![slide], cx);
+    }
+
+    fn remove_slide(&mut self, cx: &mut Context<Self>) {
+        let Some(show) = self.chosen_show() else {
+            return;
+        };
+        let (id, at, count) = (show.id.clone(), self.slide_of(show), show.slides.len());
+        if count > 1 {
+            self.document.change_show(None, &id, |show| {
+                show.slides.remove(at);
+            });
+            self.go_to_slide(at.min(count - 2), cx);
+        }
+    }
+
+    fn move_slide(&mut self, by: isize, cx: &mut Context<Self>) {
+        let Some(show) = self.chosen_show() else {
+            return;
+        };
+        let (id, at) = (show.id.clone(), self.slide_of(show));
+        let to = at.checked_add_signed(by);
+        if let Some(to) = to.filter(|to| *to < show.slides.len()) {
+            self.document
+                .change_show(None, &id, |show| show.slides.swap(at, to));
+            self.go_to_slide(to, cx);
+        }
+    }
+
+    /// What is on the open slide stays on the page.
+    fn end_show(&mut self, cx: &mut Context<Self>) {
+        let Some(show) = self.chosen_show() else {
+            return;
+        };
+        let (id, at) = (show.id.clone(), self.slide_of(show));
+        self.document.change_profile(None, |profile| {
+            for page in profile.all_pages_mut() {
+                let Some(ix) = page.shows.iter().position(|show| show.id == id) else {
+                    continue;
+                };
+                let mut show = page.shows.remove(ix);
+                if at < show.slides.len() {
+                    let slide = show.slides.remove(at);
+                    page.keys.extend(slide.keys);
+                    page.strip.extend(slide.strip);
+                    page.strip.sort_by_key(|widget| widget.x);
+                }
+            }
+        });
+        self.changed(cx);
+    }
+
+    // Pictures
+
+    /// Keeps the files and hands over their names. Reading them can take a moment.
+    pub(super) fn keep_files(
+        &mut self,
+        paths: &[PathBuf],
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Vec<String>, &mut Context<Self>) + 'static,
+    ) {
+        let paths = paths.to_vec();
+        cx.spawn(async move |this, cx| {
+            let kept = cx.background_spawn(async move {
+                let store = usrdeck_pictures::Store::default();
+                let kept = paths.iter().map(|path| store.add_file(path));
+                kept.collect::<Vec<Result<String, String>>>()
+            });
+            let kept = kept.await;
+            this.update(cx, |this, cx| {
+                let mut names = Vec::new();
+                for picture in kept {
+                    match picture {
+                        Ok(name) => names.push(name),
+                        Err(error) => this.tell_problem(error, cx),
+                    }
+                }
+                if !names.is_empty() {
+                    then(this, names, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// One slide for each file. The first takes the open slide when nothing is on it.
+    pub(super) fn add_picture_slides(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        self.keep_files(paths, cx, |this, names, cx| {
+            let Some(show) = this.chosen_show() else {
+                return;
+            };
+            let at = this.slide_of(show);
+            let is_empty = show
+                .slide(at)
+                .is_some_and(|slide| *slide == Slide::default());
+            let id = show.id.clone();
+            let slides = names.into_iter().map(|name| Slide {
+                picture: Some(name),
+                ..Slide::default()
+            });
+            let slides: Vec<_> = slides.collect();
+            if is_empty {
+                this.document.change_show(None, &id, |show| {
+                    show.slides.splice(at..=at, slides);
+                });
+                this.go_to_slide(at, cx);
+            } else {
+                this.add_slides(slides, cx);
+            }
+        });
+    }
+
+    fn ask_for_pictures(&mut self, is_new: bool, cx: &mut Context<Self>) {
+        let asked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: is_new,
+            prompt: Some("Choose".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = asked.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                if is_new {
+                    return this.add_picture_slides(&paths, cx);
+                }
+                this.keep_files(&paths, cx, |this, names, cx| {
+                    this.set_slide_picture(names.into_iter().next(), cx);
+                });
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn set_slide_picture(&mut self, picture: Option<String>, cx: &mut Context<Self>) {
+        let Some(show) = self.chosen_show() else {
+            return;
+        };
+        let (id, at) = (show.id.clone(), self.slide_of(show));
+        self.document.change_show(None, &id, |show| {
+            if let Some(slide) = show.slides.get_mut(at) {
+                slide.picture = picture;
+            }
+        });
+        self.changed(cx);
+    }
+
+    // Drawing
+
+    /// Above the settings of what is selected.
+    pub(super) fn slide_bar(
+        &self,
+        theme: Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let show = self.chosen_show()?;
+        let (open, count) = (self.slide_of(show), show.slides.len());
+        let slides = (0..count).map(|index| {
+            let is_open = index == open;
+            let slide = div()
+                .id(("slide", index))
+                .debug_selector(|| format!("slide {}", index + 1))
+                .min_w(px(28.))
+                .h(px(28.))
+                .px(px(6.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .map(|slide| {
+                    if is_open {
+                        slide.bg(theme.selected)
+                    } else {
+                        slide
+                            .bg(theme.panel)
+                            .text_color(theme.muted)
+                            .hover(|slide| slide.bg(theme.hover).text_color(theme.text))
+                    }
+                })
+                .child(mono((index + 1).to_string()))
+                .on_click(cx.listener(move |this, _, _, cx| this.go_to_slide(index, cx)));
+            keyboard(slide, theme)
+        });
+        let slides: Vec<_> = slides.collect();
+        let step = |id: &'static str, icon: Icon, text: &'static str, by: isize| {
+            tool(id, icon, theme)
+                .tooltip(tip(text))
+                .on_click(cx.listener(move |this, _, _, cx| this.step_slide(by, cx)))
+        };
+        let is_open = self.show_open;
+        let bar = div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .child(
+                div()
+                    .pr(px(12.))
+                    .child(heading("Slides").text_size(px(13.))),
+            )
+            .child(step(
+                "previous slide",
+                Icon::CaretLeft,
+                "Previous slide",
+                -1,
+            ))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(2.))
+                    .children(slides),
+            )
+            .child(step("next slide", Icon::CaretRight, "Next slide", 1))
+            .child(
+                tool("add slide", Icon::Plus, theme)
+                    .tooltip(tip("Add an empty slide"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.add_slides(vec![Slide::default()], cx);
+                    })),
+            )
+            .child(div().flex_1())
+            .child(
+                tool("slide menu", Icon::DotsThree, theme)
+                    .tooltip(tip("Change this slide"))
+                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                        this.slide_menu(event.position(), window, cx);
+                    })),
+            )
+            .child(
+                tool("slideshow settings", Icon::GearSix, theme)
+                    .tooltip(tip("Settings of the slideshow"))
+                    .when(is_open, |tool| tool.bg(theme.hover))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.show_open = !is_open;
+                        cx.notify();
+                    })),
+            );
+        let settings = is_open.then(|| self.show_settings(show, open, theme, window, cx));
+        Some(
+            div()
+                .debug_selector(|| "slide bar".into())
+                .pb(px(14.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .border_b_1()
+                .border_color(theme.border)
+                .child(bar)
+                .children(settings),
+        )
+    }
+
+    fn slide_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(show) = self.chosen_show() else {
+            return;
+        };
+        let (open, count) = (self.slide_of(show), show.slides.len());
+        let this = cx.entity();
+        let run = |run: fn(&mut Self, &mut Context<Self>)| {
+            let this = this.clone();
+            move |_: &mut Window, cx: &mut gpui::App| this.update(cx, run)
+        };
+        let items = vec![
+            Entry::action("Duplicate slide", run(Self::duplicate_slide)).icon(Icon::Copy),
+            Entry::action("Move back", run(|this, cx| this.move_slide(-1, cx)))
+                .icon(Icon::ArrowLeft)
+                .enabled(open > 0),
+            Entry::action("Move forward", run(|this, cx| this.move_slide(1, cx)))
+                .icon(Icon::ArrowRight)
+                .enabled(open + 1 < count),
+            Entry::action(
+                "Add pictures as slides…",
+                run(|this, cx| this.ask_for_pictures(true, cx)),
+            )
+            .icon(Icon::Image),
+            Entry::Separator,
+            Entry::action("Remove slide", run(Self::remove_slide))
+                .icon(Icon::Trash)
+                .enabled(count > 1),
+            Entry::action("End slideshow, keep this slide", run(Self::end_show)).icon(Icon::X),
+        ];
+        self.show_menu(items, at, window, cx);
+    }
+
+    fn show_settings(
+        &self,
+        show: &Show,
+        open: usize,
+        theme: Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let every = show.every;
+        let when = segments("when", theme)
+            .child(
+                segment("By itself", every.is_some(), theme).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        let set = |show: &mut Show| {
+                            show.every.get_or_insert(EVERY);
+                        };
+                        this.document.end_field();
+                        this.change_show("when", set, cx);
+                    },
+                )),
+            )
+            .child(
+                segment("Only by button", every.is_none(), theme).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.document.end_field();
+                        this.change_show("when", |show| show.every = None, cx);
+                    },
+                )),
+            );
+        let seconds = every.map(|_| {
+            row("Seconds", "Until the next slide", theme).child(self.number_box(
+                Key::Every,
+                theme,
+                window,
+                cx,
+            ))
+        });
+        let hint = every.is_none().then(|| {
+            div()
+                .text_size(px(12.))
+                .text_color(theme.muted)
+                .child("Put the action Change slideshow on a key or a dial.")
+        });
+        let kind = show.change.kind;
+        let choose = drop_button("change", name_of_kind(kind), None, theme).on_click(cx.listener(
+            move |this, event: &ClickEvent, window, cx| {
+                let editor = cx.entity();
+                let items = KINDS.map(|(value, name)| {
+                    let editor = editor.clone();
+                    Entry::action(name, move |_, cx| {
+                        editor.update(cx, |this, cx| {
+                            this.document.end_field();
+                            this.replay += 1;
+                            this.change_show("change", |show| show.change.kind = value, cx);
+                        });
+                    })
+                    .checked(value == kind)
+                });
+                this.show_menu(items.into(), event.position(), window, cx);
+            },
+        ));
+        let ms = show.change.ms;
+        let speeds = segments("speeds", theme).children(SPEEDS.map(|(value, name)| {
+            segment(name, value == ms, theme).on_click(cx.listener(move |this, _, _, cx| {
+                this.document.end_field();
+                this.replay += 1;
+                this.change_show("speed", |show| show.change.ms = value, cx);
+            }))
+        }));
+        let replay = div()
+            .id("replay")
+            .debug_selector(|| "replay".into())
+            .rounded(px(6.))
+            .bg(theme.panel)
+            .cursor_pointer()
+            .tooltip(tip("Show the change again"))
+            .child(preview(show.change, self.replay, theme))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.replay += 1;
+                cx.notify();
+            }));
+        let picture = show.slide(open).and_then(|slide| slide.picture.clone());
+        let text = if picture.is_some() {
+            "Another picture…"
+        } else {
+            "Choose a picture…"
+        };
+        let choose_picture = button(text, theme)
+            .on_click(cx.listener(|this, _, _, cx| this.ask_for_pictures(false, cx)));
+        let shown = picture.as_deref().and_then(|name| {
+            let path = crate::pack::path_of(name)?;
+            let picture = gpui::img(path).h(px(ROW)).max_w(px(96.)).rounded(px(4.));
+            Some(picture.object_fit(gpui::ObjectFit::Cover))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(
+                row("Name", "For the action Change slideshow", theme)
+                    .child(self.text_box(&Key::ShowName, theme, window, cx).w(px(240.))),
+            )
+            .child(row("Next slide", "", theme).child(when).children(hint))
+            .children(seconds)
+            .child(row("Change", "", theme).child(choose).child(replay))
+            .when(kind != ChangeKind::None, |settings| {
+                settings.child(row("Speed", "", theme).child(speeds))
+            })
+            .child(
+                row("Picture", "Behind the items of this slide", theme)
+                    .children(shown)
+                    .child(keyboard(choose_picture, theme))
+                    .child(reset_slot(
+                        "reset picture",
+                        picture.map(|_| "none".into()),
+                        theme,
+                        cx.listener(|this, _, _, cx| this.set_slide_picture(None, cx)),
+                    )),
+            )
+    }
+}
+
+/// Files that can be on a slide or be an icon.
+pub(super) fn is_picture(path: &Path) -> bool {
+    let ending = path.extension().unwrap_or_default().to_string_lossy();
+    usrdeck_pictures::ENDINGS.contains(&ending.to_lowercase().as_str())
+}
+
+/// Two slides of three keys, as the deck would change them.
+fn preview(change: Turn, replay: usize, theme: Theme) -> AnyElement {
+    const KEY: f32 = 26.;
+    const PITCH: f32 = 32.;
+    const COUNT: usize = 3;
+    let width = PITCH * COUNT as f32;
+    let ms = if change.kind == ChangeKind::None {
+        1
+    } else {
+        u64::from(change.ms.max(1))
+    };
+    let slide = move |is_new: bool, left: f32, top: f32| {
+        let color = if is_new { theme.accent } else { theme.track };
+        div()
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .size(px(KEY))
+            .bg(color)
+    };
+    let cells = (0..COUNT).map(move |ix| {
+        let x = ix as f32 * PITCH;
+        div()
+            .absolute()
+            .left(px(x + (PITCH - KEY) / 2.))
+            .top(px((PITCH - KEY) / 2.))
+            .size(px(KEY))
+            .rounded(px(4.))
+            .overflow_hidden()
+            .with_animation(
+                SharedString::from(format!("{:?} {ms} {replay} {ix}", change.kind)),
+                Animation::new(Duration::from_millis(ms)),
+                move |cell, part| {
+                    let (dx, dy) = match change.kind {
+                        ChangeKind::SlideLeft | ChangeKind::Cover => (1., 0.),
+                        ChangeKind::SlideRight => (-1., 0.),
+                        ChangeKind::SlideUp => (0., 1.),
+                        ChangeKind::SlideDown => (0., -1.),
+                        _ => (0., 0.),
+                    };
+                    let part = if change.kind == ChangeKind::KeyByKey {
+                        (part * COUNT as f32 - ix as f32).clamp(0., 1.)
+                    } else {
+                        part
+                    };
+                    if (dx, dy) == (0., 0.) {
+                        return cell
+                            .child(slide(false, 0., 0.))
+                            .child(slide(true, 0., 0.).opacity(part));
+                    }
+                    // Both slides move behind the keys as one piece.
+                    let left = dx * (1. - part) * width;
+                    let top = dy * (1. - part) * PITCH;
+                    let is_covered = change.kind == ChangeKind::Cover;
+                    let old = if is_covered {
+                        (0., 0.)
+                    } else {
+                        (left - dx * width, top - dy * PITCH)
+                    };
+                    let piece = |is_new, (left, top): (f32, f32)| {
+                        let start = -x + left;
+                        let piece = slide(is_new, start, top);
+                        piece.w(px(width)).h(px(PITCH))
+                    };
+                    cell.child(piece(false, old))
+                        .child(piece(true, (left, top)))
+                },
+            )
+    });
+    let cells: Vec<_> = cells.collect();
+    div()
+        .relative()
+        .w(px(width))
+        .h(px(PITCH))
+        .children(cells)
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::spot::tests::item;
+
+    #[test]
+    fn a_slideshow_takes_whole_widgets() {
+        let widget = |id: &str, x| usrdeck_core::model::Widget {
+            x,
+            width: 150,
+            dials: Vec::new(),
+            item: item(id),
+        };
+        let page = Page {
+            strip: vec![widget("a", 0), widget("b", 200), widget("c", 500)],
+            ..Page::default()
+        };
+        let strip = Shape::default().strip;
+        let spots = [
+            Spot::Key(5),
+            Spot::Key(1),
+            Spot::Widget("a".into()),
+            Spot::Widget("b".into()),
+        ];
+        let (keys, stretch) = spaces(&page, strip, &spots);
+        assert_eq!(keys, [1, 5]);
+        assert_eq!(stretch, Some(Stretch { x: 0, width: 350 }));
+        assert_eq!(spaces(&page, strip, &[Spot::Dial(1)]), (vec![], None));
+    }
+}

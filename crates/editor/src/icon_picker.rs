@@ -4,19 +4,21 @@
 //! Chooses an icon from all packs, or a picture.
 
 use std::ops::Range;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton,
+    Context, Div, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton,
     PathPromptOptions, ScrollHandle, ScrollStrategy, SharedString, Subscription, Task,
     UniformListScrollHandle, Window, deferred, div, prelude::*, px, uniform_list,
 };
+use usrdeck_pictures::packs;
 use usrdeck_render::PackInfo;
 
 use crate::icon::Icon;
 use crate::input::{Input, InputEvent};
 use crate::motion::drop_in;
-use crate::pack::{HasIcons, Icons, PICTURES, is_file};
+use crate::pack::{HasIcons, Icons, is_file};
 use crate::theme::{MONO, Theme};
 use crate::widgets::{button, heading, keyboard, segment, segments};
 
@@ -31,7 +33,24 @@ pub enum Chosen {
     Nothing,
 }
 
+/// A line of text above the icons.
+enum Line {
+    /// Whether it is a problem.
+    Text(String, bool),
+    Replace {
+        path: PathBuf,
+        name: String,
+    },
+    Remove {
+        family: String,
+        name: String,
+    },
+}
+
 pub struct IconPicker {
+    line: Option<Line>,
+    /// The packs that the user added.
+    own: Vec<packs::Pack>,
     packs: Rc<Vec<PackInfo>>,
     /// Empty: all of them.
     pack: String,
@@ -79,6 +98,8 @@ impl IconPicker {
         let named = current.as_ref().filter(|name| !is_file(name));
         let pack = named.and_then(|name| Some(name.split_once(':')?.0.to_string()));
         let mut this = Self {
+            line: None,
+            own: Vec::new(),
             packs: Rc::default(),
             pack: pack.unwrap_or_else(|| FIRST_PACK.into()),
             query: String::new(),
@@ -94,11 +115,13 @@ impl IconPicker {
             _subscriptions: subscriptions,
         };
         cx.spawn(async move |this, cx| {
-            let packs = cx.background_spawn(async { usrdeck_render::icon_packs().to_vec() });
-            let packs = packs.await;
+            let packs = cx
+                .background_spawn(async { (usrdeck_render::icon_packs().to_vec(), packs::own()) });
+            let (packs, own) = packs.await;
             this.update(cx, |this, cx| {
                 let family = this.family_ix(&packs);
                 this.packs = Rc::new(packs);
+                this.own = own;
                 this.packs_scroll.scroll_to_item(family);
                 cx.notify();
             })
@@ -167,17 +190,160 @@ impl IconPicker {
             let Ok(Ok(Some(paths))) = asked.await else {
                 return;
             };
-            let picture = paths.into_iter().find(|path| {
-                let ending = path.extension().unwrap_or_default().to_string_lossy();
-                PICTURES.contains(&ending.to_lowercase().as_str())
-            });
-            if let Some(path) = picture {
-                let path = path.to_string_lossy().into_owned();
-                this.update(cx, |_, cx| cx.emit(Chosen::Icon(Some(path))))
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let kept =
+                cx.background_spawn(
+                    async move { usrdeck_pictures::Store::default().add_file(&path) },
+                );
+            let kept = kept.await;
+            this.update(cx, |this, cx| match kept {
+                Ok(name) => cx.emit(Chosen::Icon(Some(name))),
+                Err(error) => this.say(error, true, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    // Packs of the user
+
+    fn say(&mut self, text: impl Into<String>, is_problem: bool, cx: &mut Context<Self>) {
+        self.line = Some(Line::Text(text.into(), is_problem));
+        cx.notify();
+    }
+
+    fn choose_pack(&mut self, cx: &mut Context<Self>) {
+        let asked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: true,
+            multiple: false,
+            prompt: Some("Add".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = asked.await else {
+                return;
+            };
+            if let Some(path) = paths.into_iter().next() {
+                this.update(cx, |this, cx| this.add_pack(path, false, cx))
                     .ok();
             }
         })
         .detach();
+    }
+
+    fn add_pack(&mut self, path: PathBuf, replace: bool, cx: &mut Context<Self>) {
+        self.say("Reading the icons…", false, cx);
+        cx.spawn(async move |this, cx| {
+            let source = path.clone();
+            let added = cx.background_spawn(async move {
+                let added = packs::add(&source, replace);
+                (added, usrdeck_render::icon_packs().to_vec(), packs::own())
+            });
+            let (added, all, own) = added.await;
+            this.update(cx, |this, cx| {
+                this.packs = Rc::new(all);
+                this.own = own;
+                match added {
+                    Ok(added) => {
+                        let mut text = format!("Added {}.", added.pack.name);
+                        for note in added.notes {
+                            text = format!("{text} {note}");
+                        }
+                        this.say(text, false, cx);
+                        this.pack = added.pack.family;
+                        this.icons = Icons::default();
+                        this.read(cx);
+                    }
+                    Err(packs::Problem::Exists(name)) => {
+                        this.line = Some(Line::Replace { path, name });
+                    }
+                    Err(packs::Problem::Other(error)) => this.say(error, true, cx),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn remove_pack(&mut self, family: String, cx: &mut Context<Self>) {
+        self.line = None;
+        cx.spawn(async move |this, cx| {
+            let removed = cx.background_spawn(async move {
+                let removed = packs::remove(&family);
+                (removed, usrdeck_render::icon_packs().to_vec(), packs::own())
+            });
+            let (removed, all, own) = removed.await;
+            this.update(cx, |this, cx| {
+                this.packs = Rc::new(all);
+                this.own = own;
+                match removed {
+                    Ok(()) => this.open_pack(FIRST_PACK, cx),
+                    Err(error) => this.say(error, true, cx),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// What happened, or a question.
+    fn line(&self, theme: Theme, cx: &mut Context<Self>) -> Option<Div> {
+        let (text, is_problem) = match self.line.as_ref()? {
+            Line::Text(text, is_problem) => (text.clone(), *is_problem),
+            Line::Replace { name, .. } => (
+                format!("There is a pack named {name} already. Replace it?"),
+                false,
+            ),
+            Line::Remove { name, .. } => (
+                format!("Remove {name}? Items with its icons lose them."),
+                false,
+            ),
+        };
+        let answer = match self.line.as_ref()? {
+            Line::Text(..) => None,
+            Line::Replace { path, .. } => {
+                let path = path.clone();
+                let replace =
+                    button("Replace", theme).on_click(cx.listener(move |this, _, _, cx| {
+                        this.add_pack(path.clone(), true, cx);
+                    }));
+                Some(replace)
+            }
+            Line::Remove { family, .. } => {
+                let family = family.clone();
+                let remove = button("Remove", theme).text_color(theme.danger).on_click(
+                    cx.listener(move |this, _, _, cx| this.remove_pack(family.clone(), cx)),
+                );
+                Some(remove)
+            }
+        };
+        let close = if answer.is_some() { "Cancel" } else { "Close" };
+        let close = button(close, theme).on_click(cx.listener(|this, _, _, cx| {
+            this.line = None;
+            cx.notify();
+        }));
+        Some(
+            div()
+                .debug_selector(|| "pack line".into())
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(12.))
+                        .text_color(if is_problem { theme.danger } else { theme.text })
+                        .child(text),
+                )
+                .children(answer.map(|answer| keyboard(answer, theme)))
+                .child(keyboard(close, theme)),
+        )
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -290,6 +456,11 @@ impl IconPicker {
             .border_r_1()
             .border_color(theme.border)
             .children(rows)
+            .child(
+                keyboard(button("Add icon pack…", theme), theme)
+                    .mt(px(8.))
+                    .on_click(cx.listener(|this, _, _, cx| this.choose_pack(cx))),
+            )
     }
 }
 
@@ -324,6 +495,25 @@ impl Render for IconPicker {
             Some(pack) => format!("{}, {}", pack.author, pack.license),
             None => String::new(),
         };
+        let family = open.map(|pack| pack.family.clone());
+        let own = self
+            .own
+            .iter()
+            .find(|pack| Some(&pack.family) == family.as_ref());
+        let remove = own.map(|pack| {
+            let (family, name) = (pack.family.clone(), pack.name.clone());
+            let remove = button("Remove pack", theme)
+                .h(px(24.))
+                .px(px(8.))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.line = Some(Line::Remove {
+                        family: family.clone(),
+                        name: name.clone(),
+                    });
+                    cx.notify();
+                }));
+            keyboard(remove, theme)
+        });
         let count = self.names.len();
         let is_empty = count == 0 && self.reading.is_none();
         let is_focused = self.input.focus_handle(cx).is_focused(window);
@@ -390,6 +580,7 @@ impl Render for IconPicker {
             .gap(px(10.))
             .child(div().flex().flex_none().child(search))
             .children(styles.map(|styles| div().flex().flex_none().child(styles)))
+            .children(self.line(theme, cx))
             .child(if is_empty {
                 div()
                     .flex_1()
@@ -406,7 +597,14 @@ impl Render for IconPicker {
                     .justify_between()
                     .text_size(px(12.))
                     .text_color(theme.muted)
-                    .child(div().child(about))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(about)
+                            .children(remove),
+                    )
                     .child(div().font_family(MONO).child(match count {
                         1 => "1 icon".to_string(),
                         _ => format!("{count} icons"),

@@ -6491,6 +6491,7 @@ dependencies = [
  "unicode-segmentation",
  "usrdeck-convert",
  "usrdeck-core",
+ "usrdeck-pictures",
  "usrdeck-render",
 ]
 
@@ -6537,6 +6538,7 @@ dependencies = [
  "jiff 1.1.1",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -6548,6 +6550,23 @@ dependencies = [
  "image",
  "rustix",
  "usrdeck-core",
+]
+
+[[package]]
+name = "usrdeck-discord"
+version = "1.0.0-r"
+dependencies = [
+ "base64 0.22.1",
+ "ring",
+ "rustix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
+ "usrdeck-builtin",
+ "usrdeck-core",
+ "usrdeck-render",
 ]
 
 [[package]]

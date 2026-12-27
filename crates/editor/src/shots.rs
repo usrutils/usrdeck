@@ -360,3 +360,75 @@ fn settings_shots() {
         shots.take("decks");
     }
 }
+
+/// Slideshows, folders, pins, the menu of a widget and what is behind the strip.
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn place_shots() {
+    for (theme, width, height) in [
+        ("dark", 1180., 980.),
+        ("light", 1180., 980.),
+        ("dark", 760., 900.),
+    ] {
+        let mut shots = Shots::new(theme, width, height);
+        shots.name += "-places";
+        shots.act(|this, _, cx| {
+            let find = |id: &str| this.actions.iter().find(|info| info.id == id).cloned();
+            let (folder, clock) = (find("builtin/folder"), find("builtin/clock"));
+            this.add(&Rc::new(folder.unwrap()), Some(Spot::Key(7)), cx);
+            this.document.pin(&[this.item(&Spot::Key(7)).unwrap().id.clone()], true);
+            this.select(vec![Spot::Key(0), Spot::Key(1), Spot::Key(2)], cx);
+            this.make_show(cx);
+            this.select(vec![Spot::Widget("w1".into())], cx);
+            this.make_show(cx);
+            this.select(vec![Spot::Key(1)], cx);
+            this.add(&Rc::new(clock.unwrap()), Some(Spot::Background), cx);
+            this.select(vec![Spot::Key(1)], cx);
+        });
+        shots.settle(60);
+        shots.take("slideshow");
+        shots.act(|this, _, cx| {
+            this.show_open = false;
+            this.select(vec![Spot::Widget("w1".into())], cx);
+        });
+        shots.take("strip");
+        shots.act(|this, window, cx| {
+            this.item_menu(Spot::Key(3), point(px(330.), px(120.)), window, cx);
+        });
+        shots.take("menu");
+        shots.act(|this, window, cx| {
+            this.close_popups(window, cx);
+            this.select(vec![Spot::Key(7)], cx);
+        });
+        shots.take("folder");
+        shots.act(|this, _, cx| {
+            let folder = this.folder().unwrap().to_string();
+            this.open_page(&folder, cx);
+        });
+        shots.take("inside");
+        shots.act(|this, window, cx| {
+            let first = this.document.profile().unwrap().pages[0].id.clone();
+            this.open_page(&first, cx);
+            this.select(vec![Spot::Widget("w1".into())], cx);
+            let volume = this.actions.iter().find(|info| info.id == "builtin/volume");
+            let volume = volume.cloned().unwrap();
+            this.set_button(true, &volume, cx);
+            this.set_button(false, &volume, cx);
+            window.refresh();
+        });
+        shots.settle(8);
+        shots.act(|this, _, cx| {
+            let end = this.inspector_scroll.max_offset().y;
+            let at = point(px(0.), -(end - px(60.)).max(px(0.)));
+            this.inspector_scroll.set_offset(at);
+            cx.notify();
+        });
+        shots.take("hold");
+        shots.act(|this, window, cx| {
+            for _ in 0..12 {
+                this.undo(&Undo, window, cx);
+            }
+        });
+        shots.settle(20);
+    }
+}

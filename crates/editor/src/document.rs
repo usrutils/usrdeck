@@ -6,12 +6,17 @@
 //! Every step keeps the whole list. Profiles that did not change are shared, so this is cheap,
 //! and what has to be saved is simply what differs from the daemon.
 
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use usrdeck_core::model::{FORMAT, Item, Page, Profile};
+use usrdeck_core::show::Show;
 
+use crate::folders;
+use crate::shown;
 use crate::spot::{copy_of, new_id};
 
 const STEPS_KEPT: usize = 200;
@@ -34,6 +39,13 @@ pub struct Document {
     redo: Vec<State>,
     /// The field that made the last step, and when.
     last: Option<(String, Instant)>,
+    /// The slides that are open here, by the id of the slideshow.
+    slides: HashMap<String, usize>,
+    /// Those that the deck shows.
+    deck_slides: HashMap<String, usize>,
+    /// The open page with its slides and pinned items. Made when somebody looks.
+    view: OnceCell<Option<Page>>,
+    deck_view: RefCell<Option<Rc<Page>>>,
 }
 
 /// What the daemon has to do so that it has the same profiles.
@@ -108,14 +120,14 @@ fn with_parts(item: &mut Item, change: &impl Fn(&mut Item)) {
 }
 
 fn for_all_items(profile: &mut Profile, change: impl Fn(&mut Item)) {
-    let pages = profile.pages.iter_mut().chain([&mut profile.pinned]);
+    let pages = profile.all_pages_mut();
     for item in pages.flat_map(Page::items_mut) {
         with_parts(item, &change);
     }
 }
 
 fn items(profile: &Profile) -> impl Iterator<Item = &Item> {
-    let pages = profile.pages.iter().chain([&profile.pinned]);
+    let pages = profile.all_pages();
     pages.flat_map(Page::items).flat_map(Item::with_extras)
 }
 
@@ -160,12 +172,14 @@ impl Document {
 
     /// Makes sure that the open profile and page exist.
     fn settle(&mut self) {
+        self.view.take();
+        self.deck_view.take();
         if self.profile().is_none()
             && let Some(first) = self.now.profiles.first()
         {
             self.now.profile = first.id.clone();
         }
-        if self.page().is_none()
+        if self.raw_page().is_none()
             && let Some(page) = self.profile().and_then(|profile| profile.pages.first())
         {
             self.now.page = page.id.clone();
@@ -181,15 +195,65 @@ impl Document {
         profiles.find(|profile| profile.id == self.now.profile)
     }
 
+    fn raw_page(&self) -> Option<&Page> {
+        self.profile()?.page(&self.now.page)
+    }
+
+    /// The open page as it looks, with its slides and what is pinned.
     pub fn page(&self) -> Option<&Page> {
-        let mut pages = self.profile()?.pages.iter();
-        pages.find(|page| page.id == self.now.page)
+        let view = self.view.get_or_init(|| {
+            let page = self.raw_page()?;
+            Some(shown::fold(self.profile()?, page, &|show| {
+                self.open_slide(&show.id)
+            }))
+        });
+        view.as_ref()
     }
 
     /// A page as the daemon has it. Its pictures show that one.
-    pub fn saved_page(&self, profile: &str, page: &str) -> Option<&Page> {
-        let mut pages = self.saved.get(profile)?.pages.iter();
-        pages.find(|other| other.id == page)
+    pub fn saved_page(&self, profile: &str, page: &str) -> Option<Rc<Page>> {
+        let known = self.deck_view.borrow().clone();
+        if let Some(known) = known.filter(|known| known.id == page) {
+            return Some(known);
+        }
+        let profile = self.saved.get(profile)?;
+        let open = |show: &Show| self.deck_slides.get(&show.id).copied().unwrap_or(0);
+        let view = Rc::new(shown::fold(profile, profile.page(page)?, &open));
+        *self.deck_view.borrow_mut() = Some(Rc::clone(&view));
+        Some(view)
+    }
+
+    pub fn open_slide(&self, show: &str) -> usize {
+        self.slides.get(show).copied().unwrap_or(0)
+    }
+
+    pub fn go_to_slide(&mut self, show: &str, index: usize) {
+        self.slides.insert(show.into(), index);
+        self.last = None;
+        self.view.take();
+    }
+
+    pub fn deck_has_slide(&mut self, show: &str, index: usize) {
+        self.deck_slides.insert(show.into(), index);
+        self.deck_view.take();
+    }
+
+    /// A slideshow with its slides, on the open page or pinned.
+    pub fn show(&self, id: &str) -> Option<&Show> {
+        let pinned = self.profile().and_then(|profile| profile.pinned.show(id));
+        self.raw_page()?.show(id).or(pinned)
+    }
+
+    pub fn change_show(&mut self, field: Option<&str>, id: &str, change: impl FnOnce(&mut Show)) {
+        let open = self.now.page.clone();
+        self.change_profile(field, |profile| {
+            let page = profile.pages.iter_mut().filter(|page| page.id == open);
+            let pages = page.chain([&mut profile.pinned]);
+            let mut shows = pages.flat_map(|page| &mut page.shows);
+            if let Some(show) = shows.find(|show| show.id == id) {
+                change(show);
+            }
+        });
     }
 
     /// Returns whether another page is open now.
@@ -241,7 +305,10 @@ impl Document {
             let open = &state.profile;
             let mut profiles = state.profiles.iter_mut();
             if let Some(profile) = profiles.find(|profile| profile.id == *open) {
-                result = Some(change(Arc::make_mut(profile)));
+                let before = Arc::clone(profile);
+                let profile = Arc::make_mut(profile);
+                result = Some(change(profile));
+                folders::follow(&before, profile);
             }
         });
         result
@@ -252,12 +319,53 @@ impl Document {
         field: Option<&str>,
         change: impl FnOnce(&mut Page) -> T,
     ) -> Option<T> {
-        let open = self.now.page.clone();
+        let before = self.page()?.clone();
+        let mut after = before.clone();
+        let result = change(&mut after);
+        if !shown::keeps_edges(&after) {
+            return None;
+        }
+        let slides = self.slides.clone();
+        let open = |show: &Show| slides.get(&show.id).copied().unwrap_or(0);
+        let page = self.now.page.clone();
         self.change_profile(field, |profile| {
+            if after != before {
+                shown::unfold(profile, &page, &before, after, &open);
+            }
+        });
+        Some(result)
+    }
+
+    /// Changes the page itself, with all slides and without what is pinned.
+    pub fn change_raw_page<T>(&mut self, change: impl FnOnce(&mut Page) -> T) -> Option<T> {
+        let open = self.now.page.clone();
+        self.change_profile(None, |profile| {
             let page = profile.pages.iter_mut().find(|page| page.id == open);
             page.map(change)
         })
         .flatten()
+    }
+
+    /// Whether an item shows up on all pages.
+    pub fn is_pinned(&self, id: &str) -> bool {
+        self.profile()
+            .is_some_and(|profile| shown::is_pinned(profile, id))
+    }
+
+    /// Returns whether all of them found a place.
+    pub fn pin(&mut self, ids: &[String], on: bool) -> bool {
+        let page = self.now.page.clone();
+        let pinned = self.change_profile(None, |profile| shown::pin(profile, &page, ids, on));
+        pinned.unwrap_or(false)
+    }
+
+    /// While somebody types.
+    pub fn rename_folder(&mut self, field: &str, id: &str, name: &str) {
+        self.change_profile(Some(field), |profile| {
+            if let Some(page) = profile.pages.iter_mut().find(|page| page.id == id) {
+                page.name = name.into();
+            }
+        });
     }
 
     pub fn add_page(&mut self) {
@@ -274,46 +382,77 @@ impl Document {
             });
         });
         self.now.page = id;
+        self.settle();
     }
 
     pub fn duplicate_page(&mut self, id: &str) {
         let new = self.change_profile(None, |profile| {
             let ix = profile.pages.iter().position(|page| page.id == id)?;
-            let page = std::slice::from_ref(&profile.pages[ix]);
-            let mut page = fresh_pages(page).remove(0);
+            let mut pages = folders::copies(profile, id);
+            let page = pages.first_mut()?;
             page.name = format!("{} copy", page.name);
             let id = page.id.clone();
-            profile.pages.insert(ix + 1, page);
+            profile.pages.splice(ix + 1..ix + 1, pages);
             Some(id)
         });
         if let Some(Some(id)) = new {
             self.now.page = id;
+            self.settle();
         }
     }
 
-    /// The last page stays.
+    /// The pages in the tabs.
+    pub fn level(&self) -> Vec<&Page> {
+        let (Some(profile), Some(page)) = (self.profile(), self.raw_page()) else {
+            return Vec::new();
+        };
+        profile.level(page).collect()
+    }
+
+    /// The last page outside of folders stays. The folders on a page go with it.
     pub fn delete_page(&mut self, id: &str) {
-        let ix = self.profile().and_then(|profile| {
-            let ix = profile.pages.iter().position(|page| page.id == id)?;
-            (profile.pages.len() > 1).then_some(ix)
-        });
-        let Some(ix) = ix else { return };
-        let is_open = self.now.page == id;
-        self.change_profile(None, |profile| {
-            profile.pages.remove(ix);
-        });
-        let pages = self.profile().map(|profile| &profile.pages);
-        if is_open && let Some(page) = pages.and_then(|pages| pages.get(ix.saturating_sub(1))) {
-            self.now.page = page.id.clone();
+        let Some(profile) = self.profile() else {
+            return;
+        };
+        let Some(page) = profile.page(id) else { return };
+        let level: Vec<&str> = profile.level(page).map(|page| page.id.as_str()).collect();
+        if page.parent.is_none() && level.len() < 2 {
+            return;
         }
+        let mut gone = profile.inside(id);
+        gone.insert(id);
+        let next = gone.contains(self.now.page.as_str()).then(|| {
+            let at = level.iter().position(|other| *other == id).unwrap_or(0);
+            let beside = if at > 0 {
+                level.get(at - 1)
+            } else {
+                level.get(1)
+            };
+            let beside = beside.map(|id| (*id).to_string());
+            beside.or_else(|| page.parent.clone())
+        });
+        let gone: Vec<String> = gone.into_iter().map(String::from).collect();
+        self.change_profile(None, |profile| {
+            profile.pages.retain(|page| !gone.contains(&page.id));
+        });
+        if let Some(Some(next)) = next {
+            self.now.page = next;
+        }
+        self.settle();
     }
 
+    /// Moves a page among the ones in its folder.
     pub fn move_page(&mut self, id: &str, to: usize) {
         self.change_profile(None, |profile| {
-            if let Some(from) = profile.pages.iter().position(|page| page.id == id) {
-                let page = profile.pages.remove(from);
-                profile.pages.insert(to.min(profile.pages.len()), page);
-            }
+            let Some(from) = profile.pages.iter().position(|page| page.id == id) else {
+                return;
+            };
+            let parent = profile.pages[from].parent.clone();
+            let page = profile.pages.remove(from);
+            let others = profile.pages.iter().enumerate();
+            let mut others = others.filter(|(_, page)| page.parent == parent);
+            let at = others.nth(to).map_or(profile.pages.len(), |(at, _)| at);
+            profile.pages.insert(at, page);
         });
     }
 

@@ -45,6 +45,18 @@ pub fn gaps(page: &Page, strip: Strip, except: Option<&str>) -> Vec<(u32, u32)> 
     if start < strip.width {
         gaps.push((start, strip.width));
     }
+    // Widgets are either inside of a slideshow or outside.
+    let shows = page.shows.iter().filter_map(|show| show.strip);
+    for wall in shows.flat_map(|part| [part.range().start, part.range().end]) {
+        let cut = |(from, to): (u32, u32)| {
+            if from < wall && wall < to {
+                vec![(from, wall), (wall, to)]
+            } else {
+                vec![(from, to)]
+            }
+        };
+        gaps = gaps.into_iter().flat_map(cut).collect();
+    }
     gaps
 }
 

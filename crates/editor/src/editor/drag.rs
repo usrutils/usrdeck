@@ -5,6 +5,7 @@
 
 use gpui::{AnyElement, DragMoveEvent, ExternalPaths, div};
 
+use super::slideshow::is_picture;
 use super::*;
 use crate::theme::Theme;
 
@@ -166,7 +167,7 @@ impl Editor {
     ) {
         let Some(strip) = self.strip() else { return };
         let (item, from) = match dragged {
-            Dragged::Action(info) => (new_item(info), None),
+            Dragged::Action(info) => (hold_menu::new_widget(info), None),
             Dragged::Item(spot) => match self.item(spot) {
                 Some(item) if copy => (spot::copy_of(item), None),
                 Some(item) => (item.clone(), Some(spot.clone())),
@@ -229,21 +230,42 @@ impl Editor {
         }
     }
 
-    /// A picture from a file manager becomes the icon.
-    pub(super) fn drop_file(&mut self, spot: Spot, paths: &ExternalPaths, cx: &mut Context<Self>) {
-        let Some(path) = paths.paths().first() else {
-            return;
-        };
-        let ending = path.extension().unwrap_or_default().to_string_lossy();
-        let is_picture = crate::pack::PICTURES.contains(&ending.to_lowercase().as_str());
-        if !is_picture || self.item(&spot).is_none() {
-            let text = "Drop a PNG, JPEG, WebP or SVG file on a key that has an action.";
+    /// A picture from a file manager becomes the icon. Several, or one on an empty place of a
+    /// slideshow, become slides.
+    pub(super) fn drop_files(&mut self, spot: Spot, paths: &ExternalPaths, cx: &mut Context<Self>) {
+        let pictures = paths.paths().iter();
+        let pictures = pictures.filter(|path| is_picture(path)).cloned();
+        let pictures: Vec<PathBuf> = pictures.collect();
+        let has_item = self.item(&spot).is_some();
+        if !self.selected.contains(&spot) {
+            self.select(vec![spot.clone()], cx);
+        }
+        let has_show = self.chosen_show().is_some();
+        if pictures.len() > 1 || (pictures.len() == 1 && has_show && !has_item) {
+            if !has_show {
+                self.make_show(cx);
+            }
+            return self.add_picture_slides(&pictures, cx);
+        }
+        if pictures.is_empty() || !has_item {
+            let text =
+                "Drop a picture on an item for its icon, or several pictures for a slideshow.";
             return self.tell_problem(text, cx);
         }
-        self.selected = vec![spot];
-        let icon = path.to_string_lossy().into_owned();
-        self.document.end_field();
-        self.change_item("icon", |item| item.look.icon = Some(icon.clone()), cx);
+        self.select(vec![spot], cx);
+        let ids = self.item_ids();
+        self.keep_files(&pictures, cx, move |this, names, cx| {
+            // Something else can be selected by now.
+            if this.item_ids() == ids {
+                this.document.end_field();
+                this.change_item("icon", |item| item.look.icon = names.first().cloned(), cx);
+            }
+        });
+    }
+
+    fn item_ids(&self) -> Vec<String> {
+        let items = self.selected.iter().filter_map(|spot| self.item(spot));
+        items.map(|item| item.id.clone()).collect()
     }
 
     // Edges of widgets

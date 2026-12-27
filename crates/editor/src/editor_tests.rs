@@ -1386,3 +1386,295 @@ fn chooses_between_decks_and_tells_about_one(cx: &mut TestAppContext) {
     test.cx.run_until_parked();
     assert_eq!(details(&mut test), 1);
 }
+
+impl Test<'_> {
+    /// Opens the menu of something and chooses an entry by its name.
+    fn choose(&mut self, on: &str, entry: &str) {
+        self.right_click(on);
+        self.click(&format!("menu {entry}"));
+    }
+
+    fn show(&mut self) -> usrdeck_core::show::Show {
+        self.editor.read_with(self.cx, |this, _| {
+            let profile = this.document.profile().unwrap();
+            profile.pages[0].shows[0].clone()
+        })
+    }
+
+    fn profile(&mut self) -> Profile {
+        self.editor.read_with(self.cx, |this, _| {
+            let profile = this.document.profile().unwrap();
+            (**profile).clone()
+        })
+    }
+}
+
+#[gpui::test]
+fn keys_become_a_slideshow(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.click("key 0");
+    test.click_with("key 1", Modifiers::control());
+    test.choose("key 1", "Make a slideshow");
+    let show = test.show();
+    assert_eq!((show.keys, show.every), (vec![0, 1], Some(10)));
+    assert_eq!(show.slides[0].keys.len(), 2);
+    assert!(show.slides[1].keys.is_empty());
+
+    // An action goes on the slide that is open.
+    test.click("slide 2");
+    assert_eq!(test.on_keys(), []);
+    test.drag_to("action builtin/volume", "key 1", NONE);
+    let show = test.show();
+    assert_eq!(show.slides[1].keys[&1].action, "builtin/volume");
+    assert_eq!(show.slides[0].keys[&1].action, "builtin/keys");
+
+    test.click("add slide");
+    assert_eq!(test.show().slides.len(), 3);
+    test.click("slide 1");
+    assert_eq!(test.on_keys(), [key(0, "clock"), key(1, "keys")]);
+    // The deck goes along.
+    let slides: Vec<_> = test
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            Call::Command(Command::Slide { index, .. }) => Some(index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(slides, [1, 2, 0]);
+
+    for _ in 0..4 {
+        test.keys("ctrl-z");
+    }
+    let shows = test.profile().pages[0].shows.len();
+    assert_eq!(shows, 0);
+    assert_eq!(test.on_keys(), [key(0, "clock"), key(1, "keys")]);
+}
+
+#[gpui::test]
+fn slides_move_and_go(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.choose("key 0", "Make a slideshow");
+    test.click("slide menu");
+    test.click("menu Duplicate slide");
+    let show = test.show();
+    assert_eq!(show.slides.len(), 3);
+    assert_ne!(show.slides[0].keys[&0].id, show.slides[1].keys[&0].id);
+    test.click("slide menu");
+    test.click("menu Move forward");
+    assert!(test.show().slides[1].keys.is_empty());
+    test.click("slide menu");
+    test.click("menu Remove slide");
+    assert_eq!(test.show().slides.len(), 2);
+    test.click("slide 1");
+    test.click("slide menu");
+    test.click("menu End slideshow, keep this slide");
+    assert!(test.profile().pages[0].shows.is_empty());
+    assert_eq!(test.on_keys(), [key(0, "clock"), key(1, "keys")]);
+}
+
+#[gpui::test]
+fn the_window_follows_a_slideshow_only_from_outside(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.choose("key 0", "Make a slideshow");
+    let id = test.show().id;
+    let tell = |test: &mut Test<'_>, index| {
+        let show = id.clone();
+        test.tell(News::Slide { show, index });
+    };
+    tell(&mut test, 1);
+    assert_eq!(test.on_keys(), [key(0, "clock"), key(1, "keys")]);
+    test.click("key 1");
+    tell(&mut test, 1);
+    assert_eq!(test.on_keys(), [key(1, "keys")]);
+}
+
+#[gpui::test]
+fn a_part_of_the_strip_becomes_a_slideshow(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    let at = test.strip(300.);
+    test.cx.simulate_click(at, NONE);
+    test.editor.update(test.cx, |this, cx| this.make_show(cx));
+    test.cx.run_until_parked();
+    let part = test.show().strip.unwrap();
+    assert_eq!((part.x, part.width), (200, 200));
+    // Its edges are walls.
+    let right = test.strip(396.);
+    let to = test.strip(592.);
+    test.drag(right, to, NONE);
+    assert_eq!(test.widgets(), [(200, 200)]);
+}
+
+#[gpui::test]
+fn a_slideshow_has_settings(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.choose("key 0", "Make a slideshow");
+    test.click("change");
+    test.click("menu Slide up");
+    test.click("choice Slow");
+    let change = test.show().change;
+    assert_eq!(
+        (change.kind, change.ms),
+        (usrdeck_core::show::ChangeKind::SlideUp, 800)
+    );
+    test.click("choice Only by button");
+    assert_eq!(test.show().every, None);
+    test.click("choice By itself");
+    assert_eq!(test.show().every, Some(10));
+    test.keys("ctrl-z ctrl-z ctrl-z ctrl-z");
+    assert_eq!(test.show().change, usrdeck_core::show::Change::default());
+}
+
+/// With the folder of the daemon.
+fn with_folders(test: &mut Test<'_>) {
+    let mut all = actions();
+    let mut folder = all[1].clone();
+    folder.id = crate::folders::FOLDER.into();
+    folder.name = "Folder".into();
+    folder.fields = vec![field(
+        "page",
+        json!(""),
+        FieldKind::Text {
+            placeholder: String::new(),
+        },
+    )];
+    all.push(folder);
+    test.tell(News::Actions(all));
+}
+
+#[gpui::test]
+fn a_folder_has_a_page_inside(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    with_folders(&mut test);
+    test.drag_to("action builtin/folder", "key 2", NONE);
+    let profile = test.profile();
+    assert_eq!(profile.pages.len(), 3);
+    assert_eq!(profile.pages[2].parent.as_deref(), Some("main"));
+    assert!(test.is_drawn("page 1") && !test.is_drawn("page 2"));
+    // The page is no setting that somebody types.
+    assert!(!test.is_drawn("field setting page"));
+
+    assert!(test.is_drawn("field folder name"));
+    test.choose("key 2", "Open folder");
+    assert_eq!(test.on_keys(), [key(0, "folder-back")]);
+    assert!(!test.is_drawn("page 1"));
+    test.click("out of the folder");
+    assert_eq!(test.page().id, "main");
+
+    // Cut and pasted on another page it keeps what is inside.
+    test.click("key 2");
+    test.keys("ctrl-x");
+    assert_eq!(test.profile().pages.len(), 2);
+    test.click("page 1");
+    test.click("key 5");
+    test.keys("ctrl-v");
+    let profile = test.profile();
+    assert_eq!(profile.pages.len(), 3);
+    assert_eq!(profile.pages[2].parent.as_deref(), Some("second"));
+    assert_eq!(profile.pages[2].keys.len(), 1);
+    test.keys("ctrl-z");
+    assert_eq!(test.profile().pages.len(), 2);
+}
+
+#[gpui::test]
+fn pinned_items_are_on_all_pages(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.choose("key 0", "Pin to all pages");
+    test.click("page 1");
+    assert_eq!(test.on_keys(), [key(0, "clock")]);
+    test.choose("key 0", "Unpin");
+    test.click("page 0");
+    assert_eq!(test.on_keys(), [key(1, "keys")]);
+    test.keys("ctrl-z ctrl-z");
+    assert_eq!(test.on_keys(), [key(0, "clock"), key(1, "keys")]);
+}
+
+fn menu_of(test: &mut Test<'_>) -> Option<usrdeck_core::model::Menu> {
+    test.page().strip[0].item.menu.clone()
+}
+
+#[gpui::test]
+fn holding_a_widget_opens_a_menu(cx: &mut TestAppContext) {
+    use usrdeck_core::action::{MenuHint, Suggestion};
+    let mut test = open(cx);
+    let suggestion = |title: &str| Suggestion {
+        action: "builtin/volume".into(),
+        settings: json!({"step": 5}),
+        title: title.into(),
+        icon: "ph-bold:clock".into(),
+    };
+    test.cx.simulate_resize(size(px(1180.), px(1700.)));
+    let mut all = actions();
+    all[3].menu = Some(MenuHint {
+        left: suggestion("Previous"),
+        right: suggestion("Next"),
+        is_on: false,
+    });
+    test.tell(News::Actions(all.clone()));
+    let at = test.strip(300.);
+    test.cx.simulate_click(at, NONE);
+    test.click("hold menu");
+    let menu = menu_of(&mut test).unwrap();
+    let left = menu.left.unwrap();
+    assert_eq!(left.look.title.as_deref(), Some("Previous"));
+    assert_eq!(left.settings, json!({"step": 5}));
+
+    test.click(&format!("remove {}", left.id));
+    assert!(menu_of(&mut test).unwrap().left.is_none());
+    test.drag_to("action builtin/volume", "gesture Left", NONE);
+    assert!(menu_of(&mut test).unwrap().left.is_some());
+    test.click("hold menu");
+    assert_eq!(menu_of(&mut test), None);
+    test.keys("ctrl-z ctrl-z ctrl-z");
+    assert_eq!(menu_of(&mut test).unwrap().left.unwrap().id, left.id);
+
+    // New widgets have it at once when the action says so.
+    all[3].menu.as_mut().unwrap().is_on = true;
+    test.tell(News::Actions(all));
+    let (from, to) = (test.at("action builtin/volume"), test.strip(700.));
+    test.drag(from, to, NONE);
+    assert!(test.page().strip[1].item.menu.is_some());
+}
+
+#[gpui::test]
+fn sizes_and_looks_can_be_pasted(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    let (from, to) = (test.at("action builtin/volume"), test.strip(700.));
+    test.drag(from, to, NONE);
+    let ids: Vec<_> = test
+        .page()
+        .strip
+        .iter()
+        .map(|w| w.item.id.clone())
+        .collect();
+    test.editor.update(test.cx, |this, cx| {
+        this.document
+            .change_page(None, |page| page.strip[1].width = 100);
+        this.copied_width = Some(300);
+        this.select(ids.iter().cloned().map(Spot::Widget).collect(), cx);
+        this.paste_size(cx);
+    });
+    test.cx.run_until_parked();
+    let widgets = test.widgets();
+    let second = widgets[1];
+    assert_eq!(widgets[0], (200, 300.min(second.0 - 200)));
+    assert_eq!(second.0 + second.1, 800);
+}
+
+#[gpui::test]
+fn the_strip_has_a_background(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    let at = test.strip(100.);
+    test.cx.simulate_click(at, NONE);
+    test.click("strip background");
+    test.cx.simulate_input("volume");
+    test.cx.run_until_parked();
+    test.keys("enter");
+    let background = test.page().strip_background.unwrap();
+    assert_eq!(background.action, "builtin/volume");
+    assert_eq!(test.selected(), [Spot::Background]);
+    test.keys("delete");
+    assert_eq!(test.page().strip_background, None);
+    test.keys("ctrl-z");
+    assert!(test.page().strip_background.is_some());
+}

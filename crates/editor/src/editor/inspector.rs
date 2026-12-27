@@ -15,6 +15,9 @@ use crate::widgets::{
     button, chevron, heading, keyboard, reset_slot, segment, segments, switch, tip,
 };
 
+/// A day. A longer time looks like a slideshow that is stuck.
+const MOST_SECONDS: u32 = 86_400;
+
 pub(super) const LABEL: f32 = 116.;
 pub(super) const ROW: f32 = 32.;
 /// Look and settings are beside each other from this width on.
@@ -24,11 +27,18 @@ const TWO_COLUMNS: f32 = 620.;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Key {
     Title,
+    /// Of a button in the menu of a widget, by its id.
+    ButtonTitle(String),
     Accent,
     Color,
     Background,
     X,
     Width,
+    ShowName,
+    /// Of the page that a folder leads to.
+    FolderName,
+    /// The seconds of a slideshow.
+    Every,
     Setting(SettingKey),
 }
 
@@ -55,11 +65,15 @@ impl Key {
     fn name(&self) -> String {
         match self {
             Self::Title => "title".into(),
+            Self::ButtonTitle(id) => format!("title of {id}"),
             Self::Accent => "accent".into(),
             Self::Color => "color".into(),
             Self::Background => "background".into(),
             Self::X => "x".into(),
             Self::Width => "width".into(),
+            Self::ShowName => "show name".into(),
+            Self::FolderName => "folder name".into(),
+            Self::Every => "every".into(),
             Self::Setting(key) => format!("setting {}", key.name()),
         }
     }
@@ -162,6 +176,58 @@ fn set_setting(item: &mut Item, key: &str, value: Value) {
 }
 
 impl Editor {
+    /// The strip has a background of its own, which shows through widgets that have none.
+    fn background_row(&self, theme: Theme, cx: &mut Context<Self>) -> Option<Div> {
+        self.shape.strip?;
+        if !matches!(
+            self.selected.as_slice(),
+            [] | [Spot::Gap(_) | Spot::Background]
+        ) {
+            return None;
+        }
+        let item = self.item(&Spot::Background);
+        let name = item.map_or_else(|| "Choose an action…".into(), |item| self.name_of(item));
+        let is_empty = item.is_none();
+        let button = button(name, theme)
+            .debug_selector(|| "strip background".into())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if is_empty {
+                    this.find_background(window, cx);
+                } else {
+                    this.select(vec![Spot::Background], cx);
+                }
+            }));
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(16.))
+                .child(
+                    div()
+                        .text_color(theme.muted)
+                        .child("Behind the touch strip"),
+                )
+                .child(keyboard(button, theme)),
+        )
+    }
+
+    pub(super) fn find_background(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find(
+            Place::Strip,
+            "Actions for the touch strip",
+            window,
+            cx,
+            |this, info, cx| {
+                this.add(info, Some(Spot::Background), cx);
+            },
+        );
+    }
+
+    /// The page that the selected item leads to as a folder.
+    pub(super) fn folder(&self) -> Option<&str> {
+        crate::folders::page_of(self.only_item()?)
+    }
+
     fn items(&self) -> impl Iterator<Item = &Item> {
         self.selected.iter().filter_map(|spot| self.item(spot))
     }
@@ -228,6 +294,26 @@ impl Editor {
                 let widget = self.chosen_widget();
                 widget.map_or_else(String::new, |widget| widget.width.to_string())
             }
+            Key::ButtonTitle(id) => {
+                let title = self
+                    .owner(Some(id))
+                    .and_then(|item| item.look.title.clone());
+                title.unwrap_or_default()
+            }
+            Key::FolderName => {
+                let page = self
+                    .folder()
+                    .and_then(|id| self.document.profile()?.page(id));
+                page.map_or_else(String::new, |page| page.name.clone())
+            }
+            Key::ShowName => {
+                let show = self.chosen_show();
+                show.map_or_else(String::new, |show| show.name.clone())
+            }
+            Key::Every => {
+                let every = self.chosen_show().and_then(|show| show.every);
+                every.map_or_else(String::new, |every| every.to_string())
+            }
             Key::Setting(key) => match (self.owner(key.extra.as_deref()), self.field_of(key)) {
                 (Some(item), Some(field)) => value_text(&value_of(item, field)),
                 _ => String::new(),
@@ -237,11 +323,11 @@ impl Editor {
 
     fn means_the_same(&self, key: &Key, one: &str, other: &str) -> bool {
         let is_number = match key {
-            Key::X | Key::Width => true,
+            Key::X | Key::Width | Key::Every => true,
             Key::Accent | Key::Color | Key::Background => {
                 return read_color(one) == read_color(other);
             }
-            Key::Title => false,
+            Key::Title | Key::ButtonTitle(_) | Key::ShowName | Key::FolderName => false,
             Key::Setting(key) => match self.field_of(key).map(|field| &field.kind) {
                 Some(FieldKind::Color) => return read_color(one) == read_color(other),
                 Some(FieldKind::Number { .. }) => true,
@@ -261,11 +347,20 @@ impl Editor {
         if self.items().next().is_some() {
             keys.extend([Key::Accent, Key::Color, Key::Background]);
         }
+        let show = self.chosen_show().map(|show| show.id.clone());
+        if show.is_some() {
+            keys.extend([Key::ShowName, Key::Every]);
+        }
         if let Some(item) = self.only_item() {
             keys.push(Key::Title);
+            if self.folder().is_some() {
+                keys.push(Key::FolderName);
+            }
             if self.chosen_widget().is_some() {
                 keys.extend([Key::X, Key::Width]);
             }
+            let buttons = item.menu.iter().flat_map(usrdeck_core::model::Menu::items);
+            keys.extend(buttons.map(|button| Key::ButtonTitle(button.id.clone())));
             for owner in item.with_extras() {
                 let fields = self.info(&owner.action).map(|info| info.fields.as_slice());
                 let fields = fields.unwrap_or_default().iter().filter(|field| {
@@ -283,7 +378,7 @@ impl Editor {
             }
         }
         let ids: Vec<&str> = self.items().map(|item| item.id.as_str()).collect();
-        let of = format!("{ids:?} {keys:?}");
+        let of = format!("{ids:?} {show:?} {keys:?}");
         if self.fields.of != of {
             self.fields = Fields {
                 of,
@@ -313,6 +408,10 @@ impl Editor {
     fn add_field(&mut self, key: Key, text: String, cx: &mut Context<Self>) {
         let placeholder: SharedString = match &key {
             Key::Title => self.own_name().into(),
+            Key::ButtonTitle(id) => self
+                .owner(Some(id))
+                .map_or_else(String::new, |item| self.name_of(item))
+                .into(),
             Key::Accent | Key::Color | Key::Background => "Automatic".into(),
             Key::Setting(key) => match self.field_of(key) {
                 Some(field) => match &field.kind {
@@ -364,7 +463,12 @@ impl Editor {
             Key::Accent => automatic(changed(|look| look.accent.is_some())),
             Key::Color => automatic(changed(|look| look.color.is_some())),
             Key::Background => automatic(changed(|look| look.background.is_some())),
-            Key::X | Key::Width => None,
+            Key::ButtonTitle(id) => {
+                let button = self.owner(Some(id))?;
+                button.look.title.as_ref()?;
+                Some(self.name_of(button))
+            }
+            Key::X | Key::Width | Key::ShowName | Key::FolderName | Key::Every => None,
             Key::Setting(key) => {
                 let (item, field) = (self.owner(key.extra.as_deref())?, self.field_of(key)?);
                 let value = item.settings.get(&field.key)?;
@@ -403,7 +507,8 @@ impl Editor {
             Key::Accent => self.change_item(&name, |item| item.look.accent = None, cx),
             Key::Color => self.change_item(&name, |item| item.look.color = None, cx),
             Key::Background => self.change_item(&name, |item| item.look.background = None, cx),
-            Key::X | Key::Width => {}
+            Key::ButtonTitle(id) => self.change_button(&name, id, |look| look.title = None, cx),
+            Key::X | Key::Width | Key::ShowName | Key::FolderName | Key::Every => {}
             Key::Setting(key) => self.unset(&name, key, cx),
         }
         self.document.end_field();
@@ -423,7 +528,12 @@ impl Editor {
     }
 
     /// At the end of a control.
-    fn reset_slot(&self, key: Key, theme: Theme, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn reset_slot(
+        &self,
+        key: Key,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let name = format!("reset {}", key.name());
         let goal = self.reset_goal(&key);
         let run = cx.listener(move |this, _, _, cx| this.reset(&key, cx));
@@ -527,6 +637,25 @@ impl Editor {
                 let number = text.trim().parse::<u32>().ok();
                 return number.is_some_and(|number| self.set_place(key, number, cx));
             }
+            Key::ButtonTitle(id) => {
+                let title = (!text.is_empty()).then(|| text.to_string());
+                self.change_button(&name, id, |look| look.title = title, cx);
+            }
+            Key::FolderName => {
+                let id = self.folder().map(str::to_string);
+                if let Some(id) = id.filter(|_| !text.trim().is_empty()) {
+                    self.document.rename_folder(&name, &id, text.trim());
+                    self.changed(cx);
+                }
+            }
+            Key::ShowName => self.change_show(&name, |show| show.name = text.trim().into(), cx),
+            Key::Every => {
+                let every = text.trim().parse::<u32>().ok();
+                let Some(every) = every.filter(|every| (1..=MOST_SECONDS).contains(every)) else {
+                    return false;
+                };
+                self.change_show(&name, |show| show.every = Some(every), cx);
+            }
             Key::Setting(setting) => {
                 let Some(field) = self.field_of(setting) else {
                     return false;
@@ -563,10 +692,12 @@ impl Editor {
         } else {
             width = number;
         }
-        let page = self.document.page();
+        let gaps = self.document.page();
+        let gaps = gaps.map(|page| strip::gaps(page, strip, Some(&id)));
+        let mut gaps = gaps.unwrap_or_default().into_iter();
         let fits = width >= strip::MIN_WIDTH
-            && x.checked_add(width).is_some_and(|end| end <= strip.width)
-            && page.is_some_and(|page| page.is_free(x, width, Some(&id)));
+            && x.checked_add(width)
+                .is_some_and(|end| gaps.any(|(from, to)| from <= x && end <= to));
         if fits {
             self.document.change_page(Some(&key.name()), |page| {
                 strip::place(page, strip, &id, (x, width));
@@ -580,6 +711,7 @@ impl Editor {
         let (min, max, step) = match key {
             Key::X => (0., f64::from(u32::MAX), 10.),
             Key::Width => (f64::from(strip::MIN_WIDTH), f64::from(u32::MAX), 10.),
+            Key::Every => (1., f64::from(MOST_SECONDS), 1.),
             Key::Setting(setting) => match self.field_of(setting).map(|field| &field.kind) {
                 Some(FieldKind::Number { min, max, step }) => (*min, *max, *step),
                 _ => return,
@@ -625,18 +757,52 @@ impl Editor {
 
     // Popups
 
+    /// What a button in the menu of the widget looks like.
+    pub(super) fn change_button(
+        &mut self,
+        field: &str,
+        id: &str,
+        change: impl FnOnce(&mut Look),
+        cx: &mut Context<Self>,
+    ) {
+        self.document.change_page(Some(field), |page| {
+            if let Some(item) = page.find_mut(id) {
+                change(&mut item.look);
+            }
+        });
+        self.changed(cx);
+    }
+
     pub(super) fn pick_icon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_icon_of(None, window, cx);
+    }
+
+    /// `button` is the id of one in the menu of the widget.
+    pub(super) fn pick_icon_of(
+        &mut self,
+        button: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.close_popups(window, cx);
-        let current = self.items().next().and_then(|item| item.look.icon.clone());
+        let item = match &button {
+            Some(id) => self.owner(Some(id)),
+            None => self.items().next(),
+        };
+        let current = item.and_then(|item| item.look.icon.clone());
         let picker = cx.new(|cx| IconPicker::new(current, window, cx));
         self.popup = vec![cx.subscribe_in(
             &picker,
             window,
-            |this, _, event: &crate::icon_picker::Chosen, window, cx| {
+            move |this, _, event: &crate::icon_picker::Chosen, window, cx| {
                 use crate::icon_picker::Chosen;
                 if let Chosen::Icon(icon) = event {
                     this.document.end_field();
-                    this.change_item("icon", |item| item.look.icon.clone_from(icon), cx);
+                    if let Some(id) = &button {
+                        this.change_button("icon", id, |look| look.icon.clone_from(icon), cx);
+                    } else {
+                        this.change_item("icon", |item| item.look.icon.clone_from(icon), cx);
+                    }
                     this.document.end_field();
                 }
                 this.close_popups(window, cx);
@@ -753,6 +919,7 @@ impl Editor {
             .flex()
             .flex_col()
             .gap(px(16.));
+        let body = body.children(self.slide_bar(theme, window, cx));
         let count = self.items().count();
         if count == 0 {
             let text = match self.selected.as_slice() {
@@ -760,6 +927,7 @@ impl Editor {
                 [Spot::Key(_)] => "This key is empty.",
                 [Spot::Dial(_)] => "This dial does nothing yet.",
                 [Spot::Gap(_)] => "This part of the touch strip is empty.",
+                [Spot::Background] => "Nothing lies behind the touch strip.",
                 _ => "These places are empty.",
             };
             let hint = if self.selected.is_empty() {
@@ -770,6 +938,7 @@ impl Editor {
             return body
                 .child(heading(text))
                 .child(div().text_color(theme.muted).child(hint))
+                .children(self.background_row(theme, cx))
                 .into_any_element();
         }
         let look = self.look_fields(count, theme, window, cx);
@@ -832,6 +1001,7 @@ impl Editor {
         body.child(title)
             .child(columns)
             .children(self.gestures(item, theme, window, cx))
+            .children(self.hold_menu(item, theme, window, cx))
             .child(self.advanced(two, theme, window, cx))
             .into_any_element()
     }
@@ -881,10 +1051,19 @@ impl Editor {
                     this.change_item("icon", |item| item.look.icon = None, cx);
                 }),
             ));
+        let folder = self.folder().filter(|_| count == 1).map(|id| {
+            let id = id.to_string();
+            let open = button("Open folder", theme)
+                .on_click(cx.listener(move |this, _, _, cx| this.open_page(&id, cx)));
+            row("Name", "Of the folder", theme)
+                .child(self.text_box(&Key::FolderName, theme, window, cx).flex_1())
+                .child(keyboard(open, theme))
+        });
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
+            .children(folder)
             .children(title)
             .child(icon)
             .children(self.dial_links(theme, cx))
@@ -1080,6 +1259,8 @@ impl Editor {
             .fields
             .iter()
             .filter(|field| field.advanced == advanced)
+            // The page of a folder comes and goes with the item.
+            .filter(|field| item.action != crate::folders::FOLDER || field.key != "page")
             .map(|field| {
                 let value = value_of(item, field);
                 let key = SettingKey {
@@ -1170,6 +1351,15 @@ impl Editor {
                     .into_any_element()
             }
             FieldKind::Shortcut => self.shortcut_box(key, &value, theme, cx),
+            FieldKind::Code { .. } => {
+                let lines = value.as_str().map_or(0, |code| code.lines().count());
+                let text = match lines {
+                    0 => "Empty".into(),
+                    1 => "1 line".into(),
+                    _ => format!("{lines} lines"),
+                };
+                div().text_color(theme.muted).child(text).into_any_element()
+            }
         }
     }
 
@@ -1300,7 +1490,7 @@ impl Editor {
             .into_any_element()
     }
 
-    fn text_box(
+    pub(super) fn text_box(
         &self,
         key: &Key,
         theme: Theme,
@@ -1319,7 +1509,7 @@ impl Editor {
     }
 
     /// With buttons for one step up and down.
-    fn number_box(
+    pub(super) fn number_box(
         &self,
         key: Key,
         theme: Theme,
@@ -1443,7 +1633,19 @@ pub(super) fn font_button(
     choose: fn(&mut Editor, Option<String>, &mut Context<Editor>),
 ) -> Stateful<Div> {
     let name = current.clone().unwrap_or_else(|| "Automatic".into());
-    let select = div()
+    drop_button(id, name, current, theme)
+        .on_click(cx.listener(move |this, _, window, cx| this.pick_font(choose, window, cx)))
+}
+
+/// Shows what is chosen, and opens a list.
+pub(super) fn drop_button(
+    id: &'static str,
+    text: impl Into<SharedString>,
+    font: Option<String>,
+    theme: Theme,
+) -> Stateful<Div> {
+    let text: SharedString = text.into();
+    let button = div()
         .id(id)
         .debug_selector(|| id.into())
         .h(px(ROW))
@@ -1457,18 +1659,17 @@ pub(super) fn font_button(
         .rounded(px(8.))
         .bg(theme.hover)
         .cursor_pointer()
-        .hover(|select| select.bg(theme.track))
+        .hover(|button| button.bg(theme.track))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .when_some(current, |text, font| text.font_family(font))
-                .child(name),
+                .when_some(font, |text, font| text.font_family(font))
+                .child(text),
         )
-        .child(Icon::CaretDown.draw(11., theme.muted))
-        .on_click(cx.listener(move |this, _, window, cx| this.pick_font(choose, window, cx)));
-    keyboard(select, theme)
+        .child(Icon::CaretDown.draw(11., theme.muted));
+    keyboard(button, theme)
 }
 
 /// Opens in the browser.

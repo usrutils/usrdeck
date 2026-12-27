@@ -81,6 +81,11 @@ icons! {
     TextAa = "text-aa",
     ChartBar = "chart-bar",
     HardDrives = "hard-drives",
+    Slideshow = "slideshow",
+    DotsThree = "dots-three",
+    PushPin = "push-pin",
+    PushPinSlash = "push-pin-slash",
+    CaretLeft = "caret-left",
 }
 
 impl Icon {

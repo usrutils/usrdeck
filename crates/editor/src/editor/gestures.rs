@@ -53,6 +53,25 @@ impl Editor {
         self.changed(cx);
     }
 
+    /// An extra action or a button of the menu.
+    fn remove_part(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(owner) = self.only_item().map(|item| item.id.clone()) else {
+            return;
+        };
+        self.document.change_page(None, |page| {
+            let Some(item) = page.find_mut(&owner) else {
+                return;
+            };
+            item.extras.retain(|extra| extra.item.id != id);
+            if let Some(menu) = &mut item.menu {
+                for button in [&mut menu.left, &mut menu.right] {
+                    button.take_if(|button| button.id == id);
+                }
+            }
+        });
+        self.changed(cx);
+    }
+
     pub(super) fn add_extra(&mut self, when: Gesture, action: &ActionInfo, cx: &mut Context<Self>) {
         if !action.places.contains(&Place::Dial) {
             let text = format!("{} does not fit on a dial.", action.name);
@@ -66,23 +85,43 @@ impl Editor {
     }
 
     fn find_extra(&mut self, when: Gesture, window: &mut Window, cx: &mut Context<Self>) {
+        self.find(
+            Place::Dial,
+            "Actions for a dial",
+            window,
+            cx,
+            move |this, info, cx| {
+                this.add_extra(when, info, cx);
+            },
+        );
+    }
+
+    /// The quick search with only the actions that fit on a place.
+    pub(super) fn find(
+        &mut self,
+        place: Place,
+        title: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        choose: impl Fn(&mut Self, &ActionInfo, &mut Context<Self>) + 'static,
+    ) {
         self.close_popups(window, cx);
         let actions = self.actions.iter();
         let goals = actions
-            .filter(|info| info.places.contains(&Place::Dial))
+            .filter(|info| info.places.contains(&place))
             .map(|info| Goal::Action {
                 icon: self.icons.get(&info.icon),
                 info: Rc::new(info.clone()),
             });
         let goals = goals.collect();
-        let quick = cx.new(|cx| Quick::new(goals, "Actions for a dial", window, cx));
+        let quick = cx.new(|cx| Quick::new(goals, title, window, cx));
         self.popup = vec![cx.subscribe_in(
             &quick,
             window,
             move |this, _, goal: &Option<Goal>, window, cx| {
                 this.close_popups(window, cx);
                 if let Some(Goal::Action { info, .. }) = goal {
-                    this.add_extra(when, info, cx);
+                    choose(this, info, cx);
                 }
                 cx.notify();
             },
@@ -171,7 +210,7 @@ impl Editor {
         let entries: Vec<_> = extras
             .into_iter()
             .enumerate()
-            .map(|(ix, extra)| self.extra(extra, ix, count, theme, window, cx))
+            .map(|(ix, extra)| self.extra(extra, (ix, count), false, theme, window, cx))
             .collect();
         let add = tool(format!("add {name}"), Icon::Plus, theme)
             .tooltip(tip(format!("Add an action for {}", name.to_lowercase())))
@@ -192,6 +231,20 @@ impl Editor {
                 .children(entries)
                 .child(add)
         };
+        self.part_row(name, content, theme, cx, move |this, info, cx| {
+            this.add_extra(gesture, info, cx);
+        })
+    }
+
+    /// A line of actions that takes dragged ones too.
+    pub(super) fn part_row(
+        &self,
+        name: &'static str,
+        content: Div,
+        theme: Theme,
+        cx: &mut Context<Self>,
+        add: impl Fn(&mut Self, &ActionInfo, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
         div()
             .id(name)
             .debug_selector(|| format!("gesture {name}"))
@@ -222,24 +275,25 @@ impl Editor {
             .on_drop(cx.listener(move |this, dragged: &Dragged, _, cx| {
                 cx.stop_propagation();
                 if let Dragged::Action(info) = dragged {
-                    this.add_extra(gesture, info, cx);
+                    add(this, info, cx);
                 }
             }))
     }
 
-    fn extra(
+    /// `is_button`: it is in the menu of the widget, with a look of its own.
+    pub(super) fn extra(
         &self,
         extra: &Item,
-        ix: usize,
-        count: usize,
+        (ix, count): (usize, usize),
+        is_button: bool,
         theme: Theme,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = extra.id.clone();
         let info = self.info(&extra.action);
-        let has_settings =
-            info.is_some_and(|info| !info.fields.is_empty() || info.settings_page.is_some());
+        let has_settings = is_button
+            || info.is_some_and(|info| !info.fields.is_empty() || info.settings_page.is_some());
         let is_open = has_settings && self.open_extra.as_ref() == Some(&id);
         let shift = |down: bool| {
             let (icon, text) = if down {
@@ -267,7 +321,7 @@ impl Editor {
         let remove = tool(format!("remove {id}"), Icon::X, theme)
             .tooltip(tip("Remove"))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.change_extras(|extras| extras.retain(|e| e.item.id != removed), cx);
+                this.remove_part(&removed, cx);
             }));
         let color = if info.is_some() {
             theme.text
@@ -310,9 +364,18 @@ impl Editor {
             name
         };
         let settings = is_open.then(|| {
+            let look = is_button.then(|| self.button_look(extra, theme, window, cx));
             let plain = self.own_fields(extra, Some(&id), false, theme, window, cx);
             let advanced = self.own_fields(extra, Some(&id), true, theme, window, cx);
-            plain.py(px(6.)).pl(px(10.)).child(advanced)
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .py(px(6.))
+                .pl(px(10.))
+                .children(look)
+                .child(plain)
+                .child(advanced)
         });
         div()
             .id(SharedString::from(id.clone()))

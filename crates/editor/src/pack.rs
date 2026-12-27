@@ -11,9 +11,6 @@ use std::sync::Arc;
 
 use gpui::{AnyElement, Context, Rgba, div, img, prelude::*, px, svg};
 
-/// Files that can be an icon.
-pub const PICTURES: [&str; 5] = ["png", "jpg", "jpeg", "webp", "svg"];
-
 /// An icon that is drawn in a size and a color.
 pub type Drawn = Rc<dyn Fn(f32, Rgba) -> AnyElement>;
 
@@ -58,12 +55,13 @@ impl Icons {
 
     pub fn get(&self, name: &str) -> Drawn {
         if is_file(name) {
-            let path = PathBuf::from(name);
-            return Rc::new(move |size, _| {
-                img(path.clone())
+            let path = path_of(name);
+            return Rc::new(move |size, _| match &path {
+                Some(path) => img(path.clone())
                     .size(px(size))
                     .flex_none()
-                    .into_any_element()
+                    .into_any_element(),
+                None => div().size(px(size)).flex_none().into_any_element(),
             });
         }
         let svg_text = self.0.get(name).cloned().flatten();
@@ -83,7 +81,15 @@ pub trait HasIcons {
     fn icons(&mut self) -> &mut Icons;
 }
 
-/// Packs have no slash in their names.
+/// A path, or a picture that usrdeck keeps itself.
 pub fn is_file(name: &str) -> bool {
-    name.contains('/')
+    // Packs have no slash in their names.
+    name.contains('/') || name.starts_with("image:")
+}
+
+pub fn path_of(name: &str) -> Option<PathBuf> {
+    if name.contains('/') {
+        return Some(name.into());
+    }
+    usrdeck_pictures::Store::default().path(name)
 }

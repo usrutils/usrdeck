@@ -18,6 +18,7 @@ use gpui::{
 use image::{Frame, RgbaImage};
 use usrdeck_core::action::{ActionInfo, Place};
 use usrdeck_core::deck::{DeckDetails, DeckStatus};
+use usrdeck_core::grant::CodeState;
 use usrdeck_core::ipc::{
     Call, Input as Press, Part, PluginInfo, Settings as DaemonSettings, Status,
 };
@@ -44,9 +45,11 @@ mod deck;
 mod deck_details;
 mod drag;
 mod gestures;
+mod hold_menu;
 mod inspector;
 mod menus;
 mod settings_page;
+mod slideshow;
 mod statistics;
 mod view;
 
@@ -107,6 +110,8 @@ pub struct Editor {
     status: Option<Status>,
     actions: Rc<Vec<ActionInfo>>,
     plugins: Vec<PluginInfo>,
+    /// Items and plugins with code, and what the user allowed.
+    code: Vec<CodeState>,
     /// The settings of the daemon. None: not known.
     daemon: Option<DaemonSettings>,
     /// The families that are installed.
@@ -122,8 +127,6 @@ pub struct Editor {
     asks: Option<Task<()>>,
     /// The window as the next crash report tells it.
     told_window: Option<(Size<Pixels>, bool)>,
-    /// Which slide each slideshow is at.
-    slides: HashMap<String, usize>,
     shape: Shape,
     /// The profile and page that the deck shows. Pictures belong to them.
     on_deck: Option<(String, String)>,
@@ -148,6 +151,12 @@ pub struct Editor {
     fields: Fields,
     /// The extra whose settings are shown.
     open_extra: Option<String>,
+    /// The settings of a slideshow are open above those of the item.
+    show_open: bool,
+    /// Plays the preview of a change again.
+    replay: usize,
+    /// Of a widget, to give it to others.
+    copied_width: Option<u32>,
     advanced_open: bool,
     inspector_scroll: ScrollHandle,
     search: Entity<Input>,
@@ -252,6 +261,7 @@ impl Editor {
             status: None,
             actions: Rc::default(),
             plugins: Vec::new(),
+            code: Vec::new(),
             daemon: None,
             fonts: Vec::new(),
             decks: Vec::new(),
@@ -261,7 +271,6 @@ impl Editor {
             deletes_statistics: false,
             asks: None,
             told_window: None,
-            slides: HashMap::new(),
             shape: Shape::default(),
             on_deck: None,
             asked: None,
@@ -277,6 +286,9 @@ impl Editor {
             strip_bounds: Rc::default(),
             fields: Fields::default(),
             open_extra: None,
+            show_open: false,
+            replay: 0,
+            copied_width: None,
             advanced_open: false,
             inspector_scroll: ScrollHandle::new(),
             search,
@@ -348,14 +360,13 @@ impl Editor {
                 self.refresh_fields(cx);
             }
             News::Plugins(plugins) => self.plugins = plugins,
+            News::Code(code) => self.code = code,
             News::Settings(settings) => self.hear_settings(settings, cx),
             News::Fonts(fonts) => self.fonts = fonts,
             News::Decks(decks) => self.decks = decks,
             News::Details(details) => self.details = details,
             News::Statistics(all) => self.statistics = Some(all),
-            News::Slide { show, index } => {
-                self.slides.insert(show, index as usize);
-            }
+            News::Slide { show, index } => self.hear_slide(&show, index as usize, cx),
             News::Profile(profile) => {
                 self.sent.remove(&profile.id);
                 self.document.daemon_has(*profile);
@@ -372,8 +383,15 @@ impl Editor {
                 self.cut_strip(cx);
             }
             News::Picture(Part::Key(key), picture) => {
-                let item = self.page_on_deck().and_then(|page| page.keys.get(&key));
-                if let Some(id) = item.map(|item| item.id.clone()) {
+                let Some(page) = self.page_on_deck() else {
+                    return;
+                };
+                let id = match page.keys.get(&key) {
+                    Some(item) => Some(item.id.clone()),
+                    // The picture of the slide shows through.
+                    None => page.show_on_key(key).map(|show| empty_key(&show.id, key)),
+                };
+                if let Some(id) = id {
                     self.keep_picture(id, picture, cx);
                 }
             }
@@ -425,7 +443,7 @@ impl Editor {
         (profile.unwrap_or_default(), page.unwrap_or_default())
     }
 
-    fn page_on_deck(&self) -> Option<&Page> {
+    fn page_on_deck(&self) -> Option<Rc<Page>> {
         let (profile, page) = self.on_deck.as_ref()?;
         self.document.saved_page(profile, page)
     }
@@ -446,6 +464,9 @@ impl Editor {
             let width = width.min(picture.width() - x);
             let part = image::imageops::crop_imm(&picture, x, 0, width, picture.height());
             self.keep_picture(id, part.to_image(), cx);
+        }
+        if let Some((_, page)) = &self.on_deck {
+            self.keep_picture(whole_strip(page), picture.clone(), cx);
         }
         self.strip_picture = Some(picture);
     }
@@ -574,14 +595,13 @@ impl Editor {
     }
 
     fn step_page(&mut self, by: isize, cx: &mut Context<Self>) {
-        let Some(profile) = self.document.profile().cloned() else {
-            return;
-        };
         let (_, open) = self.open_ids();
-        let count = profile.pages.len() as isize;
-        if let Some(ix) = profile.pages.iter().position(|page| page.id == open) {
+        let level = self.document.level();
+        let count = level.len() as isize;
+        if let Some(ix) = level.iter().position(|page| page.id == open) {
             let next = (ix as isize + by).rem_euclid(count) as usize;
-            self.open_page(&profile.pages[next].id, cx);
+            let id = level[next].id.clone();
+            self.open_page(&id, cx);
         }
     }
 
@@ -716,6 +736,7 @@ impl Editor {
                 Spot::Key(key) => *key < shape.keys(),
                 Spot::Dial(dial) => *dial < shape.dials,
                 Spot::Widget(_) => spot::item(page, spot).is_some(),
+                Spot::Background => shape.strip.is_some(),
                 Spot::Gap(x) => shape.strip.is_some_and(|strip| {
                     let mut gaps = strip::gaps(page, strip, None).into_iter();
                     gaps.any(|(from, to)| to - from >= strip::MIN_WIDTH && (from..=to).contains(x))
@@ -759,7 +780,11 @@ impl Editor {
             };
             return self.tell_problem(format!("{} does not fit on {place}.", action.name), cx);
         }
-        let item = new_item(action);
+        let item = if spot.place() == Place::Strip && spot != Spot::Background {
+            hold_menu::new_widget(action)
+        } else {
+            new_item(action)
+        };
         let strip = self.shape.strip;
         let width = action.width.max(strip::MIN_WIDTH);
         let new = self
@@ -808,9 +833,13 @@ impl Editor {
         let Some(page) = self.document.page() else {
             return;
         };
-        let copied = spot::copy(page, &self.selected);
+        let mut copied = spot::copy(page, &self.selected);
         if copied.usrdeck_items.is_empty() {
             return;
+        }
+        if let Some(profile) = self.document.profile() {
+            let items = copied.usrdeck_items.iter().map(|one| &one.item);
+            copied.folders = crate::folders::pages_of(profile, items);
         }
         if let Ok(text) = serde_json::to_string(&copied) {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -828,11 +857,31 @@ impl Editor {
     }
 
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(copied) = Self::on_clipboard(cx) else {
+        let Some(mut copied) = Self::on_clipboard(cx) else {
             return self.tell_problem("There are no actions on the clipboard.", cx);
         };
+        // Folders that are not here any more, or come from another profile.
+        let known = |page: &Page| {
+            let profile = self.document.profile();
+            profile.is_some_and(|profile| profile.page(&page.id).is_some())
+        };
+        copied.folders.retain(|page| !known(page));
+        let mut items: Vec<&mut Item> = copied
+            .usrdeck_items
+            .iter_mut()
+            .map(|one| &mut one.item)
+            .collect();
+        let folders = crate::folders::renew(&copied.folders, &mut items);
+        let new_pages: Vec<String> = folders.iter().map(|page| page.id.clone()).collect();
+        self.document.end_field();
+        if !folders.is_empty() {
+            self.document.change_profile(Some("paste"), |profile| {
+                profile.pages.extend(folders);
+            });
+        }
         let (shape, cursor, actions) = (self.shape, self.cursor(), Rc::clone(&self.actions));
-        let new = self.document.change_page(None, |page| {
+        let field = (!new_pages.is_empty()).then_some("paste");
+        let new = self.document.change_page(field, |page| {
             spot::paste(
                 page,
                 shape,
@@ -842,6 +891,17 @@ impl Editor {
                 |item, place| Self::fits(&actions, item, place),
             )
         });
+        if !new_pages.is_empty() {
+            // Without a place for the item nobody could open them.
+            self.document.change_profile(field, |profile| {
+                let items = profile.pages.iter().flat_map(Page::items);
+                let used = crate::folders::pages_of(profile, items);
+                profile.pages.retain(|page| {
+                    !new_pages.contains(&page.id) || used.iter().any(|one| one.id == page.id)
+                });
+            });
+            self.document.end_field();
+        }
         self.after_put(new.unwrap_or_default(), cx);
     }
 
@@ -950,6 +1010,7 @@ impl Editor {
             Spot::Key(key) => u32::from(key % shape.columns) * grid + grid / 2,
             Spot::Dial(dial) => u32::from(*dial) * grid + grid / 2,
             Spot::Gap(x) => *x,
+            Spot::Background => 0,
             Spot::Widget(id) => {
                 let widget = page.strip.iter().find(|widget| widget.item.id == *id)?;
                 widget.x + widget.width / 2
@@ -979,8 +1040,9 @@ impl Editor {
                 let inside = rows == 0 && (0..i32::from(shape.dials)).contains(&next);
                 inside.then_some(Spot::Dial(next as u8))
             }
-            Spot::Widget(_) | Spot::Gap(_) if rows < 0 => last_row(),
-            Spot::Widget(_) | Spot::Gap(_) if rows > 0 => dial(),
+            Spot::Widget(_) | Spot::Gap(_) | Spot::Background if rows < 0 => last_row(),
+            Spot::Widget(_) | Spot::Gap(_) | Spot::Background if rows > 0 => dial(),
+            Spot::Background => None,
             Spot::Widget(_) | Spot::Gap(_) => self.beside_on_strip(page, &cursor, columns),
         }
     }
@@ -1173,7 +1235,7 @@ impl Editor {
                 let (x, y) = (widget.x + widget.width / 2, self.shape.strip_height / 2);
                 vec![Press::Tap { x, y, long: false }]
             }
-            Spot::Gap(_) => return,
+            Spot::Gap(_) | Spot::Background => return,
         };
         self.save_now();
         for press in calls {
@@ -1327,6 +1389,16 @@ fn new_item(action: &ActionInfo) -> Item {
         extras: Vec::new(),
         menu: None,
     }
+}
+
+/// The name of the picture on a key without an item.
+fn empty_key(show: &str, key: u8) -> String {
+    format!("{show} {key}")
+}
+
+/// The name of the picture of everything on the strip.
+fn whole_strip(page: &str) -> String {
+    format!("strip of {page}")
 }
 
 /// The frame that is being drawn may still use it.

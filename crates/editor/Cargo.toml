@@ -25,6 +25,7 @@ toml_edit = { version = "0.25.22", features = ["serde"] }
 unicode-segmentation = "1.14.0"
 usrdeck-convert.workspace = true
 usrdeck-core.workspace = true
+usrdeck-pictures.workspace = true
 usrdeck-render.workspace = true
 
 [dev-dependencies]

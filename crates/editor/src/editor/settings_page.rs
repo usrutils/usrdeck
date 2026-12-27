@@ -1002,6 +1002,7 @@ impl Editor {
         );
         let plugins = self.plugins.iter().map(|plugin| {
             let kind = match plugin.kind {
+                PluginKind::BuiltIn => "Built in",
                 PluginKind::Native => "usrdeck plugin",
                 PluginKind::Elgato => "Stream Deck plugin",
                 PluginKind::Web => "HTML widgets",
