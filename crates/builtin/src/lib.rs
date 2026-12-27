@@ -7,7 +7,7 @@
 
 mod audio;
 mod builtin;
-mod change;
+pub mod change;
 pub mod dress;
 mod equalizer;
 pub mod fields;
