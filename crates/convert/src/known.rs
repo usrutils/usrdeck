@@ -17,6 +17,8 @@ use crate::items;
 pub const OPENDECK_PLUGIN: &str = "com.amansprojects.starterpack";
 const OPENDECK_RUN: &str = "com.amansprojects.starterpack.runcommand";
 
+const OPENDECK_SWITCH: &str = "com.amansprojects.starterpack.switchprofile";
+
 const ELGATO_WEBSITE: &str = "com.elgato.streamdeck.system.website";
 const ELGATO_OPEN: &str = "com.elgato.streamdeck.system.open";
 const ELGATO_TEXT: &str = "com.elgato.streamdeck.system.text";
@@ -303,6 +305,30 @@ pub fn link_pages(profile: &mut Profile) {
     }
 }
 
+/// OpenDeck opens profiles by name. That works when the profile came in at the same time.
+pub fn link_profiles(profiles: &mut [Profile]) {
+    let mut ids: HashMap<String, Option<String>> = HashMap::new();
+    for profile in profiles.iter() {
+        // A name that is there twice could mean both.
+        ids.entry(profile.name.clone())
+            .and_modify(|id| *id = None)
+            .or_insert_with(|| Some(profile.id.clone()));
+    }
+    let foreign = crate::foreign::action_id(OPENDECK_PLUGIN, OPENDECK_SWITCH);
+    for item in profiles
+        .iter_mut()
+        .flat_map(|profile| items(&mut profile.pages))
+    {
+        let name = item.settings["profile"].as_str().unwrap_or_default();
+        if item.action == foreign
+            && let Some(Some(id)) = ids.get(name)
+        {
+            item.action = "builtin/profile".into();
+            item.settings = json!({ "profile": id });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,5 +382,31 @@ mod tests {
         }
         let dial = json!({"keys": "a", "left": "b"});
         assert!(to_elgato(&item("hotkey", dial), &page).is_none());
+    }
+
+    #[test]
+    fn profiles_are_linked_by_name() {
+        let switch = |name: &str| Item {
+            action: format!("{OPENDECK_PLUGIN}/{OPENDECK_SWITCH}"),
+            ..item("", json!({"device": "x", "profile": name}))
+        };
+        let profile = |id: &str, name: &str, key: Item| Profile {
+            format: 1,
+            id: id.into(),
+            name: name.into(),
+            pages: vec![usrdeck_core::model::Page {
+                keys: [(0, key)].into(),
+                ..Default::default()
+            }],
+        };
+        let mut profiles = [
+            profile("1", "One", switch("Two")),
+            profile("2", "Two", switch("Gone")),
+        ];
+        link_profiles(&mut profiles);
+        let key = |at: usize| &profiles[at].pages[0].keys[&0];
+        assert_eq!(key(0).action, "builtin/profile");
+        assert_eq!(key(0).settings, json!({"profile": "2"}));
+        assert_eq!(*key(1), switch("Gone"));
     }
 }

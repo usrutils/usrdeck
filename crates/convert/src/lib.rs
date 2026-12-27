@@ -115,6 +115,7 @@ fn import_into(path: &Path, pictures: &Path) -> Result<Imported, String> {
         imported = read(path, &mut pictures)?;
     }
     imported.profiles.iter_mut().for_each(known::link_pages);
+    known::link_profiles(&mut imported.profiles);
     imported.notes.append(&mut pictures.notes);
     imported.notes = without_repeats(imported.notes);
     Ok(imported)
