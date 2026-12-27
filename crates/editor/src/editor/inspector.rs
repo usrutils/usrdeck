@@ -447,7 +447,7 @@ impl Editor {
         cx.notify();
     }
 
-    fn pick_color(
+    pub(super) fn pick_color(
         &mut self,
         key: Key,
         at: Point<Pixels>,

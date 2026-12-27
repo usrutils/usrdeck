@@ -103,9 +103,8 @@ impl Editor {
             }
             Dragged::Item(Spot::Widget(id)) => {
                 let widget = page.strip.iter().find(|widget| widget.item.id == *id)?;
-                let grab = self.on_strip(self.strip_bounds.get().left() + self.grab)?;
                 let except = (!modifiers.control).then_some(id.as_str());
-                (widget.width, mouse - grab, except)
+                (widget.width, mouse - self.grab, except)
             }
             Dragged::Item(spot) => {
                 let item = self.item(spot)?;

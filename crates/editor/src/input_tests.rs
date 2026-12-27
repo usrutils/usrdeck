@@ -230,7 +230,13 @@ fn its_keys_win_over_the_global_ones(cx: &mut TestAppContext) {
     let mut field = Field::new("abc", cx);
     field.keys("backspace home end up down enter escape");
     assert_eq!(field.state(), "ab|");
-    assert_eq!(field.events(), [InputEvent::Submit, InputEvent::Cancel]);
+    let events = [
+        InputEvent::Up,
+        InputEvent::Down,
+        InputEvent::Submit,
+        InputEvent::Cancel,
+    ];
+    assert_eq!(field.events(), events);
     field
         .page
         .read_with(field.cx, |page, _| assert_eq!(page.global_keys, 0));

@@ -108,7 +108,7 @@ pub struct Editor {
 
     hint: Option<Hint>,
     /// How far from its left edge a dragged thing is held, in pixels.
-    grab: Pixels,
+    grab: f32,
     resizing: Option<Resize>,
     strip_bounds: Rc<Cell<Bounds<Pixels>>>,
 
@@ -217,7 +217,7 @@ impl Editor {
             strip_picture: None,
             icons: Icons::default(),
             hint: None,
-            grab: px(0.),
+            grab: 0.,
             resizing: None,
             strip_bounds: Rc::default(),
             fields: Fields::default(),
@@ -473,6 +473,9 @@ impl Editor {
     fn show_on_deck(&mut self) {
         self.save_now();
         let (profile, page) = self.open_ids();
+        if page.is_empty() {
+            return;
+        }
         let shown = self.on_deck.as_ref();
         if shown.is_none_or(|(shown, _)| *shown != profile) {
             self.link
@@ -1206,6 +1209,9 @@ fn drop_picture(picture: Picture, cx: &mut Context<Editor>) {
     cx.defer(move |cx| cx.drop_image(picture.image, None));
 }
 
+#[cfg(test)]
+#[path = "shots.rs"]
+mod shots;
 #[cfg(test)]
 #[path = "editor_tests.rs"]
 mod tests;

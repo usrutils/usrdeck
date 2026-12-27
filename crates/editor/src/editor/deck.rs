@@ -379,7 +379,6 @@ impl Editor {
         let picture = self.pictures.get(&id).map(|p| Arc::clone(&p.image));
         let size = (scale.of(width as f32), scale.of(height));
         let ghost = self.ghost(self.icon_of(&widget.item), picture, size);
-        let this = cx.weak_entity();
         let group = SharedString::from(format!("widget {id}"));
         let handles = [Edge::Left, Edge::Right].map(|edge| {
             let id = id.clone();
@@ -424,7 +423,11 @@ impl Editor {
                         this.grab_edge(&id, edge, cx);
                     }),
                 )
-                .on_click(|_, _, cx| cx.stop_propagation())
+                // The handle follows the mouse, so letting go of it is a click on it.
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.end_resize(cx);
+                }))
         });
         // The strip finds out itself what a drop on a widget means.
         let menu_spot = spot.clone();
@@ -466,10 +469,15 @@ impl Editor {
                     this.item_menu(menu_spot.clone(), event.position, window, cx);
                 }),
             )
-            .on_drag(Dragged::Item(spot), move |dragged, at, window, cx| {
-                this.update(cx, |this, _| this.grab = at.x).ok();
-                ghost(dragged, at, window, cx)
-            })
+            // A drag starts only after some pixels, so the place of the press is kept.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, _| {
+                    let at = this.on_strip(event.position.x).unwrap_or_default();
+                    this.grab = at - x as f32;
+                }),
+            )
+            .on_drag(Dragged::Item(spot), ghost)
             .children(handles)
     }
 

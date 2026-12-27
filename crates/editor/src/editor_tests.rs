@@ -167,7 +167,7 @@ fn open(cx: &mut TestAppContext) -> Test<'_> {
     let settings = file.clone();
     let (editor, cx) =
         cx.add_window_view(|window, cx| Editor::new((link, receiver), settings, window, cx));
-    cx.simulate_resize(size(px(1180.), px(820.)));
+    cx.simulate_resize(size(px(1180.), px(1000.)));
     let mut test = Test {
         editor,
         news,
@@ -329,7 +329,8 @@ fn drags_keys(cx: &mut TestAppContext) {
     test.click_with("key 1", Modifiers::shift());
     test.drag_to("key 0", "key 4", NONE);
     assert_eq!(test.on_keys(), [key(4, "keys"), key(5, "clock")]);
-    assert_eq!(test.calls().len(), 1, "one save for all of it");
+    let calls = test.calls();
+    assert_eq!(calls.len(), 1, "one save for all of it: {calls:?}");
 }
 
 #[gpui::test]
@@ -501,7 +502,9 @@ fn settings_change_the_item(cx: &mut TestAppContext) {
     assert_eq!(settings(&mut test)["style"], "Analog");
     test.click("setting size 1");
     assert_eq!(settings(&mut test)["size"], 45);
-    test.click("field setting size");
+    // The middle of the box is where its buttons begin.
+    let at = test.at("field setting size") - point(px(30.), px(0.));
+    test.cx.simulate_click(at, NONE);
     test.keys("ctrl-a");
     test.cx.simulate_input("5");
     assert_eq!(settings(&mut test)["size"], 45, "5 is below the minimum");
