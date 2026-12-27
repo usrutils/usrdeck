@@ -1,0 +1,129 @@
+// SPDX-FileCopyrightText: 2026 Arne K.
+// SPDX-License-Identifier: EUPL-1.2
+
+//! Which items of a page are on the deck, and where.
+
+use usrdeck_core::action::Place;
+use usrdeck_core::ipc::Part;
+use usrdeck_core::model::{DeckInfo, Item, Page};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spot {
+    Key(u8),
+    /// Without a picture.
+    Dial(u8),
+    /// From this column on.
+    Strip(u32),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slot {
+    pub spot: Spot,
+    pub width: u32,
+    pub height: u32,
+    pub item: Item,
+}
+
+impl Slot {
+    pub fn place(&self) -> Place {
+        match self.spot {
+            Spot::Key(_) => Place::Key,
+            Spot::Dial(_) => Place::Dial,
+            Spot::Strip(_) => Place::Strip,
+        }
+    }
+
+    pub fn part(&self) -> Option<Part> {
+        match self.spot {
+            Spot::Key(key) => Some(Part::Key(key)),
+            Spot::Dial(_) => None,
+            Spot::Strip(_) => Some(Part::Strip),
+        }
+    }
+
+    /// Whether the action can go on as it is when the item is changed to the other.
+    pub fn is_like(&self, other: &Self) -> bool {
+        self.item.action == other.item.action
+            && self.place() == other.place()
+            && (self.width, self.height) == (other.width, other.height)
+    }
+}
+
+pub fn keys(deck: &DeckInfo) -> u8 {
+    deck.columns.saturating_mul(deck.rows)
+}
+
+/// A page can be made for a larger deck. What has no place on this one is left out.
+pub fn of(page: &Page, deck: &DeckInfo) -> Vec<Slot> {
+    let mut slots = Vec::new();
+    for (key, item) in page.keys.range(..keys(deck)) {
+        slots.push(Slot {
+            spot: Spot::Key(*key),
+            width: deck.key_size,
+            height: deck.key_size,
+            item: item.clone(),
+        });
+    }
+    for dial in 0..deck.dials {
+        // A widget that has the dial gets its turns, so this item could do nothing.
+        let own = page.dials.get(&dial);
+        if let Some(item) = own.filter(|own| page.dial(dial).is_some_and(|item| item.id == own.id))
+        {
+            slots.push(Slot {
+                spot: Spot::Dial(dial),
+                width: 0,
+                height: 0,
+                item: item.clone(),
+            });
+        }
+    }
+    let (strip, height) = deck.strip.unwrap_or_default();
+    for widget in page.strip.iter().filter(|widget| widget.x < strip) {
+        slots.push(Slot {
+            spot: Spot::Strip(widget.x),
+            width: widget.width.clamp(1, strip),
+            height,
+            item: widget.item.clone(),
+        });
+    }
+    slots
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+    use usrdeck_core::model::{Look, Widget};
+    use usrdeck_device::Simulated;
+
+    use super::*;
+
+    #[test]
+    fn leaves_out_what_has_no_place() {
+        let item = |id: &str| Item {
+            id: id.into(),
+            action: "test/a".into(),
+            settings: Value::Null,
+            look: Look::default(),
+        };
+        let widget = |id: &str, x, dials| Widget {
+            x,
+            width: 200,
+            dials,
+            item: item(id),
+        };
+        let page = Page {
+            keys: [(7, item("key")), (8, item("no-such-key"))].into(),
+            dials: [(0, item("hidden")), (1, item("dial"))].into(),
+            strip: vec![widget("wide", 0, vec![0]), widget("outside", 800, vec![])],
+            ..Page::default()
+        };
+        let ids = |deck: &DeckInfo| -> Vec<String> {
+            let slots = of(&page, deck);
+            slots.into_iter().map(|slot| slot.item.id).collect()
+        };
+        let mut deck = Simulated::info();
+        assert_eq!(ids(&deck), ["key", "dial", "wide"]);
+        (deck.strip, deck.dials) = (None, 0);
+        assert_eq!(ids(&deck), ["key"]);
+    }
+}

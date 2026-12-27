@@ -6340,6 +6340,7 @@ dependencies = [
  "ttf-parser",
  "ureq",
  "usrdeck-core",
+ "usrdeck-render",
  "xkbcommon 0.9.0",
  "zbus 6.9.0",
 ]

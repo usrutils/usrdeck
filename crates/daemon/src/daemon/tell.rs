@@ -1,0 +1,59 @@
+// SPDX-FileCopyrightText: 2026 Arne K.
+// SPDX-License-Identifier: EUPL-1.2
+
+//! What programs on the socket are told.
+
+use super::*;
+
+impl Daemon {
+    pub(super) fn status(&self) -> Status {
+        Status {
+            version: env!("CARGO_PKG_VERSION").into(),
+            deck: self.deck.clone(),
+            problem: self.problem.clone(),
+            profile: self.state.profile.clone(),
+            page: self.page().map(|page| page.id.clone()).unwrap_or_default(),
+            brightness: self.state.brightness,
+        }
+    }
+
+    pub(super) fn actions(&self) -> Vec<ActionInfo> {
+        let lists = self
+            .workers
+            .iter()
+            .filter_map(|worker| worker.actions.as_ref());
+        lists.flatten().cloned().collect()
+    }
+
+    pub(super) fn is_watched(&self) -> bool {
+        self.connections
+            .values()
+            .any(|connection| connection.is_subscribed)
+    }
+
+    pub(super) fn tell(&self, event: &Told) {
+        if !self.is_watched() {
+            return;
+        }
+        let message = Message::Event(event.clone());
+        for connection in self.connections.values() {
+            if connection.is_subscribed {
+                connection.output.send(&message);
+            }
+        }
+    }
+
+    pub(super) fn tell_status(&self) {
+        self.tell(&Told::Status(self.status()));
+    }
+
+    pub(super) fn tell_actions(&self) {
+        self.tell(&Told::Actions(self.actions()));
+    }
+
+    pub(super) fn tell_profile(&self, id: &str) {
+        if let Some(profile) = self.store.get(id) {
+            self.tell(&Told::Profile(profile.clone()));
+        }
+    }
+}
