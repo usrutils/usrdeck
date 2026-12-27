@@ -12,7 +12,7 @@ Everything has a place in the window. The files are plain text, so you can also 
 | File | What is in it | Format | If you delete it |
 |---|---|---|---|
 | `profiles/*.json` | Your profiles, one file each | 2 | The profile is gone |
-| `daemon.json` | Settings of the daemon, such as the accent color, units and the tray icon | 1 | The settings are the usual ones again |
+| `daemon.json` | Settings of the daemon, such as the accent color, units and the tray icon | 2 | The settings are the usual ones again |
 | `editor.toml` | Settings of the window | 1 | The same |
 | `plugins.json` | Which plugins that come with usrdeck you removed, and their settings | 1 | You have to set these plugins up again |
 | `plugins/*.json` | What plugins made for other apps keep for themselves. Only you can read it, because there can be passwords in it | 1 | You have to set the plugin up again |

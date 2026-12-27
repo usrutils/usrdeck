@@ -89,6 +89,16 @@ Under Advanced, each digit can have an animation of its own, for example Flip fo
 
 A change takes a third of a second. Between the changes the clock draws nothing. With the seconds and an animation it draws about ten more pictures each second, so without the seconds it is lighter.
 
+## Announce the time { #time-signal }
+
+usrdeck can show the time over the whole deck shortly before an hour, as on television. Choose **Announce the time** in the settings under Deck: every hour, every half hour or every quarter. At first it is off.
+
+Seven seconds before, the touch strip gets dark and shows the time. At the hour the digits change, and two seconds later everything is as before. A deck without a strip shows it on the key at the top right.
+
+Keys, dials and the strip work as usual meanwhile. The announcement is left out while a menu, the bar of a timer or a flash covers the deck, and while the brightness is 0. It goes by the clock of your computer, also when the clocks change. If the computer wakes up in the last seconds before the hour, there is no announcement.
+
+The time looks as your system writes it, in the accent color and the font of the deck. The digits can change like those of the [clock](#animation). **Show it now** plays it once, and so does `usrdeckctl show-time`.
+
 ## Title and icon
 
 A title in the inspector takes the place of the date, for example the name of a city. Styles without a date show it below. An icon is dim behind the digits.

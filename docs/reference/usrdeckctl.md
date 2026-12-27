@@ -152,6 +152,7 @@ usrdeckctl item add strip0 spotify/now --slideshow Home --slide 2
 |---|---|
 | `settings list` | [All settings](settings.md) of the daemon with their values |
 | `settings get NAME`, `settings set NAME VALUE`, `settings reset NAME` | |
+| `show-time` | [Announce the time](../guide/clock.md#time-signal) now, to see how it looks |
 | `statistics show [YEAR]` | How the deck was used |
 | `statistics delete` | Delete the statistics of all years |
 | `watch` | Print what happens until ++ctrl+c++ |
@@ -163,6 +164,7 @@ usrdeckctl item add strip0 spotify/now --slideshow Home --slide 2
 usrdeckctl settings set units.temperature celsius
 usrdeckctl settings set slow_when_busy on
 usrdeckctl settings set slow_rate 10
+usrdeckctl settings set time_signal quarter
 ```
 
 ### Plugins and code
