@@ -1,1 +1,88 @@
-# usrdeck
+<!--
+SPDX-FileCopyrightText: 2026 Arne K.
+SPDX-License-Identifier: EUPL-1.2
+-->
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/usrdeck-lockup-on-dark.svg">
+    <img alt="usrdeck" src="assets/logo/usrdeck-lockup-on-light.svg" width="370">
+  </picture>
+</p>
+
+<p align="center">Editor and daemon for the Stream Deck + on Linux.</p>
+
+<p align="center">
+  <a href="https://deck.usrutils.org">Website</a> ·
+  <a href="https://github.com/usrutils/usrdeck/releases">Downloads</a> ·
+  <a href="https://deck.usrutils.org/guide/first-steps/">First steps</a> ·
+  <a href="https://deck.usrutils.org/customize/plugins/">Plugins</a>
+</p>
+
+usrdeck treats the touch strip as one screen. A widget can be anywhere on it, as wide as you like, and linked to one dial or several. A small daemon runs the deck in the background, and the window is only there when you want to change something.
+
+## Install
+
+```sh
+curl -fsSL https://github.com/usrutils/usrdeck/raw/main/packaging/install.sh | sh
+```
+
+**Or download a file** from the [newest release](https://github.com/usrutils/usrdeck/releases): `.deb` for Debian and Ubuntu, `.rpm` for Fedora, `.tar.gz` for the rest. On Arch it is `usrdeck-bin` in the AUR.
+
+Your user needs the right to open the deck. The packages take care of that, and the script prints the two commands for it. [More about installing](https://deck.usrutils.org/guide/install/)
+
+usrdeck is made for the Stream Deck + and tested with it. Other Stream Deck models should work too, but nobody has tried them yet.
+
+## What it does
+
+- **Touch strip:** widgets of any width at any place, with their dials
+- **Actions:** clocks, timers, shortcuts, text, commands, volume, system monitor, pages and profiles
+- **Icons:** 17 families in one search, and your own SVG and PNG files
+- **Plugins:** programs in any language that read and write lines of JSON
+- **HTML widgets:** pages in HTML, CSS and JavaScript, on a key or the strip
+- **Plugins made for the Stream Deck app:** many of them work. Protected ones from Elgato's Marketplace do not
+- **Import and export:** OpenDeck, mandoDeck and `.streamDeckProfile`
+- **Scripts:** `usrdeckctl` switches profiles, presses keys and prints JSON
+- **No telemetry:** no account, no check for updates, no ads
+
+## Documentation
+
+| | |
+|---|---|
+| [First steps](https://deck.usrutils.org/guide/first-steps/) | The window and the most important keys |
+| [Touch strip and dials](https://deck.usrutils.org/guide/touch-strip/) | Place widgets and link dials |
+| [Import and export](https://deck.usrutils.org/guide/import-and-export/) | Profiles from other programs |
+| [Icon packs](https://deck.usrutils.org/customize/icon-packs/) | What is included, and how to add your own |
+| [Native plugins](https://deck.usrutils.org/customize/plugins/) and [HTML widgets](https://deck.usrutils.org/customize/html-widgets/) | Write your own |
+| [Elgato-format plugins](https://deck.usrutils.org/customize/elgato-plugins/) | What works and what does not |
+| [usrdeckctl](https://deck.usrutils.org/reference/usrdeckctl/) | The command line |
+| [Settings and files](https://deck.usrutils.org/reference/settings/) | What usrdeck writes, and where |
+| [Versions](https://deck.usrutils.org/versions/) | Why it is called `1-r` |
+
+## Build it yourself
+
+You need the current stable [Rust](https://rustup.rs), the [system packages for GPUI](https://gpui.rs/get-started), and the development files of WebKitGTK for GTK 4, libudev and libxkbcommon.
+
+```sh
+git clone https://github.com/usrutils/usrdeck
+cd usrdeck
+tools/install-linux.sh
+```
+
+usrdeck is written in [Rust](https://www.rust-lang.org) with [GPUI](https://gpui.rs), the UI framework from the makers of the Zed editor. [Build and contribute](https://deck.usrutils.org/project/contributing/) shows how to try it without a deck.
+
+Contributions need a sign-off (`git commit -s`) under the [Developer Certificate of Origin](DCO.md).
+
+## Trademarks
+
+usrdeck is an independent project. It is not made, approved or supported by Elgato or Corsair.
+
+Elgato and Stream Deck are trademarks of their owners. The names are used here only to say what usrdeck works with. usrdeck contains no code, artwork or software from Elgato. Plugins come from their authors, under their own licenses.
+
+## License
+
+usrdeck is licensed under the [European Union Public Licence v1.2](LICENSE) (EUPL-1.2), also available [in German](LICENSE.de). The documentation is under [CC BY-NC 4.0](LICENSES/CC-BY-NC-4.0.txt).
+
+The usrdeck name and the logo files are **not** covered by the EUPL: all rights reserved, see [LicenseRef-usrdeck-Brand](LICENSES/LicenseRef-usrdeck-Brand.txt). Forks must use their own name and logo. The icon packs and the fonts Hack and DejaVu Sans keep their own licenses, listed in [REUSE.toml](REUSE.toml).
+
+usrdeck is part of [usrutils](https://github.com/usrutils).

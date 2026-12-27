@@ -1,0 +1,55 @@
+<!--
+SPDX-FileCopyrightText: 2026 Arne K.
+SPDX-License-Identifier: CC-BY-NC-4.0
+-->
+
+# Settings and files
+
+Everything has a place in the window. The files are plain text, so you can also copy or edit them.
+
+| Place | What is in it |
+|---|---|
+| `~/.config/usrutils/usrdeck/profiles/` | Your profiles, one JSON file each |
+| `~/.config/usrutils/usrdeck/editor.toml` | Settings of the window |
+| `~/.local/share/usrutils/usrdeck/plugins/` | Plugins and HTML widgets |
+| `~/.local/share/usrutils/usrdeck/icons/` | Your [icon packs](../customize/icon-packs.md) |
+| `~/.local/share/usrutils/usrdeck/pictures/` | Pictures from imported profiles |
+| `~/.local/state/usrutils/usrdeck/daemon.json` | The open profile and pages, and the brightness |
+| `~/.local/state/usrutils/usrdeck/logs/` | One log for each plugin |
+
+If you have set `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `XDG_STATE_HOME`, usrdeck uses those.
+
+To move to another computer, copy the folder in `~/.config` and the one in `~/.local/share`. `usrdeckd` reads profiles when it starts, so stop it before you edit them: `usrdeckctl quit`. A file that it cannot read is renamed and kept, and never deleted.
+
+## editor.toml
+
+```toml
+theme = "system"
+accent = "#4caf6d"
+select-on-press = false
+```
+
+| Key | |
+|---|---|
+| `theme` | `"system"`, `"light"` or `"dark"` |
+| `accent` | A color. Without it the window uses the green of usrdeck |
+| `select-on-press` | A press on the deck selects that key in the window |
+
+## The daemon
+
+`usrdeckd` writes its messages to standard error. When systemd runs it, read them with:
+
+```sh
+journalctl --user -u usrdeckd
+```
+
+| Option | |
+|---|---|
+| `--check-deck` | Shows a test picture for 20 seconds and prints what you press. Stop the running daemon first |
+| `--simulate` | Uses a deck in memory instead of a real one |
+
+`USRDECK_HOME` puts all files and the socket into one folder. That is handy for trying something without touching your own profiles.
+
+## Privacy
+
+usrdeck has no account and no telemetry, and it does not look for updates. Plugins are programs of their own and can use the network. HTML widgets can only reach the servers that their `widget.toml` names.

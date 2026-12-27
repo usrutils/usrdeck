@@ -1,0 +1,65 @@
+<!--
+SPDX-FileCopyrightText: 2026 Arne K.
+SPDX-License-Identifier: CC-BY-NC-4.0
+-->
+
+# First steps
+
+The window shows your deck: the keys, the touch strip below them, and the dials. What you change here is on the deck at once.
+
+## Put something on a key
+
+1. Find an action in the list on the right. The field above the list searches it.
+2. Drag it onto a key, a dial or the touch strip.
+3. Click the key. Its settings are below the deck.
+
+You can also select an empty key and press ++enter++ to search for an action. The list only offers what fits the selected place.
+
+## Change how it looks
+
+Every key has the same four settings, whatever action is on it:
+
+| Setting | |
+|---|---|
+| Title | A text of your own. The button next to it hides the title |
+| Icon | From the [icon packs](../customize/icon-packs.md), or a picture from a file |
+| Color | Of the icon and the text |
+| Background | |
+
+You can drop a PNG, JPEG, WebP or SVG file from your file manager onto a key that has an action. It becomes the icon.
+
+## Actions that come with usrdeck
+
+| Group | Actions |
+|---|---|
+| Time | [Clock](clock.md), timer, stopwatch |
+| System | Run a command, open a file or address, several actions, system monitor |
+| Keyboard | Shortcut, text, media key |
+| Deck | Page, profile, brightness |
+| Sound | Volume of a device, volume of an app |
+
+**Shortcut** holds the keys for as long as you hold the key of the deck. On a dial it can press one shortcut for each direction.
+
+**Run a command** hands its line to `sh`. With "Show the result" the key shows whether the command worked.
+
+**Several actions** does up to eight steps, one after the other, with waits between them if you like.
+
+**Text** is saved as plain text in the profile, so do not use it for passwords.
+
+Shortcut, text and media key type through a virtual keyboard of the Linux kernel. That works the same on Wayland and X11, but your user has to be allowed to open `/dev/uinput`. If not, the key says so when you press it.
+
+## Keys of the window
+
+| Keys | |
+|---|---|
+| ++ctrl+k++ | Search actions, pages and profiles |
+| ++ctrl+f++ or ++enter++ | Find an action for the selected place |
+| ++ctrl+z++, ++ctrl+shift+z++ | Undo, redo |
+| ++ctrl+c++, ++ctrl+x++, ++ctrl+v++ | Copy, cut, paste |
+| ++ctrl+d++ | Duplicate |
+| ++delete++ | Delete |
+| ++ctrl++ while dragging | Copy instead of move |
+| ++alt++ and arrows | Move what is selected |
+| ++ctrl+t++, ++ctrl+tab++ | New page, next page |
+
+**Settings > Shortcuts** has the whole list.
