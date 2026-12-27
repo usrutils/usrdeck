@@ -6,6 +6,7 @@
 
 mod cache;
 mod canvas;
+pub mod effects;
 mod fonts;
 mod icons;
 mod look;

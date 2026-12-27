@@ -9,6 +9,7 @@ pub mod block;
 pub mod crash;
 pub mod deck;
 pub mod draw;
+pub mod effect;
 pub mod file;
 pub mod folder;
 pub mod grant;
