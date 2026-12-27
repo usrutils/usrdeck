@@ -172,6 +172,7 @@ pub fn settings(cli: &Cli, client: &mut Client, command: &SettingsCommand) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use usrdeck_core::effect::Effect;
 
     #[test]
     fn values_are_checked() {
@@ -195,6 +196,9 @@ mod tests {
         assert!(set("slow_rate", "0").is_err());
         let changed = set("time_signal", "quarter").unwrap();
         assert_eq!(changed.time_signal.minutes(), Some(15));
+        let changed = set("dial-effect", "glow").unwrap();
+        assert_eq!(changed.dial_effect, Effect::Glow);
+        assert!(set("effect_color", "red").is_err());
         let error = set("time-signal", "often").unwrap_err();
         assert!(error.contains("half-hour"), "{error}");
         let decks = set("decks.AB1.font", "Inter").unwrap().decks;

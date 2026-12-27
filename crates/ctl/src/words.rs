@@ -377,6 +377,10 @@ fn about(item: &Item, actions: &[ActionInfo], lines: &mut Vec<String>) {
             lines.push(format!("{name:<10}  {}", value.replace('\n', "\\n")));
         }
     }
+    if let Some(effect) = look.effect {
+        let effect = serde_json::to_value(effect).unwrap_or_default();
+        lines.push(format!("Effect      {}", plain(&effect)));
+    }
     if look.hide_title {
         lines.push("Title       hidden".into());
     }

@@ -14,13 +14,14 @@ use crate::cli::{New, Pair};
 use crate::spot::new_id;
 
 /// The names for `item look`.
-pub const LOOKS: [&str; 7] = [
+pub const LOOKS: [&str; 8] = [
     "title",
     "icon",
     "color",
     "background",
     "accent",
     "font",
+    "effect",
     "hide-title",
 ];
 
@@ -252,6 +253,7 @@ pub fn change_look(look: &mut Look, pairs: &[Pair], reset: &[String]) -> Result<
             "background" => look.background = None,
             "accent" => look.accent = None,
             "font" => look.font = None,
+            "effect" => look.effect = None,
             "hide-title" => look.hide_title = false,
             _ => return Err(no_look(name)),
         }
@@ -268,6 +270,11 @@ pub fn change_look(look: &mut Look, pairs: &[Pair], reset: &[String]) -> Result<
             "background" => look.background = color()?,
             "accent" => look.accent = color()?,
             "font" => look.font = Some(text.clone()),
+            "effect" => {
+                let effect = serde_json::from_value(text.as_str().into());
+                // serde lists the effects.
+                look.effect = Some(effect.map_err(|error| format!("{name}: {error}"))?);
+            }
             "hide-title" => {
                 let value = switch(text);
                 look.hide_title =
