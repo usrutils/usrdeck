@@ -27,8 +27,8 @@ use crate::worker::{Out, number, spawn, switch, text};
 const LONG: Duration = Duration::from_millis(600);
 /// How long the strip says that the timer has started.
 const SUCCESS: Duration = Duration::from_secs(3);
-/// Between two pictures of its countdown.
-const FRAME: Duration = Duration::from_millis(40);
+/// It goes away softly, and that takes this long. A very short timer calls only after it.
+const GOES: Duration = Duration::from_millis(500);
 /// The daemon ends the flashing after a minute. This is a little less.
 const FLASH: Duration = Duration::from_secs(59);
 
@@ -327,12 +327,9 @@ impl Timer {
             return;
         };
         let mut pen = Pen::new(width, height).dressed(self.dress.clone());
-        if let Some(ends) = panel.ends {
-            // Rounded as on the timer itself.
-            let time = duration(self.left(cx.now).as_secs_f64().ceil() as u64);
-            let left = ends.saturating_sub(cx.now.boot).as_secs_f32();
-            let text = format!("Started: {time}");
-            slider::success(&mut pen, &text, left, SUCCESS.as_secs_f32());
+        if panel.ends.is_some() {
+            let time = duration(self.whole.as_secs());
+            slider::success(&mut pen, &format!("Started: {time}"));
         } else if let Some(digits) = &panel.digits {
             digits.draw(&mut pen, panel.grid);
         } else {
@@ -359,7 +356,8 @@ impl Timer {
                     end: cx.now.boot + self.whole,
                 };
                 if let Some(panel) = &mut self.panel {
-                    panel.ends = Some(cx.now.boot + SUCCESS);
+                    let stays = SUCCESS.min(self.whole.saturating_sub(GOES));
+                    panel.ends = Some(cx.now.boot + stays);
                     if panel.digits.take().is_some() {
                         tell(cx, PanelChange::Keys { keys: None });
                     }
@@ -564,10 +562,9 @@ impl Action for Timer {
     }
 
     fn tick(&mut self, cx: &Context) {
-        match self.panel.and_then(|panel| panel.ends) {
-            Some(ends) if ends <= cx.now.boot => self.close(cx),
-            Some(_) => self.draw_panel(cx),
-            None => {}
+        let ends = self.panel.and_then(|panel| panel.ends);
+        if ends.is_some_and(|ends| ends <= cx.now.boot) {
+            self.close(cx);
         }
         if let Some(panel) = &mut self.panel
             && let Some(digits) = &mut panel.digits
@@ -612,10 +609,9 @@ impl Action for Timer {
             _ => None,
         };
         let ends = self.panel.and_then(|panel| panel.ends);
-        let picture = ends.map(|ends| ends.min(now.boot + FRAME));
         let digits = self.panel.and_then(|panel| panel.digits);
         let repeat = digits.and_then(|digits| digits.next());
-        earliest(now, [change, self.press.next(), picture, repeat])
+        earliest(now, [change, self.press.next(), ends, repeat])
     }
 
     fn stays(&self) -> bool {
@@ -1003,7 +999,7 @@ mod tests {
                 link: None,
                 sound: None,
             };
-            self.timer.tick(&cx);
+            self.timer.draw_panel(&cx);
             let sent = self.inbox.try_iter().map(|(_, message)| message);
             sent.filter_map(|message| match message {
                 FromProvider::Panel {
@@ -1188,11 +1184,9 @@ mod tests {
         assert_eq!(stage.timer.state, State::Ready);
         assert_eq!(stage.panel(2.0, tap(780)), ["started"]);
         assert_eq!(stage.timer.left(at(12.0)).as_secs(), 890);
-        // It counts down for three seconds, with pictures only until then.
-        assert_eq!(stage.timer.next(at(2.0), false), Some(at(2.04).wall));
-        assert_eq!(stage.tick(3.5), ["started"]);
-        assert_eq!(stage.timer.next(at(4.99), false), Some(at(5.0).wall));
-        assert_eq!(stage.tick(4.99), ["started"]);
+        // One picture stays for three seconds.
+        assert_eq!(stage.timer.next(at(2.0), false), Some(at(5.0).wall));
+        assert!(stage.tick(4.99).is_empty());
         assert_eq!(stage.tick(5.0), ["close"]);
         assert!(stage.panel(5.0, PanelEvent::Closed).is_empty());
         assert!(stage.tick(5.04).is_empty());
@@ -1264,7 +1258,24 @@ mod tests {
     }
 
     #[test]
-    fn a_touch_during_the_countdown_only_closes_it() {
+    fn a_short_timer_calls_after_the_strip_is_free() {
+        for (seconds, closes) in [(1, 0.5), (2, 1.5), (3, 2.5), (4, 3.0)] {
+            let mut stage = Stage::new("set");
+            stage.timer.settings(&json!({
+                "press": "set", "minutes": 0, "seconds": seconds, "flash": true, "notify": false,
+            }));
+            stage.open();
+            let press = PanelEvent::Press { dial: 0 };
+            assert_eq!(stage.panel(0.0, press), ["started"]);
+            assert_eq!(stage.timer.whole.as_secs(), seconds);
+            assert!(stage.tick(closes - 0.01).is_empty());
+            assert_eq!(stage.tick(closes), ["close"]);
+            assert_eq!(stage.tick(seconds as f64), ["flash true"]);
+        }
+    }
+
+    #[test]
+    fn a_touch_of_the_success_only_closes_it() {
         let turn = PanelEvent::Turn {
             dial: 0,
             steps: 1,
@@ -1291,30 +1302,24 @@ mod tests {
     }
 
     #[test]
-    fn the_countdown_fits_in_every_width() {
-        for width in [400, 800, 1200] {
-            let mut stage = Stage::new("set");
-            stage.open();
-            stage.panel(0.0, tap(780));
-            if let Some(panel) = &mut stage.timer.panel {
-                panel.size = Some((width, 100));
-            }
-            for (count, seconds) in [0.04, 0.9, 1.6, 2.8].into_iter().enumerate() {
-                let drawings = stage.drawings(seconds);
+    fn the_success_fits_in_every_width() {
+        for (name, seconds) in [("short", 5), ("long", 86_399)] {
+            for width in [400, 800, 1200] {
+                let mut stage = Stage::new("set");
+                stage.open();
+                stage.panel(0.0, tap(780));
+                stage.timer.whole = Duration::from_secs(seconds);
+                if let Some(panel) = &mut stage.timer.panel {
+                    panel.size = Some((width, 100));
+                }
+                let drawings = stage.drawings(0.5);
                 let [drawing] = drawings.as_slice() else {
                     panic!("{drawings:?}");
                 };
                 check(drawing, width, 100);
-                save(drawing, &format!("set-started-{count}"), width, 100);
+                save(drawing, &format!("set-started-{name}"), width, 100);
                 let text = format!("{drawing:?}");
-                assert!(
-                    text.contains(["5:00", "5:00", "4:59", "4:58"][count]),
-                    "{text}"
-                );
-                assert!(
-                    text.contains(["\"3\"", "\"3\"", "\"2\"", "\"1\""][count]),
-                    "{text}"
-                );
+                assert!(text.contains(&duration(seconds)), "{text}");
             }
         }
     }

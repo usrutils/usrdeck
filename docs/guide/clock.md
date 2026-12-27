@@ -135,6 +135,6 @@ With **A press** set to "Set the time on the touch strip", you choose the time e
 
 The four digits are minutes and seconds, or hours and minutes. The button between them switches. Seconds that do not show in hours and minutes still count, and stand next to the digits. From one hour there is no way back to minutes and seconds. "Edit" needs a deck with at least four columns and two rows of keys.
 
-After 15 seconds without a touch the bar closes and nothing changes. After "Done" the strip shows the running time for three seconds, and a touch, a dial or the key closes that early.
+After 15 seconds without a touch the bar closes and nothing changes. After "Done" the strip shows "Started" with the time you set, and fades back to your widgets after three seconds. A touch, a dial or the key closes that early, and with a timer of a few seconds it goes away before the time is up.
 
 While the timer runs, a press pauses it as usual. To set a new time, hold the timer to reset it and press again. On a deck without a touch strip, a press starts and pauses.

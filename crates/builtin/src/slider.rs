@@ -201,9 +201,8 @@ impl Slider<'_> {
     }
 }
 
-/// The last picture, after "Done". `left` is how long it stays, of `whole`, both in seconds. A
-/// ring around the number shows the same.
-pub fn success(pen: &mut Pen, text: &str, left: f32, whole: f32) {
+/// The last picture, after "Done".
+pub fn success(pen: &mut Pen, text: &str) {
     pen.drawing.has_look = true;
     let color = pen.dress.tone(ACCENT);
     let (side, gap) = if pen.width < 600.0 {
@@ -211,26 +210,15 @@ pub fn success(pen: &mut Pen, text: &str, left: f32, whole: f32) {
     } else {
         (64.0, 24.0)
     };
-    let most = pen.width - 2.0 * (side + gap) - 24.0;
-    // As wide as digits get, so nothing moves while the time in the text runs.
-    let widest: String = text
-        .chars()
-        .map(|letter| if letter.is_ascii_digit() { '0' } else { letter })
-        .collect();
-    let letters = f32::min(44.0, most / measure(&widest, 1.0, true));
-    let width = measure(&widest, letters, true) + 4.0;
-    let x = (pen.width - width) / 2.0 - gap - side;
+    let most = pen.width - side - gap - 24.0;
+    let letters = f32::min(44.0, most / measure(text, 1.0, true));
+    let width = measure(text, letters, true) + 4.0;
+    let x = (pen.width - side - gap - width) / 2.0;
     let round = area(x, (pen.height - side) / 2.0, side, side);
     pen.fill(round, &color, side / 2.0);
     pen.icon(inside(round, 0.6), "check", ON_COLOR);
     let line = area(x + side + gap, 0.0, width, pen.height);
     pen.text(line, text, size(letters).bold());
-    let ring = area(line.x + width + gap, round.y, side, side);
-    pen.pie(ring, left / whole, &color);
-    let hole = inside(ring, 0.8);
-    pen.fill(hole, "#000000", hole.width / 2.0);
-    let number = format!("{}", left.ceil().clamp(1.0, whole));
-    pen.text(ring, &number, size(side * 0.46).bold().center());
 }
 
 /// For what stands on the accent color.
@@ -282,7 +270,7 @@ mod tests {
     fn the_end_fits_too() {
         for width in [400, 800, 1200] {
             let mut pen = Pen::new(width, 100);
-            success(&mut pen, "Started: 24:00:00", 1.4, 3.0);
+            success(&mut pen, "Started: 24:00:00");
             let drawing = pen.finish();
             crate::pen::tests::check(&drawing, width, 100);
             crate::pen::tests::save(&drawing, "set-success", width, 100);
