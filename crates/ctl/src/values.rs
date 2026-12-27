@@ -98,6 +98,9 @@ pub fn plain(value: &Value) -> String {
     }
 }
 
+/// More are too much for one line, as with time zones.
+const MOST_OPTIONS: usize = 20;
+
 /// What a field takes, in words.
 pub fn allowed(field: &Field) -> String {
     match &field.kind {
@@ -107,8 +110,20 @@ pub fn allowed(field: &Field) -> String {
         }
         FieldKind::Switch => "on or off".into(),
         FieldKind::Choice { options } => {
-            let options = options.iter().map(|option| plain(&option.value));
-            options.collect::<Vec<_>>().join(", ")
+            let shown = options.iter().take(MOST_OPTIONS).map(|option| {
+                let value = plain(&option.value);
+                if value.is_empty() {
+                    r#""""#.into()
+                } else {
+                    value
+                }
+            });
+            let mut text = shown.collect::<Vec<_>>().join(", ");
+            if options.len() > MOST_OPTIONS {
+                let more = options.len() - MOST_OPTIONS;
+                text += &format!(" and {more} more, see action show --json");
+            }
+            text
         }
         FieldKind::Color => "a color such as #3fd15f".into(),
         FieldKind::File { extensions } if extensions.is_empty() => "a file".into(),

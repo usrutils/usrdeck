@@ -407,6 +407,7 @@ pub enum ItemCommand {
     },
     /// Show one item with its settings, look, extra actions and menu
     Show {
+        /// Such as key3, dial2, strip200, background or an id
         #[arg(add = complete::places())]
         place: Spot,
         #[command(flatten)]
@@ -414,8 +415,10 @@ pub enum ItemCommand {
     },
     /// Put an action on a key, a dial or the touch strip, and print its id
     Add {
+        /// Such as key3, dial2, strip200, background or an id
         #[arg(add = complete::places())]
         place: Spot,
+        /// The id of an action, such as builtin/clock. `action list` lists them
         #[arg(add = complete::actions())]
         action: String,
         #[command(flatten)]
@@ -435,8 +438,10 @@ pub enum ItemCommand {
     },
     /// Move an item. Two items change places
     Move {
+        /// Such as key3, dial2, strip200, background or an id
         #[arg(add = complete::places())]
         from: Spot,
+        /// Such as key3, dial2 or strip200
         #[arg(add = complete::places())]
         to: Spot,
         #[command(flatten)]
@@ -446,8 +451,10 @@ pub enum ItemCommand {
     },
     /// Copy an item, and print the id of the copy
     Copy {
+        /// Such as key3, dial2, strip200, background or an id
         #[arg(add = complete::places())]
         from: Spot,
+        /// Such as key3, dial2 or strip200
         #[arg(add = complete::places())]
         to: Spot,
         /// Take away what is there
@@ -460,6 +467,7 @@ pub enum ItemCommand {
     },
     /// Take items off the deck
     Remove {
+        /// Such as key3, dial2, strip200, background or an id
         #[arg(required = true, add = complete::places())]
         places: Vec<Spot>,
         #[command(flatten)]
@@ -467,6 +475,7 @@ pub enum ItemCommand {
     },
     /// Change settings, such as step=5. `action show` lists them
     Set {
+        /// Such as key3, dial2, strip200, background or an id
         #[arg(add = complete::places())]
         place: Spot,
         #[arg(value_name = "NAME=VALUE", value_parser = pair, add = complete::fields())]
@@ -485,6 +494,7 @@ pub enum ItemCommand {
     /// The names are title, icon, color, background, accent, font and hide-title. An icon is
     /// pack:name, such as ph-bold:play, or a picture file. Colors are #rrggbb.
     Look {
+        /// Such as key3, dial2, strip200, background or an id
         #[arg(add = complete::places())]
         place: Spot,
         #[arg(value_name = "NAME=VALUE", value_parser = pair, add = complete::looks())]
@@ -497,6 +507,7 @@ pub enum ItemCommand {
     },
     /// Change the left edge, the width and the dials of a widget
     Resize {
+        /// Such as key3, dial2, strip200, background or an id
         #[arg(add = complete::places())]
         place: Spot,
         /// Left edge
@@ -525,9 +536,11 @@ pub enum ExtraCommand {
     /// It replaces what the item itself does with this gesture. Several actions for one gesture
     /// all run. Change them later with `item set` and the id.
     Add {
+        /// Such as key3, dial2, strip200, background or an id
         #[arg(add = complete::places())]
         place: Spot,
         gesture: Gesture,
+        /// The id of an action, such as builtin/clock. `action list` lists them
         #[arg(add = complete::actions())]
         action: String,
         #[command(flatten)]
@@ -552,9 +565,11 @@ pub enum MenuCommand {
     ///
     /// Give it an icon and a title with --look, or later with `item look` and the id.
     Set {
+        /// Such as key3, dial2, strip200, background or an id
         #[arg(add = complete::places())]
         place: Spot,
         side: Side,
+        /// The id of an action, such as builtin/clock. `action list` lists them
         #[arg(add = complete::actions())]
         action: String,
         #[command(flatten)]
@@ -564,6 +579,7 @@ pub enum MenuCommand {
     },
     /// Use the buttons that the action of the widget suggests
     Suggested {
+        /// Such as key3, dial2, strip200, background or an id
         #[arg(add = complete::places())]
         place: Spot,
         #[command(flatten)]
@@ -571,6 +587,7 @@ pub enum MenuCommand {
     },
     /// Remove one button, or the whole menu
     Remove {
+        /// Such as key3, dial2, strip200, background or an id
         #[arg(add = complete::places())]
         place: Spot,
         side: Option<Side>,
@@ -590,6 +607,7 @@ pub enum ActionCommand {
     },
     /// Show the settings of an action and their values
     Show {
+        /// The id of an action, such as builtin/clock. `action list` lists them
         #[arg(add = complete::actions())]
         action: String,
     },
@@ -624,6 +642,7 @@ pub enum SlideshowCommand {
     },
     /// Show what is on the slides
     Show {
+        /// Its name or id
         #[arg(add = complete::slideshows())]
         slideshow: String,
         #[command(flatten)]
@@ -642,6 +661,7 @@ pub enum SlideshowCommand {
     },
     /// Change a slideshow
     Set {
+        /// Its name or id
         #[arg(add = complete::slideshows())]
         slideshow: String,
         #[arg(long)]
@@ -653,6 +673,7 @@ pub enum SlideshowCommand {
     },
     /// Delete a slideshow with its slides
     Delete {
+        /// Its name or id
         #[arg(add = complete::slideshows())]
         slideshow: String,
         /// Leave what is on this slide on the page
@@ -667,11 +688,13 @@ pub enum SlideshowCommand {
 pub enum SlideCommand {
     /// Show the next slide on the deck, of one slideshow or of all on the open page
     Next {
+        /// Its name or id
         #[arg(add = complete::slideshows())]
         slideshow: Option<String>,
     },
     /// Show the slide before this one
     Previous {
+        /// Its name or id
         #[arg(add = complete::slideshows())]
         slideshow: Option<String>,
     },
@@ -679,11 +702,13 @@ pub enum SlideCommand {
     Switch {
         #[arg(value_parser = clap::value_parser!(u32).range(1..))]
         slide: u32,
+        /// Its name or id
         #[arg(add = complete::slideshows())]
         slideshow: Option<String>,
     },
     /// Add a slide at the end
     New {
+        /// Its name or id
         #[arg(add = complete::slideshows())]
         slideshow: String,
         /// One picture over all places of the slideshow
@@ -694,6 +719,7 @@ pub enum SlideCommand {
     },
     /// Copy a slide. The copy comes after it
     Duplicate {
+        /// Its name or id
         #[arg(add = complete::slideshows())]
         slideshow: String,
         #[arg(value_parser = clap::value_parser!(u16).range(1..))]
@@ -703,6 +729,7 @@ pub enum SlideCommand {
     },
     /// Move a slide to another position
     Move {
+        /// Its name or id
         #[arg(add = complete::slideshows())]
         slideshow: String,
         #[arg(value_parser = clap::value_parser!(u16).range(1..))]
@@ -714,10 +741,12 @@ pub enum SlideCommand {
     },
     /// Set the picture of a slide. Without a file it is taken away
     Picture {
+        /// Its name or id
         #[arg(add = complete::slideshows())]
         slideshow: String,
         #[arg(value_parser = clap::value_parser!(u16).range(1..))]
         slide: u16,
+        /// A file, or a name from `picture list`
         #[arg(value_hint = ValueHint::FilePath)]
         picture: Option<PathBuf>,
         #[command(flatten)]
@@ -725,6 +754,7 @@ pub enum SlideCommand {
     },
     /// Delete a slide. The last one stays
     Delete {
+        /// Its name or id
         #[arg(add = complete::slideshows())]
         slideshow: String,
         #[arg(value_parser = clap::value_parser!(u16).range(1..))]
@@ -775,6 +805,7 @@ pub enum PluginCommand {
     Reload,
     /// Open the settings page that a plugin has for an item
     Settings {
+        /// Such as key3, dial2, strip200, background or an id
         #[arg(add = complete::places())]
         place: Spot,
         #[command(flatten)]

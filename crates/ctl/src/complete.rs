@@ -38,6 +38,16 @@ pub fn answer() {
 
 /// The script for a shell. It only starts this program, so it never gets old.
 pub fn script(shell: &str) -> Result<(), Problem> {
+    // The ones of clap do not know that bash splits words at `=`, and add a space after it in zsh.
+    let own = match shell {
+        "bash" => include_str!("complete.bash"),
+        "zsh" => include_str!("complete.zsh"),
+        _ => "",
+    };
+    if !own.is_empty() {
+        let written = io::stdout().write_all(own.as_bytes());
+        return written.map_err(|_| Problem::Closed);
+    }
     let shells = Shells::builtins();
     let Some(shell) = shells.completer(shell) else {
         return Err(format!("there are no completions for {shell}").into());
@@ -190,7 +200,8 @@ pub fn fields() -> ArgValueCompleter {
                     value("off", "");
                 }
                 FieldKind::Choice { options } => {
-                    for option in options {
+                    let options = options.iter();
+                    for option in options.filter(|option| option.value != "") {
                         value(&plain(&option.value), &option.label);
                     }
                 }
