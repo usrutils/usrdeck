@@ -69,7 +69,7 @@ impl Store {
         Self { folder, config }
     }
 
-    /// Copies a picture from a file and returns its name. Takes up to a second for a large photo,
+    /// Copies a picture from a file and returns its name. Takes a second or two for a large photo,
     /// so not on the thread of a window.
     pub fn add_file(&self, path: &Path) -> Result<String, String> {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
