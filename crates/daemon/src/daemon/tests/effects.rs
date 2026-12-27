@@ -69,8 +69,8 @@ impl Still {
 fn a_key_lights_up_while_it_is_held() {
     let mut still = with(Effect::Glow);
     still.begin(0, Input::KeyDown { key: 0 });
-    // The next picture shows it already.
-    still.until(33, |still| still.on_key(0) > 50);
+    // The first picture shows it already.
+    still.until(0, |still| still.on_key(0) > 50);
     still.until(80, |still| still.on_key(0) > 200);
     assert_eq!(still.on_key(4), 0);
     // Then it rests, and costs nothing.

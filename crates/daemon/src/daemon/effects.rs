@@ -10,6 +10,9 @@ use super::*;
 
 /// More touches at once are no fingers.
 const MOST_TOUCHES: usize = 4;
+/// An effect begins as if the input came this much earlier. The picture that is drawn at once
+/// already shows some light then, and not only the next one.
+const AHEAD: Duration = Duration::from_millis(25);
 
 /// All of one deck. Empty while nobody uses it.
 #[derive(Default)]
@@ -105,6 +108,7 @@ impl Daemon {
         if self.is_covered(part) {
             return;
         }
+        let now = now.checked_sub(AHEAD).unwrap_or(now);
         match input {
             Input::KeyDown { key } if !self.desk.keys.contains_key(&key) => {
                 let item = self.desk.now.keys.get(&key).map(|item| item.id.clone());
