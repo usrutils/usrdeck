@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! A Stream Deck + in memory.
+//! A deck in memory, a Stream Deck + if nothing else is chosen.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
 
 use image::{RgbaImage, imageops};
 use usrdeck_core::ipc::Input;
@@ -13,11 +15,19 @@ use usrdeck_core::model::DeckInfo;
 use crate::{Deck, Listener, Signal, Source};
 
 /// Clones are the same deck, so a test can keep one and look at what arrived.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Simulated(Arc<Mutex<State>>);
 
-#[derive(Default)]
+impl Default for Simulated {
+    fn default() -> Self {
+        Self::new(info())
+    }
+}
+
 struct State {
+    info: DeckInfo,
+    /// How long a picture takes.
+    pause: Duration,
     is_unplugged: bool,
     problem: Option<String>,
     listener: Option<Listener>,
@@ -45,12 +55,38 @@ pub fn info() -> DeckInfo {
         rows: 2,
         key_size: 120,
         dials: 4,
+        touch_keys: 0,
         strip: Some((800, 100)),
         simulated: true,
     }
 }
 
+fn blank(info: &DeckInfo) -> RgbaImage {
+    let (width, height) = info.strip.unwrap_or_default();
+    RgbaImage::new(width, height)
+}
+
 impl Simulated {
+    pub fn new(info: DeckInfo) -> Self {
+        Self(Arc::new(Mutex::new(State {
+            strip: blank(&info),
+            info,
+            pause: Duration::ZERO,
+            is_unplugged: false,
+            problem: None,
+            listener: None,
+            changed: None,
+            keys: BTreeMap::new(),
+            brightness: 0,
+            sent: Vec::new(),
+        })))
+    }
+
+    /// Makes it as slow as a real one.
+    pub fn set_pause(&self, pause: Duration) {
+        self.state().pause = pause;
+    }
+
     pub fn info() -> DeckInfo {
         info()
     }
@@ -105,6 +141,10 @@ impl Simulated {
     }
 
     fn send(&self, sent: Sent) -> Result<MutexGuard<'_, State>, String> {
+        let pause = self.state().pause;
+        if !pause.is_zero() {
+            thread::sleep(pause);
+        }
         let mut state = self.state();
         if state.is_unplugged {
             return Err("the deck was unplugged".into());
@@ -129,11 +169,12 @@ impl Source for Simulated {
         }
         state.listener = Some(listener);
         state.keys.clear();
-        state.strip = RgbaImage::new(800, 100);
+        state.strip = blank(&state.info);
+        let info = state.info.clone();
         drop(state);
         Ok(Some(Box::new(SimulatedDeck {
             deck: self.clone(),
-            info: info(),
+            info,
         })))
     }
 
@@ -173,7 +214,7 @@ impl Deck for SimulatedDeck {
     fn reset(&mut self) -> Result<(), String> {
         let mut state = self.deck.send(Sent::Reset)?;
         state.keys.clear();
-        state.strip = RgbaImage::new(800, 100);
+        state.strip = blank(&state.info);
         Ok(())
     }
 }

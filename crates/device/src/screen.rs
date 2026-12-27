@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! Keeps a deck showing what it should. A picture that is replaced before its turn is never sent,
-//! and of the strip only the columns that changed are sent.
+//! Keeps a deck showing what it should. A round sends each key once, with the newest picture at that
+//! moment, and then the columns of the strip that changed. Pictures that were replaced before their
+//! turn are never sent.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -37,6 +38,9 @@ struct Wanted {
     strip: Option<Arc<RgbaImage>>,
     brightness: Option<u8>,
     has_changed: bool,
+    /// Pictures are on their way.
+    is_sending: bool,
+    is_connected: bool,
     is_lost: bool,
     /// A deck may have been plugged in.
     look: bool,
@@ -110,6 +114,13 @@ impl Screen {
         });
     }
 
+    /// Whether the deck did not get everything yet. An animation waits for it before its next
+    /// picture, so that a slow deck shows fewer pictures and not late ones.
+    pub fn is_busy(&self) -> bool {
+        let wanted = self.shared.wanted();
+        wanted.is_connected && (wanted.has_changed || wanted.is_sending)
+    }
+
     /// Sends what is left, resets the deck and lets it go.
     pub fn stop(&mut self) {
         self.shared.change(|wanted| wanted.stop = true);
@@ -149,7 +160,10 @@ impl Worker {
                 Ok(Some(deck)) => {
                     (self.report)(Event::Connected(deck.info().clone()));
                     told = None;
-                    if self.serve(deck) {
+                    self.shared.wanted().is_connected = true;
+                    let is_over = self.serve(deck);
+                    self.shared.wanted().is_connected = false;
+                    if is_over {
                         return;
                     }
                     was_lost = true;
@@ -204,11 +218,13 @@ impl Worker {
             wanted.has_changed = true;
         }
         loop {
-            let (keys, strip, brightness) = {
+            {
                 let is_idle =
                     |wanted: &mut Wanted| !wanted.has_changed && !wanted.is_lost && !wanted.stop;
-                let result = self.shared.wake.wait_while(self.shared.wanted(), is_idle);
-                let mut wanted = result.unwrap_or_else(PoisonError::into_inner);
+                let mut wanted = self.shared.wanted();
+                wanted.is_sending = false;
+                let result = self.shared.wake.wait_while(wanted, is_idle);
+                wanted = result.unwrap_or_else(PoisonError::into_inner);
                 if wanted.is_lost {
                     return wanted.stop;
                 }
@@ -218,40 +234,35 @@ impl Worker {
                     return true;
                 }
                 wanted.has_changed = false;
-                (wanted.keys.clone(), wanted.strip.clone(), wanted.brightness)
-            };
-            if let Err(error) = self.send(deck.as_mut(), &mut shown, keys, strip, brightness) {
+                wanted.is_sending = true;
+            }
+            if let Err(error) = self.send(deck.as_mut(), &mut shown) {
                 eprintln!("usrdeck: lost the deck: {error}");
                 return self.shared.wanted().stop;
             }
         }
     }
 
-    fn send(
-        &self,
-        deck: &mut dyn Deck,
-        shown: &mut Shown,
-        keys: BTreeMap<u8, Arc<RgbaImage>>,
-        strip: Option<Arc<RgbaImage>>,
-        brightness: Option<u8>,
-    ) -> Result<(), String> {
+    /// One round.
+    fn send(&self, deck: &mut dyn Deck, shown: &mut Shown) -> Result<(), String> {
+        let brightness = self.shared.wanted().brightness;
         if let Some(percent) = brightness.filter(|_| brightness != shown.brightness) {
             deck.set_brightness(percent)?;
             shown.brightness = brightness;
         }
         let info = deck.info();
         let (count, strip_size) = (info.columns * info.rows, info.strip);
-        for (key, picture) in keys {
-            if key >= count || shown.keys.get(&key).is_some_and(|old| same(old, &picture)) {
+        for key in 0..count {
+            let Some(picture) = self.shared.wanted().keys.get(&key).cloned() else {
                 continue;
-            }
-            // Between two pictures, so that newer ones are not kept waiting by all of these.
-            if self.is_outdated(key, &picture) {
+            };
+            if shown.keys.get(&key).is_some_and(|old| same(old, &picture)) {
                 continue;
             }
             deck.set_key(key, &picture)?;
             shown.keys.insert(key, picture);
         }
+        let strip = self.shared.wanted().strip.clone();
         if let Some(strip) = strip.filter(|strip| Some(strip.dimensions()) == strip_size) {
             for part in changes(shown.strip.as_deref(), &strip) {
                 let width = part.end - part.start;
@@ -262,15 +273,6 @@ impl Worker {
             shown.strip = Some(strip);
         }
         Ok(())
-    }
-
-    /// The next round sends the newer picture.
-    fn is_outdated(&self, key: u8, picture: &Arc<RgbaImage>) -> bool {
-        let wanted = self.shared.wanted();
-        wanted
-            .keys
-            .get(&key)
-            .is_some_and(|newest| !Arc::ptr_eq(newest, picture))
     }
 }
 
@@ -368,6 +370,27 @@ mod tests {
         let mut sent = deck.take_sent();
         sent.sort_by_key(|sent| matches!(sent, Sent::Key(_)));
         assert_eq!(sent, [Sent::Strip { x: 200, width: 8 }, Sent::Key(3)]);
+    }
+
+    #[test]
+    fn no_key_starves_while_all_of_them_move() {
+        let deck = Simulated::default();
+        deck.set_pause(Duration::from_millis(1));
+        let (screen, events) = start(&deck);
+        events.recv_timeout(PATIENCE).unwrap();
+        for value in 0..100 {
+            for key in 0..8 {
+                screen.set_key(key, picture(120, 120, value));
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        wait(|| !screen.is_busy());
+        let sent = deck.take_sent();
+        let count = |key| sent.iter().filter(|sent| **sent == Sent::Key(key)).count();
+        let counts: Vec<_> = (0..8).map(count).collect();
+        let (most, least) = (counts.iter().max().unwrap(), counts.iter().min().unwrap());
+        assert!(*least > 1 && most - least <= 1, "{counts:?}");
+        assert!((0..8).all(|key| deck.key(key).unwrap().get_pixel(0, 0)[0] == 99));
     }
 
     #[test]

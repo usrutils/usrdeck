@@ -129,6 +129,7 @@ fn info(kind: Kind, serial: &str) -> DeckInfo {
         // The pedal has no pictures, but the editor needs something to draw.
         key_size: if size == 0 { 72 } else { size },
         dials: kind.encoder_count(),
+        touch_keys: 0,
         strip: match kind {
             Kind::Plus => Some((800, 100)),
             Kind::PlusXl => Some((1200, 100)),
