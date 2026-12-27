@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! Keyboard shortcuts.
+//! Every command that has a shortcut. This one table feeds the bindings, the settings page, the
+//! menus and the docs. The keys inside of text fields and menus are fixed and not here.
 
-use gpui::{App, KeyBinding, actions};
+use gpui::{Action, actions};
 
 actions!(
     usrdeck,
@@ -45,78 +46,123 @@ actions!(
     ]
 );
 
-/// What the settings page lists.
-pub const HELP: &[(&str, &str)] = &[
-    ("Search actions, pages and profiles", "Ctrl+K"),
-    ("Find an action for the selected place", "Ctrl+F or Enter"),
-    ("Undo, redo", "Ctrl+Z, Ctrl+Shift+Z"),
-    ("Copy, cut, paste", "Ctrl+C, Ctrl+X, Ctrl+V"),
-    ("Duplicate", "Ctrl+D"),
-    ("Delete", "Delete"),
-    ("Select more", "Shift+arrows, Ctrl+click"),
-    ("Move what is selected", "Alt+arrows"),
-    ("Change the width of a widget", "Alt+Shift+left, right"),
+/// Where a command works.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// Everywhere in the main window.
+    Main,
+    /// While the deck has the focus.
+    Deck,
+    /// In the windows for code.
+    Code,
+    Both,
+}
+
+impl Place {
+    pub fn context(self) -> &'static str {
+        match self {
+            Self::Main => "Editor",
+            Self::Deck => "Deck",
+            Self::Code => "CodeWindow",
+            Self::Both => "(Editor || CodeWindow)",
+        }
+    }
+
+    /// Whether the same key could mean two things.
+    pub fn meets(self, other: Self) -> bool {
+        self == Self::Both || other == Self::Both || (self == Self::Code) == (other == Self::Code)
+    }
+}
+
+pub struct Command {
+    /// Name in the settings file.
+    pub id: &'static str,
+    /// Name in the interface.
+    pub name: &'static str,
+    pub group: &'static str,
+    pub place: Place,
+    pub action: fn() -> Box<dyn Action>,
+    pub keys: &'static [&'static str],
+}
+
+macro_rules! commands {
+    ($($group:literal $place:ident {
+        $($action:ident $id:literal $name:literal [$($key:literal),*]),+ $(,)?
+    })+) => {
+        pub const COMMANDS: &[Command] = &[$($(Command {
+            id: $id,
+            name: $name,
+            group: $group,
+            place: Place::$place,
+            action: || Box::new($action),
+            keys: &[$($key),*],
+        }),+),+];
+    };
+}
+
+commands! {
+    "Find" Main {
+        QuickSearch "search" "Search actions, pages and profiles" ["ctrl-k"],
+        FindAction "find-action" "Find an action for the selected place" ["ctrl-f"],
+    }
+    "Pages" Main {
+        NewPage "new-page" "New page" ["ctrl-t"],
+        NextPage "next-page" "Next page" ["ctrl-tab", "ctrl-pagedown"],
+        PreviousPage "previous-page" "Previous page" ["ctrl-shift-tab", "ctrl-pageup"],
+        RenamePage "rename-page" "Rename the page" ["f2"],
+    }
+    "Edit" Main {
+        Undo "undo" "Undo" ["ctrl-z"],
+        Redo "redo" "Redo" ["ctrl-shift-z", "ctrl-y"],
+    }
+    "Edit" Deck {
+        EditItem "edit-item" "Edit the selected item" ["enter"],
+        OpenItemMenu "item-menu" "Open the menu of the item" ["shift-f10", "menu"],
+        Copy "copy" "Copy" ["ctrl-c"],
+        Cut "cut" "Cut" ["ctrl-x"],
+        Paste "paste" "Paste" ["ctrl-v"],
+        Duplicate "duplicate" "Duplicate" ["ctrl-d"],
+        Delete "delete" "Delete" ["delete", "backspace"],
+    }
+    "Select" Deck {
+        GoLeft "select-left" "Select left" ["left"],
+        GoRight "select-right" "Select right" ["right"],
+        GoUp "select-up" "Select up" ["up"],
+        GoDown "select-down" "Select down" ["down"],
+        ExtendLeft "extend-left" "Extend selection left" ["shift-left"],
+        ExtendRight "extend-right" "Extend selection right" ["shift-right"],
+        ExtendUp "extend-up" "Extend selection up" ["shift-up"],
+        ExtendDown "extend-down" "Extend selection down" ["shift-down"],
+        SelectAll "select-all" "Select all" ["ctrl-a"],
+    }
+    "Select" Main {
+        SelectNone "select-none" "Select nothing, or go back" ["escape"],
+    }
+    "Move" Deck {
+        MoveLeft "move-left" "Move left" ["alt-left"],
+        MoveRight "move-right" "Move right" ["alt-right"],
+        MoveUp "move-up" "Move up" ["alt-up"],
+        MoveDown "move-down" "Move down" ["alt-down"],
+        Narrower "narrower" "Make a widget narrower" ["alt-shift-left"],
+        Wider "wider" "Make a widget wider" ["alt-shift-right"],
+    }
+    "Window" Main {
+        ToggleSettings "settings" "Open or close the settings" ["ctrl-,"],
+    }
+    "Window" Both {
+        CloseWindow "close-window" "Close the window" ["ctrl-w", "ctrl-q"],
+    }
+    "Window for code" Code {
+        SaveCode "code-apply" "Apply the code" ["ctrl-s"],
+        FindAction "code-find" "Find in the code" ["ctrl-f"],
+        NextPage "code-next" "Next part" ["ctrl-tab", "ctrl-pagedown"],
+        PreviousPage "code-previous" "Previous part" ["ctrl-shift-tab", "ctrl-pageup"],
+    }
+}
+
+/// These have no button, so they are the same for everybody.
+pub const MOUSE: &[(&str, &str)] = &[
+    ("Select more", "Ctrl+click, Shift+click"),
     ("Copy instead of move", "Ctrl while dragging"),
     ("Place without snapping", "Shift while dragging"),
-    ("Next, previous page", "Ctrl+Tab, Ctrl+Shift+Tab"),
-    ("New page", "Ctrl+T"),
-    ("Rename the page", "F2"),
-    ("Settings", "Ctrl+,"),
 ];
-
-pub fn bind(cx: &mut App) {
-    let everywhere = Some("Editor");
-    let deck = Some("Deck");
-    let code = Some("CodeWindow");
-    cx.bind_keys([
-        KeyBinding::new("ctrl-z", Undo, everywhere),
-        KeyBinding::new("ctrl-shift-z", Redo, everywhere),
-        KeyBinding::new("ctrl-y", Redo, everywhere),
-        KeyBinding::new("ctrl-f", FindAction, everywhere),
-        KeyBinding::new("ctrl-k", QuickSearch, everywhere),
-        KeyBinding::new("ctrl-t", NewPage, everywhere),
-        KeyBinding::new("ctrl-tab", NextPage, everywhere),
-        KeyBinding::new("ctrl-shift-tab", PreviousPage, everywhere),
-        KeyBinding::new("ctrl-pagedown", NextPage, everywhere),
-        KeyBinding::new("ctrl-pageup", PreviousPage, everywhere),
-        KeyBinding::new("f2", RenamePage, everywhere),
-        KeyBinding::new("ctrl-,", ToggleSettings, everywhere),
-        KeyBinding::new("ctrl-w", CloseWindow, everywhere),
-        KeyBinding::new("ctrl-q", CloseWindow, everywhere),
-        KeyBinding::new("escape", SelectNone, everywhere),
-        KeyBinding::new("ctrl-s", SaveCode, code),
-        KeyBinding::new("ctrl-f", FindAction, code),
-        KeyBinding::new("ctrl-tab", NextPage, code),
-        KeyBinding::new("ctrl-shift-tab", PreviousPage, code),
-        KeyBinding::new("ctrl-w", CloseWindow, code),
-        KeyBinding::new("ctrl-q", CloseWindow, code),
-        KeyBinding::new("ctrl-c", Copy, deck),
-        KeyBinding::new("ctrl-x", Cut, deck),
-        KeyBinding::new("ctrl-v", Paste, deck),
-        KeyBinding::new("ctrl-d", Duplicate, deck),
-        KeyBinding::new("delete", Delete, deck),
-        KeyBinding::new("backspace", Delete, deck),
-        KeyBinding::new("ctrl-a", SelectAll, deck),
-        KeyBinding::new("left", GoLeft, deck),
-        KeyBinding::new("right", GoRight, deck),
-        KeyBinding::new("up", GoUp, deck),
-        KeyBinding::new("down", GoDown, deck),
-        KeyBinding::new("shift-left", ExtendLeft, deck),
-        KeyBinding::new("shift-right", ExtendRight, deck),
-        KeyBinding::new("shift-up", ExtendUp, deck),
-        KeyBinding::new("shift-down", ExtendDown, deck),
-        KeyBinding::new("alt-left", MoveLeft, deck),
-        KeyBinding::new("alt-right", MoveRight, deck),
-        KeyBinding::new("alt-up", MoveUp, deck),
-        KeyBinding::new("alt-down", MoveDown, deck),
-        KeyBinding::new("alt-shift-left", Narrower, deck),
-        KeyBinding::new("alt-shift-right", Wider, deck),
-        KeyBinding::new("enter", EditItem, deck),
-        KeyBinding::new("shift-f10", OpenItemMenu, deck),
-        KeyBinding::new("menu", OpenItemMenu, deck),
-    ]);
-    // Later ones win, so a field and an open menu keep their own keys.
-    cx.bind_keys(crate::input::keys());
-    cx.bind_keys(crate::code::keys());
-    cx.bind_keys(crate::menu::keys());
-}

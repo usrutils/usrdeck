@@ -137,6 +137,14 @@ impl Item {
         self
     }
 
+    /// Shows the shortcut of a command, if it has one.
+    pub fn key(self, command: &str) -> Self {
+        match crate::keymap::first_key(command) {
+            Some(keys) => self.keys(keys),
+            None => self,
+        }
+    }
+
     pub fn keys(mut self, new: impl Into<SharedString>) -> Self {
         if let Self::Action { keys, .. } = &mut self {
             *keys = Some(one_line(new));

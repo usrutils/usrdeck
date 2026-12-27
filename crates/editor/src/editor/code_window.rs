@@ -687,7 +687,7 @@ impl CodeWindow {
         });
         let tabs = no_drag(segments("code parts", theme).children(tabs));
         let is_code = self.open < self.parts.len();
-        let bar_tool = |id: &'static str, icon: Icon, text: &'static str| {
+        let bar_tool = |id: &'static str, icon: Icon, text: &str| {
             no_drag(
                 div()
                     .id(id)
@@ -736,7 +736,12 @@ impl CodeWindow {
             .child(tabs.mx(px(10.)))
             .when(is_code, |bar| {
                 bar.child(
-                    bar_tool("find", Icon::MagnifyingGlass, "Find, Ctrl+F").on_click(
+                    bar_tool(
+                        "find",
+                        Icon::MagnifyingGlass,
+                        &with_key("Find", "code-find"),
+                    )
+                    .on_click(
                         cx.listener(|this, _, window, cx| this.start_find(&FindAction, window, cx)),
                     ),
                 )
@@ -957,7 +962,9 @@ impl CodeWindow {
         let is_changed = self.is_changed(cx);
         let apply = (!self.applies && self.elsewhere.is_none()).then(|| {
             action_button("Apply", true, is_changed, theme)
-                .tooltip(tip("Ctrl+S"))
+                .when_some(first_key("code-apply"), |button, keys| {
+                    button.tooltip(tip(keys))
+                })
                 .when(is_changed, |button| {
                     button.on_click(cx.listener(|this, _, window, cx| {
                         this.save(&SaveCode, window, cx);

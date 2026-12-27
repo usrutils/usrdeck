@@ -297,7 +297,7 @@ impl Editor {
                     self.document.can_undo(),
                     theme,
                 )
-                .tooltip(tip("Undo"))
+                .tooltip(tip(with_key("Undo", "undo")))
                 .on_click(cx.listener(|this, _, window, cx| this.undo(&Undo, window, cx))),
             )
             .child(
@@ -307,12 +307,12 @@ impl Editor {
                     self.document.can_redo(),
                     theme,
                 )
-                .tooltip(tip("Redo"))
+                .tooltip(tip(with_key("Redo", "redo")))
                 .on_click(cx.listener(|this, _, window, cx| this.redo(&Redo, window, cx))),
             )
             .child(
                 self.bar_tool("quick search", Icon::MagnifyingGlass, true, theme)
-                    .tooltip(tip("Search everything, Ctrl+K"))
+                    .tooltip(tip(with_key("Search everything", "search")))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.quick_search(&QuickSearch, window, cx);
                     })),
@@ -626,6 +626,12 @@ impl Editor {
         self.page_changed(cx);
     }
 
+    /// Says how to get it back.
+    pub(super) fn tell_deleted(&mut self, name: &str, cx: &mut Context<Self>) {
+        let undo = first_key("undo").unwrap_or_else(|| "Undo".into());
+        self.tell(format!("Deleted {name}. {undo} brings it back."), false, cx);
+    }
+
     /// Without a question, because undo brings it back.
     fn close_page(&mut self, id: &str, cx: &mut Context<Self>) {
         let page = self.document.profile().and_then(|profile| {
@@ -635,7 +641,7 @@ impl Editor {
         let Some((name, items)) = page else { return };
         self.delete_page(id, cx);
         if items > 0 {
-            self.tell(format!("Deleted {name}. Ctrl+Z brings it back."), false, cx);
+            self.tell_deleted(&name, cx);
         }
     }
 

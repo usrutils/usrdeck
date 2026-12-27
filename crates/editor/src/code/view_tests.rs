@@ -9,7 +9,7 @@ fn open<'a>(
     code: &str,
     cx: &'a mut TestAppContext,
 ) -> (Entity<CodeField>, &'a mut VisualTestContext) {
-    cx.update(crate::keys::bind);
+    cx.update(|cx| crate::keymap::apply(&Default::default(), cx));
     let code = code.to_string();
     let (field, cx) = cx.add_window_view(|_, cx| CodeField::new(&code, Language::Js, cx));
     cx.update(|window, cx| {

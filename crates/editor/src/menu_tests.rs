@@ -78,7 +78,7 @@ fn open(at: (f32, f32), cx: &mut TestAppContext) -> (Entity<Owner>, Log, &mut Vi
         action("Hidden files").checked(true),
     ];
     cx.update(|cx| {
-        crate::keys::bind(cx);
+        crate::keymap::apply(&Default::default(), cx);
     });
     let (owner, cx) = cx.add_window_view(|window, cx| {
         let focus = cx.focus_handle();

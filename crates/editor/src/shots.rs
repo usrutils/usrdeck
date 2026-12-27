@@ -30,7 +30,7 @@ impl Shots {
         cx.allow_parking();
         cx.update(|cx| {
             theme::load_fonts(cx).unwrap();
-            crate::keys::bind(cx);
+            crate::keymap::apply(&Default::default(), cx);
         });
         let folder = PathBuf::from(std::env::var_os("USRDECK_SHOTS").expect("a folder is given"));
         std::fs::create_dir_all(&folder).unwrap();
@@ -608,5 +608,23 @@ fn code_shots() {
             let to = file(&shots, name);
             code(&mut shots.cx, window, to);
         }
+    }
+}
+
+/// The page with shortcuts: usual, changed, broken entries, and a conflict while recording.
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn shortcut_shots() {
+    for (theme, width) in [("dark", 1180.), ("light", 1180.), ("light", 760.)] {
+        let mut shots = Shots::new(theme, width, 1000.);
+        shots.name += "-shortcuts";
+        shots.act(|this, _, cx| this.open_settings(Category::Shortcuts, cx));
+        shots.take("usual");
+        let page = shots
+            .window
+            .update(&mut shots.cx, |this, _, _| this.shortcuts.clone());
+        let page = page.unwrap();
+        shots.act(|_, window, cx| page.update(cx, |page, cx| page.shoot(window, cx)));
+        shots.take("changed");
     }
 }

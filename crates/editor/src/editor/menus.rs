@@ -72,7 +72,7 @@ impl Editor {
                     }),
                 )
                 .icon(Icon::MagnifyingGlass)
-                .keys("Enter"),
+                .key("edit-item"),
                 Entry::Separator,
             ]);
         }
@@ -80,18 +80,18 @@ impl Editor {
         items.extend([
             Entry::action("Cut", with(&this, |this, w, cx| this.cut(&Cut, w, cx)))
                 .icon(Icon::Scissors)
-                .keys("Ctrl+X")
+                .key("cut")
                 .enabled(has_item),
             Entry::action("Copy", with(&this, |this, w, cx| this.copy(&Copy, w, cx)))
                 .icon(Icon::Copy)
-                .keys("Ctrl+C")
+                .key("copy")
                 .enabled(has_item),
             Entry::action(
                 "Paste",
                 with(&this, |this, w, cx| this.paste(&Paste, w, cx)),
             )
             .icon(Icon::ClipboardText)
-            .keys("Ctrl+V")
+            .key("paste")
             .enabled(can_paste),
             self.paste_more(&this, cx),
             Entry::action(
@@ -99,7 +99,7 @@ impl Editor {
                 with(&this, |this, w, cx| this.duplicate(&Duplicate, w, cx)),
             )
             .icon(Icon::Stack)
-            .keys("Ctrl+D")
+            .key("duplicate")
             .enabled(has_item),
             Entry::Separator,
             Entry::action(
@@ -107,7 +107,7 @@ impl Editor {
                 with(&this, |this, w, cx| this.delete(&Delete, w, cx)),
             )
             .icon(Icon::Trash)
-            .keys("Delete")
+            .key("delete")
             .enabled(has_item),
         ]);
         self.show_menu(items, at, window, cx);
@@ -402,7 +402,7 @@ impl Editor {
                     this.document.delete_profile();
                     this.page_changed(cx);
                     let name = name.unwrap_or_default();
-                    this.tell(format!("Deleted {name}. Ctrl+Z brings it back."), false, cx);
+                    this.tell_deleted(&name, cx);
                 }),
             )
             .icon(Icon::Trash)
@@ -452,7 +452,7 @@ impl Editor {
                 }),
             )
             .icon(Icon::PencilSimple)
-            .keys("F2"),
+            .key("rename-page"),
             Entry::action(
                 "Duplicate",
                 with(&this, move |this, _, cx| {

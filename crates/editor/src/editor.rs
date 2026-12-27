@@ -30,6 +30,8 @@ use crate::color_picker::ColorPicker;
 use crate::document::{Change, Document};
 use crate::icon_picker::IconPicker;
 use crate::input::{Input, InputEvent};
+use crate::keymap::{self, first_key, with_key};
+use crate::keymap_page::{self, KeymapPage};
 use crate::keys::*;
 use crate::link::{Link, News};
 use crate::menu::{self, Menu};
@@ -188,6 +190,7 @@ pub struct Editor {
     settings: Settings,
     settings_file: PathBuf,
     settings_open: Option<Category>,
+    shortcuts: Entity<KeymapPage>,
     accent: Entity<Input>,
     accent_seen: String,
     autostart: Option<bool>,
@@ -236,6 +239,8 @@ impl Editor {
             ),
         };
         theme::choose(&settings);
+        keymap::apply(&settings.keys, cx);
+        let shortcuts = cx.new(|cx| KeymapPage::new(settings.keys.clone(), window, cx));
         let listen = cx.spawn_in(window, async move |this, cx| {
             while let Ok(item) = news.recv().await {
                 if this
@@ -254,6 +259,18 @@ impl Editor {
             cx.observe(&search, |this, _, cx| this.search_typed(cx)),
             cx.subscribe_in(&search, window, Self::search_event),
             cx.observe(&accent, |this, _, cx| this.accent_typed(cx)),
+            cx.subscribe(&shortcuts, |this, _, event: &keymap_page::Changed, cx| {
+                this.change_settings(|settings| settings.keys.clone_from(&event.0), cx);
+                keymap::apply(&event.0, cx);
+            }),
+            // What had the focus is not drawn anymore. Without this, no shortcut would work.
+            cx.on_focus_lost(window, |this, window, cx| {
+                let to = match this.settings_open {
+                    Some(_) => &this.focus,
+                    None => &this.deck_focus,
+                };
+                window.focus(to, cx);
+            }),
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
@@ -326,6 +343,7 @@ impl Editor {
             settings,
             settings_file,
             settings_open: None,
+            shortcuts,
             accent,
             accent_seen: accent_text,
             autostart: None,
@@ -1451,4 +1469,4 @@ fn drop_picture(picture: Picture, cx: &mut Context<Editor>) {
 mod shots;
 #[cfg(test)]
 #[path = "editor_tests.rs"]
-mod tests;
+pub mod tests;

@@ -283,7 +283,11 @@ impl Editor {
         .detach();
     }
 
-    fn change_settings(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
+    pub(super) fn change_settings(
+        &mut self,
+        change: impl FnOnce(&mut Settings),
+        cx: &mut Context<Self>,
+    ) {
         change(&mut self.settings);
         theme::choose(&self.settings);
         if let Err(error) = settings::save(&self.settings_file, &self.settings) {
@@ -417,7 +421,8 @@ impl Editor {
             Category::Details => self.details_page(theme, cx),
             Category::Statistics => self.statistics_page(narrow, theme, cx),
             Category::Plugins => self.plugin_list(theme, window, cx),
-            Category::Shortcuts => vec![shortcuts(theme)],
+            // It has its own head, which stays while the commands scroll.
+            Category::Shortcuts => Vec::new(),
             Category::About => self.about(theme, window, cx),
         };
         let content = div()
@@ -445,6 +450,10 @@ impl Editor {
             .flex()
             .flex_col()
             .child(crate::motion::fade_in(content, ("category", open as usize)));
+        let body = match open {
+            Category::Shortcuts => self.shortcuts.clone().into_any_element(),
+            _ => body.into_any_element(),
+        };
         let page = panel(theme).mx(px(8.)).child(
             div()
                 .flex_1()
@@ -979,23 +988,6 @@ impl Editor {
             .child(control)
             .into_any_element()
     }
-}
-
-fn shortcuts(theme: Theme) -> AnyElement {
-    let rows = HELP.iter().map(|(name, keys)| {
-        setting_row()
-            .min_h(px(42.))
-            .py(px(6.))
-            .child(div().flex_1().min_w_0().child(*name))
-            .child(
-                mono(*keys)
-                    .flex_none()
-                    .text_size(px(12.))
-                    .text_color(theme.muted),
-            )
-            .into_any_element()
-    });
-    settings_panel(rows.collect(), theme).into_any_element()
 }
 
 impl Editor {

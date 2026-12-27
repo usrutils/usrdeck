@@ -40,6 +40,7 @@ nav = [
     { "Import and export" = "guide/import-and-export.md" },
   ] },
   { "Extend" = [
+    { "Keys" = "customize/keys.md" },
     { "Icon packs" = "customize/icon-packs.md" },
     { "Native plugins" = "customize/plugins.md" },
     { "Elgato-format plugins" = "customize/elgato-plugins.md" },

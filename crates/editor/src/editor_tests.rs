@@ -150,12 +150,12 @@ fn status(page: &str) -> Status {
 
 type Calls = Box<dyn FnMut() -> Vec<Call>>;
 
-pub(super) struct Test<'a> {
+pub(crate) struct Test<'a> {
     pub(super) editor: Entity<Editor>,
     news: async_channel::Sender<News>,
     calls: Calls,
     file: PathBuf,
-    pub(super) cx: &'a mut VisualTestContext,
+    pub(crate) cx: &'a mut VisualTestContext,
 }
 
 impl Drop for Test<'_> {
@@ -166,10 +166,10 @@ impl Drop for Test<'_> {
     }
 }
 
-pub(super) fn open(cx: &mut TestAppContext) -> Test<'_> {
+pub(crate) fn open(cx: &mut TestAppContext) -> Test<'_> {
     // Icons are read outside of the test scheduler.
     cx.executor().allow_parking();
-    cx.update(crate::keys::bind);
+    cx.update(|cx| crate::keymap::apply(&Default::default(), cx));
     let (link, calls) = Link::fake();
     let (news, receiver) = async_channel::unbounded();
     let file = std::env::temp_dir()
@@ -207,7 +207,7 @@ impl Test<'_> {
         self.cx.run_until_parked();
     }
 
-    pub(super) fn at(&mut self, name: &str) -> Point<Pixels> {
+    pub(crate) fn at(&mut self, name: &str) -> Point<Pixels> {
         let name: &'static str = Box::leak(name.to_string().into_boxed_str());
         let bounds = self.cx.debug_bounds(name);
         bounds
@@ -215,7 +215,7 @@ impl Test<'_> {
             .center()
     }
 
-    pub(super) fn is_drawn(&mut self, name: &'static str) -> bool {
+    pub(crate) fn is_drawn(&mut self, name: &'static str) -> bool {
         self.cx.debug_bounds(name).is_some()
     }
 
@@ -223,7 +223,7 @@ impl Test<'_> {
         self.is_drawn(Box::leak(name.to_string().into_boxed_str()))
     }
 
-    pub(super) fn click(&mut self, name: &str) {
+    pub(crate) fn click(&mut self, name: &str) {
         self.click_with(name, NONE);
     }
 
@@ -233,7 +233,7 @@ impl Test<'_> {
         self.cx.run_until_parked();
     }
 
-    pub(super) fn keys(&mut self, keys: &str) {
+    pub(crate) fn keys(&mut self, keys: &str) {
         self.cx.simulate_keystrokes(keys);
         self.cx.run_until_parked();
     }
@@ -290,6 +290,21 @@ impl Test<'_> {
     fn selected(&mut self) -> Vec<Spot> {
         self.editor
             .read_with(self.cx, |this, _| this.selected.clone())
+    }
+
+    pub(crate) fn shortcuts(&mut self) -> Entity<KeymapPage> {
+        self.editor
+            .read_with(self.cx, |this, _| this.shortcuts.clone())
+    }
+
+    pub(crate) fn pages(&mut self) -> usize {
+        self.editor.read_with(self.cx, |this, _| {
+            this.document.profile().unwrap().pages.len()
+        })
+    }
+
+    pub(crate) fn saved_settings(&self) -> Settings {
+        settings::load(&self.file).unwrap()
     }
 
     pub(super) fn calls_now(&mut self) -> Vec<Call> {

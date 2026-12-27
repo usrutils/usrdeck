@@ -14,6 +14,8 @@ mod icon;
 mod icon_picker;
 mod input;
 mod instance;
+mod keymap;
+mod keymap_page;
 mod keys;
 mod link;
 mod menu;
@@ -74,7 +76,7 @@ fn main() {
         if let Err(error) = theme::load_fonts(cx) {
             eprintln!("usrdeck: cannot load the fonts: {error:#}");
         }
-        keys::bind(cx);
+        keymap::apply(&keymap::Keymap::new(), cx);
         cx.set_quit_mode(gpui::QuitMode::Explicit);
         cx.on_window_closed(|cx, _| {
             // The windows for code go with the main one.

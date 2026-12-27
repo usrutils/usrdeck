@@ -70,6 +70,7 @@ select-on-press = false
 | `theme` | `"system"`, `"light"` or `"dark"` |
 | `accent` | A color. Without it the window uses the green of usrdeck |
 | `select-on-press` | A press on the deck selects that key in the window |
+| `keys` | Shortcuts that you changed, see [Keys](../customize/keys.md#in-the-settings-file) |
 
 ## The daemon
 

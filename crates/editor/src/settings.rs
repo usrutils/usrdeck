@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use usrdeck_core::file::kinds::EDITOR;
 use usrdeck_core::file::{Problem, write};
 
+use crate::keymap::Keymap;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ThemeChoice {
@@ -40,6 +42,9 @@ pub struct Settings {
     pub logo: Logo,
     /// A press on the real deck selects what was pressed.
     pub select_on_press: bool,
+    /// Changed shortcuts.
+    #[serde(skip_serializing_if = "Keymap::is_empty")]
+    pub keys: Keymap,
 }
 
 pub fn file() -> PathBuf {
@@ -99,6 +104,8 @@ mod tests {
             logo: Logo::Short,
             accent_shared: true,
             select_on_press: true,
+            keys: toml_edit::de::from_str("undo = [\"ctrl-u\", \"g u\"]\ncopy = []\nnew = 3")
+                .unwrap(),
         };
         save(&file, &settings).unwrap();
         assert_eq!(load(&file).unwrap(), settings);
