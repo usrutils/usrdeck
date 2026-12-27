@@ -15,6 +15,7 @@ use crate::deck::{DeckSettings, DeckStatus};
 use crate::grant::{CodeState, Permission, SubjectKind};
 use crate::model::{DeckInfo, Profile};
 use crate::provider::{Command, Line, Options};
+use crate::signal::{DigitAnimation, TimeSignal};
 use crate::units::Units;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -129,6 +130,9 @@ pub enum Call {
         #[serde(default)]
         settings: Value,
     },
+    /// Announces the time now on all decks, to try it out, see `Settings::time_signal`. After a few
+    /// seconds it changes to the next mark, or to the next hour when that is off.
+    ShowTime,
     /// The settings of the daemon.
     Settings,
     /// Saves them and uses them at once.
@@ -205,6 +209,9 @@ pub struct Settings {
     pub busy_limit: u8,
     /// Like `pictures_per_second`, one of `SLOW_RATES`. More than there changes nothing.
     pub slow_rate: u8,
+    /// Shows the time from shortly before each of these marks until shortly after it.
+    pub time_signal: TimeSignal,
+    pub time_signal_animation: DigitAnimation,
     /// By serial number, only of decks that have settings of their own.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub decks: BTreeMap<String, DeckSettings>,
@@ -227,6 +234,8 @@ impl Default for Settings {
             slow_when_busy: false,
             busy_limit: 80,
             slow_rate: 5,
+            time_signal: TimeSignal::default(),
+            time_signal_animation: DigitAnimation::default(),
             decks: BTreeMap::new(),
         }
     }

@@ -1,0 +1,7 @@
+{
+  "format": 2,
+  "app": "0.1.0",
+  "tray": true,
+  "time_signal": "half-hour",
+  "time_signal_animation": "roll-up"
+}

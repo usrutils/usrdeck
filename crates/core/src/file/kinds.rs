@@ -23,7 +23,7 @@ pub const STATISTICS: Kind = Kind::new(stats::FORMAT, &[same])
     .private()
     .compact();
 /// `daemon.json` in the config folder.
-pub const SETTINGS: Kind = Kind::new(1, &[same]);
+pub const SETTINGS: Kind = Kind::new(2, &[same, same]);
 /// `editor.toml`
 pub const EDITOR: Kind = Kind::new(1, &[same]);
 /// `daemon.json` in the state folder.
@@ -85,6 +85,7 @@ fn several_decks(content: Value) -> Result<Value, String> {
 mod tests {
     use super::*;
     use crate::ipc::Settings;
+    use crate::signal::TimeSignal;
     use serde::de::DeserializeOwned;
 
     fn old<T: DeserializeOwned>(kind: &Kind, name: &str) -> T {
@@ -136,6 +137,10 @@ mod tests {
         let settings: Settings = old(&SETTINGS, "settings-0.json");
         assert_eq!(settings.accent.as_deref(), Some("#ff8800"));
         assert!(!settings.tray);
+        assert_eq!(settings.time_signal, TimeSignal::Off);
+        assert_eq!(settings, old(&SETTINGS, "settings-1.json"));
+        let newest: Settings = old(&SETTINGS, "settings-2.json");
+        assert_eq!(newest.time_signal, TimeSignal::HalfHour);
         let text = SETTINGS.to_text(&settings).unwrap();
         assert_eq!(SETTINGS.parse(text.as_bytes()), Ok(settings));
     }

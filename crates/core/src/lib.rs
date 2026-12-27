@@ -17,6 +17,7 @@ pub mod model;
 pub mod paths;
 pub mod provider;
 pub mod show;
+pub mod signal;
 pub mod stats;
 pub mod units;
 pub mod version;
