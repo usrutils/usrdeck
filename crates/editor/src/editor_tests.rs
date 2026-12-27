@@ -387,6 +387,97 @@ fn sounds_can_be_tried(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn sounds_of_a_list_play_quietly(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    let choice = |name: &str| Choice {
+        value: json!(name.to_lowercase()),
+        label: name.into(),
+    };
+    let mut none = choice("None");
+    none.value = json!("");
+    let options = vec![none, choice("Bell"), choice("Gong"), choice("Siren")];
+    let volume = FieldKind::Number {
+        min: 1.,
+        max: 100.,
+        step: 1.,
+    };
+    let mut clock = actions().remove(0);
+    clock.fields = vec![
+        field("sound", json!(""), FieldKind::Choice { options }),
+        field("sound_volume", json!(80), volume),
+    ];
+    test.tell(News::Actions(vec![clock]));
+    test.click("key 0");
+    test.calls();
+    let hover = |test: &mut Test<'_>, name: &str, ms: u64| {
+        let at = test.at(name);
+        test.cx.simulate_mouse_move(at, None, NONE);
+        test.cx.executor().advance_clock(Duration::from_millis(ms));
+        test.cx.run_until_parked();
+        test.calls_now()
+    };
+    let play = |name: &str| Call::TrySound {
+        settings: json!({"sound": name, "sound_volume": 24.}),
+    };
+    let stop = || Call::TrySound {
+        settings: json!({}),
+    };
+    test.click("select sound");
+    // Only passing by.
+    assert!(hover(&mut test, "menu Siren", 100).is_empty());
+    assert!(hover(&mut test, "menu Gong", 100).is_empty());
+    assert_eq!(hover(&mut test, "menu Bell", 300), [play("bell")]);
+    // The next one starts only after the last one had time to end.
+    assert_eq!(hover(&mut test, "menu Gong", 100), [stop()]);
+    assert_eq!(hover(&mut test, "menu Gong", 200), [play("gong")]);
+    assert_eq!(hover(&mut test, "menu None", 500), [stop()]);
+    hover(&mut test, "menu Bell", 300);
+    assert_eq!(hover(&mut test, "key 7", 300), [stop()]);
+    // The arrow keys do the same, and Escape ends it.
+    test.keys("down down");
+    test.cx.executor().advance_clock(Duration::from_millis(300));
+    test.cx.run_until_parked();
+    assert_eq!(test.calls_now(), [play("bell")]);
+    // The rows move away from the mouse.
+    let at = test.at("menu Siren");
+    assert_eq!(hover(&mut test, "menu Siren", 300), [stop(), play("siren")]);
+    test.cx.simulate_event(gpui::ScrollEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-40.))),
+        ..Default::default()
+    });
+    assert_eq!(test.calls_now(), [stop()]);
+    assert_eq!(hover(&mut test, "menu Siren", 300), [play("siren")]);
+    test.keys("escape");
+    assert_eq!(test.calls_now(), [stop()]);
+    // So does choosing, and before the sound starts there is nothing to end.
+    test.click("select sound");
+    test.click("menu Gong");
+    assert!(
+        !test
+            .calls()
+            .iter()
+            .any(|call| matches!(call, Call::TrySound { .. }))
+    );
+    // The button is as loud as the timer.
+    test.click("play sound");
+    let button = Call::TrySound {
+        settings: json!({"sound": "gong"}),
+    };
+    assert_eq!(test.calls_now(), [button]);
+    test.click("select sound");
+    assert_eq!(hover(&mut test, "menu Bell", 300), [play("bell")]);
+    let is_trying = |test: &mut Test<'_>| {
+        test.editor
+            .read_with(test.cx, |this, _| this.trying.is_some())
+    };
+    assert!(!is_trying(&mut test));
+    test.tell(News::Offline("gone".into()));
+    test.calls();
+    assert!(hover(&mut test, "menu Gong", 300).is_empty());
+}
+
+#[gpui::test]
 fn a_panel_covers_the_widgets(cx: &mut TestAppContext) {
     let mut test = open(cx);
     test.click("widget 200");
@@ -822,6 +913,24 @@ fn dials_get_their_own_actions(cx: &mut TestAppContext) {
     let id = test.page().strip[0].item.extras[0].item.id.clone();
     test.click(&format!("remove {id}"));
     assert_eq!(extras(&test), [(turn, volume())]);
+}
+
+#[gpui::test]
+fn a_dial_turns_while_it_is_held(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(1200.)));
+    test.drag_to("action builtin/volume", "dial 3", NONE);
+    let list = "action builtin/volume";
+    test.drag_to(list, "gesture Press", NONE);
+    assert!(!test.is_drawn("late press"));
+    test.drag_to(list, "gesture Press and turn", NONE);
+    assert!(test.is_drawn("late press"));
+    let page = test.page();
+    let mut held = page.dials[&3].extras_for(Gesture::TurnPressed);
+    assert_eq!(held.next().unwrap().action, "builtin/volume");
+    // Widgets have it too.
+    test.click("widget 200");
+    assert!(test.is_drawn("gesture Press and turn"));
 }
 
 #[gpui::test]

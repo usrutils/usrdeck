@@ -91,6 +91,8 @@ enum Asked {
     Conditions,
     /// Nobody waits for the answer.
     Hold,
+    /// One of a list that somebody goes through.
+    QuietSound,
     Plugins,
     Settings,
     Statistics,
@@ -105,6 +107,8 @@ enum Asked {
 
 enum Task {
     Call(Box<Call>),
+    /// Nobody needs to hear that it did not work.
+    Quiet(Box<Call>),
     /// The reader of this connection is at the end.
     Lost(u64),
     TryNow,
@@ -134,7 +138,7 @@ impl Link {
         let (tasks, todo) = channel();
         let calls = move || {
             let calls = todo.try_iter().filter_map(|task| match task {
-                Task::Call(call) => Some(*call),
+                Task::Call(call) | Task::Quiet(call) => Some(*call),
                 _ => None,
             });
             calls.collect()
@@ -145,6 +149,11 @@ impl Link {
     /// Never waits. Without a connection the call is dropped; profiles are compared again later.
     pub fn send(&self, call: Call) {
         self.tasks.send(Task::Call(Box::new(call))).ok();
+    }
+
+    /// Like `send`, but a problem is not told.
+    pub fn send_quietly(&self, call: Call) {
+        self.tasks.send(Task::Quiet(Box::new(call))).ok();
     }
 
     pub fn try_now(&self) {
@@ -262,7 +271,7 @@ fn talk(
 
     let mut stream = stream;
     let mut id = 0;
-    let mut send = |call: Call| {
+    let mut send = |call: Call, is_quiet: bool| {
         id += 1;
         let about = match &call {
             Call::Status => Asked::Status,
@@ -276,6 +285,7 @@ fn talk(
             Call::Code => Asked::Code,
             Call::DeckDetails => Asked::Details,
             Call::Statistics { .. } => Asked::Statistics,
+            Call::TrySound { .. } if is_quiet => Asked::QuietSound,
             Call::TrySound { .. } => Asked::Sound,
             Call::SaveProfile(profile) => Asked::Save(Box::new(profile.clone())),
             Call::DeleteProfile { id } => Asked::Delete(id.clone()),
@@ -299,11 +309,12 @@ fn talk(
         Call::Code,
         Call::Subscribe,
     ] {
-        send(call)?;
+        send(call, false)?;
     }
     while let Ok(task) = todo.recv() {
         match task {
-            Task::Call(call) => send(*call)?,
+            Task::Call(call) => send(*call, false)?,
+            Task::Quiet(call) => send(*call, true)?,
             Task::Lost(which) if which == number => break,
             Task::Lost(_) | Task::TryNow => {}
         }
@@ -389,6 +400,9 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
         {
             return None;
         }
+        Outcome::Error(_) if matches!(asked, Asked::QuietSound) => {
+            return Some(News::SoundOver(None));
+        }
         Outcome::Error(message) if matches!(asked, Asked::Sound) => {
             return Some(News::SoundOver(Some(message)));
         }
@@ -409,7 +423,7 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
         Asked::Statistics => parsed(value, |all| News::Statistics(Box::new(all))),
         Asked::Save(profile) => Some(News::Profile(profile)),
         Asked::Delete(id) => Some(News::ProfileDeleted(id)),
-        Asked::Sound => Some(News::SoundOver(None)),
+        Asked::Sound | Asked::QuietSound => Some(News::SoundOver(None)),
         Asked::Hold | Asked::Other => None,
     }
 }

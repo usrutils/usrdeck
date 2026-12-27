@@ -252,6 +252,8 @@ pub struct Menu {
     opening: Option<Task<()>>,
     switching: Option<Task<()>>,
     closed: bool,
+    /// The rows moved away from the mouse.
+    scrolled: bool,
     focus: FocusHandle,
     /// Gets the focus back at the end.
     previous_focus: Option<FocusHandle>,
@@ -312,6 +314,7 @@ impl Menu {
             opening: None,
             switching: None,
             closed: false,
+            scrolled: false,
             focus,
             previous_focus: None,
         }
@@ -325,6 +328,12 @@ impl Menu {
             }
         }
         items
+    }
+
+    /// The marked item of the first panel, for somebody who observes the menu.
+    pub fn marked(&self) -> Option<usize> {
+        let level = self.levels.first()?;
+        level.selected.filter(|_| !self.closed && !self.scrolled)
     }
 
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -393,6 +402,9 @@ impl Menu {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if std::mem::take(&mut self.scrolled) {
+            cx.notify();
+        }
         // Reaching a submenu settles which item it belongs to.
         if depth > 0 {
             self.levels[depth - 1].selected = Some(self.levels[depth].parent);
@@ -462,6 +474,7 @@ impl Menu {
 
     fn select(&mut self, ix: Option<usize>, cx: &mut Context<Self>) {
         let Some(ix) = ix else { return };
+        self.scrolled = false;
         self.opening = None;
         self.switching = None;
         self.close_after(self.active);
@@ -619,6 +632,8 @@ impl Menu {
                 }
             }))
             .on_scroll(cx.listener(move |this, _, _, cx| {
+                this.scrolled = true;
+                cx.notify();
                 // The submenu would lose its item.
                 if this.levels.len() > depth + 1 {
                     this.close_after(depth);

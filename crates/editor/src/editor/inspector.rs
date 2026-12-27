@@ -1603,6 +1603,22 @@ impl Editor {
         list.children(code.flatten()).children(rows).children(page)
     }
 
+    /// For a list of sounds of our own actions. The file of the user is no part of the list.
+    fn settings_to_hear(&self, key: &SettingKey) -> Option<Value> {
+        let item = self.owner(key.extra.as_deref())?;
+        if key.key != "sound" || !item.action.starts_with("builtin/") {
+            return None;
+        }
+        let mut settings = item.settings.as_object().cloned().unwrap_or_default();
+        settings.remove("sound_file");
+        let mut fields = self.info(&item.action)?.fields.iter();
+        // The default is not in the settings.
+        if let Some(volume) = fields.find(|field| field.key == "sound_volume") {
+            settings.insert(volume.key.clone(), value_of(item, volume));
+        }
+        Some(Value::Object(settings))
+    }
+
     /// Plays the sound of a field, or stops it. Plugins can mean something else by these names.
     fn play_button(
         &self,
@@ -1786,6 +1802,10 @@ impl Editor {
                     });
                     let entries = entries.collect();
                     this.show_menu(entries, event.position(), window, cx);
+                    if let Some(settings) = this.settings_to_hear(&key) {
+                        let sounds = options.iter().map(|option| option.value.clone());
+                        this.hear_rows(sounds.collect(), settings, cx);
+                    }
                 }),
             );
         keyboard(select, theme).into_any_element()

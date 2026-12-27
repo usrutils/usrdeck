@@ -103,6 +103,8 @@ The timer has minutes, seconds and a name. Turn a linked dial to change the time
 
 **Sound at the end** has 20 sounds. Some play once, and those with "(repeats)" go on until you press, for up to 10 minutes. Under Advanced you can set the volume and choose a sound file of your own.
 
+Rest the mouse on a sound in the list for a moment to hear it quietly before you choose it.
+
 **Flash the whole deck when time is up** lets the deck pulse in red until you touch it, for at most a minute.
 
 While a timer calls, a press on it ends the sound and the flash and resets the timer, but does not start it. While the deck flashes, any touch does that. Another page changes nothing, because the time is still up. Another profile ends both, and so does deleting the timer.

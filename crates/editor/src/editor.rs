@@ -52,6 +52,7 @@ mod deck_details;
 mod drag;
 mod gestures;
 mod grants;
+mod hearing;
 mod hold_menu;
 mod inspector;
 mod links;
@@ -154,6 +155,8 @@ pub struct Editor {
     trying: Option<inspector::SettingKey>,
     /// How many tried sounds have no reply yet. Only the last of them can still be playing.
     sounds: usize,
+    /// The open list of sounds, which plays the marked one.
+    hearing: Option<hearing::Hearing>,
     statistics: Option<Box<Statistics>>,
     /// None: this year.
     statistics_year: Option<i16>,
@@ -341,6 +344,7 @@ impl Editor {
             panel: None,
             trying: None,
             sounds: 0,
+            hearing: None,
             statistics: None,
             statistics_year: None,
             deletes_statistics: false,
@@ -425,6 +429,7 @@ impl Editor {
             News::Offline(reason) => {
                 self.block_states.clear();
                 self.connection = Connection::Offline(reason);
+                self.hearing = None;
                 self.status = None;
                 (self.trying, self.sounds) = (None, 0);
             }
@@ -1118,6 +1123,7 @@ impl Editor {
     }
 
     fn drop_popups(&mut self) {
+        self.end_hearing();
         self.menu = None;
         self.icon_picker = None;
         self.color_picker = None;
@@ -1452,6 +1458,7 @@ impl Editor {
         let menu = cx.new(|cx| Menu::new(menu::tidy(items), at, window, cx));
         self.popup = vec![cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
             this.menu = None;
+            this.end_hearing();
             cx.notify();
         })];
         self.menu = Some(menu);
