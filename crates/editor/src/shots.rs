@@ -146,3 +146,39 @@ fn shots() {
         narrow.take("appearance");
     }
 }
+
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn a_daemon_saves_and_follows() {
+    let mut test = Shots::new("dark", 1180., 820.);
+    let look = |test: &mut Shots| {
+        test.settle(80);
+        test.cx.update(|cx| {
+            let this = test.window.read(cx).unwrap();
+            assert!(this.document.unsaved().is_empty(), "not saved");
+            assert_eq!(this.on_deck, Some(this.open_ids()));
+            let page = this.document.page().unwrap();
+            (page.name.clone(), page.items().count())
+        })
+    };
+    let (home, count) = look(&mut test);
+    test.act(|this, _, cx| {
+        let clock = this.actions.iter().find(|info| info.id == "builtin/clock");
+        this.add(&Rc::new(clock.unwrap().clone()), Some(Spot::Key(7)), cx);
+    });
+    assert_eq!(look(&mut test), (home.clone(), count + 1));
+    test.cx.update(|cx| {
+        let this = test.window.read(cx).unwrap();
+        let id = &this.item(&Spot::Key(7)).unwrap().id;
+        assert!(
+            this.pictures.contains_key(id),
+            "no picture of the new clock"
+        );
+    });
+    test.act(|this, window, cx| this.undo(&Undo, window, cx));
+    assert_eq!(look(&mut test), (home.clone(), count));
+    test.act(|this, _, cx| this.step_page(1, cx));
+    assert_ne!(look(&mut test).0, home);
+    test.act(|this, _, cx| this.step_page(-1, cx));
+    assert_eq!(look(&mut test), (home, count));
+}

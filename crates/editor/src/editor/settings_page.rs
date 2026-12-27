@@ -16,6 +16,7 @@ use super::*;
 use crate::icon::Icon;
 use crate::settings::ThemeChoice;
 use crate::theme::{MONO, Theme};
+use crate::version::version;
 use crate::widgets::{
     action_button, button, keyboard, mono, segment, segments, setting, setting_label, setting_row,
     settings_panel, switch, wide_setting, window_glyph,
@@ -459,7 +460,7 @@ impl Editor {
             .into_any_element(),
         ];
         let facts = self.status.as_ref().map(|status| {
-            let mut facts = vec![("Daemon", format!("usrdeckd {}", status.version))];
+            let mut facts = vec![("Daemon", format!("usrdeckd {}", version(&status.version)))];
             if let Some(deck) = &status.deck {
                 facts.push(("Deck", deck.name.clone()));
                 facts.push(("Serial number", deck.id.clone()));
@@ -711,7 +712,7 @@ fn about(theme: Theme) -> Vec<AnyElement> {
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(mono(format!("Version {}", version())).font_weight(FontWeight::BOLD))
+                .child(mono(format!("Version {}", version(env!("CARGO_PKG_VERSION")))).font_weight(FontWeight::BOLD))
                 .child(
                     div()
                         .text_color(theme.muted)
@@ -747,15 +748,4 @@ fn about(theme: Theme) -> Vec<AnyElement> {
             .child(trademark)
             .into_any_element(),
     ]
-}
-
-/// As people write it: `1.0-r` and not `1.0.0-r`, see docs/versions.md.
-fn version() -> String {
-    let version = env!("CARGO_PKG_VERSION");
-    match version.split_once('-') {
-        Some((numbers, stage)) => {
-            format!("{}-{stage}", numbers.strip_suffix(".0").unwrap_or(numbers))
-        }
-        None => version.into(),
-    }
 }

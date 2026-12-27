@@ -21,6 +21,7 @@ mod settings;
 mod spot;
 mod strip;
 mod theme;
+mod version;
 mod widgets;
 mod window;
 
@@ -39,7 +40,9 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         None => {}
         Some("--help" | "-h") => return println!("{HELP}"),
-        Some("--version" | "-V") => return println!("usrdeck {}", env!("CARGO_PKG_VERSION")),
+        Some("--version" | "-V") => {
+            return println!("usrdeck {}", version::version(env!("CARGO_PKG_VERSION")));
+        }
         Some(other) => {
             eprintln!("usrdeck: unknown option {other}. Try usrdeck --help");
             std::process::exit(2);
