@@ -65,6 +65,7 @@ impl Daemon {
             self.release_item(&id);
             if let Some(shown) = self.desk.shown.remove(&id) {
                 self.hide(&shown);
+                self.let_go_of(&id);
                 self.clear(shown.slot.spot);
             }
         }

@@ -197,8 +197,11 @@ impl Stage {
             socket: BufReader::new(stream),
             thread: Some(thread),
         };
-        // The tests decide when the plugin tells what it has.
-        stage.call(Call::Status).unwrap();
+        // Without a deck, nothing is shown. The tests decide when the plugin tells what it has.
+        let start = Instant::now();
+        while stage.call(Call::Status).unwrap()["deck"].is_null() {
+            assert!(start.elapsed() < PATIENCE);
+        }
         stage
     }
 

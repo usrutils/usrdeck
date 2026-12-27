@@ -370,6 +370,21 @@ impl Daemon {
         }
     }
 
+    /// Releases what the page of an item on the current deck holds down.
+    pub(super) fn let_go_of(&mut self, item: &str) {
+        let desk = self.desk.number;
+        let mut numbers = Vec::new();
+        for ((_, name), guest) in &self.api.guests {
+            let name = name.as_ref().filter(|_| guest.has_pressed);
+            if name.is_some_and(|name| self.split(name) == (item.to_owned(), desk)) {
+                numbers.push(guest.number);
+            }
+        }
+        for number in numbers {
+            self.let_go(number);
+        }
+    }
+
     fn let_go(&mut self, number: u64) {
         self.on_all(|daemon| daemon.release(|held| held.connection == Some(number)));
     }
