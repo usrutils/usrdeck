@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Arne K.
+# SPDX-License-Identifier: EUPL-1.2
+#
+# Lets the user at the screen use Elgato stream controllers without root.
+# The number has to be below 73, where the system reads the uaccess tag.
+
+ACTION!="remove", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0fd9", TAG+="uaccess"
