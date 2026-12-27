@@ -1,0 +1,101 @@
+// SPDX-FileCopyrightText: 2026 Arne K.
+// SPDX-License-Identifier: EUPL-1.2
+
+//! What the formats of other programs have in common: a plugin and an action for every item, and
+//! dials that each have a fixed part of the touch strip.
+
+use std::collections::BTreeMap;
+
+use serde_json::{Map, Value};
+use usrdeck_core::model::{Item, Page, Widget};
+
+/// The part of the strip that belongs to one dial.
+pub const DIAL_WIDTH: u32 = 200;
+/// Our own actions in files of other programs. Those cannot run them, but keep them.
+const OWN: &str = "org.usrutils.usrdeck";
+
+/// `com.example.plugin` and `com.example.plugin.action` become `provider/action`.
+pub fn action_id(plugin: &str, action: &str) -> String {
+    if plugin == OWN {
+        let action = action.strip_prefix(OWN).unwrap_or(action);
+        return action.trim_start_matches('.').replacen('.', "/", 1);
+    }
+    format!("{plugin}/{action}")
+}
+
+/// The other way around: the plugin and the action.
+pub fn plugin_and_action(id: &str, notes: &mut Vec<String>) -> (String, String) {
+    match id.split_once('/') {
+        // An action of another program, which has the name of its plugin in it or at least a dot.
+        Some((plugin, action)) if action.contains('.') => (plugin.into(), action.into()),
+        _ => {
+            notes.push(format!("{id} only works in usrdeck."));
+            (OWN.into(), format!("{OWN}.{}", id.replacen('/', ".", 1)))
+        }
+    }
+}
+
+/// Keeps something in the settings that usrdeck has no place for, so an export can bring it back.
+pub fn keep(settings: &mut Value, key: &str, value: Value) {
+    if !settings.is_object() {
+        *settings = Value::Object(Map::new());
+    }
+    settings[key] = value;
+}
+
+/// Takes it out again. Only the format that it came from gets it.
+pub fn kept(settings: &mut Value, key: &str) -> Option<Value> {
+    settings.as_object_mut()?.remove(key)
+}
+
+/// An empty text means the same as none.
+pub fn text(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .filter(|text| !text.trim().is_empty())
+        .map(str::to_owned)
+}
+
+/// `#rrggbb`, except for the color that every item has at first.
+pub fn color(value: &Value, usual: &str) -> Option<String> {
+    let color = value.as_str()?;
+    let digits = color.strip_prefix('#')?;
+    let right = digits.len() == 6 && digits.bytes().all(|digit| digit.is_ascii_hexdigit());
+    (right && !color.eq_ignore_ascii_case(usual)).then(|| color.to_ascii_lowercase())
+}
+
+/// A dial with its part of the strip.
+pub fn widget(dial: u8, item: Item) -> Widget {
+    Widget {
+        x: u32::from(dial) * DIAL_WIDTH,
+        width: DIAL_WIDTH,
+        dials: vec![dial],
+        item,
+    }
+}
+
+/// One item for each dial. Widgets that are larger, elsewhere or without a dial do not fit.
+pub fn dials<'a>(page: &'a Page, notes: &mut Vec<String>) -> BTreeMap<u8, &'a Item> {
+    let mut dials: BTreeMap<u8, &Item> = page.dials.iter().map(|(at, item)| (*at, item)).collect();
+    for widget in &page.strip {
+        let action = &widget.item.action;
+        let dial = widget.dials.iter().min().copied();
+        let dial = dial.or_else(|| u8::try_from(widget.x / DIAL_WIDTH).ok());
+        let Some(dial) = dial else {
+            continue;
+        };
+        if dials.contains_key(&dial) && widget.dials.is_empty() {
+            notes.push(format!(
+                "Left out the widget {action}: its place belongs to a dial."
+            ));
+            continue;
+        }
+        if *widget != self::widget(dial, widget.item.clone()) {
+            notes.push(format!(
+                "The widget {action} now has one dial and a quarter of the strip."
+            ));
+        }
+        dials.insert(dial, &widget.item);
+    }
+    dials
+}

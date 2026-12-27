@@ -1,0 +1,402 @@
+// SPDX-FileCopyrightText: 2026 Arne K.
+// SPDX-License-Identifier: EUPL-1.2
+
+use std::io::Write;
+
+use serde_json::{Value, json};
+use usrdeck_core::model::{FORMAT, Item, Look, Page, Widget};
+use zip::write::SimpleFileOptions;
+
+use super::*;
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot a real picture";
+
+struct Place(tempfile::TempDir);
+
+impl Place {
+    fn new() -> Self {
+        Self(tempfile::tempdir().unwrap())
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        let path = self.0.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        path
+    }
+
+    fn write(&self, name: &str, bytes: impl AsRef<[u8]>) -> PathBuf {
+        let path = self.path(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn import(&self, path: &Path) -> Result<Imported, String> {
+        import_into(path, &self.0.path().join("pictures"))
+    }
+
+    fn zip(&self, name: &str, files: &[(&str, &[u8])]) -> PathBuf {
+        let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, bytes) in files {
+            archive
+                .start_file(*name, SimpleFileOptions::default())
+                .unwrap();
+            archive.write_all(bytes).unwrap();
+        }
+        self.write(name, archive.finish().unwrap().into_inner())
+    }
+}
+
+fn item(id: &str, action: &str, settings: Value) -> Item {
+    Item {
+        id: id.into(),
+        action: action.into(),
+        settings,
+        look: Look::default(),
+    }
+}
+
+fn profile(place: &Place) -> Profile {
+    let picture = place.write("play.png", PNG);
+    let mut play = item(
+        "a",
+        "com.example.music/com.example.music.play",
+        json!({"list": 7}),
+    );
+    play.look = Look {
+        title: Some("Play".into()),
+        icon: Some(picture.to_string_lossy().into_owned()),
+        color: Some("#ff8800".into()),
+        background: None,
+        hide_title: true,
+    };
+    Profile {
+        format: FORMAT,
+        id: "music".into(),
+        name: "Music".into(),
+        pages: vec![Page {
+            id: "7c1f6a52-6d31-4c57-9d5c-0c1f8f1f2b11".into(),
+            name: "First".into(),
+            keys: [
+                (5, play),
+                (0, item("b", "builtin/made-up", json!({"x": [1, 2]}))),
+            ]
+            .into(),
+            dials: [].into(),
+            strip: vec![foreign::widget(
+                2,
+                item(
+                    "c",
+                    "com.example.mixer/com.example.mixer.level",
+                    json!({"to": "mic"}),
+                ),
+            )],
+        }],
+    }
+}
+
+/// Ids are new after an import, and a picture is somewhere else.
+fn comparable(profile: &Profile) -> Value {
+    let mut value = serde_json::to_value(profile).unwrap();
+    value["id"] = Value::Null;
+    fn clean(value: &mut Value) {
+        match value {
+            Value::Object(object) => {
+                if object.contains_key("action") {
+                    object.remove("id");
+                }
+                if let Some(Value::String(icon)) = object.get("icon")
+                    && icon.starts_with('/')
+                {
+                    let bytes = std::fs::read(icon).unwrap();
+                    object.insert("icon".into(), bytes.into());
+                }
+                object.values_mut().for_each(clean);
+            }
+            Value::Array(list) => list.iter_mut().for_each(clean),
+            _ => {}
+        }
+    }
+    clean(&mut value);
+    value
+}
+
+#[test]
+fn every_format_survives_a_round_trip() {
+    for format in Format::ALL {
+        let place = Place::new();
+        let before = profile(&place);
+        let path = place.path(&format!("out/Music.{}", format.extension()));
+        let report = export(&before, format, &path).unwrap();
+        assert_eq!(report.files, std::slice::from_ref(&path));
+        let after = place.import(&path).unwrap();
+        assert_eq!(after.notes, [""; 0], "{format:?}");
+        let mut expected = comparable(&before);
+        let mut found = comparable(&after.profiles[0]);
+        if matches!(format, Format::OpenDeck | Format::MandoDeck) {
+            // A page has no name there.
+            for value in [&mut expected, &mut found] {
+                value["pages"][0]["name"] = Value::Null;
+                value["pages"][0]["id"] = Value::Null;
+            }
+        }
+        assert_eq!(found, expected, "{format:?}");
+        assert_ne!(after.profiles[0].id, before.id);
+    }
+}
+
+#[test]
+fn wide_widgets_become_dials_elsewhere() {
+    let place = Place::new();
+    let mut profile = profile(&place);
+    profile.pages[0].strip = vec![Widget {
+        x: 0,
+        width: 600,
+        dials: vec![0, 1],
+        item: item("w", "com.example.a/com.example.a.b", Value::Null),
+    }];
+    let path = place.path("wide.streamDeckProfile");
+    let report = export(&profile, Format::Elgato, &path).unwrap();
+    assert!(report.notes.iter().any(|note| note.contains("a quarter")));
+    let after = place.import(&path).unwrap().profiles.remove(0);
+    let widget = &after.pages[0].strip[0];
+    assert_eq!(
+        (widget.x, widget.width, &widget.dials[..]),
+        (0, 200, &[0][..])
+    );
+}
+
+#[test]
+fn pages_become_files_and_never_replace_others() {
+    let place = Place::new();
+    let mut profile = profile(&place);
+    profile.pages.push(Page {
+        id: "two".into(),
+        ..Page::default()
+    });
+    let path = place.path("Music.json");
+    let report = export(&profile, Format::OpenDeck, &path).unwrap();
+    assert_eq!(report.files, [path.clone(), place.path("Music 2.json")]);
+    std::fs::remove_file(&path).unwrap();
+    export(&profile, Format::OpenDeck, &path).unwrap_err();
+    assert!(!path.exists());
+}
+
+fn opendeck_slot(image: &str) -> Value {
+    let state = |image: &str, text: &str| {
+        json!({"image": image, "text": text, "show": true, "colour": "#FFFFFF",
+               "background_colour": "#102030"})
+    };
+    json!({
+        "action": {
+            "name": "Play", "uuid": "com.example.music.play", "plugin": "com.example.music.sdPlugin",
+            "icon": "plugins/com.example.music.sdPlugin/play.png",
+            "states": [state("plugins/com.example.music.sdPlugin/play.png", "")],
+        },
+        "context": "Keypad.1.0",
+        "states": [state(image, "Go")],
+        "current_state": 0,
+        "settings": {"list": 7},
+        "children": null,
+    })
+}
+
+#[test]
+fn reads_opendeck_folders_with_pictures() {
+    let place = Place::new();
+    let profile = |image: &str| {
+        json!({"keys": [null, opendeck_slot(image)], "sliders": [null, opendeck_slot(image)],
+               "infobars": []})
+        .to_string()
+    };
+    place.write("images/deck/Work/Keypad.1.0/0.png", PNG);
+    place.write("deck/secret.png", PNG);
+    place.write("profiles/deck.json", r#"{"selected_profile": "Work"}"#);
+    place.write("profiles/deck/Work.json", profile("0.png"));
+    let usual = "plugins/com.example.music.sdPlugin/play.png";
+    place.write("profiles/deck/Usual.json", profile(usual));
+    let after = place.import(&place.path("profiles")).unwrap();
+    assert_eq!(after.notes, [""; 0]);
+    let names: Vec<_> = after.profiles.iter().map(|it| it.name.as_str()).collect();
+    assert_eq!(names, ["Usual", "Work"]);
+    let page = &after.profiles[1].pages[0];
+    let key = &page.keys[&1];
+    assert_eq!(key.action, "com.example.music/com.example.music.play");
+    assert_eq!(key.look.title.as_deref(), Some("Go"));
+    assert_eq!(key.look.color, None);
+    assert_eq!(key.look.background.as_deref(), Some("#102030"));
+    assert_eq!(std::fs::read(key.look.icon.as_ref().unwrap()).unwrap(), PNG);
+    assert_eq!((page.strip[0].x, page.strip[0].width), (200, 200));
+    assert_eq!(page.dial(1).unwrap().settings, json!({"list": 7}));
+    // The plugin brings its own picture.
+    assert_eq!(after.profiles[0].pages[0].keys[&1].look.icon, None);
+}
+
+#[test]
+fn pictures_outside_the_settings_folder_are_left_out() {
+    let place = Place::new();
+    let secret = place.write("secret.png", PNG);
+    for image in ["../secret.png", secret.to_str().unwrap()] {
+        let profile = json!({"keys": [opendeck_slot(image)], "sliders": []}).to_string();
+        let path = place.write("config/profiles/deck/Bad.json", profile);
+        let after = place.import(&path).unwrap();
+        assert_eq!(after.profiles[0].pages[0].keys[&0].look.icon, None);
+        assert_eq!(after.notes.len(), 1);
+    }
+}
+
+fn elgato_files(page: &Value) -> Vec<(String, Vec<u8>)> {
+    let root = "AAAAAAAA-0000-4000-8000-000000000000.sdProfile";
+    let first = "bbbbbbbb-0000-4000-8000-000000000001";
+    let folder = "cccccccc-0000-4000-8000-000000000002";
+    let manifest = json!({"Device": {"Model": "20GAA9901"}, "Name": "Studio", "Version": "3.0",
+        "Pages": {"Current": first, "Default": first, "Pages": [first]}});
+    let child = json!({"Controllers": [{"Type": "Keypad", "Actions": {
+        "0,0": {"UUID": "com.example.a.b", "Settings": null, "States": [{}]}}}]});
+    let page_path = |id: &str| format!("{root}/Profiles/{}", id.to_uppercase());
+    vec![
+        (format!("{root}/manifest.json"), manifest.to_string().into()),
+        (
+            format!("{}/manifest.json", page_path(first)),
+            page.to_string().into(),
+        ),
+        (format!("{}/Images/A.png", page_path(first)), PNG.to_vec()),
+        (
+            format!("{}/manifest.json", page_path(folder)),
+            child.to_string().into(),
+        ),
+    ]
+}
+
+fn zip_of(place: &Place, files: &[(String, Vec<u8>)]) -> PathBuf {
+    let files: Vec<_> = files
+        .iter()
+        .map(|(name, it)| (name.as_str(), &it[..]))
+        .collect();
+    place.zip("a.streamDeckProfile", &files)
+}
+
+#[test]
+fn reads_elgato_pages_folders_and_steps() {
+    let place = Place::new();
+    let steps =
+        json!([{"Actions": [{"UUID": "com.example.a.b", "States": [{"Image": "Images/A.png"}]}]}]);
+    let page = json!({"Name": "Main", "Controllers": [
+        {"Type": "Keypad", "Actions": {
+            "1,2": {"UUID": "com.example.a.b", "Plugin": {"UUID": "com.example.a"}, "Name": "Both",
+                "Settings": {"n": 1}, "State": 0, "Actions": steps,
+                "States": [{"Title": "Hi", "Image": "Images/A.png", "ShowTitle": false}]},
+            "x": {"UUID": "com.example.a.b"}}},
+        {"Type": "Encoder", "Actions": null}]});
+    let after = place.import(&zip_of(&place, &elgato_files(&page))).unwrap();
+    let profile = &after.profiles[0];
+    assert_eq!(profile.name, "Studio");
+    assert_eq!(profile.pages.len(), 2);
+    let key = &profile.pages[0].keys[&11];
+    assert_eq!(key.action, "com.example.a/com.example.a.b");
+    assert!(key.look.hide_title && key.look.icon.is_some());
+    // Unknown place, steps and another deck.
+    assert_eq!(after.notes.len(), 3, "{:?}", after.notes);
+
+    // The steps come back in the format that they are from.
+    let out = place.path("b.streamDeckProfile");
+    let mut small = profile.clone();
+    let key = small.pages[0].keys.remove(&11).unwrap();
+    small.pages[0].keys.insert(0, key.clone());
+    export(&small, Format::Elgato, &out).unwrap();
+    let again = place.import(&out).unwrap();
+    assert_eq!(again.profiles[0].pages[0].keys[&0].settings, key.settings);
+    assert!(key.settings["elgato:actions"][0]["Actions"][0]["States"][0]["Image"].is_null());
+}
+
+#[test]
+fn bad_archives_are_refused() {
+    let place = Place::new();
+    let outside = place.zip("a", &[("x/../../evil", b"x")]);
+    assert!(
+        place
+            .import(&outside)
+            .unwrap_err()
+            .contains("forbidden path")
+    );
+    let absolute = place.zip("b", &[("/etc/evil", b"x")]);
+    assert!(
+        place
+            .import(&absolute)
+            .unwrap_err()
+            .contains("forbidden path")
+    );
+    let large = place.zip("c", &[("a", &vec![0; 17 * 1024 * 1024])]);
+    assert!(
+        place
+            .import(&large)
+            .unwrap_err()
+            .contains("unpacks to more")
+    );
+    let names: Vec<_> = (0..10_001).map(|number| number.to_string()).collect();
+    let many: Vec<_> = names.iter().map(|name| (name.as_str(), &b""[..])).collect();
+    assert!(
+        place
+            .import(&place.zip("d", &many))
+            .unwrap_err()
+            .contains("too many")
+    );
+    assert!(place.import(&place.zip("e", &[("a", b"x")])).is_err());
+    assert!(
+        place
+            .import(&place.write("f", b"PK\x03\x04 cut off"))
+            .is_err()
+    );
+    assert!(place.import(&place.write("g", b"{}")).is_err());
+    assert!(!place.0.path().join("pictures").exists());
+}
+
+#[test]
+fn own_files_cannot_name_pictures_of_the_reader() {
+    let place = Place::new();
+    let mut profile = profile(&place);
+    let path = place.path("a.usrdeck");
+    export(&profile, Format::Usrdeck, &path).unwrap();
+    let mut file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    file["profile"]["pages"][0]["keys"]["5"]["look"]["icon"] = "/etc/passwd".into();
+    let after = place.import(&place.write("b", file.to_string())).unwrap();
+    assert_eq!(after.profiles[0].pages[0].keys[&5].look.icon, None);
+    file["usrdeck"] = 99.into();
+    let newer = place.import(&place.write("c", file.to_string()));
+    assert!(newer.unwrap_err().contains("newer usrdeck"));
+
+    // A name from an icon pack stays, a missing picture is reported.
+    let look = &mut profile.pages[0].keys.get_mut(&5).unwrap().look;
+    look.icon = Some("ph-bold:play".into());
+    assert_eq!(
+        export(&profile, Format::Usrdeck, &path)
+            .unwrap()
+            .notes
+            .len(),
+        0
+    );
+    let after = place.import(&path).unwrap();
+    let look = &after.profiles[0].pages[0].keys[&5].look;
+    assert_eq!(look.icon.as_deref(), Some("ph-bold:play"));
+    profile.pages[0].keys.get_mut(&5).unwrap().look.icon = Some("/nowhere.png".into());
+    assert_eq!(
+        export(&profile, Format::Usrdeck, &path)
+            .unwrap()
+            .notes
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn widgets_of_own_files_never_overlap() {
+    let place = Place::new();
+    let mut profile = profile(&place);
+    let mut second = profile.pages[0].strip[0].clone();
+    second.x += 100;
+    profile.pages[0].strip.push(second);
+    let path = place.path("a.usrdeck");
+    export(&profile, Format::Usrdeck, &path).unwrap();
+    let after = place.import(&path).unwrap();
+    assert_eq!(after.profiles[0].pages[0].strip.len(), 1);
+    assert_eq!(after.notes.len(), 1);
+}
