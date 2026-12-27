@@ -11,8 +11,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 use usrdeck_core::action::ActionInfo;
+use usrdeck_core::block::{Block, ConditionInfo, Test};
 use usrdeck_core::grant::{CodeState, Permission, SubjectKind};
 use usrdeck_core::ipc::{Call, PluginInfo, PluginKind};
+use usrdeck_core::model::Profile;
 
 use crate::cli::{Cli, CodeCommand, CodePart, Pair, PluginCommand, Where};
 use crate::client::Client;
@@ -143,8 +145,8 @@ pub fn code(cli: &Cli, client: &mut Client, command: &CodeCommand) -> Result<(),
             done(cli, client, Call::Revoke { kind, subject })
         }
         CodeCommand::Show { place, part, at } => {
-            let (_, settings) = item(client, place, at)?;
-            let usual = usual_code(client)?;
+            let (id, settings) = item(client, place, at)?;
+            let usual = usual_code(client, &id)?;
             let text = |part: CodePart| {
                 let text = settings.get(part.name()).or(usual.get(part.name()));
                 let text = text.and_then(Value::as_str);
@@ -181,7 +183,7 @@ pub fn code(cli: &Cli, client: &mut Client, command: &CodeCommand) -> Result<(),
             ];
             let mut is_changed = wants.is_some();
             // The example of a new widget does not belong to the code from the files.
-            let usual = usual_code(client)?;
+            let usual = usual_code(client, &id)?;
             let is_new = files.iter().all(|(part, _)| {
                 let own = settings.get(part.name());
                 own.is_none() || own == usual.get(part.name())
@@ -218,16 +220,39 @@ pub fn code(cli: &Cli, client: &mut Client, command: &CodeCommand) -> Result<(),
 
 /// The example that a new widget starts with, by the names of its parts. What nobody changed is
 /// not in the settings.
-fn usual_code(client: &mut Client) -> Result<Map<String, Value>, Problem> {
-    let actions: Vec<ActionInfo> = client.get(Call::Actions)?;
-    let custom = actions.into_iter().find(|action| action.id == CUSTOM);
-    let fields = custom.into_iter().flat_map(|action| action.fields);
+fn usual_code(client: &mut Client, id: &str) -> Result<Map<String, Value>, Problem> {
+    let session = Session::open(client)?;
+    let kind = test(&session.profiles, id).map(|test| test.kind.clone());
+    let fields = if let Some(kind) = kind {
+        let conditions: Vec<ConditionInfo> = client.get(Call::Conditions)?;
+        let own = conditions.into_iter().find(|info| info.id == kind);
+        own.map(|info| info.fields)
+    } else {
+        let actions: Vec<ActionInfo> = client.get(Call::Actions)?;
+        let custom = actions.into_iter().find(|action| action.id == CUSTOM);
+        custom.map(|action| action.fields)
+    };
+    let fields = fields.into_iter().flatten();
     Ok(fields.map(|field| (field.key, field.default)).collect())
 }
 
-/// The id and the settings.
+/// A condition with this id, on any page.
+fn test<'a>(profiles: &'a [Profile], id: &str) -> Option<&'a Test> {
+    let pages = profiles
+        .iter()
+        .flat_map(|profile| profile.pages.iter().chain([&profile.pinned]));
+    let mut tests = pages.flat_map(|page| &page.blocks).flat_map(Block::tests);
+    tests.find(|test| test.id == id)
+}
+
+/// The id and the settings of an item, or of a condition.
 fn item(client: &mut Client, place: &Spot, at: &Where) -> Result<(String, Value), Problem> {
     let session = Session::open(client)?;
+    if let Spot::Id(id) = place
+        && let Some(test) = test(&session.profiles, id)
+    {
+        return Ok((id.clone(), test.settings.clone()));
+    }
     let found = session.locate(place, at)?;
     let all = items(&session.profiles[found.profile], found.site);
     let item = all.into_iter().find(|(spot, _)| *spot == found.spot);

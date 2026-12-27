@@ -8,6 +8,7 @@ use std::fmt::Write;
 
 use serde_json::Value;
 use usrdeck_core::action::{ActionInfo, Place};
+use usrdeck_core::block::Branch;
 use usrdeck_core::deck::{DeckDetails, DeckStatus};
 use usrdeck_core::grant::{CodeState, Permission};
 use usrdeck_core::ipc::{Event, Input, PluginInfo, PluginKind, Status};
@@ -16,6 +17,7 @@ use usrdeck_core::show::Show;
 use usrdeck_core::stats::{Statistics, meters};
 
 use crate::cli::ChangeName;
+use crate::conditions::heading;
 use crate::spot::{Spot, name_of};
 use crate::values::{allowed, plain};
 
@@ -225,6 +227,31 @@ fn on_page(page: &Page) -> Vec<String> {
         lines.push(format!("Slideshow {}", show_line(show)));
         lines.extend(slides(show).into_iter().map(|line| format!("  {line}")));
     }
+    for block in &page.blocks {
+        lines.push(format!("Conditions {}", heading(block)));
+        for (ix, branch) in block.branches.iter().enumerate() {
+            let otherwise = if branch.when.is_none() {
+                ", otherwise"
+            } else {
+                ""
+            };
+            lines.push(format!("  Branch {}{otherwise}", ix + 1));
+            lines.extend(
+                on_branch(branch)
+                    .into_iter()
+                    .map(|line| format!("    {line}")),
+            );
+        }
+    }
+    lines
+}
+
+pub fn on_branch(branch: &Branch) -> Vec<String> {
+    let mut lines = places(&branch.keys, &BTreeMap::new(), &branch.strip);
+    let dial = branch.dial.iter();
+    lines.extend(dial.map(|item| row("dial", item, "")));
+    let background = branch.background.iter();
+    lines.extend(background.map(|item| row("background", item, "")));
     lines
 }
 

@@ -74,6 +74,9 @@ pub enum Command {
     /// Switch and change the slides of a slideshow
     #[command(subcommand)]
     Slide(SlideCommand),
+    /// Show which places depend on conditions, and why they show what they show
+    #[command(subcommand)]
+    Condition(ConditionCommand),
     /// Add, list and clean up your own pictures
     #[command(subcommand)]
     Picture(PictureCommand),
@@ -708,6 +711,27 @@ pub enum SlideshowCommand {
         keep: Option<u16>,
         #[command(flatten)]
         at: OnPage,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConditionCommand {
+    /// List the places of the page that depend on conditions
+    List {
+        #[command(flatten)]
+        at: OnPage,
+    },
+    /// Show the conditions of a place, whether they are true, and what each shows
+    Show {
+        /// A place such as `key1`, or the name or id from the list
+        place: String,
+        #[command(flatten)]
+        at: OnPage,
+    },
+    /// List the kinds of conditions there are
+    Kinds {
+        /// Only those with this in the name, category or id
+        search: Option<String>,
     },
 }
 

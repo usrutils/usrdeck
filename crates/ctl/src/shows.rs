@@ -117,6 +117,8 @@ fn change(show: &mut Show, options: &ShowOptions) {
     }
 }
 
+const NO_BLOCKS: &str = "depends on conditions, and those do not work on the slides of a slideshow";
+
 /// Whether the deck has these places and no other slideshow does. `show` is not on the page.
 fn check(page: &Page, show: &Show, shape: &Shape) -> Result<(), String> {
     if show.keys.is_empty() && show.strip.is_none() {
@@ -130,6 +132,9 @@ fn check(page: &Page, show: &Show, shape: &Shape) -> Result<(), String> {
         if let Some(other) = page.show_on_key(*key) {
             let name = name_of(other);
             return Err(format!("key{number} belongs to the slideshow {name}"));
+        }
+        if page.block_on_key(*key).is_some() {
+            return Err(format!("key{number} {NO_BLOCKS}"));
         }
     }
     if let Some(strip) = show.strip {
@@ -149,6 +154,9 @@ fn check(page: &Page, show: &Show, shape: &Shape) -> Result<(), String> {
                 let name = name_of(other);
                 return Err(format!("this part of the strip belongs to {name}"));
             }
+        }
+        if range.clone().any(|x| page.block_at(x).is_some()) {
+            return Err(format!("this part of the strip {NO_BLOCKS}"));
         }
     }
     Ok(())

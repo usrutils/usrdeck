@@ -137,11 +137,15 @@ pub enum Width {
     About(u32),
 }
 
-/// A slideshow that has some of the places of a page.
-struct Block {
-    name: String,
+/// Something that has some of the places of a page: a slideshow, or conditions.
+#[derive(Default)]
+struct Owner {
+    /// What to say to somebody who wants such a place.
+    why: String,
     keys: Vec<u8>,
     range: Range<u32>,
+    dial: Option<u8>,
+    background: bool,
 }
 
 /// The places of a page, or those that a slide of a slideshow has.
@@ -156,8 +160,11 @@ pub struct Board<'a> {
     /// None: all of the deck.
     own_keys: Option<Vec<u8>>,
     range: Range<u32>,
-    blocks: Vec<Block>,
+    taken: Vec<Owner>,
 }
+
+const IN_BLOCK: &str = "depends on conditions, see `condition show`. What it shows is changed in \
+                        the window of usrdeck";
 
 pub fn name_of(show: &Show) -> &str {
     if show.name.is_empty() {
@@ -177,13 +184,24 @@ pub fn range_of(widget: &Widget) -> Range<u32> {
 
 impl<'a> Board<'a> {
     pub fn of_page(page: &'a mut Page, shape: &'a Shape) -> Self {
-        let blocks = page.shows.iter().map(|show| Block {
-            name: name_of(show).into(),
+        let shows = page.shows.iter().map(|show| Owner {
+            why: format!(
+                "belongs to the slideshow {}, use --slideshow and --slide for it",
+                name_of(show)
+            ),
             keys: show.keys.clone(),
             range: stretch(show),
+            ..Owner::default()
+        });
+        let blocks = page.blocks.iter().map(|block| Owner {
+            why: IN_BLOCK.into(),
+            keys: block.keys.clone(),
+            range: block.strip.map_or(0..0, |strip| strip.range()),
+            dial: block.dial,
+            background: block.background,
         });
         Self {
-            blocks: blocks.collect(),
+            taken: shows.chain(blocks).collect(),
             keys: &mut page.keys,
             dials: Some(&mut page.dials),
             strip: &mut page.strip,
@@ -206,7 +224,7 @@ impl<'a> Board<'a> {
             shape,
             own_keys: Some(keys),
             range,
-            blocks: Vec::new(),
+            taken: Vec::new(),
         })
     }
 
@@ -218,8 +236,8 @@ impl<'a> Board<'a> {
             1 => format!("{} has only 1 {what}", shape.name),
             count => format!("{} has only {count} {what}s", shape.name),
         };
-        let mut blocks = self.blocks.iter();
-        let block = match spot {
+        let mut taken = self.taken.iter();
+        let owner = match spot {
             Spot::Key(key) => {
                 if *key >= shape.keys {
                     return Err(how_many(shape.keys, "key"));
@@ -227,7 +245,7 @@ impl<'a> Board<'a> {
                 if self.own_keys.as_ref().is_some_and(|own| !own.contains(key)) {
                     return Err(format!("{spot} is not in the slideshow"));
                 }
-                blocks.find(|block| block.keys.contains(key))
+                taken.find(|owner| owner.keys.contains(key))
             }
             Spot::Dial(_) if self.dials.is_none() => {
                 return Err(
@@ -253,16 +271,13 @@ impl<'a> Board<'a> {
                         format!("the strip is only {} pixels wide", shape.strip)
                     });
                 }
-                blocks.find(|block| block.range.contains(x))
+                taken.find(|owner| owner.range.contains(x))
             }
-            Spot::Dial(_) | Spot::Background | Spot::Id(_) => None,
+            Spot::Dial(dial) => taken.find(|owner| owner.dial == Some(*dial)),
+            Spot::Background => taken.find(|owner| owner.background),
+            Spot::Id(_) => None,
         };
-        block.map_or(Ok(()), |block| {
-            Err(format!(
-                "{spot} belongs to the slideshow {}, use --slideshow and --slide for it",
-                block.name
-            ))
-        })
+        owner.map_or(Ok(()), |owner| Err(format!("{spot} {}", owner.why)))
     }
 
     fn widget(&self, x: u32) -> Option<usize> {
@@ -383,7 +398,7 @@ impl<'a> Board<'a> {
     fn room(&self, x: u32, except: Option<&str>) -> u32 {
         let others = self.strip.iter();
         let others = others.filter(|widget| Some(widget.item.id.as_str()) != except);
-        let blocks = self.blocks.iter().map(|block| block.range.clone());
+        let blocks = self.taken.iter().map(|owner| owner.range.clone());
         let taken = others.map(range_of).chain(blocks);
         let starts = taken.filter(|range| range.end > x).map(|range| range.start);
         let end = starts

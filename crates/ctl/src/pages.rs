@@ -4,6 +4,7 @@
 //! Profiles and pages.
 
 use serde_json::Value;
+use usrdeck_core::block::Block;
 use usrdeck_core::ipc::Call;
 use usrdeck_core::model::{FORMAT, Page, Profile};
 use usrdeck_core::provider::Command as Order;
@@ -88,6 +89,11 @@ pub fn profile(cli: &Cli, client: &mut Client, command: &ProfileCommand) -> Resu
             // open a page still find it, and folders their page.
             for item in profile.all_pages_mut().flat_map(Page::items_mut) {
                 renew(item);
+            }
+            // What one condition may do, its copy may not.
+            for page in profile.all_pages_mut() {
+                let tests = page.blocks.iter_mut().flat_map(Block::tests_mut);
+                tests.for_each(|test| test.id = new_id());
             }
             add(cli, &mut session, profile)
         }

@@ -4,6 +4,7 @@
 mod cli;
 mod client;
 mod complete;
+mod conditions;
 mod items;
 mod pages;
 mod parts;
@@ -177,6 +178,7 @@ fn answer(cli: &Cli, client: &mut Client) -> Result<(), Problem> {
         Command::Action(command) => action(cli, client, command),
         Command::Slideshow(command) => shows::slideshow(cli, client, command),
         Command::Slide(command) => shows::slide(cli, client, command),
+        Command::Condition(command) => conditions::condition(cli, client, command),
         Command::Settings(command) => settings::settings(cli, client, command),
         Command::ShowTime => done(cli, client, Call::ShowTime),
         Command::Statistics(StatisticsCommand::Show { year }) => {

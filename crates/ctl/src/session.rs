@@ -11,6 +11,7 @@ use usrdeck_core::show::Show;
 use crate::Problem;
 use crate::cli::{OnPage, Where};
 use crate::client::Client;
+use crate::conditions::has_item;
 use crate::spot::{Board, Shape, Spot, name_of, no_item};
 
 pub struct Session<'a> {
@@ -277,6 +278,16 @@ impl<'a> Session<'a> {
                     }
                 }
             }
+        }
+        let pages = |profile: &'_ Profile| {
+            let mut pages = profile.pages.iter().chain([&profile.pinned]);
+            pages.any(|page| has_item(page, id))
+        };
+        if self.profiles.iter().any(pages) {
+            return Err(format!(
+                "{id} is shown under a condition, and is changed in the window of usrdeck"
+            )
+            .into());
         }
         Err(no_item(id).into())
     }

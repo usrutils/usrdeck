@@ -94,6 +94,17 @@ fn answer(store: &mut Store, call: Call) -> Value {
             return state;
         }
         Call::Fonts => return json!(["Inter"]),
+        Call::Conditions => {
+            return json!([{"id": "when/program", "name": "Program", "category": "Computer",
+                "note": "Looks at names only.", "icon": "", "sentence": "{program} is open",
+                "fields": [{"type": "text", "key": "program", "label": "Program",
+                            "default": ""}]}]);
+        }
+        Call::Blocks => {
+            return json!([{"block": "b", "open": 1, "is_held": false, "tests": [
+                {"id": "t1", "value": false},
+                {"id": "t2", "value": null, "message": "no program is chosen yet"}]}]);
+        }
         Call::Settings => return serde_json::to_value(&store.settings).unwrap(),
         Call::SaveSettings(settings) => store.settings = settings,
         Call::SaveProfile(profile) => {
@@ -321,6 +332,68 @@ fn slideshows_take_turns() {
     let page = daemon.page(0);
     assert_eq!(page["keys"]["0"]["action"], "test/count");
     assert_eq!(page["shows"], Value::Null);
+}
+
+#[test]
+fn conditions_say_why() {
+    let daemon = Daemon::start("conditions");
+    let test = |id: &str, program: &str| json!({"id": id, "kind": "when/program", "settings": {"program": program}});
+    let block = json!({"id": "b", "name": "", "keys": [0], "dial": 1, "branches": [
+        {"id": "x", "when": {"all": [test("t1", "firefox"), {"not": test("t2", "")}]},
+         "keys": {"0": {"id": "inside", "action": "test/mute", "settings": {}}}},
+        {"id": "y", "keys": {"0": {"id": "other", "action": "test/count", "settings": {}}}}]});
+    let block = serde_json::from_value(block).unwrap();
+    daemon.store.lock().unwrap().profiles[0].pages[0].blocks = vec![block];
+
+    assert_eq!(
+        daemon.run("condition list"),
+        "key1, dial2 (b): shows 2 of 2"
+    );
+    let text = daemon.run("condition show key1");
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(
+        lines[1],
+        "  1  If firefox is open and not ((Program is not set) is open): no"
+    );
+    assert_eq!(lines[2], "     firefox is open: no");
+    assert_eq!(
+        lines[3],
+        "     (Program is not set) is open: unknown, which counts as no (no program is chosen yet)"
+    );
+    assert!(
+        lines[4].contains("key1") && lines[4].contains("test/mute"),
+        "{text}"
+    );
+    assert_eq!(lines[5], "* 2  Otherwise");
+    assert_eq!(daemon.run("condition show dial2"), text);
+    let value: Value = serde_json::from_str(&daemon.run("condition show b --json")).unwrap();
+    assert_eq!(value["state"]["open"], 1);
+    assert!(daemon.fail("condition show key2").contains("no conditions"));
+    assert!(
+        daemon
+            .run("condition kinds prog")
+            .contains("Looks at names only.")
+    );
+    assert!(daemon.run("profile show").contains("Branch 2, otherwise"));
+
+    let text = daemon.run("code show t2 js");
+    assert_eq!(text, "", "it has no code, and that is no problem");
+
+    // What it cannot do, it says.
+    let problem = daemon.fail("item add key1 test/mute");
+    assert!(problem.contains("key1 depends on conditions"), "{problem}");
+    assert!(
+        daemon
+            .fail("item add dial2 test/mute")
+            .contains("conditions")
+    );
+    assert!(
+        daemon
+            .fail("item show inside")
+            .contains("under a condition")
+    );
+    let problem = daemon.fail("slideshow new --keys 1,2");
+    assert!(problem.contains("do not work on the slides"), "{problem}");
 }
 
 #[test]
