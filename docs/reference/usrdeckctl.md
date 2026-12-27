@@ -5,32 +5,164 @@ SPDX-License-Identifier: CC-BY-NC-4.0
 
 # usrdeckctl
 
-`usrdeckctl` controls the daemon from a terminal or a script. `usrdeckctl --help` has all of this too.
+`usrdeckctl` does from a terminal or a script what the window does. Every command and group has `--help`.
+
+Profiles, pages, decks and slideshows can be given by name or id, actions by id. Keys, dials, pages and slides count from 1, keys from the top left.
+
+## The deck
 
 | Command | |
 |---|---|
 | `status` | The deck, the open profile and the brightness |
-| `profile list` | All profiles |
-| `profile show [PROFILE]` | What is on the pages of a profile, or of the open one |
-| `profile switch PROFILE` | Open a profile |
-| `page list`, `page switch PAGE` | Pages of the open profile |
-| `page next`, `page previous` | |
+| `deck list`, `deck info` | The decks that are plugged in, and everything about one |
 | `brightness [VALUE]` | Show it, set it with `40`, or change it with `+10` and `-10` |
-| `press KEY` | Press and release a key |
+| `press KEY` | Press and release a key. `--hold 800` holds it for 800 milliseconds |
 | `press DIAL --dial` | The same for a dial |
 | `turn DIAL STEPS` | Turn a dial. Clockwise is positive |
 | `tap X [Y]` | Tap on the touch strip, with `--long` for a long tap |
 | `swipe FROM TO` | Swipe over the strip |
-| `plugin list`, `plugin reload` | |
-| `import PATH` | Add the profiles of a file or folder |
+
+`press`, `turn`, `tap` and `swipe` do what the real deck would do.
+
+With several decks, all commands are about the first one. `--deck` takes the name or serial number of another one:
+
+```sh
+usrdeckctl --deck AB12C3D45678 page next
+```
+
+## Profiles and pages
+
+| Command | |
+|---|---|
+| `profile list` | All profiles, with a star at the open one |
+| `profile show [PROFILE]` | What is on the pages of a profile, or of the open one |
+| `profile switch PROFILE` | Open a profile |
+| `profile new NAME` | Add a profile with one empty page |
+| `profile rename PROFILE NAME` | |
+| `profile duplicate PROFILE [NAME]` | Copy a profile with everything in it |
+| `profile delete PROFILE` | The last one stays |
+| `page list` | The pages of the open profile. Those in folders are indented |
+| `page switch PAGE` | Open a page of the open profile |
+| `page next`, `page previous`, `page parent` | `parent` leaves a folder |
+| `page new [NAME]` | `--in PAGE` makes a folder on that page |
+| `page rename PAGE NAME` | |
+| `page duplicate PAGE` | |
+| `page move PAGE [POSITION]` | Without a position it goes to the end. `--in PAGE` moves it into a folder, `--out` out of all |
+| `page delete PAGE` | The last one stays |
 | `export PROFILE FILE` | Write a profile. `--format` takes `usrdeck`, `opendeck`, `mandodeck` or `elgato` |
+| `import PATH` | Add the profiles of a file or folder |
+
+Commands that make something print its id.
+
+## Items
+
+An item is an action on a key, a dial or the touch strip. Its place is written like this:
+
+| Place | |
+|---|---|
+| `key3` | The third key |
+| `dial2` | The second dial |
+| `strip200` | The widget at 200 pixels from the left of the touch strip. A new widget starts there |
+| `background` | Behind the whole strip |
+| an id | The item with this id, wherever it is |
+
+| Command | |
+|---|---|
+| `item list` | What is on the page, with ids |
+| `item show PLACE` | One item with its settings, look, extra actions and menu |
+| `item add PLACE ACTION [NAME=VALUE]...` | Settings follow the action, the look goes into `--look NAME=VALUE`. `--replace` takes away what is there |
+| `item set PLACE [NAME=VALUE]...` | Change settings. `--reset NAME` puts one back to its default |
+| `item look PLACE [NAME=VALUE]...` | Change `title`, `icon`, `color`, `background`, `accent`, `font` or `hide-title`. `--reset NAME` leaves it to the action again |
+| `item move FROM TO` | Two items change places |
+| `item copy FROM TO` | |
+| `item resize PLACE` | Change a widget with `--x`, `--width` and `--dials 1,2` |
+| `item remove PLACE...` | |
+| `item extra add PLACE GESTURE ACTION [NAME=VALUE]...` | An action of your own for `press`, `turn`, `tap` or `swipe` on a dial or widget |
+| `item extra move ID POSITION`, `item extra remove ID` | |
+| `item menu set PLACE SIDE ACTION [NAME=VALUE]...` | The `left` or `right` button that comes up when you hold a finger on a widget |
+| `item menu suggested PLACE` | The buttons that the action suggests |
+| `item menu remove PLACE [SIDE]` | One button, or the whole menu |
+| `action list [SEARCH]` | All actions. `--place` takes `key`, `dial` or `strip` |
+| `action show ACTION` | Where it fits, and its settings with the values they take |
+| `plugin settings PLACE` | Open the settings page that a plugin has for an item |
+
+These commands work on the open page. `--profile` and `--page` choose another one, and `--pinned` means [what is pinned to all pages](../guide/pages-and-profiles.md).
+
+Put a clock on the second key, and give it a color:
+
+```sh
+usrdeckctl action show builtin/clock
+usrdeckctl item add key2 builtin/clock --look title=Home
+usrdeckctl item look key2 color=#ffb000
+```
+
+Make a widget 400 pixels wide, and take the first two dials for it:
+
+```sh
+usrdeckctl item resize strip0 --width 400 --dials 1,2
+```
+
+Values are checked. If one is wrong, nothing changes and the message says what is allowed. `--unchecked` is for settings that a plugin has but does not list, and for actions of a plugin that does not run.
+
+When somebody changes the same profile in the window at the same moment, `usrdeckctl` reads it again and makes its own change in the new one.
+
+## Slideshows
+
+| Command | |
+|---|---|
+| `slideshow list`, `slideshow show SLIDESHOW` | |
+| `slideshow new [NAME]` | `--keys 1,2`, `--strip X WIDTH`, `--every SECONDS`, `--change KIND`, `--ms MS` and `--slides NUMBER` |
+| `slideshow set SLIDESHOW` | The same options, and `--name` |
+| `slideshow delete SLIDESHOW` | `--keep 1` leaves on the page what is on the first slide |
+| `slide next [SLIDESHOW]`, `slide previous [SLIDESHOW]` | Without a name for all on the open page |
+| `slide switch SLIDE [SLIDESHOW]` | |
+| `slide new SLIDESHOW` | Add an empty slide |
+| `slide duplicate SLIDESHOW SLIDE`, `slide move SLIDESHOW SLIDE POSITION` | |
+| `slide picture SLIDESHOW SLIDE [PICTURE]` | A picture over all its places. Without one it is taken away |
+| `slide delete SLIDESHOW SLIDE` | |
+
+`--change` takes `none`, `fade`, `slide-left`, `slide-right`, `slide-up`, `slide-down`, `cover` and `key-by-key`. With `--every 0` the slides change only by hand.
+
+`item` commands take `--slideshow` and `--slide` to work on a slide:
+
+```sh
+usrdeckctl slideshow new Home --strip 0 800 --every 10 --change fade
+usrdeckctl item add strip0 builtin/clock --slideshow Home --slide 1
+usrdeckctl item add strip0 spotify/now --slideshow Home --slide 2
+```
+
+## Pictures, icons and fonts
+
+| Command | |
+|---|---|
+| `picture add FILE` | Keep a copy and print its name, which goes into a look or a slide |
+| `picture list` | |
+| `picture clean` | Count the pictures that no profile uses. `--yes` deletes them |
+| `icons find PACK [SEARCH]` | Icons of a pack, such as `icons find ph-bold play` |
+| `icons add PATH` | Add an [icon pack](../customize/icon-packs.md). `--replace` if it is there already |
+| `icons list`, `icons remove FAMILY` | Packs that you added |
+| `fonts` | The fonts of this computer |
+
+## Settings, plugins and the rest
+
+| Command | |
+|---|---|
+| `settings list` | [All settings](settings.md) of the daemon with their values |
+| `settings get NAME`, `settings set NAME VALUE`, `settings reset NAME` | |
+| `statistics show [YEAR]` | How the deck was used |
+| `statistics delete` | Delete the statistics of all years |
+| `plugin list`, `plugin reload` | |
 | `watch` | Print what happens until ++ctrl+c++ |
+| `crashes` | The [crash reports](crash-reports.md) of all usrdeck programs |
 | `quit` | Stop the daemon |
 | `completions SHELL` | Completions for `bash`, `zsh` or `fish` |
 
-Profiles and pages can be given by name or id. Keys and dials count from 1, from the top left.
+```sh
+usrdeckctl settings set units.temperature celsius
+usrdeckctl settings set slow_when_busy on
+```
 
-`press`, `turn`, `tap` and `swipe` do what the real deck would do. `press 3 --hold 800` holds a key for 800 milliseconds.
+`crashes`, `picture`, `icons` and `completions` also work while `usrdeckd` is not running.
 
 ## In scripts
 
@@ -51,7 +183,16 @@ some-game
 usrdeckctl profile switch Default
 ```
 
+Two commands that make and use an id:
+
+```sh
+id=$(usrdeckctl item add key5 builtin/clock)
+usrdeckctl item set "$id" --reset style
+```
+
 ## Completions
+
+They also complete the names of profiles, pages, places, actions and settings, for which they ask the daemon.
 
 The packages and the [install script](../guide/install.md) bring them along. If you built usrdeck yourself without `tools/install-linux.sh`, make them like this:
 
