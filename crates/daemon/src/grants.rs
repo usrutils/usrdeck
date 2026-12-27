@@ -5,15 +5,16 @@
 //! gets into a profile, a setting or an export.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::fs;
+use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use usrdeck_core::file::Problem;
+use usrdeck_core::file::kinds::GRANTS;
 use usrdeck_core::grant::{Permission, SubjectKind};
 
-const FORMAT: u32 = 1;
 /// Nobody has that many. More would only be left over from things that are gone.
 const MOST: usize = 5000;
 
@@ -27,7 +28,6 @@ struct Grant {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Content {
-    format: u32,
     items: BTreeMap<String, Grant>,
     plugins: BTreeMap<String, Grant>,
 }
@@ -42,10 +42,10 @@ impl Grants {
     pub fn load(path: PathBuf) -> Self {
         let content = match read(&path) {
             Ok(content) => content,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Content::default(),
-            Err(error) => {
+            Err(Problem::Missing) => Content::default(),
+            Err(problem) => {
                 eprintln!(
-                    "usrdeckd: cannot read {}, so nothing is allowed: {error}",
+                    "usrdeckd: {}: {problem}. Nothing is allowed",
                     path.display()
                 );
                 Content::default()
@@ -108,43 +108,23 @@ impl Grants {
         }
     }
 
-    fn save(&mut self) -> Result<(), String> {
-        self.content.format = FORMAT;
-        write(&self.path, &self.content)
+    fn save(&self) -> Result<(), String> {
+        GRANTS
+            .save(&self.path, &self.content)
             .map_err(|error| format!("cannot save what is allowed: {error}"))
     }
 }
 
-fn read(path: &Path) -> io::Result<Content> {
-    let info = fs::symlink_metadata(path)?;
+fn read(path: &Path) -> Result<Content, Problem> {
+    let info = fs::symlink_metadata(path).map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => Problem::Missing,
+        _ => Problem::Unreadable(error.to_string()),
+    })?;
     let is_ours = info.uid() == rustix::process::geteuid().as_raw();
     if !info.is_file() || !is_ours || info.mode() & 0o022 != 0 {
-        return Err(io::Error::other("others can change it"));
+        return Err(Problem::Unreadable("others can change it".into()));
     }
-    let content: Content = serde_json::from_slice(&fs::read(path)?)?;
-    if content.format != FORMAT {
-        return Err(io::Error::other("it is from another version"));
-    }
-    Ok(content)
-}
-
-fn write(path: &Path, content: &Content) -> io::Result<()> {
-    if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder)?;
-    }
-    let new = path.with_extension("new");
-    match fs::remove_file(&new) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&new)?;
-    file.write_all(&serde_json::to_vec_pretty(content)?)?;
-    file.sync_all()?;
-    fs::rename(new, path)
+    GRANTS.load(path)
 }
 
 #[cfg(test)]
@@ -193,6 +173,22 @@ mod tests {
         }
         fs::write(&path, good).unwrap();
         assert_eq!(get(), Some(Vec::new()));
+    }
+
+    #[test]
+    fn a_newer_file_allows_nothing_and_stays() {
+        let folder = Folder::new();
+        let path = folder.0.join("grants.json");
+        Grants::load(path.clone()).set(ITEM, "a", "1", []).unwrap();
+        let good = fs::read_to_string(&path).unwrap();
+        let newer = good.replace("\"format\": 1", "\"format\": 2");
+        assert_ne!(good, newer);
+        fs::write(&path, &newer).unwrap();
+        let mut grants = Grants::load(path.clone());
+        assert_eq!(grants.get(ITEM, "a", "1"), None);
+        assert!(grants.set(ITEM, "a", "1", []).is_err());
+        assert_eq!(grants.get(ITEM, "a", "1"), None);
+        assert_eq!(fs::read_to_string(&path).unwrap(), newer);
     }
 
     #[test]

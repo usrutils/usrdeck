@@ -4,19 +4,19 @@
 //! Plugins that come with usrdeck. The user can remove them and add them again, and what they
 //! have to set for themselves is kept here.
 
-use std::fs;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Map;
 use usrdeck_builtin::Bundled;
 use usrdeck_core::action::{Field, FieldKind};
+use usrdeck_core::file::kinds::BUNDLED;
 use usrdeck_core::ipc::PluginKind;
 use usrdeck_core::provider::{Options, Outbox};
 use usrdeck_core::version::version;
 
 use super::*;
-use crate::store::{keep_aside, write};
+use crate::settings::report;
 
 /// For one text in the options.
 const MOST_LETTERS: usize = 4000;
@@ -42,12 +42,8 @@ pub struct Bundle {
 
 impl Bundle {
     fn save(&self) -> Result<(), String> {
-        let mut text = serde_json::to_vec_pretty(&self.kept).map_err(|error| error.to_string())?;
-        text.push(b'\n');
-        let folder = self.path.parent();
-        folder
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| write(&self.path, &text))
+        BUNDLED
+            .save(&self.path, &self.kept)
             .map_err(|error| format!("cannot save {}: {error}", self.path.display()))
     }
 
@@ -74,18 +70,8 @@ impl Bundle {
 }
 
 fn load(path: &Path) -> Kept {
-    let text = match fs::read(path) {
-        Ok(text) => text,
-        Err(error) => {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                eprintln!("usrdeckd: cannot read {}: {error}", path.display());
-            }
-            return Kept::default();
-        }
-    };
-    serde_json::from_slice(&text).unwrap_or_else(|error| {
-        eprintln!("usrdeckd: {} is broken: {error}", path.display());
-        keep_aside(path);
+    BUNDLED.load(path).unwrap_or_else(|problem| {
+        report(path, &problem);
         Kept::default()
     })
 }

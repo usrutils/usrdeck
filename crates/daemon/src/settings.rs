@@ -3,28 +3,19 @@
 
 //! The file with the settings of the daemon.
 
-use std::fs;
-use std::io;
 use std::path::Path;
 
+use usrdeck_core::file::Problem;
+use usrdeck_core::file::kinds::SETTINGS;
 use usrdeck_core::ipc::{RATES, Settings};
 
-use crate::store::{keep_aside, write};
+use crate::store::keep_aside;
 
 const LIMITS: std::ops::RangeInclusive<u8> = 20..=100;
 const LONGEST_FONT: usize = 200;
 
 pub fn load(path: &Path) -> Settings {
-    let text = match fs::read(path) {
-        Ok(text) => text,
-        Err(error) => {
-            if error.kind() != io::ErrorKind::NotFound {
-                eprintln!("usrdeckd: cannot read {}: {error}", path.display());
-            }
-            return Settings::default();
-        }
-    };
-    match serde_json::from_slice::<Settings>(&text) {
+    match SETTINGS.load::<Settings>(path) {
         Ok(mut settings) => {
             if let Err(problem) = check(&settings) {
                 eprintln!("usrdeckd: {}: {problem}", path.display());
@@ -32,20 +23,26 @@ pub fn load(path: &Path) -> Settings {
             }
             settings
         }
-        Err(error) => {
-            eprintln!("usrdeckd: {} is broken: {error}", path.display());
-            keep_aside(path);
+        Err(problem) => {
+            report(path, &problem);
             Settings::default()
         }
     }
 }
 
+/// Says why a file cannot be used, and puts it aside if it is broken.
+pub fn report(path: &Path, problem: &Problem) {
+    if *problem != Problem::Missing {
+        eprintln!("usrdeckd: {}: {problem}", path.display());
+    }
+    if matches!(problem, Problem::Broken(_)) {
+        keep_aside(path);
+    }
+}
+
 pub fn save(path: &Path, settings: &Settings) -> Result<(), String> {
-    let mut text = serde_json::to_vec_pretty(settings).map_err(|error| error.to_string())?;
-    text.push(b'\n');
-    path.parent()
-        .map_or(Ok(()), fs::create_dir_all)
-        .and_then(|()| write(path, &text))
+    SETTINGS
+        .save(path, settings)
         .map_err(|error| format!("cannot save {}: {error}", path.display()))
 }
 
@@ -108,6 +105,7 @@ fn is_color(text: &str) -> bool {
 mod tests {
     use super::*;
     use crate::testing::Folder;
+    use std::fs;
 
     #[test]
     fn a_broken_file_is_kept_aside() {
@@ -126,6 +124,18 @@ mod tests {
         assert_eq!(load(&path), Settings::default());
         assert!(!path.exists());
         assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_newer_file_is_not_replaced() {
+        let folder = Folder::new();
+        let path = folder.0.join("daemon.json");
+        let newer = r#"{"format":99,"app":"99-rwx","accent":["red"]}"#;
+        fs::write(&path, newer).unwrap();
+        assert_eq!(load(&path), Settings::default());
+        let error = save(&path, &Settings::default()).unwrap_err();
+        assert!(error.contains("newer version of usrdeck, 99-rwx"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), newer);
     }
 
     #[test]

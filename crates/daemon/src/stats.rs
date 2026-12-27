@@ -12,12 +12,14 @@ use std::time::{Duration, Instant};
 
 use jiff::ZonedDateTime;
 use jiff::civil::Date;
+use usrdeck_core::file::Problem;
+use usrdeck_core::file::kinds::STATISTICS;
 use usrdeck_core::ipc::Input;
 use usrdeck_core::model::DeckInfo;
 use usrdeck_core::stats::{Day, FORMAT, STRIP_COLUMNS, Shape, Statistics, Year};
 
 use crate::server::private_folder;
-use crate::store::{keep_aside, write};
+use crate::store::keep_aside;
 
 /// From the first change until it is written.
 const WRITE: Duration = Duration::from_secs(5 * 60);
@@ -226,30 +228,27 @@ fn add(folder: &Path, number: i16, new: &Year, deck: Option<&Shape>) -> Result<(
     }
     private_folder(folder)?;
     let path = folder.join(format!("{number}.json"));
-    let text = serde_json::to_vec(&year).map_err(|error| error.to_string())?;
-    write(&path, &text).map_err(|error| format!("cannot save {}: {error}", path.display()))
+    STATISTICS
+        .save(&path, &year)
+        .map_err(|error| format!("cannot save {}: {error}", path.display()))
 }
 
 /// None: there is nothing from that year.
 fn load(folder: &Path, number: i16) -> Result<Option<Year>, String> {
     let path = folder.join(format!("{number}.json"));
-    let text = match fs::read(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
-    };
-    match serde_json::from_slice::<Year>(&text) {
-        Ok(year) if year.format > FORMAT => Err(format!(
-            "{} is from a newer version of usrdeck",
-            path.display()
-        )),
+    match STATISTICS.load(&path) {
         Ok(year) => Ok(Some(year)),
-        Err(error) => {
-            eprintln!("usrdeckd: {} is broken: {error}", path.display());
+        Err(Problem::Missing) => Ok(None),
+        Err(problem) => {
+            let words = format!("{}: {problem}", path.display());
+            if !matches!(problem, Problem::Broken(_)) {
+                return Err(words);
+            }
+            eprintln!("usrdeckd: {words}");
             if keep_aside(&path) {
                 Ok(None)
             } else {
-                Err(format!("{} is broken", path.display()))
+                Err(words)
             }
         }
     }

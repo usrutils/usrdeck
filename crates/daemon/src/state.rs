@@ -4,13 +4,11 @@
 //! What was open last on each deck, for the next start.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-
-use crate::store::write;
+use usrdeck_core::file::Problem;
+use usrdeck_core::file::kinds::STATE;
 
 /// What is open on one deck.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -41,27 +39,22 @@ pub struct State {
 }
 
 impl State {
-    /// Losing this file costs nothing, so a broken one is simply replaced.
+    /// Losing this file costs little, so a broken one is simply replaced.
     pub fn load(path: &Path) -> Self {
-        let text = fs::read(path).unwrap_or_default();
-        let value: Value = serde_json::from_slice(&text).unwrap_or_default();
-        let mut state = if value.get("profile").is_some() {
-            // From before there could be several. The first deck gets it, see `take`.
-            let open = serde_json::from_value(value).unwrap_or_default();
-            Self {
-                last: String::new(),
-                decks: [(String::new(), open)].into(),
+        let mut state: Self = STATE.load(path).unwrap_or_else(|problem| {
+            if problem != Problem::Missing {
+                eprintln!("usrdeckd: {}: {problem}", path.display());
             }
-        } else {
-            serde_json::from_value(value).unwrap_or_default()
-        };
+            Self::default()
+        });
         for open in state.decks.values_mut() {
             open.brightness = open.brightness.min(100);
         }
         state
     }
 
-    /// What was open on a deck. A new one starts with the profile of the last one.
+    /// What was open on a deck. The first one gets what is from before there could be several,
+    /// which has no name. A new one starts with the profile of the last one.
     pub fn take(&mut self, deck: &str) -> Open {
         if let Some(open) = self.decks.get(deck) {
             return open.clone();
@@ -77,11 +70,7 @@ impl State {
     }
 
     pub fn save(&self, path: &Path) {
-        let result = path
-            .parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| write(path, &serde_json::to_vec_pretty(self)?));
-        if let Err(error) = result {
+        if let Err(error) = STATE.save(path, self) {
             eprintln!("usrdeckd: cannot save {}: {error}", path.display());
         }
     }
@@ -91,6 +80,7 @@ impl State {
 mod tests {
     use super::*;
     use crate::testing::Folder;
+    use std::fs;
 
     #[test]
     fn the_first_deck_gets_the_old_file() {
@@ -116,5 +106,11 @@ mod tests {
         assert_eq!(again.take("A1"), first);
         fs::write(&path, "nothing").unwrap();
         assert_eq!(State::load(&path), State::default());
+
+        let newer = r#"{"format":99,"decks":[]}"#;
+        fs::write(&path, newer).unwrap();
+        assert_eq!(State::load(&path), State::default());
+        state.save(&path);
+        assert_eq!(fs::read_to_string(&path).unwrap(), newer);
     }
 }

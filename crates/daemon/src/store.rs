@@ -4,11 +4,13 @@
 //! Profiles on disk, one JSON file for each.
 
 use std::collections::{BTreeMap, HashSet};
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use usrdeck_core::file::Problem;
+use usrdeck_core::file::kinds::PROFILE;
 use usrdeck_core::model::{FORMAT, Item, Page, Profile};
 use usrdeck_core::show::{Show, Stretch};
 
@@ -47,31 +49,16 @@ impl Store {
     }
 
     fn load(&mut self, id: String, path: &Path) {
-        let text = match fs::read(path) {
-            Ok(text) => text,
-            Err(error) => {
-                eprintln!("usrdeckd: cannot read {}: {error}", path.display());
-                self.taken.insert(id);
-                return;
-            }
-        };
-        match serde_json::from_slice::<Profile>(&text) {
-            Ok(profile) if profile.format > FORMAT => {
-                eprintln!(
-                    "usrdeckd: {} is from a newer version of usrdeck, so it is left alone",
-                    path.display()
-                );
-                self.taken.insert(id);
-            }
+        match PROFILE.load::<Profile>(path) {
             Ok(mut profile) => {
                 // Copied by hand, a file still has the old name inside.
                 profile.id.clone_from(&id);
                 repair(&mut profile);
                 self.profiles.insert(id, profile);
             }
-            Err(error) => {
-                eprintln!("usrdeckd: {} is broken: {error}", path.display());
-                if !keep_aside(path) {
+            Err(problem) => {
+                eprintln!("usrdeckd: {}: {problem}", path.display());
+                if !matches!(problem, Problem::Broken(_)) || !keep_aside(path) {
                     self.taken.insert(id);
                 }
             }
@@ -160,10 +147,10 @@ impl Store {
     }
 
     fn write(&self, profile: &Profile) -> Result<(), String> {
-        let mut text = serde_json::to_vec_pretty(profile).map_err(|error| error.to_string())?;
-        text.push(b'\n');
         let path = self.path(&profile.id);
-        write(&path, &text).map_err(|error| format!("cannot save {}: {error}", path.display()))
+        PROFILE
+            .save(&path, profile)
+            .map_err(|error| format!("cannot save {}: {error}", path.display()))
     }
 }
 
@@ -178,24 +165,6 @@ pub fn keep_aside(path: &Path) -> bool {
         Err(error) => eprintln!("usrdeckd: cannot rename it: {error}"),
     }
     !path.exists()
-}
-
-/// Replaces a file as a whole, so that a crash or a full disk leaves the old one.
-pub fn write(path: &Path, content: &[u8]) -> io::Result<()> {
-    // Some people keep their settings elsewhere and have a link here.
-    let path = path.canonicalize().unwrap_or_else(|_| path.into());
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let new = path.with_file_name(format!(".{name}.new"));
-    let result = File::create(&new)
-        .and_then(|mut file| {
-            file.write_all(content)?;
-            file.sync_all()
-        })
-        .and_then(|()| fs::rename(&new, &path));
-    if result.is_err() {
-        let _ = fs::remove_file(&new);
-    }
-    result
 }
 
 fn first_page() -> Page {
@@ -484,7 +453,7 @@ mod tests {
         let mut store = Store::open(folder.0.clone()).unwrap();
         let path = folder.0.join("default.json");
         // Who opened the old file still reads all of it.
-        let mut old = File::open(&path).unwrap();
+        let mut old = fs::File::open(&path).unwrap();
         let mut renamed = store.get("default").unwrap().clone();
         renamed.name = "Renamed".into();
         store.save(renamed.clone()).unwrap();
