@@ -99,18 +99,33 @@ Both start and pause with a press. Hold the key for a moment to reset them.
 
 The timer has minutes, seconds and a name. Turn a linked dial to change the time. **Progress** chooses how the time left looks: a bar or ring, the background, a pie or nothing. At the end you get a notification of your desktop, unless you turn that off. Both go on while another page is open.
 
+### Sound and flash at the end { #alarm }
+
+**Sound at the end** has 20 sounds. Some play once, and those with "(repeats)" go on until you press, for up to 10 minutes. Under Advanced you can set the volume and choose a sound file of your own.
+
+**Flash the whole deck when time is up** lets the deck pulse in red until you touch it, for at most a minute.
+
+While a timer calls, a press on it ends the sound and the flash, and does nothing else. While the deck flashes, any touch does that. Another page changes nothing, because the time is still up. Another profile ends both, and so does deleting the timer.
+
+Several timers call on their own: a press ends only that timer, but a touch of the flashing deck ends all that flash. A timer does not wake up the computer. If its time runs out while the computer sleeps, it calls as soon as the computer is awake.
+
 ### Set the time on the touch strip { #set-time }
 
-With **A press** set to "Set the time on the touch strip", a press on the timer opens a large bar over the whole strip.
+With **A press** set to "Set the time on the touch strip", you choose the time each time you start the timer. While it is not running, it shows only its icon and name. A press opens a large bar over the whole strip.
 
 | On the strip | |
 |---|---|
-| Tap the bar, or swipe on it | Choose the time at that place |
-| Turn the second dial | Change the seconds |
-| Turn another dial | Change the minutes |
+| Tap the bar, or swipe on it | Choose the nearest mark, from 1 minute to 4 hours. The wider strip of the Stream Deck + XL has more marks, up to 24 hours |
+| Turn the second dial | Change the time by a minute |
+| Turn another dial | Go to the next mark |
+| Tap "Edit" | Set each digit, see below |
 | Tap "Done", or press a dial | Start the timer with this time |
 | Tap the cross, or press the timer again | Close without a change |
 
-Short times have as much room on the bar as long ones, and finer steps. After 15 seconds without a touch the bar closes and nothing changes.
+"Edit" shows the time in the middle of the strip, and the keys above each digit become arrows. The upper key counts up and the lower one down, and a held key repeats. The dial below a digit changes it too. All other keys are black until you are done.
+
+The four digits are minutes and seconds, or hours and minutes. The button between them switches. Seconds that do not show in hours and minutes still count, and stand next to the digits. From one hour there is no way back to minutes and seconds. "Edit" needs a deck with at least four columns and two rows of keys.
+
+After 15 seconds without a touch the bar closes and nothing changes. After "Done" the strip shows the running time for three seconds, and a touch, a dial or the key closes that early.
 
 While the timer runs, a press pauses it as usual. To set a new time, hold the timer to reset it and press again. On a deck without a touch strip, a press starts and pauses.

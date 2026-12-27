@@ -7,12 +7,14 @@
 
 use usrdeck_core::draw::Area;
 
-use crate::pen::{ACCENT, DIGIT, MUTED, Pen, RAISED, TRACK, area, measure, size};
+use crate::pen::{ACCENT, DIGIT, MUTED, Pen, RAISED, TEXT, TRACK, area, measure, size};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Touch {
     Cancel,
     Done,
+    /// To change it in another way.
+    Edit,
     /// A place on the bar, from 0 to 1.
     Value(f32),
     /// Between the parts.
@@ -28,47 +30,66 @@ pub struct Slider<'a> {
     pub part: f32,
     /// Places on the bar, and what stands below them. Those without room have only a line.
     pub marks: &'a [(f32, &'a str)],
+    /// With a button "Edit".
+    pub has_edit: bool,
 }
 
 struct Plan {
     cancel: Area,
     value: Area,
     bar: Area,
+    edit: Option<Area>,
     done: Area,
-    /// Whether "Done" has room for its word.
-    has_word: bool,
 }
 
 const BAR: f32 = 34.0;
 const MARK: f32 = 14.0;
+const EDGE: f32 = 10.0;
 
-fn plan(width: f32, height: f32) -> Plan {
+fn plan((width, height): (u32, u32), has_edit: bool) -> Plan {
+    let (width, height) = (width as f32, height as f32);
     let is_wide = width >= 600.0;
-    let edge = 10.0;
+    // On a narrow strip the bar needs all the room.
+    let has_edit = has_edit && is_wide;
     let cancel = if is_wide { 44.0 } else { 36.0 };
     let value = (width * 0.19).clamp(76.0, 190.0);
-    let done = if is_wide { 118.0 } else { 56.0 };
-    let gap = if is_wide { 22.0 } else { 14.0 };
-    let from = edge + cancel + 8.0 + value + gap;
-    let end = width - edge - done - gap;
+    let done = match width {
+        ..600.0 => 56.0,
+        // Two buttons need the room for the bar.
+        ..1000.0 if has_edit => 64.0,
+        _ => 118.0,
+    };
+    let gap = if is_wide { 18.0 } else { 14.0 };
+    let from = EDGE + cancel + 8.0 + value + gap;
+    let button = |x, width| area(x, 14.0, width, height - 28.0);
+    let done = button(width - EDGE - done, done);
+    let edit = has_edit.then(|| button(done.x - 8.0 - 64.0, 64.0));
+    let end = edit.unwrap_or(done).x - gap;
     Plan {
-        cancel: area(edge, (height - cancel) / 2.0, cancel, cancel),
-        value: area(edge + cancel + 8.0, 0.0, value, height),
+        cancel: area(EDGE, (height - cancel) / 2.0, cancel, cancel),
+        value: area(EDGE + cancel + 8.0, 0.0, value, height),
         bar: area(from, height * 0.2, end - from, BAR),
-        done: area(width - edge - done, 14.0, done, height - 28.0),
-        has_word: is_wide,
+        edit,
+        done,
     }
+}
+
+/// How long the bar is, to choose the marks for it.
+pub fn length(size: (u32, u32), has_edit: bool) -> f32 {
+    plan(size, has_edit).bar.width
 }
 
 /// What a tap means, or the end of a swipe. The parts are larger than they look, and the whole
 /// height over and under the bar belongs to it.
-pub fn touch(width: u32, height: u32, x: u32) -> Touch {
-    let plan = plan(width as f32, height as f32);
+pub fn touch(size: (u32, u32), has_edit: bool, x: u32) -> Touch {
+    let plan = plan(size, has_edit);
     let x = x as f32;
     if x < plan.cancel.x + plan.cancel.width + 6.0 {
         Touch::Cancel
-    } else if x >= plan.done.x - 6.0 {
+    } else if x >= plan.done.x - 4.0 {
         Touch::Done
+    } else if plan.edit.is_some_and(|edit| x >= edit.x - 6.0) {
+        Touch::Edit
     } else if x >= plan.bar.x - 12.0 {
         Touch::Value(((x - plan.bar.x) / plan.bar.width).clamp(0.0, 1.0))
     } else {
@@ -76,24 +97,48 @@ pub fn touch(width: u32, height: u32, x: u32) -> Touch {
     }
 }
 
-/// Where a swipe ended. "Done" and the cross need a tap, so a swipe to an end of the bar does
-/// not close it.
-pub fn swipe(width: u32, height: u32, from: u32, to: u32) -> Touch {
-    let bar = plan(width as f32, height as f32).bar;
-    match touch(width, height, from) {
+/// Where a swipe ended. The buttons need a tap, so a swipe to an end of the bar does not press
+/// one.
+pub fn swipe(size: (u32, u32), has_edit: bool, from: u32, to: u32) -> Touch {
+    let bar = plan(size, has_edit).bar;
+    match touch(size, has_edit, from) {
         Touch::Value(_) => Touch::Value(((to as f32 - bar.x) / bar.width).clamp(0.0, 1.0)),
         _ => Touch::Nothing,
     }
 }
 
+/// The round cross that closes without a change.
+pub fn cancel_button(pen: &mut Pen, at: Area) {
+    pen.fill(at, RAISED, at.width / 2.0);
+    pen.icon(inside(at, 0.5), "x", MUTED);
+}
+
+/// With the word next to the icon, below it or not at all, as there is room.
+pub fn button(pen: &mut Pen, at: Area, icon: &str, word: &str, ground: &str, color: &str) {
+    pen.fill(at, ground, 12.0);
+    if at.width >= 110.0 {
+        let place = area(at.x + 12.0, at.y + at.height / 2.0 - 14.0, 28.0, 28.0);
+        pen.icon(place, icon, color);
+        let line = area(place.x + 34.0, place.y, at.width - 52.0, 28.0);
+        pen.text(line, word, size(20.0).bold().color(color));
+    } else if pen.width >= 600.0 {
+        let place = area(at.x + (at.width - 30.0) / 2.0, at.y + 10.0, 30.0, 30.0);
+        pen.icon(place, icon, color);
+        let line = area(at.x, at.y + 44.0, at.width, 20.0);
+        pen.text(line, word, size(15.0).bold().center().color(color));
+    } else {
+        pen.icon(inside(at, 0.6), icon, color);
+    }
+}
+
 impl Slider<'_> {
     pub fn draw(&self, pen: &mut Pen) {
-        let plan = plan(pen.width, pen.height);
+        let size_now = (pen.width as u32, pen.height as u32);
+        let plan = plan(size_now, self.has_edit);
         let color = pen.dress.tone(ACCENT);
         pen.drawing.has_look = true;
 
-        pen.fill(plan.cancel, RAISED, plan.cancel.width / 2.0);
-        pen.icon(inside(plan.cancel, 0.5), "x", MUTED);
+        cancel_button(pen, plan.cancel);
 
         let letters = self.longest.chars().count().max(1) as f32 * DIGIT;
         let large = f32::min(plan.value.width / letters, 50.0);
@@ -115,16 +160,11 @@ impl Slider<'_> {
         pen.fill(area(bar.x, bar.y, full, bar.height), &color, 8.0);
         self.draw_marks(pen, bar);
 
-        pen.fill(plan.done, &color, 12.0);
-        // Dark on the accent color, as in the editor.
-        if plan.has_word {
-            let icon = area(plan.done.x + 12.0, pen.height / 2.0 - 14.0, 28.0, 28.0);
-            pen.icon(icon, "check", ON_COLOR);
-            let word = area(icon.x + 34.0, icon.y, plan.done.width - 52.0, 28.0);
-            pen.text(word, "Done", size(20.0).bold().color(ON_COLOR));
-        } else {
-            pen.icon(inside(plan.done, 0.6), "check", ON_COLOR);
+        if let Some(edit) = plan.edit {
+            button(pen, edit, "pencil-simple", "Edit", RAISED, TEXT);
         }
+        // Dark on the accent color, as in the editor.
+        button(pen, plan.done, "check", "Done", &color, ON_COLOR);
     }
 
     fn draw_marks(&self, pen: &mut Pen, bar: Area) {
@@ -134,7 +174,8 @@ impl Slider<'_> {
         let limit = bar.x + bar.width + 10.0;
         let start = |part: f32, text: &str| {
             let width = measure(text, MARK, false);
-            f32::min(bar.x + bar.width * part - width / 2.0, limit - width)
+            let middle = bar.x + bar.width * part;
+            (middle - width / 2.0).max(bar.x - 6.0).min(limit - width)
         };
         let last = self
             .marks
@@ -153,28 +194,47 @@ impl Slider<'_> {
             }
             end = left + width;
             let place = area(left - 1.0, under + 8.0, width + 2.0, 18.0);
-            pen.text(place, *text, size(MARK).center().color(MUTED));
+            let is_now = (part - self.part).abs() < 0.001;
+            let color = if is_now { TEXT } else { MUTED };
+            pen.text(place, *text, size(MARK).center().color(color));
         }
     }
 }
 
-/// The last picture, after "Done".
-pub fn success(pen: &mut Pen, text: &str) {
+/// The last picture, after "Done". `left` is how long it stays, of `whole`, both in seconds. A
+/// ring around the number shows the same.
+pub fn success(pen: &mut Pen, text: &str, left: f32, whole: f32) {
     pen.drawing.has_look = true;
     let color = pen.dress.tone(ACCENT);
-    let most = pen.width - 110.0;
-    let letters = f32::min(44.0, most / measure(text, 1.0, true));
-    let width = measure(text, letters, true);
-    let side = 64.0;
-    let x = (pen.width - side - 20.0 - width) / 2.0;
+    let (side, gap) = if pen.width < 600.0 {
+        (48.0, 14.0)
+    } else {
+        (64.0, 24.0)
+    };
+    let most = pen.width - 2.0 * (side + gap) - 24.0;
+    // As wide as digits get, so nothing moves while the time in the text runs.
+    let widest: String = text
+        .chars()
+        .map(|letter| if letter.is_ascii_digit() { '0' } else { letter })
+        .collect();
+    let letters = f32::min(44.0, most / measure(&widest, 1.0, true));
+    let width = measure(&widest, letters, true) + 4.0;
+    let x = (pen.width - width) / 2.0 - gap - side;
     let round = area(x, (pen.height - side) / 2.0, side, side);
     pen.fill(round, &color, side / 2.0);
     pen.icon(inside(round, 0.6), "check", ON_COLOR);
-    let line = area(x + side + 20.0, 0.0, width + 4.0, pen.height);
+    let line = area(x + side + gap, 0.0, width, pen.height);
     pen.text(line, text, size(letters).bold());
+    let ring = area(line.x + width + gap, round.y, side, side);
+    pen.pie(ring, left / whole, &color);
+    let hole = inside(ring, 0.8);
+    pen.fill(hole, "#000000", hole.width / 2.0);
+    let number = format!("{}", left.ceil().clamp(1.0, whole));
+    pen.text(ring, &number, size(side * 0.46).bold().center());
 }
 
-const ON_COLOR: &str = "#101010";
+/// For what stands on the accent color.
+pub const ON_COLOR: &str = "#101010";
 
 fn inside(at: Area, part: f32) -> Area {
     let side = f32::min(at.width, at.height) * part;
@@ -193,21 +253,28 @@ mod tests {
     #[test]
     fn a_tap_hits_what_is_there() {
         for width in [400, 600, 800, 1200] {
-            let plan = plan(width as f32, 100.0);
-            assert!(plan.bar.width > 100.0, "{width}");
-            let middle = |at: Area| (at.x + at.width / 2.0) as u32;
-            assert_eq!(touch(width, 100, middle(plan.cancel)), Touch::Cancel);
-            assert_eq!(touch(width, 100, middle(plan.value)), Touch::Nothing);
-            assert_eq!(touch(width, 100, middle(plan.done)), Touch::Done);
-            let Touch::Value(part) = touch(width, 100, middle(plan.bar)) else {
-                panic!("no value at {width}");
-            };
-            assert!((part - 0.5).abs() < 0.01);
-            // A finger that slides too far is not a tap on something else.
-            let from = middle(plan.bar);
-            assert_eq!(swipe(width, 100, from, width - 1), Touch::Value(1.0));
-            assert_eq!(swipe(width, 100, from, 0), Touch::Value(0.0));
-            assert_eq!(swipe(width, 100, middle(plan.done), 0), Touch::Nothing);
+            for has_edit in [false, true] {
+                let strip = (width, 100);
+                let plan = plan(strip, has_edit);
+                assert!(plan.bar.width > 60.0, "{width}");
+                let middle = |at: Area| (at.x + at.width / 2.0) as u32;
+                let tap = |at: Area| touch(strip, has_edit, middle(at));
+                assert_eq!(tap(plan.cancel), Touch::Cancel);
+                assert_eq!(tap(plan.value), Touch::Nothing);
+                assert_eq!(tap(plan.done), Touch::Done);
+                let edit = (has_edit && width >= 600).then_some(Touch::Edit);
+                assert_eq!(plan.edit.map(tap), edit);
+                let Touch::Value(part) = tap(plan.bar) else {
+                    panic!("no value at {width}");
+                };
+                assert!((part - 0.5).abs() < 0.02);
+                // A finger that slides too far is not a tap on something else.
+                let from = middle(plan.bar);
+                let swiped = |from, to| swipe(strip, has_edit, from, to);
+                assert_eq!(swiped(from, width - 1), Touch::Value(1.0));
+                assert_eq!(swiped(from, 0), Touch::Value(0.0));
+                assert_eq!(swiped(middle(plan.done), 0), Touch::Nothing);
+            }
         }
     }
 
@@ -215,7 +282,7 @@ mod tests {
     fn the_end_fits_too() {
         for width in [400, 800, 1200] {
             let mut pen = Pen::new(width, 100);
-            success(&mut pen, "Started: 24:00:00");
+            success(&mut pen, "Started: 24:00:00", 1.4, 3.0);
             let drawing = pen.finish();
             crate::pen::tests::check(&drawing, width, 100);
             crate::pen::tests::save(&drawing, "set-success", width, 100);

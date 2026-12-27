@@ -1,46 +1,76 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! Chooses the time of a timer on the whole touch strip.
+//! Chooses the time of a timer on the whole touch strip, from round times.
 
 use crate::pen::{Pen, duration};
-use crate::slider::{Slider, Touch, swipe, touch};
+use crate::slider::{Slider, Touch, length, swipe, touch};
 
 /// The most that a timer can have.
 pub const MOST: u64 = 86_400;
 const MINUTE: u64 = 60;
 const HOUR: u64 = 3600;
 
-/// They have the same distance from each other, so short times have as much room as long ones.
-const MARKS: [(u64, &str); 13] = [
-    (0, "0"),
-    (MINUTE, "1 min"),
-    (3 * MINUTE, "3"),
-    (5 * MINUTE, "5"),
-    (10 * MINUTE, "10"),
-    (15 * MINUTE, "15"),
-    (20 * MINUTE, "20"),
-    (30 * MINUTE, "30"),
-    (45 * MINUTE, "45"),
-    (HOUR, "1 h"),
-    (2 * HOUR, "2"),
-    (6 * HOUR, "6"),
-    (MOST, "24 h"),
+/// Round times. Those with the largest number in the middle go first when there is no room for
+/// all.
+const MARKS: [(u64, u8, &str); 15] = [
+    (MINUTE, 0, "1 min"),
+    (3 * MINUTE, 0, "3"),
+    (5 * MINUTE, 0, "5"),
+    (10 * MINUTE, 0, "10"),
+    (15 * MINUTE, 0, "15"),
+    (20 * MINUTE, 0, "20"),
+    (30 * MINUTE, 0, "30"),
+    (45 * MINUTE, 0, "45"),
+    (HOUR, 0, "1 h"),
+    (90 * MINUTE, 2, "1\u{bd}"),
+    (2 * HOUR, 0, "2"),
+    (4 * HOUR, 1, "4"),
+    (6 * HOUR, 4, "6"),
+    (12 * HOUR, 3, "12"),
+    (MOST, 5, "24 h"),
 ];
+/// A finger needs this much of the bar.
+const FINGER: f32 = 36.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// Still open, and maybe different.
     Open,
     Cancel,
+    /// Somebody wants to set each digit.
+    Edit,
     /// Start with this many seconds.
     Done(u64),
+}
+
+/// What there is to touch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Strip {
+    pub size: (u32, u32),
+    /// The deck has keys to set each digit.
+    pub has_edit: bool,
+}
+
+impl Strip {
+    fn marks(self) -> Vec<(u64, &'static str)> {
+        let room = (length(self.size, self.has_edit) / FINGER) as usize;
+        let fits = |last: &u8| MARKS.iter().filter(|(_, rank, _)| rank <= last).count() <= room;
+        let last = (0..=5).rev().find(fits).unwrap_or(0);
+        let marks = MARKS.iter().filter(|(_, rank, _)| *rank <= last);
+        marks.map(|(seconds, _, text)| (*seconds, *text)).collect()
+    }
+}
+
+/// Each mark has the same room, and is in the middle of it.
+fn place(number: usize, count: usize) -> f32 {
+    (number as f32 + 0.5) / count as f32
 }
 
 /// The time that is on the strip. Nothing else knows about it before "Done".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Choice {
-    seconds: u64,
+    pub seconds: u64,
 }
 
 impl Choice {
@@ -51,53 +81,59 @@ impl Choice {
         }
     }
 
-    fn touched(&mut self, touch: Touch) -> Outcome {
+    fn touched(&mut self, touch: Touch, strip: Strip) -> Outcome {
         match touch {
             Touch::Cancel => return Outcome::Cancel,
             Touch::Done => return self.done(),
-            Touch::Value(part) => *self = Self::new(at(part)),
+            Touch::Edit => return Outcome::Edit,
+            Touch::Value(part) => {
+                let marks = strip.marks();
+                let number = (part * marks.len() as f32) as usize;
+                self.seconds = marks[number.min(marks.len() - 1)].0;
+            }
             Touch::Nothing => {}
         }
         Outcome::Open
     }
 
-    pub fn tap(&mut self, (width, height): (u32, u32), x: u32) -> Outcome {
-        self.touched(touch(width, height, x))
+    pub fn tap(&mut self, strip: Strip, x: u32) -> Outcome {
+        self.touched(touch(strip.size, strip.has_edit, x), strip)
     }
 
-    pub fn swipe(&mut self, (width, height): (u32, u32), from: u32, to: u32) -> Outcome {
-        self.touched(swipe(width, height, from, to))
+    pub fn swipe(&mut self, strip: Strip, from: u32, to: u32) -> Outcome {
+        self.touched(swipe(strip.size, strip.has_edit, from, to), strip)
     }
 
     pub fn done(self) -> Outcome {
         Outcome::Done(self.seconds)
     }
 
-    /// The second dial changes seconds, all others minutes.
-    pub fn turn(&mut self, dial: u8, steps: i32) {
-        for _ in 0..steps.unsigned_abs() {
-            let up = steps > 0;
-            // At a border the way down uses the step from below it.
-            let now = if up { self.seconds } else { self.seconds - 1 };
-            let step = if dial == 1 {
-                second_step(now)
-            } else {
-                minute_step(now)
+    /// The second dial changes single minutes, all others go from mark to mark.
+    pub fn turn(&mut self, strip: Strip, dial: u8, steps: i32) {
+        let marks = strip.marks();
+        let marks = marks.iter().map(|mark| mark.0);
+        for _ in 0..steps.unsigned_abs().min(1440) {
+            let now = self.seconds;
+            let next = match (dial, steps > 0) {
+                (1, true) => Some((now / MINUTE + 1) * MINUTE),
+                (1, false) => Some(((now - 1) / MINUTE * MINUTE).max(MINUTE)),
+                (_, true) => marks.clone().find(|mark| *mark > now),
+                (_, false) => marks.clone().rfind(|mark| *mark < now),
             };
-            let next = if up {
-                (self.seconds / step + 1) * step
-            } else {
-                (self.seconds - 1) / step * step
-            };
-            *self = Self::new(next);
+            *self = Self::new(next.unwrap_or(now));
         }
     }
 
-    pub fn draw(self, pen: &mut Pen, name: &str) {
-        let last = (MARKS.len() - 1) as f32;
-        let marks: Vec<(f32, &str)> = (0_u8..)
-            .zip(MARKS)
-            .map(|(number, (_, text))| (f32::from(number) / last, text))
+    pub fn draw(self, pen: &mut Pen, name: &str, has_edit: bool) {
+        let strip = Strip {
+            size: (pen.width as u32, pen.height as u32),
+            has_edit,
+        };
+        let marks = strip.marks();
+        let places: Vec<(f32, &str)> = marks
+            .iter()
+            .enumerate()
+            .map(|(number, (_, text))| (place(number, marks.len()), *text))
             .collect();
         let slider = Slider {
             name,
@@ -107,61 +143,27 @@ impl Choice {
             } else {
                 "24:00:00"
             },
-            part: part(self.seconds),
-            marks: &marks,
+            part: part(self.seconds, &marks),
+            marks: &places,
+            has_edit,
         };
         slider.draw(pen);
     }
 }
 
-fn second_step(seconds: u64) -> u64 {
-    match seconds {
-        0..60 => 1,
-        60..300 => 5,
-        _ => 15,
-    }
-}
-
-fn minute_step(seconds: u64) -> u64 {
-    match seconds {
-        0..60 => 10,
-        60..300 => 30,
-        300..HOUR => MINUTE,
-        HOUR..21_600 => 5 * MINUTE,
-        _ => 15 * MINUTE,
-    }
-}
-
-/// What a finger can hit.
-fn touch_step(seconds: f32) -> u64 {
-    match seconds as u64 {
-        0..60 => 5,
-        60..300 => 15,
-        300..HOUR => MINUTE,
-        HOUR..7200 => 5 * MINUTE,
-        7200..21_600 => 15 * MINUTE,
-        _ => HOUR,
-    }
-}
-
-/// The time at a place on the bar.
-fn at(part: f32) -> u64 {
-    let place = part.clamp(0.0, 1.0) * (MARKS.len() - 1) as f32;
-    let number = (place as usize).min(MARKS.len() - 2);
-    let (from, to) = (MARKS[number].0 as f32, MARKS[number + 1].0 as f32);
-    let seconds = from + (to - from) * (place - number as f32);
-    let step = touch_step(seconds);
-    ((seconds / step as f32).round() as u64 * step).max(step)
-}
-
-fn part(seconds: u64) -> f32 {
-    let next = MARKS.iter().position(|(mark, _)| seconds < *mark);
-    let Some(next) = next else {
-        return 1.0;
+/// There are times between two marks too, from the settings, the minutes and the digits.
+fn part(seconds: u64, marks: &[(u64, &str)]) -> f32 {
+    let count = marks.len();
+    let next = marks.iter().position(|(mark, _)| seconds <= *mark);
+    let of = |number: usize| (marks[number].0, place(number, count));
+    let before = match next {
+        Some(0) => (0, 0.0),
+        Some(next) => of(next - 1),
+        None => of(count - 1),
     };
-    let (from, to) = (MARKS[next - 1].0, MARKS[next].0);
-    let inside = (seconds - from) as f32 / (to - from) as f32;
-    ((next - 1) as f32 + inside) / (MARKS.len() - 1) as f32
+    let after = next.map_or((MOST, 1.0), of);
+    let inside = (seconds - before.0) as f32 / (after.0 - before.0).max(1) as f32;
+    before.1 + (after.1 - before.1) * inside
 }
 
 #[cfg(test)]
@@ -172,53 +174,72 @@ mod tests {
     use serde_json::json;
     use usrdeck_core::model::Look;
 
-    #[test]
-    fn marks_and_places_fit_together() {
-        for (seconds, _) in &MARKS[1..] {
-            assert_eq!(at(part(*seconds)), *seconds);
+    fn strip(width: u32, has_edit: bool) -> Strip {
+        Strip {
+            size: (width, 100),
+            has_edit,
         }
-        assert_eq!((at(0.0), at(1.0), at(7.0)), (5, MOST, MOST));
-        // Longer to the right, and never a jump back.
-        let all: Vec<u64> = (0..=400).map(|x| at(x as f32 / 400.0)).collect();
-        assert!(all.is_sorted());
-        assert!(all.contains(&75) && all.contains(&240) && all.contains(&420));
     }
 
     #[test]
-    fn dials_have_steps_that_fit_the_time() {
+    fn a_finger_reaches_every_mark_and_nothing_between() {
+        for (width, has_edit) in [(800, false), (800, true), (1200, false), (1200, true)] {
+            let strip = strip(width, has_edit);
+            let all = strip.marks();
+            let marks: Vec<u64> = all.iter().map(|mark| mark.0).collect();
+            assert!(marks.contains(&MINUTE) && marks.contains(&(2 * HOUR)));
+            assert_eq!(marks.len() == MARKS.len(), width == 1200, "{marks:?}");
+            let mut hits = std::collections::BTreeMap::new();
+            for x in 0..width {
+                let mut choice = Choice::new(77);
+                if choice.tap(strip, x) == Outcome::Open && choice.seconds != 77 {
+                    *hits.entry(choice.seconds).or_insert(0) += 1;
+                }
+            }
+            assert_eq!(hits.keys().copied().collect::<Vec<_>>(), marks);
+            assert!(hits.values().all(|pixels| *pixels >= 35), "{hits:?}");
+            for (number, mark) in marks.iter().enumerate() {
+                let end = part(*mark, &all);
+                assert!((end - place(number, all.len())).abs() < 0.001);
+            }
+            let parts: Vec<f32> = (1..=1440).map(|minutes| part(minutes * 60, &all)).collect();
+            assert!(parts.is_sorted() && parts[1439] <= 1.0);
+        }
+    }
+
+    #[test]
+    fn dials_go_to_marks_or_minutes() {
         let turned = |from, dial, steps| {
             let mut choice = Choice::new(from);
-            choice.turn(dial, steps);
-            choice.seconds
+            choice.turn(strip(800, true), dial, steps);
+            choice.seconds / 60
         };
-        assert_eq!(turned(300, 0, 1), 360);
-        assert_eq!(turned(300, 0, -1), 270);
-        assert_eq!(turned(60, 0, -1), 50);
-        assert_eq!(turned(3600, 0, 1), 3900);
-        assert_eq!(turned(3600, 0, -1), 3540);
-        assert_eq!(turned(300, 1, 1), 315);
-        assert_eq!(turned(300, 1, -1), 295);
-        assert_eq!(turned(59, 1, 2), 65);
-        // To the next round number.
-        assert_eq!(turned(317, 0, 1), 360);
-        assert_eq!(turned(317, 0, -1), 300);
-        assert_eq!(turned(3, 0, -20), 1);
-        assert_eq!(turned(MOST - 60, 0, 9), MOST);
+        assert_eq!(turned(300, 0, 1), 10);
+        assert_eq!(turned(300, 0, -1), 3);
+        assert_eq!(turned(420, 2, 1), 10);
+        assert_eq!(turned(420, 3, -1), 5);
+        assert_eq!(turned(420, 0, -9), 1);
+        assert_eq!(turned(300, 1, 2), 7);
+        assert_eq!(turned(330, 1, 1), 6);
+        assert_eq!(turned(330, 1, -1), 5);
+        assert_eq!(turned(300, 1, -9), 1);
+        assert_eq!(turned(MOST - 60, 1, 9), 1440);
     }
 
     #[test]
     fn only_done_gives_a_time() {
-        let size = (800, 100);
+        let strip = strip(800, false);
+        let most = strip.marks().last().unwrap().0;
         let mut choice = Choice::new(300);
-        assert_eq!(choice.tap(size, 450), Outcome::Open);
+        assert_eq!(choice.tap(strip, 450), Outcome::Open);
         let new = choice.seconds;
         assert_ne!(new, 300);
-        assert_eq!(choice.tap(size, 20), Outcome::Cancel);
-        assert_eq!(choice.tap(size, 780), Outcome::Done(new));
-        assert_eq!(choice.swipe(size, 450, 799), Outcome::Open);
-        assert_eq!(choice.seconds, MOST);
-        assert_eq!(choice.swipe(size, 780, 450), Outcome::Open);
-        assert_eq!(choice.seconds, MOST);
+        assert_eq!(choice.tap(strip, 20), Outcome::Cancel);
+        assert_eq!(choice.tap(strip, 780), Outcome::Done(new));
+        assert_eq!(choice.swipe(strip, 450, 799), Outcome::Open);
+        assert_eq!(choice.seconds, most);
+        assert_eq!(choice.swipe(strip, 780, 450), Outcome::Open);
+        assert_eq!(choice.seconds, most);
     }
 
     #[test]
@@ -226,18 +247,20 @@ mod tests {
         for (name, seconds) in [
             ("", 5),
             ("Tea", 300),
+            ("Break", 1800),
             ("A very long name for a timer", 45_296),
             ("Day", MOST),
         ] {
             for width in [400, 600, 800, 1200] {
-                for (color, text) in [("", "accent"), ("#ffd84a", "own")] {
+                for has_edit in [false, true] {
+                    let color = if has_edit { "" } else { "#ffd84a" };
                     let settings = json!({"progress_color": color});
                     let dress = Dress::new(&settings, &Look::default());
                     let mut pen = Pen::new(width, 100).dressed(dress);
-                    Choice::new(seconds).draw(&mut pen, name);
+                    Choice::new(seconds).draw(&mut pen, name, has_edit);
                     let drawing = pen.finish();
                     check(&drawing, width, 100);
-                    save(&drawing, &format!("set-{seconds}-{text}"), width, 100);
+                    save(&drawing, &format!("set-{seconds}-{has_edit}"), width, 100);
                 }
             }
         }

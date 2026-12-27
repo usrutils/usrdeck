@@ -13,6 +13,7 @@ mod layout;
 pub mod monitor;
 mod multi;
 pub mod run;
+mod set_digits;
 mod set_time;
 mod timer;
 mod typing;

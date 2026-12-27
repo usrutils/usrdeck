@@ -12,8 +12,10 @@ use usrdeck_core::model::Look;
 use usrdeck_core::provider::{FromProvider, PanelChange, PanelEvent};
 use zbus::zvariant::Variant;
 
-use super::set_time::{Choice, MOST, Outcome};
+use super::set_digits::{Digits, Grid};
+use super::set_time::{Choice, MOST, Outcome, Strip};
 use super::{Action, Context, Now};
+use crate::alarms::{self, Alarm};
 use crate::dress::{self, Dress, Progress};
 use crate::fields;
 use crate::flip::{self, Kinds};
@@ -24,7 +26,30 @@ use crate::worker::{Out, number, spawn, switch, text};
 /// Held at least this long, a key resets.
 const LONG: Duration = Duration::from_millis(600);
 /// How long the strip says that the timer has started.
-const SUCCESS: Duration = Duration::from_millis(700);
+const SUCCESS: Duration = Duration::from_secs(3);
+/// Between two pictures of its countdown.
+const FRAME: Duration = Duration::from_millis(40);
+/// The daemon ends the flashing after a minute. This is a little less.
+const FLASH: Duration = Duration::from_secs(59);
+
+/// A sound at the end of a timer, until it is dropped.
+trait Ring {
+    fn is_over(&self) -> bool;
+}
+
+impl Ring for Alarm {
+    fn is_over(&self) -> bool {
+        Self::is_over(self)
+    }
+}
+
+type StartRing = fn(&Value, &Context) -> Option<Box<dyn Ring>>;
+
+fn start_ring(settings: &Value, cx: &Context) -> Option<Box<dyn Ring>> {
+    let (out, item) = (cx.out.clone(), cx.item.to_string());
+    let ring = alarms::start(settings, move |problem| out.failed(&item, problem))?;
+    Some(Box::new(ring))
+}
 
 pub fn timer_info() -> ActionInfo {
     let steps = "Press to start and pause, hold to reset. A dial changes the time.";
@@ -40,13 +65,18 @@ pub fn timer_info() -> ActionInfo {
                     ("set", "Set the time on the touch strip"),
                 ],
             ),
-            "While the timer runs, a press always pauses it. Hold it to reset, then press to set a new time.",
+            "To set the time each time you start it. While the timer runs, a press always pauses it. Hold it to reset.",
         ),
         fields::text("name", "Name", "Tea"),
         dress::long_field(),
         fields::switch("notify", "Notification at the end", true),
-        flip::field(),
     ];
+    settings.extend(alarms::fields());
+    settings.push(fields::note(
+        fields::switch("flash", "Flash the whole deck when time is up", false),
+        "Until you touch the deck, for at most a minute",
+    ));
+    settings.push(flip::field());
     settings.extend(dress::progress_fields());
     fields::action(
         "builtin/timer",
@@ -117,8 +147,11 @@ enum State {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Panel {
     choice: Choice,
+    /// Each digit by itself, with the keys.
+    digits: Option<Digits>,
     /// None until it is open.
     size: Option<(u32, u32)>,
+    grid: Grid,
     /// The timer has started, and the strip shows it until then.
     ends: Option<Duration>,
 }
@@ -136,7 +169,16 @@ pub struct Timer {
     /// A press opens the panel.
     sets: bool,
     panel: Option<Panel>,
+    /// The deck has no strip, so the time from the settings is all there is.
+    is_refused: bool,
     dress: Dress,
+    /// For the sound.
+    settings: Value,
+    start_ring: StartRing,
+    ring: Option<Box<dyn Ring>>,
+    flash: bool,
+    /// The whole deck flashes since then.
+    flashes: Option<Duration>,
 }
 
 impl Timer {
@@ -152,7 +194,13 @@ impl Timer {
             kinds: Kinds::default(),
             sets: false,
             panel: None,
+            is_refused: false,
             dress: Dress::default(),
+            settings: Value::Null,
+            start_ring,
+            ring: None,
+            flash: false,
+            flashes: None,
         }
     }
 
@@ -208,20 +256,58 @@ impl Timer {
 }
 
 impl Timer {
+    fn call(&mut self, cx: &Context) {
+        if self.panel.is_some() {
+            // It was a very short time.
+            self.close(cx);
+        }
+        self.ring = (self.start_ring)(&self.settings, cx);
+        if self.flash {
+            self.flashes = Some(cx.now.boot);
+            flash(cx, true);
+        }
+        if self.notify {
+            let name = if self.name.is_empty() {
+                "Timer"
+            } else {
+                &self.name
+            };
+            notify(name, "The time is over.", cx.out);
+        }
+    }
+
+    /// True when it was calling for somebody. Then a press has done enough.
+    fn silence(&mut self, cx: &Context) -> bool {
+        let rang = self.ring.take().is_some_and(|ring| !ring.is_over());
+        let since = self.flashes.take();
+        let flashed = since.is_some_and(|since| cx.now.boot < since + FLASH);
+        if flashed {
+            flash(cx, false);
+        }
+        rang || flashed
+    }
+
     fn pressed(&mut self, cx: &Context) {
         if self.panel.is_some() {
             // The same key again: away with it, and nothing has changed.
             self.close(cx);
-        } else if self.sets && self.state == State::Ready {
+        } else if self.asks() {
             self.panel = Some(Panel {
                 choice: Choice::new(self.whole.as_secs()),
+                digits: None,
                 size: None,
+                grid: Grid::default(),
                 ends: None,
             });
             tell(cx, PanelChange::Open);
         } else {
             self.toggle(cx.now);
         }
+    }
+
+    /// The next press asks for a time, so there is none yet.
+    fn asks(&self) -> bool {
+        self.sets && !self.is_refused && self.state == State::Ready
     }
 
     fn close(&mut self, cx: &Context) {
@@ -237,11 +323,16 @@ impl Timer {
             return;
         };
         let mut pen = Pen::new(width, height).dressed(self.dress.clone());
-        if panel.ends.is_some() {
-            let time = duration(self.whole.as_secs());
-            slider::success(&mut pen, &format!("Started: {time}"));
+        if let Some(ends) = panel.ends {
+            // Rounded as on the timer itself.
+            let time = duration(self.left(cx.now).as_secs_f64().ceil() as u64);
+            let left = ends.saturating_sub(cx.now.boot).as_secs_f32();
+            let text = format!("Started: {time}");
+            slider::success(&mut pen, &text, left, SUCCESS.as_secs_f32());
+        } else if let Some(digits) = &panel.digits {
+            digits.draw(&mut pen, panel.grid);
         } else {
-            panel.choice.draw(&mut pen, &self.name);
+            panel.choice.draw(&mut pen, &self.name, panel.grid.fits());
         }
         let drawing = pen.finish();
         tell(cx, PanelChange::Draw { drawing });
@@ -251,6 +342,13 @@ impl Timer {
         match outcome {
             Outcome::Open => {}
             Outcome::Cancel => self.close(cx),
+            Outcome::Edit => {
+                if let Some(panel) = &mut self.panel {
+                    panel.digits = Some(Digits::new(panel.choice.seconds));
+                    let keys = Some(Digits::keys(panel.grid));
+                    tell(cx, PanelChange::Keys { keys });
+                }
+            }
             Outcome::Done(seconds) => {
                 self.whole = Duration::from_secs(seconds);
                 self.state = State::Runs {
@@ -258,6 +356,9 @@ impl Timer {
                 };
                 if let Some(panel) = &mut self.panel {
                     panel.ends = Some(cx.now.boot + SUCCESS);
+                    if panel.digits.take().is_some() {
+                        tell(cx, PanelChange::Keys { keys: None });
+                    }
                 }
             }
         }
@@ -265,6 +366,10 @@ impl Timer {
     }
 
     fn paint(&self, pen: &mut Pen, now: Now) {
+        if self.asks() {
+            pen.button("timer", TEXT, &self.name);
+            return;
+        }
         // Rounded up, so 5:00 stays for a whole second and 0:00 means that it is over.
         let left = self.left(now);
         let seconds = left.as_secs_f64().ceil() as u64;
@@ -309,12 +414,23 @@ impl Action for Timer {
         self.name = text(settings, "name", "").into();
         self.kinds = Kinds::new(settings);
         self.notify = switch(settings, "notify", true);
+        self.flash = switch(settings, "flash", false);
+        // Comes also when the page is shown again, and that does not end the sound.
+        let has_new_sound = ["sound", "sound_file"]
+            .iter()
+            .any(|key| self.settings.get(key) != settings.get(key));
+        if has_new_sound {
+            self.ring = None;
+        }
+        self.settings = settings.clone();
         self.sets = text(settings, "press", "toggle") == "set";
         self.dress = Dress::new(settings, &Look::default());
     }
 
     fn press(&mut self, cx: &Context) {
-        self.press.down(cx.now);
+        if !self.silence(cx) {
+            self.press.down(cx.now);
+        }
     }
 
     fn release(&mut self, cx: &Context) {
@@ -324,10 +440,19 @@ impl Action for Timer {
     }
 
     fn turn(&mut self, steps: i32, _pressed: bool, cx: &Context) {
-        self.change(steps, cx.now);
+        if self.silence(cx) {
+            return;
+        }
+        // A time that nobody sees does not change.
+        if !self.asks() {
+            self.change(steps, cx.now);
+        }
     }
 
     fn tap(&mut self, long: bool, cx: &Context) {
+        if self.silence(cx) {
+            return;
+        }
         if long {
             self.reset();
         } else {
@@ -338,6 +463,7 @@ impl Action for Timer {
     fn panel(&mut self, event: PanelEvent, cx: &Context) {
         if let PanelEvent::Refused { .. } = event {
             // Without a strip the press does what it always did.
+            self.is_refused = true;
             if self.panel.take().is_some() {
                 self.toggle(cx.now);
             }
@@ -350,49 +476,106 @@ impl Action for Timer {
         let Some(panel) = &mut self.panel else {
             return;
         };
-        if let PanelEvent::Opened { width, height, .. } = event {
+        if let PanelEvent::Opened {
+            width,
+            height,
+            dials,
+            columns,
+            rows,
+            key_size,
+        } = event
+        {
             panel.size = Some((width, height));
+            panel.grid = Grid {
+                columns: columns.into(),
+                rows: rows.into(),
+                dials: dials.into(),
+                side: key_size,
+            };
             self.draw_panel(cx);
             return;
         }
-        let Some(size) = panel.size.filter(|_| panel.ends.is_none()) else {
+        if panel.ends.is_some() {
+            // It has started already. Whoever touches the strip wants to see the widgets. The
+            // key that goes up is one that was borrowed.
+            if !matches!(event, PanelEvent::KeyUp { .. }) {
+                self.close(cx);
+            }
+            return;
+        }
+        let Some(size) = panel.size else {
             return;
         };
-        let choice = &mut panel.choice;
-        let outcome = match event {
-            PanelEvent::Tap { x, .. } => choice.tap(size, x),
-            PanelEvent::Swipe { from, to } => choice.swipe(size, from.0, to.0),
-            PanelEvent::Turn { dial, steps, .. } => {
-                choice.turn(dial, steps);
-                Outcome::Open
+        let grid = panel.grid;
+        let outcome = if let Some(digits) = &mut panel.digits {
+            match event {
+                PanelEvent::Tap { x, .. } => digits.tap(grid, size, x),
+                PanelEvent::Turn { dial, steps, .. } => {
+                    digits.turn(grid, dial, steps);
+                    Outcome::Open
+                }
+                PanelEvent::Press { .. } => digits.done(),
+                PanelEvent::KeyDown { key } => {
+                    digits.press(grid, key, cx.now.boot);
+                    Outcome::Open
+                }
+                PanelEvent::KeyUp { key } => {
+                    digits.release(key);
+                    Outcome::Open
+                }
+                _ => Outcome::Open,
             }
-            PanelEvent::Press { .. } => choice.done(),
-            _ => Outcome::Open,
+        } else {
+            let strip = Strip {
+                size,
+                has_edit: grid.fits(),
+            };
+            let choice = &mut panel.choice;
+            match event {
+                PanelEvent::Tap { x, .. } => choice.tap(strip, x),
+                PanelEvent::Swipe { from, to } => choice.swipe(strip, from.0, to.0),
+                PanelEvent::Turn { dial, steps, .. } => {
+                    choice.turn(strip, dial, steps);
+                    Outcome::Open
+                }
+                PanelEvent::Press { .. } => choice.done(),
+                _ => Outcome::Open,
+            }
         };
         self.chosen(outcome, cx);
     }
 
+    fn flash_ended(&mut self, cx: &Context) {
+        let since = self.flashes.take();
+        // After a minute nobody was there, so the sound goes on.
+        if since.is_some_and(|since| cx.now.boot < since + FLASH) {
+            self.ring = None;
+        }
+    }
+
+    fn away(&mut self) {
+        self.ring = None;
+        self.flashes = None;
+    }
+
     fn tick(&mut self, cx: &Context) {
-        if self
-            .panel
-            .and_then(|panel| panel.ends)
-            .is_some_and(|ends| ends <= cx.now.boot)
+        match self.panel.and_then(|panel| panel.ends) {
+            Some(ends) if ends <= cx.now.boot => self.close(cx),
+            Some(_) => self.draw_panel(cx),
+            None => {}
+        }
+        if let Some(panel) = &mut self.panel
+            && let Some(digits) = &mut panel.digits
+            && digits.repeat(panel.grid, cx.now.boot)
         {
-            self.close(cx);
+            self.draw_panel(cx);
         }
         if self.press.long(cx.now) {
             self.reset();
         }
         if matches!(self.state, State::Runs { end } if end <= cx.now.boot) {
             self.state = State::Over;
-            if self.notify {
-                let name = if self.name.is_empty() {
-                    "Timer"
-                } else {
-                    &self.name
-                };
-                notify(name, "The time is over.", cx.out);
-            }
+            self.call(cx);
         }
     }
 
@@ -424,7 +607,10 @@ impl Action for Timer {
             _ => None,
         };
         let ends = self.panel.and_then(|panel| panel.ends);
-        earliest(now, [change, self.press.next(), ends])
+        let picture = ends.map(|ends| ends.min(now.boot + FRAME));
+        let digits = self.panel.and_then(|panel| panel.digits);
+        let repeat = digits.and_then(|digits| digits.next());
+        earliest(now, [change, self.press.next(), picture, repeat])
     }
 
     fn stays(&self) -> bool {
@@ -533,6 +719,14 @@ impl Action for Stopwatch {
     fn stays(&self) -> bool {
         self.since.is_some() || !self.before.is_zero()
     }
+}
+
+fn flash(cx: &Context, is_on: bool) {
+    cx.out.send(FromProvider::Flash {
+        item: cx.item.into(),
+        is_on,
+        color: None,
+    });
 }
 
 fn tell(cx: &Context, change: PanelChange) {
@@ -716,6 +910,7 @@ mod tests {
     use crate::pen::tests::{check, save};
     use serde_json::json;
     use std::sync::mpsc::{Receiver, channel};
+    use usrdeck_core::draw::Drawing;
 
     fn at(seconds: f64) -> Now {
         Now {
@@ -778,16 +973,41 @@ mod tests {
                 FromProvider::Panel { change, .. } => match change {
                     PanelChange::Open => "open".into(),
                     PanelChange::Close => "close".into(),
-                    PanelChange::Keys { .. } => "keys".into(),
+                    PanelChange::Keys { keys } => {
+                        format!("keys {}", keys.map_or(0, |keys| keys.len()))
+                    }
                     PanelChange::Draw { drawing } => {
                         check(&drawing, 800, 100);
                         let is_end = format!("{drawing:?}").contains("Started");
                         if is_end { "started" } else { "draw" }.into()
                     }
                 },
+                FromProvider::Flash { is_on, .. } => format!("flash {is_on}"),
                 other => panic!("{other:?}"),
             });
             sent.collect()
+        }
+
+        /// Of the panel.
+        fn drawings(&mut self, seconds: f64) -> Vec<Drawing> {
+            let cx = Context {
+                item: "a",
+                now: at(seconds),
+                out: &self.out,
+                keyboard: &self.keyboard,
+                link: None,
+                sound: None,
+            };
+            self.timer.tick(&cx);
+            let sent = self.inbox.try_iter().map(|(_, message)| message);
+            sent.filter_map(|message| match message {
+                FromProvider::Panel {
+                    change: PanelChange::Draw { drawing },
+                    ..
+                } => Some(drawing),
+                _ => None,
+            })
+            .collect()
         }
 
         fn press(&mut self, seconds: f64) -> Vec<String> {
@@ -815,6 +1035,130 @@ mod tests {
         }
     }
 
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// Makes no sound.
+    struct Fake;
+
+    impl Ring for Fake {
+        fn is_over(&self) -> bool {
+            false
+        }
+    }
+
+    impl Stage {
+        /// Its time is up, and it calls.
+        fn over() -> Self {
+            let mut stage = Self::new("toggle");
+            stage.timer.start_ring = |settings, _| {
+                let is_set = !text(settings, "sound", "").is_empty();
+                is_set.then(|| Box::new(Fake) as Box<dyn Ring>)
+            };
+            stage.timer.settings(&Self::calls("siren"));
+            stage.press(0.0);
+            assert_eq!(stage.tick(299.0), [""; 0]);
+            assert_eq!(stage.tick(300.0), ["flash true"]);
+            assert!(stage.timer.ring.is_some());
+            stage
+        }
+
+        fn calls(sound: &str) -> Value {
+            json!({"minutes": 5, "sound": sound, "flash": true, "notify": false})
+        }
+
+        fn tick(&mut self, seconds: f64) -> Vec<String> {
+            self.act(seconds, |timer, cx| timer.tick(cx))
+        }
+    }
+
+    #[test]
+    fn a_press_ends_the_sound_and_nothing_else() {
+        let mut stage = Stage::over();
+        assert_eq!(stage.press(302.0), ["flash false"]);
+        assert!(stage.timer.ring.is_none());
+        assert_eq!(stage.timer.state, State::Over);
+        assert!(stage.press(303.0).is_empty());
+        assert_eq!(stage.timer.state, State::Ready);
+        // Held, tapped or turned, it is the same.
+        let mut stage = Stage::over();
+        stage.act(302.0, |timer, cx| timer.press(cx));
+        stage.tick(304.0);
+        assert_eq!(stage.timer.state, State::Over);
+        for act in [
+            (|timer, cx| timer.tap(true, cx)) as fn(&mut Timer, &Context),
+            |timer, cx| timer.turn(1, false, cx),
+        ] {
+            let mut stage = Stage::over();
+            assert_eq!(stage.act(302.0, act), ["flash false"]);
+            assert_eq!(stage.timer.state, State::Over);
+            assert!(stage.timer.ring.is_none());
+        }
+    }
+
+    #[test]
+    fn a_touch_of_the_deck_ends_the_sound_but_a_minute_does_not() {
+        let mut stage = Stage::over();
+        assert!(
+            stage
+                .act(310.0, |timer, cx| timer.flash_ended(cx))
+                .is_empty()
+        );
+        assert!(stage.timer.ring.is_none());
+        let mut stage = Stage::over();
+        stage.act(360.0, |timer, cx| timer.flash_ended(cx));
+        assert!(stage.timer.ring.is_some());
+        assert!(stage.press(361.0).is_empty());
+        assert!(stage.timer.ring.is_none());
+    }
+
+    #[test]
+    fn a_page_leaves_the_sound_and_a_profile_ends_it() {
+        let mut stage = Stage::over();
+        assert!(stage.timer.stays());
+        stage.timer.settings(&Stage::calls("siren"));
+        assert!(stage.timer.ring.is_some());
+        stage.timer.settings(&Stage::calls("bell"));
+        assert!(stage.timer.ring.is_none());
+        let mut stage = Stage::over();
+        stage.timer.away();
+        assert!(stage.timer.ring.is_none());
+        assert_eq!(stage.timer.state, State::Over);
+    }
+
+    #[test]
+    fn it_calls_once_after_the_computer_slept() {
+        static DROPPED: AtomicBool = AtomicBool::new(false);
+        struct Drops;
+        impl Ring for Drops {
+            fn is_over(&self) -> bool {
+                false
+            }
+        }
+        impl Drop for Drops {
+            fn drop(&mut self) {
+                DROPPED.store(true, Ordering::Relaxed);
+            }
+        }
+        let mut stage = Stage::new("toggle");
+        stage.timer.start_ring = |_, _| Some(Box::new(Drops));
+        stage.press(0.0);
+        // Two hours too late, because nothing ran in between.
+        assert!(stage.tick(7500.0).is_empty());
+        assert_eq!(stage.timer.state, State::Over);
+        assert!(stage.timer.ring.is_some());
+        assert!(stage.tick(7501.0).is_empty() && !DROPPED.load(Ordering::Relaxed));
+        // Without the item there is no sound.
+        drop(stage);
+        assert!(DROPPED.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn several_timers_call_and_end_on_their_own() {
+        let (mut one, two) = (Stage::over(), Stage::over());
+        one.press(301.0);
+        assert!(one.timer.ring.is_none() && two.timer.ring.is_some());
+    }
+
     fn tap(x: u32) -> PanelEvent {
         PanelEvent::Tap {
             x,
@@ -837,17 +1181,136 @@ mod tests {
         assert_eq!(stage.timer.whole.as_secs(), 300);
         assert_eq!(stage.timer.state, State::Ready);
         assert_eq!(stage.panel(2.0, tap(780)), ["started"]);
-        assert_eq!(stage.timer.left(at(12.0)).as_secs(), 410);
-        // A second tap does not start it again.
-        assert!(stage.panel(2.1, tap(780)).is_empty());
-        assert_eq!(stage.timer.next(at(2.0), false), Some(at(2.7).wall));
-        assert_eq!(stage.act(2.71, |timer, cx| timer.tick(cx)), ["close"]);
-        assert!(stage.panel(2.8, PanelEvent::Closed).is_empty());
+        assert_eq!(stage.timer.left(at(12.0)).as_secs(), 890);
+        // It counts down for three seconds, with pictures only until then.
+        assert_eq!(stage.timer.next(at(2.0), false), Some(at(2.04).wall));
+        assert_eq!(stage.tick(3.5), ["started"]);
+        assert_eq!(stage.timer.next(at(4.99), false), Some(at(5.0).wall));
+        assert_eq!(stage.tick(4.99), ["started"]);
+        assert_eq!(stage.tick(5.0), ["close"]);
+        assert!(stage.panel(5.0, PanelEvent::Closed).is_empty());
+        assert!(stage.tick(5.04).is_empty());
+        assert_eq!(stage.timer.next(at(5.04), false), Some(at(902.0).wall));
         // Now a press pauses and continues.
-        assert!(stage.press(3.0).is_empty());
+        assert!(stage.press(6.0).is_empty());
         assert!(matches!(stage.timer.state, State::Paused { .. }));
-        assert!(stage.press(4.0).is_empty());
+        assert!(stage.press(7.0).is_empty());
         assert!(matches!(stage.timer.state, State::Runs { .. }));
+    }
+
+    #[test]
+    fn each_digit_can_be_set_with_the_keys() {
+        let mut stage = Stage::new("set");
+        stage.open();
+        // "Edit" is next to "Done".
+        assert_eq!(stage.panel(1.0, tap(690)), ["keys 8", "draw"]);
+        assert_eq!(stage.panel(1.0, PanelEvent::KeyDown { key: 0 }), ["draw"]);
+        assert_eq!(stage.timer.next(at(1.0), false), Some(at(1.5).wall));
+        assert_eq!(stage.tick(1.5), ["draw"]);
+        stage.panel(1.6, PanelEvent::KeyUp { key: 0 });
+        assert_eq!(stage.timer.next(at(1.6), false), None);
+        assert_eq!(stage.timer.whole.as_secs(), 300);
+        assert_eq!(stage.panel(2.0, tap(780)), ["keys 0", "started"]);
+        assert_eq!(stage.timer.left(at(2.0)).as_secs(), 1500);
+        assert_eq!(stage.panel(2.1, PanelEvent::KeyUp { key: 0 }), [""; 0]);
+        // Closed while a key is held: nothing repeats, and nothing has changed.
+        let mut stage = Stage::new("set");
+        stage.open();
+        stage.panel(1.0, tap(690));
+        stage.panel(1.0, PanelEvent::KeyDown { key: 1 });
+        stage.panel(1.1, PanelEvent::Closed);
+        assert_eq!(stage.timer.next(at(1.1), false), None);
+        assert_eq!(stage.timer.whole.as_secs(), 300);
+    }
+
+    #[test]
+    fn it_shows_no_time_before_one_is_set() {
+        let shows = |timer: &mut Timer| {
+            let mut found = Vec::new();
+            for (width, height) in [(120, 120), (100, 100), (200, 100), (400, 100), (800, 100)] {
+                let mut pen = Pen::new(width, height);
+                timer.draw(&mut pen, at(1.0));
+                let drawing = pen.finish();
+                check(&drawing, width, height);
+                let has_time = format!("{drawing:?}").contains("5:00");
+                save(&drawing, &format!("timer-asks-{has_time}"), width, height);
+                found.push(has_time);
+            }
+            assert!(found.iter().all(|one| *one == found[0]));
+            found[0]
+        };
+        let mut stage = Stage::new("set");
+        assert!(!shows(&mut stage.timer));
+        // Nor can a dial change it.
+        stage.act(0.0, |timer, cx| timer.turn(1, false, cx));
+        assert_eq!(stage.timer.whole.as_secs(), 300);
+        stage.open();
+        stage.panel(0.0, PanelEvent::Press { dial: 0 });
+        assert!(shows(&mut stage.timer) || stage.timer.left(at(1.0)).as_secs() == 299);
+        // Without a strip there is only the time of the settings.
+        let mut stage = Stage::new("set");
+        stage.press(0.0);
+        let message = String::new();
+        stage.panel(0.0, PanelEvent::Refused { message });
+        stage.timer.reset();
+        assert!(shows(&mut stage.timer));
+        assert!(shows(&mut Stage::new("toggle").timer));
+    }
+
+    #[test]
+    fn a_touch_during_the_countdown_only_closes_it() {
+        let turn = PanelEvent::Turn {
+            dial: 0,
+            steps: 1,
+            pressed: false,
+        };
+        for event in [
+            Some(tap(400)),
+            Some(turn),
+            Some(PanelEvent::Press { dial: 1 }),
+            None,
+        ] {
+            let mut stage = Stage::new("set");
+            stage.open();
+            assert_eq!(stage.panel(1.0, tap(780)), ["started"]);
+            let sent = match event {
+                Some(event) => stage.panel(2.0, event),
+                None => stage.press(2.0),
+            };
+            assert_eq!(sent, ["close"]);
+            assert_eq!(stage.timer.left(at(11.0)).as_secs(), 290);
+            assert!(matches!(stage.timer.state, State::Runs { .. }));
+            assert!(stage.tick(2.1).is_empty());
+        }
+    }
+
+    #[test]
+    fn the_countdown_fits_in_every_width() {
+        for width in [400, 800, 1200] {
+            let mut stage = Stage::new("set");
+            stage.open();
+            stage.panel(0.0, tap(780));
+            if let Some(panel) = &mut stage.timer.panel {
+                panel.size = Some((width, 100));
+            }
+            for (count, seconds) in [0.04, 0.9, 1.6, 2.8].into_iter().enumerate() {
+                let drawings = stage.drawings(seconds);
+                let [drawing] = drawings.as_slice() else {
+                    panic!("{drawings:?}");
+                };
+                check(drawing, width, 100);
+                save(drawing, &format!("set-started-{count}"), width, 100);
+                let text = format!("{drawing:?}");
+                assert!(
+                    text.contains(["5:00", "5:00", "4:59", "4:58"][count]),
+                    "{text}"
+                );
+                assert!(
+                    text.contains(["\"3\"", "\"3\"", "\"2\"", "\"1\""][count]),
+                    "{text}"
+                );
+            }
+        }
     }
 
     #[test]
