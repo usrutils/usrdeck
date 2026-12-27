@@ -116,7 +116,7 @@ The folder name without `.usrdeck` is the id of the plugin. It can have letters,
 
 ## Settings
 
-usrdeck shows the settings, so they look the same everywhere. Every field has a `type`, a `key` and a `label`, and can have a `note` and a `default`.
+usrdeck shows the settings, so they look the same everywhere. Every field has a `type`, a `key` and a `label`, and can have a `note` and a `default`. With `advanced = true` it goes into the section Advanced, which is closed at first. Use that for settings that few people need.
 
 | Type | More keys | Value |
 |---|---|---|
