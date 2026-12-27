@@ -8,16 +8,16 @@ SPDX-License-Identifier: CC-BY-NC-4.0
 All shortcuts of the window are in **Settings > Shortcuts**.
 
 - To find one, type a part of its name or its keys, such as `ctrl+d`. With **Find by keys** you press the shortcut instead.
-- To change one, click it and press the new keys. <kbd>Esc</kbd> cancels.
+- To change one, click it and press the new keys. ++esc++ cancels.
 - To add another one to the same command, click the plus behind it.
-- To remove one, move the mouse over it and click the cross. With the keyboard, press <kbd>Enter</kbd> on it and then <kbd>Backspace</kbd>.
+- To remove one, move the mouse over it and click the cross. With the keyboard, press ++enter++ on it and then ++backspace++.
 - To get the usual keys back, click the arrow at the end of the row, or **Reset all**.
 
 usrdeck tells you when another command already has the keys. **Use here** takes them from it. Changes work at once, in all windows of usrdeck.
 
 These shortcuts work while a window of usrdeck has the focus. They do not change what the keys on your deck do.
 
-Keys inside of text fields and open menus always do the same and are not in the list. A letter without <kbd>Ctrl</kbd> or <kbd>Alt</kbd> can be a shortcut too, and works only where you are not typing.
+Keys inside of text fields and open menus always do the same and are not in the list. A letter without ++ctrl++ or ++alt++ can be a shortcut too, and works only where you are not typing.
 
 ## In the settings file
 
@@ -116,6 +116,6 @@ When usrdeck cannot read a line, the command keeps its usual keys, and the page 
 
 | | |
 |---|---|
-| Select more | <kbd>Ctrl</kbd> or <kbd>Shift</kbd> and click |
-| Copy instead of move | <kbd>Ctrl</kbd> while dragging |
-| Place without snapping | <kbd>Shift</kbd> while dragging |
+| Select more | ++ctrl++ or ++shift++ and click |
+| Copy instead of move | ++ctrl++ while dragging |
+| Place without snapping | ++shift++ while dragging |

@@ -25,7 +25,11 @@ A folder is a page inside of another page. The action **Folder** on a key opens 
 
 Swiping and the action **Page** stay on one level: outside of a folder they pass the folders by, and inside they go through the pages next to the open one. If there are none, nothing happens.
 
+To get into a folder, select its key and click **Open folder**, or right-click the key. Its name is in the settings of the key. The arrow in the title bar leads out again. A folder that you copy or cut takes its content along.
+
 ## Pinned items
+
+Right-click a key, a dial or a widget and choose **Pin to all pages**. A small pin beside it shows that it is pinned. **Unpin** makes it a normal item of the open page.
 
 What you pin is on every page and in every folder of the profile, where that page has nothing itself. So a clock can always be on the strip, and a **Back** key in every folder.
 

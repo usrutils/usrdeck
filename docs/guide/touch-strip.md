@@ -32,6 +32,19 @@ The lines between dials and widgets show what belongs together. A linked dial se
 
 You can also put an action on a dial alone. It then has no picture. If a widget is linked to the same dial, the widget wins.
 
+## Dials for keys, and keys for widgets { #links }
+
+A dial that does nothing on this page can control a key. Then you turn it to change the volume of a key with **Volume**, for example, and the key itself works as before.
+
+1. Select the key.
+2. At **Dial**, click one of the circles. Filled ones are taken, and their tooltip says by what.
+
+It also works the other way round. Select a widget, and at **Key** click a free key. Pressing that key does the same as pressing the dial of the widget, and the key shows its icon in a dim color. A key is also free when it only shows something, such as **Picture or text**.
+
+What is on a dial or a key itself always comes first. If you put something there later, the link stays saved and works again when the place is free. A small link sign marks items that have one, and an empty place says what it controls when you select it.
+
+With a dial, a key has **Own actions** for its turns and presses.
+
 ## Touch
 
 A tap does the same as pressing the dial, for most actions. A swipe over an empty part of the strip changes the [page](pages-and-profiles.md). Widgets get swipes that start on them.
@@ -40,10 +53,10 @@ A tap does the same as pressing the dial, for most actions. A swipe over an empt
 
 A widget can have a small menu. Hold a finger on it, and three large buttons come up over the widget. The deck does not say when a finger goes up again, so let go first and then tap a button, or swipe to the left or right for one of the outer buttons.
 
-You choose the actions for the left and the right button. The one in the middle closes the menu. It also closes after 5 seconds without a touch, and when the page changes. The outer buttons leave it open, so you can skip several songs.
+To turn it on, select the widget and use the switch at **Menu on hold**. You choose the actions for the left and the right button there. The one in the middle closes the menu. It also closes after 5 seconds without a touch, and when the page changes. The outer buttons leave it open, so you can skip several songs.
 
 The Spotify widget starts with this menu, with the previous and the next song. Others get it when you turn it on. A widget with a menu does not get long taps itself.
 
 ## Background
 
-An item can lie behind the whole strip, such as a picture. It shows through widgets without a background color of their own. It has no touch and takes no place, so the strip above it stays free. An [equalizer](equalizer.md) is made for this place.
+An item can lie behind the whole strip. To put one there, right-click a free part of the strip and choose **Behind the touch strip…**, or click a free part and use the button in its settings. It shows through widgets without a background color of their own. It has no touch and takes no place, so the strip above it stays free. An [equalizer](equalizer.md) is made for this place.

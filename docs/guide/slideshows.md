@@ -11,9 +11,19 @@ Each slide has its own keys and widgets, and they work like all others. For exam
 
 The places of a slideshow belong to it alone, so nothing else can be there.
 
+## Make one
+
+1. Select the places: click the first key, then the others with ++ctrl++. ++shift++ and a click take all keys between two. Widgets and free parts of the strip can be in it too.
+2. Right-click one of them and choose **Make a slideshow**. What is there now is the first slide.
+3. The bar above the settings has the slides. Click a number to open a slide, and fill it like any other part of the page. The plus adds one behind it.
+
+The button with the three dots duplicates, moves and removes the open slide, and adds pictures as slides. **End slideshow, keep this slide** makes normal keys and widgets of it again. The gear opens the settings: name, time, transition and the picture behind the slide.
+
+While you have a place of the slideshow selected, the window stays on your slide. Otherwise it goes along with the deck.
+
 ## When it changes
 
-- **By itself**, after the seconds that you set. The time starts again when you change the slide by hand. It waits while the page is closed or the deck is away. A slide can have its own time, so an important one stays longer.
+- **By itself**, after the seconds that you set. The time starts again when you change the slide by hand. It waits while the page is closed or the deck is away. A slide can have its own time, so an important one stays longer: open it and change the seconds in the bar. Its number then has the time beside it.
 - **By hand**, with the action **Change slideshow** on a key or a dial: next slide, previous slide, or a certain one. On a dial it goes forward and back.
 - **From a script**, with [`usrdeckctl slide next`](../reference/usrdeckctl.md#slideshows).
 
@@ -30,6 +40,7 @@ Only actions on the open slide are running. The others rest until it is their tu
 | Slide left, right, up, down | The new slide pushes the old one away |
 | Cover | The new slide comes from the right and covers the old one |
 | Key by key | One place after the other fades, from the top left |
+| Morph | What both slides have moves and grows from its old place to the new one, and the rest fades. It works best when both have the same kind of widget |
 
 Going back turns the direction around. A slide moves over keys and strip as one piece, as if it were behind a grid.
 
