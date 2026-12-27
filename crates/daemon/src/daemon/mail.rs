@@ -55,7 +55,13 @@ impl Daemon {
                 }
                 FromProvider::Log { message } => eprintln!("usrdeckd: {name}: {message}"),
                 // The plugin host passes these on itself.
-                FromProvider::Page { .. } => {}
+                FromProvider::Page { .. }
+                // Nobody asks for these yet.
+                | FromProvider::Options(_)
+                | FromProvider::Call { .. }
+                | FromProvider::Answer { .. }
+                | FromProvider::Emit { .. }
+                | FromProvider::Console(_) => {}
                 FromProvider::Actions { .. }
                 | FromProvider::Draw { .. }
                 | FromProvider::Settings { .. } => {}

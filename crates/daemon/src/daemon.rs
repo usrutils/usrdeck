@@ -415,6 +415,16 @@ impl Daemon {
             Call::Statistics { year } => return json(self.stats.read(year)?),
             Call::DeleteStatistics => self.stats.delete()?,
             Call::ReloadPlugins => self.reload_plugins(),
+            Call::Code
+            | Call::Grant { .. }
+            | Call::Revoke { .. }
+            | Call::SaveCode { .. }
+            | Call::RemovePlugin { .. }
+            | Call::AddPlugin { .. }
+            | Call::SetPluginOptions { .. }
+            | Call::PressPluginButton { .. } => {
+                return Err("this version of usrdeckd cannot do that yet".into());
+            }
             // `handle` looks for it.
             Call::Quit => {}
         }

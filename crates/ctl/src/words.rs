@@ -9,6 +9,7 @@ use std::fmt::Write;
 use serde_json::Value;
 use usrdeck_core::action::{ActionInfo, Place};
 use usrdeck_core::deck::{DeckDetails, DeckStatus};
+use usrdeck_core::grant::{CodeState, Permission};
 use usrdeck_core::ipc::{Event, Input, PluginInfo, Status};
 use usrdeck_core::model::{Gesture, Item, Page, Profile, Widget};
 use usrdeck_core::show::Show;
@@ -433,6 +434,7 @@ pub fn plugins(plugins: &[PluginInfo]) -> String {
     }
     let lines = plugins.iter().map(|plugin| {
         let state = match &plugin.problem {
+            _ if plugin.removed => "removed",
             Some(problem) => problem.as_str(),
             None if plugin.running => "running",
             None => "stopped",
@@ -440,6 +442,85 @@ pub fn plugins(plugins: &[PluginInfo]) -> String {
         format!(
             "{} {} ({}): {state}",
             plugin.name, plugin.version, plugin.id
+        )
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+pub fn plugin(plugin: &PluginInfo) -> String {
+    let mut lines = vec![plugins(std::slice::from_ref(plugin))];
+    if !plugin.author.is_empty() {
+        lines.push(format!("Author      {}", plugin.author));
+    }
+    if let Some(options) = &plugin.options {
+        if !options.status.is_empty() {
+            lines.push(format!("Status      {}", options.status));
+        }
+        for field in &options.fields {
+            let value = options.values.get(&field.key).unwrap_or(&field.default);
+            lines.push(format!("Setting     {}={}", field.key, plain(value)));
+        }
+        for button in &options.buttons {
+            let state = if button.is_on { "" } else { ", not now" };
+            lines.push(format!(
+                "Button      {} ({}){state}",
+                button.id, button.label
+            ));
+        }
+    }
+    let is_allowed = |permission| {
+        let granted = plugin.granted.as_ref();
+        granted.is_some_and(|granted| granted.contains(permission))
+    };
+    lines.extend(plugin.wants.iter().map(|permission| {
+        let state = if is_allowed(permission) {
+            ""
+        } else {
+            ", not allowed yet"
+        };
+        format!("Asks for    {permission}{state}")
+    }));
+    let apis = plugin.apis.iter();
+    lines.extend(apis.map(|api| format!("Offers      {}: {}", api.name, api.note)));
+    lines.join("\n")
+}
+
+pub fn permissions(permissions: &[Permission]) -> String {
+    if permissions.is_empty() {
+        return "It asks for nothing. It can draw, and keep data of its own.".into();
+    }
+    let lines = permissions.iter().map(|permission| {
+        let mark = if permission.is_dangerous() {
+            "! "
+        } else {
+            "  "
+        };
+        format!("{mark}{permission}: {}", permission.text())
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+pub fn code(all: &[CodeState]) -> String {
+    if all.is_empty() {
+        return "There is no code that needs permission.".into();
+    }
+    let names = |permissions: &[Permission]| {
+        let names: Vec<_> = permissions.iter().map(Permission::to_string).collect();
+        if names.is_empty() {
+            "nothing".into()
+        } else {
+            names.join(", ")
+        }
+    };
+    let lines = all.iter().map(|state| {
+        let granted = match &state.granted {
+            Some(granted) => format!("may use {}", names(granted)),
+            None => "not allowed yet".into(),
+        };
+        let wants = names(&state.wants);
+        format!(
+            "{} ({}): asks for {wants}, {granted}",
+            state.name, state.subject
         )
     });
     lines.collect::<Vec<_>>().join("\n")
@@ -465,6 +546,14 @@ pub fn event(event: &Event) -> Option<String> {
         Event::Picture { .. } => return None,
         Event::Input(input) => words(*input),
         Event::Decks(decks) => format!("{} decks connected", decks.len()),
+        Event::Code(_) => "What code may do changed".into(),
+        Event::Console(line) => {
+            let place = line
+                .line
+                .map_or(String::new(), |number| format!(", line {number}"));
+            format!("Page {}{place}: {}", line.item, line.text)
+        }
+        Event::Plugins(_) => "The list of plugins changed".into(),
         Event::Settings(_) => "Settings saved".into(),
         Event::Slide { show, index } => format!("Slide {} of {show}", index + 1),
         Event::Failed { item, message } => format!("Failed: {message} ({item})"),

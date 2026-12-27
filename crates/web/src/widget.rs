@@ -158,7 +158,7 @@ impl Widgets {
                 let event = json!({"from": place(from), "to": place(to)});
                 self.event(&item, "swipe", &event);
             }
-            ToProvider::Page { .. } | ToProvider::Units(_) => {}
+            _ => {}
         }
         self.close_old();
     }

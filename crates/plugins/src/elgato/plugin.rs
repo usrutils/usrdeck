@@ -616,7 +616,7 @@ impl Plugin {
                 self.item_event("sendToPlugin", &item, Some(message));
             }
             // The format does not know them.
-            ToProvider::Units(_) => {}
+            _ => {}
         }
     }
 

@@ -131,9 +131,12 @@ pub enum Command {
         /// Pixels from the left where it ends
         to: u32,
     },
-    /// List or reload plugins
+    /// List and reload plugins, and remove or set up those that come with usrdeck
     #[command(subcommand)]
     Plugin(PluginCommand),
+    /// Items with code of their own: show and change it, and allow what it may do
+    #[command(subcommand, after_help = PLACES)]
+    Code(CodeCommand),
     /// Write a profile to a file
     Export {
         #[arg(add = complete::profiles())]
@@ -803,6 +806,52 @@ pub enum PluginCommand {
     List,
     /// Stop all plugins and start the ones that are installed now
     Reload,
+    /// Show a plugin with its settings, its buttons and what it may do
+    Show {
+        #[arg(add = complete::plugins())]
+        plugin: String,
+    },
+    /// Take away a plugin that comes with usrdeck. Items of it stay, but do nothing
+    Remove {
+        #[arg(add = complete::plugins())]
+        plugin: String,
+        /// Do not ask when the plugin has a warning
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Bring back a plugin that was removed
+    Add {
+        #[arg(add = complete::plugins())]
+        plugin: String,
+    },
+    /// Change settings of a plugin itself. `plugin show` lists them
+    Set {
+        #[arg(add = complete::plugins())]
+        plugin: String,
+        #[arg(value_name = "NAME=VALUE", required = true, value_parser = pair)]
+        options: Vec<Pair>,
+    },
+    /// Press one of the buttons that `plugin show` lists
+    Press {
+        #[arg(add = complete::plugins())]
+        plugin: String,
+        button: String,
+    },
+    /// Allow a plugin what it asks for, or only a part of it
+    Allow {
+        #[arg(add = complete::plugins())]
+        plugin: String,
+        /// Such as system or network:example.org. Without it everything that it asks for
+        only: Vec<String>,
+        /// Do not ask
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Take back everything that a plugin may do
+    Forbid {
+        #[arg(add = complete::plugins())]
+        plugin: String,
+    },
     /// Open the settings page that a plugin has for an item
     Settings {
         /// Such as key3, dial2, strip200, background or an id
@@ -811,6 +860,77 @@ pub enum PluginCommand {
         #[command(flatten)]
         at: Where,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CodeCommand {
+    /// List code that needs permission, and what it may do
+    List,
+    /// Print the HTML, CSS or JavaScript of an item, or all of it
+    Show {
+        /// Such as key3, strip200 or an id
+        #[arg(add = complete::places())]
+        place: Spot,
+        #[arg(value_enum)]
+        part: Option<CodePart>,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Replace code with the content of files. - is the standard input
+    Set {
+        /// Such as key3, strip200 or an id
+        #[arg(add = complete::places())]
+        place: Spot,
+        #[arg(long, value_name = "FILE", value_hint = ValueHint::FilePath)]
+        html: Option<PathBuf>,
+        #[arg(long, value_name = "FILE", value_hint = ValueHint::FilePath)]
+        css: Option<PathBuf>,
+        #[arg(long, value_name = "FILE", value_hint = ValueHint::FilePath)]
+        js: Option<PathBuf>,
+        /// What the code asks for, such as system,network:example.org, or none
+        #[arg(long, value_delimiter = ',')]
+        wants: Option<Vec<String>>,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Let the code run, with what it asks for or only a part of it
+    Allow {
+        /// Such as key3, strip200 or an id
+        #[arg(add = complete::places())]
+        place: Spot,
+        /// Such as system or network:example.org. Without it everything that it asks for
+        only: Vec<String>,
+        /// Do not ask
+        #[arg(long)]
+        yes: bool,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Stop the code, until you allow it again
+    Forbid {
+        /// Such as key3, strip200 or an id
+        #[arg(add = complete::places())]
+        place: Spot,
+        #[command(flatten)]
+        at: Where,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum CodePart {
+    Html,
+    Css,
+    Js,
+}
+
+impl CodePart {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Html => "html",
+            Self::Css => "css",
+            Self::Js => "js",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]

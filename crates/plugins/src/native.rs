@@ -242,7 +242,12 @@ impl Native {
                 *message = message.chars().take(MAX_TEXT).collect();
             }
             FromProvider::Log { message } => return self.shared.log.add(message),
-            FromProvider::Page { .. } => return,
+            FromProvider::Page { .. }
+            | FromProvider::Options(_)
+            | FromProvider::Call { .. }
+            | FromProvider::Answer { .. }
+            | FromProvider::Emit { .. }
+            | FromProvider::Console(_) => return,
             FromProvider::Done { .. } | FromProvider::Command { .. } => {}
         }
         self.shared.send(message);

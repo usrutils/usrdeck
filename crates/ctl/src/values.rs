@@ -128,15 +128,16 @@ pub fn allowed(field: &Field) -> String {
         FieldKind::Color => "a color such as #3fd15f".into(),
         FieldKind::File { extensions } if extensions.is_empty() => "a file".into(),
         FieldKind::File { extensions } => format!("a file: {}", extensions.join(", ")),
+        FieldKind::Code { .. } => "code".into(),
         FieldKind::Folder => "a folder".into(),
         FieldKind::Shortcut => "keys such as ctrl+shift+m".into(),
     }
 }
 
-fn value(field: &Field, text: &str) -> Result<Value, String> {
+pub fn value(field: &Field, text: &str) -> Result<Value, String> {
     let wrong = || format!("{} takes {}, not {text}", field.key, allowed(field));
     match &field.kind {
-        FieldKind::Text { .. } => Ok(text.into()),
+        FieldKind::Text { .. } | FieldKind::Code { .. } => Ok(text.into()),
         FieldKind::Number { min, max, .. } => {
             let value: f64 = text.parse().map_err(|_| wrong())?;
             let is_inside = (*min..=*max).contains(&value);

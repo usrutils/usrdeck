@@ -7,10 +7,13 @@
 use std::sync::mpsc::Sender;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use crate::action::{ActionInfo, Place};
+use crate::action::{ActionInfo, Field, Place};
+use crate::api::Topic;
 use crate::draw::Drawing;
+use crate::grant::Permission;
+use crate::ipc::Outcome;
 use crate::model::Look;
 use crate::units::Units;
 
@@ -75,6 +78,15 @@ pub enum ToProvider {
         from: (u32, u32),
         to: (u32, u32),
     },
+    /// What is set in `FromProvider::Options`. Comes before the first `Show`, then without checks
+    /// and also when it is empty, after `FromProvider::Options` and after a change.
+    Options {
+        values: Map<String, Value>,
+    },
+    /// The user pressed this button of `FromProvider::Options`.
+    Button {
+        id: String,
+    },
     /// From an HTML settings page.
     Page {
         item: String,
@@ -82,6 +94,37 @@ pub enum ToProvider {
     },
     /// Which units to use, never `system`. Comes before the first `Show` and after a change.
     Units(Units),
+    /// What the user allowed for the code with this hash. Comes before each `Show` of an item with
+    /// code, and for a plugin (no item) that wants something. With another hash than before, the
+    /// page has to be loaded anew.
+    Granted {
+        item: Option<String>,
+        hash: String,
+        permissions: Vec<Permission>,
+    },
+    /// To `FromProvider::Call`.
+    Reply {
+        id: u64,
+        item: Option<String>,
+        result: Outcome,
+    },
+    /// Something that a page or the plugin has subscribed to.
+    Event {
+        item: Option<String>,
+        topic: Topic,
+        event: Value,
+    },
+    /// Somebody uses what this plugin offers. It answers with `FromProvider::Answer`.
+    Ask {
+        id: u64,
+        /// The id of the item or plugin that asks. The daemon fills it in.
+        from: String,
+        /// For people.
+        from_name: String,
+        name: String,
+        #[serde(default)]
+        with: Value,
+    },
 }
 
 /// From a provider.
@@ -92,6 +135,9 @@ pub enum FromProvider {
     Actions {
         actions: Vec<ActionInfo>,
     },
+    /// What the plugin itself has to set, not one of its items. Replaces the one from before.
+    /// Only plugins that come with usrdeck can have it.
+    Options(Options),
     Draw {
         item: String,
         drawing: Drawing,
@@ -121,6 +167,79 @@ pub enum FromProvider {
     Log {
         message: String,
     },
+    /// An `api::Call`, answered by `ToProvider::Reply` with the same id and item. The ids of one
+    /// item, or of the plugin itself, must be different while they wait.
+    Call {
+        id: u64,
+        /// The item whose page asks. None: the plugin itself.
+        #[serde(default)]
+        item: Option<String>,
+        call: Value,
+    },
+    /// To `ToProvider::Ask`.
+    Answer {
+        id: u64,
+        result: Outcome,
+    },
+    /// For those who subscribed to this plugin.
+    Emit {
+        name: String,
+        #[serde(default)]
+        with: Value,
+    },
+    /// What a page wrote to its console, for people who write one.
+    Console(Line),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Line {
+    pub item: String,
+    pub level: Level,
+    pub text: String,
+    /// Where in the code, counted from 1.
+    #[serde(default)]
+    pub line: Option<u32>,
+    #[serde(default)]
+    pub column: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Level {
+    Log,
+    Warning,
+    Error,
+}
+
+/// Settings and buttons of a plugin itself, such as signing in.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Options {
+    /// For people, such as "Connected".
+    pub status: String,
+    pub fields: Vec<Field>,
+    pub buttons: Vec<Button>,
+    /// By the keys of the fields. The daemon keeps them and fills them in. They are not secret:
+    /// every program on the socket can read them.
+    pub values: Map<String, Value>,
+    /// What the user has to know before removing the plugin. Empty: nothing special.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub warning: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Button {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub note: String,
+    /// It can be pressed now.
+    #[serde(default = "yes")]
+    pub is_on: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

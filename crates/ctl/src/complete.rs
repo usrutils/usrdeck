@@ -13,7 +13,7 @@ use clap_complete::env::{CompleteEnv, Shells};
 use clap_complete::{ArgValueCompleter, CompletionCandidate};
 use usrdeck_core::action::{ActionInfo, FieldKind};
 use usrdeck_core::deck::DeckStatus;
-use usrdeck_core::ipc::Call;
+use usrdeck_core::ipc::{Call, PluginInfo};
 use usrdeck_core::model::Item;
 
 use crate::Problem;
@@ -115,6 +115,18 @@ pub fn decks() -> ArgValueCompleter {
         let decks = decks.into_iter();
         let decks = decks.map(|status| candidate(status.deck.id, &status.deck.name));
         Some(decks.collect())
+    })
+}
+
+pub fn plugins() -> ArgValueCompleter {
+    completer(|session| {
+        let plugins: Vec<PluginInfo> = session.client.get(Call::Plugins).ok()?;
+        let plugins = plugins.into_iter();
+        Some(
+            plugins
+                .map(|plugin| candidate(plugin.id, &plugin.name))
+                .collect(),
+        )
     })
 }
 

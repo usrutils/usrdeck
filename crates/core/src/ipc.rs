@@ -6,12 +6,14 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::action::ActionInfo;
+use crate::api::Api;
 use crate::deck::{DeckSettings, DeckStatus};
+use crate::grant::{CodeState, Permission, SubjectKind};
 use crate::model::{DeckInfo, Profile};
-use crate::provider::Command;
+use crate::provider::{Command, Line, Options};
 use crate::units::Units;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -58,6 +60,46 @@ pub enum Call {
         item: String,
     },
     ReloadPlugins,
+    /// All items with code of their own and all plugins that want something, `Vec<CodeState>`.
+    Code,
+    /// The user allowed this. Replaces what was allowed before. Fails when the code is not the one
+    /// with this hash any more.
+    Grant {
+        kind: SubjectKind,
+        subject: String,
+        hash: String,
+        /// Only what the code wants. It may be less, or nothing.
+        permissions: Vec<Permission>,
+    },
+    Revoke {
+        kind: SubjectKind,
+        subject: String,
+    },
+    /// Changes the settings of an item with code, because the user typed it. What the user allowed
+    /// stays allowed, as far as the new code still wants it. New wishes wait for `Grant`. `data`
+    /// stays as it is when it is not in the settings. The reply is the new `CodeState`.
+    SaveCode {
+        item: String,
+        settings: Value,
+    },
+    /// Takes away a plugin that comes with usrdeck, until `AddPlugin`. Items keep what they are,
+    /// and show a placeholder.
+    RemovePlugin {
+        id: String,
+    },
+    AddPlugin {
+        id: String,
+    },
+    /// Changes these settings of a plugin itself, see `PluginInfo::options`.
+    SetPluginOptions {
+        id: String,
+        values: Map<String, Value>,
+    },
+    /// Presses one of the buttons in `PluginInfo::options`.
+    PressPluginButton {
+        id: String,
+        button: String,
+    },
     /// The settings of the daemon.
     Settings,
     /// Saves them and uses them at once.
@@ -167,11 +209,31 @@ pub struct PluginInfo {
     pub kind: PluginKind,
     pub running: bool,
     pub problem: Option<String>,
+    /// Only for `PluginKind::BuiltIn`: the user took it away.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<Options>,
+    /// What it asks for in its manifest. For a native plugin this is only a statement: it is a
+    /// program of the user and can do everything without asking.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wants: Vec<Permission>,
+    /// None: nobody allowed it yet, or its files changed since. The daemon fills it in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub granted: Option<Vec<Permission>>,
+    /// Of all its files, see `grant::hash_files`. Empty: they could not be read.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hash: String,
+    /// What it offers to others.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apis: Vec<Api>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PluginKind {
+    /// Comes with usrdeck. It can be removed and added again.
+    BuiltIn,
     Native,
     Elgato,
     /// HTML, CSS and JavaScript.
@@ -198,6 +260,11 @@ pub enum Event {
         id: String,
     },
     Actions(Vec<ActionInfo>),
+    /// The code of an item or what is allowed changed. The same list as `Call::Code` gives.
+    Code(Vec<CodeState>),
+    Console(Line),
+    /// A plugin came or went, or its options changed.
+    Plugins(Vec<PluginInfo>),
     /// What the deck shows, as PNG in Base64.
     Picture {
         part: Part,

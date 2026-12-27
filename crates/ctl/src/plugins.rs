@@ -1,0 +1,258 @@
+// SPDX-FileCopyrightText: 2026 Arne K.
+// SPDX-License-Identifier: EUPL-1.2
+
+//! Plugins, and what the code of plugins and items may do.
+
+use std::fs;
+use std::io::{self, IsTerminal, Read, Write};
+use std::path::Path;
+
+use serde_json::{Map, Value};
+use usrdeck_core::grant::{CodeState, Permission, SubjectKind};
+use usrdeck_core::ipc::{Call, PluginInfo};
+
+use crate::cli::{Cli, CodeCommand, CodePart, Pair, PluginCommand, Where};
+use crate::client::Client;
+use crate::session::{Session, find, items};
+use crate::spot::Spot;
+use crate::values::value;
+use crate::{Problem, done, json, print, words};
+
+pub fn plugin(cli: &Cli, client: &mut Client, command: &PluginCommand) -> Result<(), Problem> {
+    let named = |client: &mut Client, name: &str| -> Result<PluginInfo, Problem> {
+        let all: Vec<PluginInfo> = client.get(Call::Plugins)?;
+        let found = find(&all, name, "plugin", |plugin| (&plugin.id, &plugin.name))?;
+        Ok(found.clone())
+    };
+    match command {
+        PluginCommand::List => {
+            let plugins: Vec<PluginInfo> = client.get(Call::Plugins)?;
+            print(cli, &json(&plugins)?, &words::plugins(&plugins))
+        }
+        PluginCommand::Reload => done(cli, client, Call::ReloadPlugins),
+        PluginCommand::Settings { place, at } => {
+            crate::items::settings_page(cli, client, place, at)
+        }
+        PluginCommand::Remove { plugin, yes } => {
+            let info = named(client, plugin)?;
+            let warning = info.options.map(|options| options.warning);
+            if let Some(warning) = warning.filter(|warning| !warning.is_empty()) {
+                sure(&warning, &format!("Remove {}?", info.name), *yes)?;
+            }
+            done(cli, client, Call::RemovePlugin { id: info.id })
+        }
+        PluginCommand::Add { plugin } => {
+            let id = named(client, plugin)?.id;
+            done(cli, client, Call::AddPlugin { id })
+        }
+        PluginCommand::Show { plugin } => {
+            let info = named(client, plugin)?;
+            print(cli, &json(&info)?, &words::plugin(&info))
+        }
+        PluginCommand::Set { plugin, options } => {
+            let info = named(client, plugin)?;
+            let values = option_values(&info, options)?;
+            let id = info.id;
+            done(cli, client, Call::SetPluginOptions { id, values })
+        }
+        PluginCommand::Press { plugin, button } => {
+            let info = named(client, plugin)?;
+            let buttons = info.options.map(|options| options.buttons);
+            let buttons = buttons.unwrap_or_default();
+            if buttons.is_empty() {
+                return Err(format!("{} has no buttons now", info.name).into());
+            }
+            let found = find(&buttons, button, "button", |own| (&own.id, &own.label))?;
+            let button = found.id.clone();
+            let id = info.id;
+            done(cli, client, Call::PressPluginButton { id, button })
+        }
+        PluginCommand::Allow { plugin, only, yes } => {
+            let id = named(client, plugin)?.id;
+            allow(cli, client, SubjectKind::Plugin, &id, only, *yes)
+        }
+        PluginCommand::Forbid { plugin } => {
+            let subject = named(client, plugin)?.id;
+            let kind = SubjectKind::Plugin;
+            done(cli, client, Call::Revoke { kind, subject })
+        }
+    }
+}
+
+fn option_values(info: &PluginInfo, pairs: &[Pair]) -> Result<Map<String, Value>, Problem> {
+    let fields = info.options.as_ref().map(|options| &options.fields[..]);
+    let fields = fields.unwrap_or_default();
+    let names: Vec<_> = fields.iter().map(|field| field.key.as_str()).collect();
+    let mut values = Map::new();
+    for (name, text) in pairs {
+        let field = fields.iter().find(|field| field.key == *name);
+        let field = field.ok_or_else(|| match names[..] {
+            [] => format!("{} has no settings now", info.name),
+            _ => format!(
+                "{} has no setting {name}. It has {}",
+                info.name,
+                names.join(", ")
+            ),
+        })?;
+        values.insert(name.clone(), value(field, text)?);
+    }
+    Ok(values)
+}
+
+pub fn code(cli: &Cli, client: &mut Client, command: &CodeCommand) -> Result<(), Problem> {
+    match command {
+        CodeCommand::List => {
+            let all: Vec<CodeState> = client.get(Call::Code)?;
+            print(cli, &json(&all)?, &words::code(&all))
+        }
+        CodeCommand::Allow {
+            place,
+            only,
+            at,
+            yes,
+        } => {
+            let (id, _) = item(client, place, at)?;
+            allow(cli, client, SubjectKind::Item, &id, only, *yes)
+        }
+        CodeCommand::Forbid { place, at } => {
+            let (subject, _) = item(client, place, at)?;
+            let kind = SubjectKind::Item;
+            done(cli, client, Call::Revoke { kind, subject })
+        }
+        CodeCommand::Show { place, part, at } => {
+            let (_, settings) = item(client, place, at)?;
+            let text = |part: CodePart| {
+                let text = settings.get(part.name()).and_then(Value::as_str);
+                text.unwrap_or_default().to_owned()
+            };
+            if let Some(part) = part {
+                return print(cli, &json!({ (part.name()): text(*part) }), &text(*part));
+            }
+            let all = [CodePart::Html, CodePart::Css, CodePart::Js];
+            let shown = all.map(|part| format!("--- {}\n{}", part.name(), text(part)));
+            let mut value = Map::new();
+            for part in all {
+                value.insert(part.name().into(), text(part).into());
+            }
+            value.insert("wants".into(), settings.get("wants").cloned().into());
+            print(cli, &Value::Object(value), &shown.join("\n"))
+        }
+        CodeCommand::Set {
+            place,
+            html,
+            css,
+            js,
+            wants,
+            at,
+        } => {
+            let (id, mut settings) = item(client, place, at)?;
+            if !settings.is_object() {
+                settings = json!({});
+            }
+            let files = [
+                (CodePart::Html, html),
+                (CodePart::Css, css),
+                (CodePart::Js, js),
+            ];
+            let mut is_changed = wants.is_some();
+            for (part, file) in files {
+                if let Some(file) = file {
+                    settings[part.name()] = read(file)?.into();
+                    is_changed = true;
+                }
+            }
+            if !is_changed {
+                return Err("nothing to change. Give --html, --css, --js or --wants".into());
+            }
+            if let Some(wants) = wants {
+                let wants = permissions(wants)?;
+                settings["wants"] = json(&wants)?;
+            }
+            let call = Call::SaveCode { item: id, settings };
+            let state: CodeState = client.get(call)?;
+            let text = match &state.granted {
+                Some(granted) if *granted == state.wants => "",
+                Some(_) => "It wants more than it may do. See usrdeckctl code allow",
+                None => "It does not run before you allow it. See usrdeckctl code allow",
+            };
+            print(cli, &json(&state)?, text)
+        }
+    }
+}
+
+/// The id and the settings.
+fn item(client: &mut Client, place: &Spot, at: &Where) -> Result<(String, Value), Problem> {
+    let session = Session::open(client)?;
+    let found = session.locate(place, at)?;
+    let all = items(&session.profiles[found.profile], found.site);
+    let item = all.into_iter().find(|(spot, _)| *spot == found.spot);
+    let (_, item) = item.ok_or_else(|| format!("there is nothing on {place}"))?;
+    Ok((item.id.clone(), item.settings.clone()))
+}
+
+fn read(file: &Path) -> Result<String, Problem> {
+    let mut text = String::new();
+    let result = if file == Path::new("-") {
+        io::stdin().read_to_string(&mut text).map(|_| text)
+    } else {
+        fs::read_to_string(file)
+    };
+    result.map_err(|error| format!("cannot read {}: {error}", file.display()).into())
+}
+
+fn permissions(names: &[String]) -> Result<Vec<Permission>, String> {
+    let names = names.iter().filter(|name| *name != "none");
+    names.map(|name| name.parse()).collect()
+}
+
+/// Shows what the code wants and asks, because this can give away the whole account.
+fn allow(
+    cli: &Cli,
+    client: &mut Client,
+    kind: SubjectKind,
+    subject: &str,
+    only: &[String],
+    yes: bool,
+) -> Result<(), Problem> {
+    let all: Vec<CodeState> = client.get(Call::Code)?;
+    let found = all
+        .into_iter()
+        .find(|state| state.kind == kind && state.subject == subject);
+    let state = found.ok_or("it has no code that asks for something")?;
+    let permissions = match only {
+        [] => state.wants.clone(),
+        only => permissions(only)?,
+    };
+    if let Some(other) = permissions.iter().find(|one| !state.wants.contains(one)) {
+        let wants: Vec<_> = state.wants.iter().map(Permission::to_string).collect();
+        return Err(format!("it does not ask for {other}, only for {}", wants.join(", ")).into());
+    }
+    let question = format!("Allow this to {}?", state.name);
+    sure(&words::permissions(&permissions), &question, yes)?;
+    let call = Call::Grant {
+        kind,
+        subject: subject.into(),
+        hash: state.hash,
+        permissions,
+    };
+    done(cli, client, call)
+}
+
+/// Asks on the terminal. A script has to say yes with an option.
+fn sure(text: &str, question: &str, yes: bool) -> Result<(), Problem> {
+    if yes {
+        return Ok(());
+    }
+    if !io::stdin().is_terminal() {
+        return Err(format!("{text}\nIf that is right, use --yes").into());
+    }
+    let mut out = io::stderr();
+    let asked = write!(out, "{text}\n{question} [y/N] ").and_then(|()| out.flush());
+    asked.map_err(|_| Problem::Closed)?;
+    let mut answer = String::new();
+    let _ = io::stdin().read_line(&mut answer);
+    match answer.trim().to_lowercase().as_str() {
+        "y" | "yes" => Ok(()),
+        _ => Err("nothing was changed".into()),
+    }
+}

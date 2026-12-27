@@ -8,6 +8,7 @@ mod items;
 mod pages;
 mod parts;
 mod pictures;
+mod plugins;
 mod session;
 mod settings;
 mod shows;
@@ -27,15 +28,12 @@ use usrdeck_convert::Format;
 use usrdeck_core::action::{ActionInfo, Place};
 use usrdeck_core::crash;
 use usrdeck_core::deck::{DeckDetails, DeckStatus};
-use usrdeck_core::ipc::{Call, Event, Input, PluginInfo, Status};
+use usrdeck_core::ipc::{Call, Event, Input, Status};
 use usrdeck_core::model::Profile;
 use usrdeck_core::provider::Command as Order;
 use usrdeck_core::stats::Statistics;
 
-use cli::{
-    ActionCommand, Brightness, Cli, Command, DeckCommand, ExportFormat, PluginCommand,
-    StatisticsCommand,
-};
+use cli::{ActionCommand, Brightness, Cli, Command, DeckCommand, ExportFormat, StatisticsCommand};
 use client::Client;
 use session::find;
 
@@ -214,14 +212,8 @@ fn answer(cli: &Cli, client: &mut Client) -> Result<(), Problem> {
             let (from, to) = ((*from, 50), (*to, 50));
             done(cli, client, Call::Input(Input::Swipe { from, to }))
         }
-        Command::Plugin(PluginCommand::List) => {
-            let plugins: Vec<PluginInfo> = client.get(Call::Plugins)?;
-            print(cli, &json(&plugins)?, &words::plugins(&plugins))
-        }
-        Command::Plugin(PluginCommand::Reload) => done(cli, client, Call::ReloadPlugins),
-        Command::Plugin(PluginCommand::Settings { place, at }) => {
-            items::settings_page(cli, client, place, at)
-        }
+        Command::Plugin(command) => plugins::plugin(cli, client, command),
+        Command::Code(command) => plugins::code(cli, client, command),
         Command::Export {
             profile,
             file,

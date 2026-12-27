@@ -75,6 +75,12 @@ impl Host {
             kind: found.kind,
             running: false,
             problem: None,
+            removed: false,
+            options: None,
+            wants: Vec::new(),
+            granted: None,
+            hash: String::new(),
+            apis: Vec::new(),
         };
         let opened = match found.problem {
             Some(problem) => Err(problem),
