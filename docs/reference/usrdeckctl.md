@@ -151,7 +151,6 @@ usrdeckctl item add strip0 spotify/now --slideshow Home --slide 2
 | `settings get NAME`, `settings set NAME VALUE`, `settings reset NAME` | |
 | `statistics show [YEAR]` | How the deck was used |
 | `statistics delete` | Delete the statistics of all years |
-| `plugin list`, `plugin reload` | |
 | `watch` | Print what happens until ++ctrl+c++ |
 | `crashes` | The [crash reports](crash-reports.md) of all usrdeck programs |
 | `quit` | Stop the daemon |
@@ -160,6 +159,29 @@ usrdeckctl item add strip0 spotify/now --slideshow Home --slide 2
 ```sh
 usrdeckctl settings set units.temperature celsius
 usrdeckctl settings set slow_when_busy on
+```
+
+### Plugins and code
+
+| Command | |
+|---|---|
+| `plugin list`, `plugin reload` | |
+| `plugin show PLUGIN` | Its settings, its buttons, what it offers and what it may do |
+| `plugin remove PLUGIN`, `plugin add PLUGIN` | Take away a plugin that comes with usrdeck, and bring it back |
+| `plugin set PLUGIN NAME=VALUE` | Change settings of the plugin itself |
+| `plugin press PLUGIN BUTTON` | Press one of its buttons, such as `connect` |
+| `plugin allow PLUGIN [PERMISSION]`, `plugin forbid PLUGIN` | [What it may do](../customize/permissions.md). Without a permission, everything that it asks for |
+| `code list` | Items and plugins that need permission |
+| `code show PLACE [html\|css\|js]` | The code of a widget [Custom](../customize/html-widgets.md#custom) |
+| `code set PLACE` | Replace it with files: `--html`, `--css` and `--js`. `--wants` says what the code asks for. The example of a new widget goes away with the first file |
+| `code allow PLACE [PERMISSION]`, `code forbid PLACE` | Let it run, or stop it |
+
+Before something is allowed, the command lists what that means and asks. `--yes` skips the question.
+
+```sh
+usrdeckctl item add key1 web/custom
+usrdeckctl code set key1 --js load.js --wants system
+usrdeckctl code allow key1
 ```
 
 `crashes`, `picture`, `icons` and `completions` also work while `usrdeckd` is not running.

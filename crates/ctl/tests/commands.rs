@@ -42,9 +42,19 @@ fn actions() -> Value {
          "places": ["dial", "strip"], "menu": {
             "left": {"action": "test/mute", "title": "Mute", "icon": "ph-bold:x"},
             "right": {"action": "test/mute", "title": "Loud", "icon": "ph-bold:x"}}},
+        {"id": "web/custom", "name": "Custom", "category": "Web", "icon": "",
+         "places": ["key"], "fields": [
+            {"type": "code", "language": "html", "key": "html", "label": "HTML",
+             "default": "<p>example"}]},
         {"id": "test/mute", "name": "Mute", "category": "Sound", "icon": "",
          "places": ["key", "dial"]}
     ])
+}
+
+/// What the daemon knows about code.
+fn state(item: &str, settings: &Value) -> Value {
+    json!({"subject": item, "kind": "item", "name": "Custom", "hash": "abc",
+        "wants": settings["wants"], "granted": null})
 }
 
 fn answer(store: &mut Store, call: Call) -> Value {
@@ -61,6 +71,28 @@ fn answer(store: &mut Store, call: Call) -> Value {
             return all;
         }
         Call::Actions => return actions(),
+        Call::Plugins => {
+            return json!([{
+                "id": "radio", "name": "Radio", "version": "1", "author": "", "kind": "built-in",
+                "running": true, "problem": null, "options": {
+                    "status": "Off", "warning": "You will be heard again",
+                    "fields": [{"type": "number", "key": "level", "label": "Level",
+                                "default": 1, "min": 1, "max": 9, "step": 1}],
+                    "buttons": [{"id": "connect", "label": "Connect"}], "values": {}}}]);
+        }
+        Call::Code => {
+            let item = &store.profiles[0].pages[0].keys[&0];
+            return json!([state(&item.id, &item.settings)]);
+        }
+        Call::SaveCode { item, settings } => {
+            let state = state(&item, &settings);
+            store.profiles[0].pages[0]
+                .keys
+                .get_mut(&0)
+                .unwrap()
+                .settings = settings;
+            return state;
+        }
         Call::Fonts => return json!(["Inter"]),
         Call::Settings => return serde_json::to_value(&store.settings).unwrap(),
         Call::SaveSettings(settings) => store.settings = settings,
@@ -352,4 +384,62 @@ fn the_shell_gets_names() {
     );
     assert!(words("item add key").contains(&"key8".to_owned()));
     assert!(words("settings set un").contains(&"units.data".to_owned()));
+}
+
+#[test]
+fn code_comes_from_files_and_needs_a_yes() {
+    let daemon = Daemon::start("code");
+    daemon.run("item add key1 web/custom");
+    assert_eq!(daemon.run("code show key1 html"), "<p>example");
+    let file = daemon.home.join("own.js");
+    fs::write(&file, "one();").unwrap();
+    let path = file.display();
+    daemon.run(&format!(
+        "code set key1 --js {path} --wants system,network:example.org"
+    ));
+    let settings = daemon.page(0)["keys"]["0"]["settings"].clone();
+    let wants = json!(["system", "network:example.org"]);
+    let new = json!({"html": "", "css": "", "js": "one();", "wants": wants});
+    assert_eq!(settings, new);
+    assert!(
+        daemon
+            .fail("code set key1 --wants everything")
+            .contains("everything")
+    );
+
+    // Nobody is there to ask.
+    assert!(daemon.fail("code allow key1").contains("--yes"));
+    assert!(
+        daemon
+            .fail("code allow key1 commands --yes")
+            .contains("does not ask")
+    );
+    assert!(daemon.store.lock().unwrap().orders.is_empty());
+    daemon.run("code allow key1 system --yes");
+    daemon.run("code forbid key1");
+    let orders = daemon.store.lock().unwrap().orders.clone();
+    let id = daemon.page(0)["keys"]["0"]["id"].clone();
+    let grant = json!({"call": "grant", "with": {"kind": "item", "subject": id, "hash": "abc",
+        "permissions": ["system"]}});
+    let revoke = json!({"call": "revoke", "with": {"kind": "item", "subject": id}});
+    assert_eq!(orders, [grant, revoke]);
+}
+
+#[test]
+fn plugins_have_settings_and_buttons() {
+    let daemon = Daemon::start("plugins");
+    assert!(daemon.run("plugin show radio").contains("Connect"));
+    assert!(daemon.fail("plugin remove radio").contains("heard again"));
+    assert!(daemon.fail("plugin set radio level=20").contains('9'));
+    assert!(daemon.fail("plugin press radio other").contains("other"));
+    daemon.run("plugin set Radio level=3");
+    daemon.run("plugin press radio connect");
+    daemon.run("plugin remove radio --yes");
+    let orders = daemon.store.lock().unwrap().orders.clone();
+    let expected = [
+        json!({"call": "set-plugin-options", "with": {"id": "radio", "values": {"level": 3}}}),
+        json!({"call": "press-plugin-button", "with": {"id": "radio", "button": "connect"}}),
+        json!({"call": "remove-plugin", "with": {"id": "radio"}}),
+    ];
+    assert_eq!(orders, expected);
 }

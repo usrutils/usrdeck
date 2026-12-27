@@ -25,7 +25,7 @@ use crate::frame::Frames;
 use crate::offscreen::Offscreen;
 use crate::storage::Storage;
 use crate::view::Room;
-use crate::{WidgetStart, fetch, say};
+use crate::{CustomStart, WidgetStart, fetch, say};
 
 /// A page that did not change for this long is looked at less often.
 const CALM: Duration = Duration::from_secs(1);
@@ -64,7 +64,10 @@ enum Source {
         room: Room,
     },
     /// What the user allowed for the code of an item: its hash and the servers.
-    Code(HashMap<String, (String, Vec<String>)>),
+    Code {
+        start: CustomStart,
+        granted: HashMap<String, (String, Vec<String>)>,
+    },
 }
 
 struct Item {
@@ -127,8 +130,9 @@ impl Widgets {
         )
     }
 
-    pub fn code(storage: PathBuf) -> Self {
-        Self::new(Source::Code(HashMap::new()), storage)
+    pub fn code(start: CustomStart, storage: PathBuf) -> Self {
+        let granted = HashMap::new();
+        Self::new(Source::Code { start, granted }, storage)
     }
 
     fn new(source: Source, storage: PathBuf) -> Self {
@@ -228,7 +232,7 @@ impl Widgets {
     fn granted(&mut self, item: Option<String>, hash: String, permissions: &[Permission]) {
         let new = servers_of(permissions);
         match (&mut self.source, item) {
-            (Source::Code(granted), Some(item)) => {
+            (Source::Code { granted, .. }, Some(item)) => {
                 let is_same = |known: &Known| {
                     let known = known.borrow();
                     known.hash == hash && known.servers == new
@@ -318,17 +322,19 @@ impl Widgets {
                 let frames = start.frames_per_second;
                 (None, view, servers.clone(), String::new(), None, frames)
             }
-            Source::Code(granted) => {
+            Source::Code { start, granted } => {
                 // The daemon never shows code without it, but this must not depend on that.
                 let Some((hash, servers)) = granted.get(item).cloned() else {
                     eprintln!("{item} is not allowed to run");
                     return;
                 };
-                let text = |key: &str| {
+                // Like all settings, a text that nobody changed is not in there.
+                let text = |key: &str, usual: &str| {
                     let text = settings.get(key).and_then(Value::as_str);
-                    text.unwrap_or_default().to_owned()
+                    text.unwrap_or(usual).to_owned()
                 };
-                let (html, css, js) = (text("html"), text("css"), text("js"));
+                let html = text("html", &start.html);
+                let (css, js) = (text("css", &start.css), text("js", &start.js));
                 if html.len() + css.len() + js.len() > MOST_CODE {
                     fail(item, "The code is longer than 512 KiB");
                     return;
@@ -385,7 +391,7 @@ impl Widgets {
                 }
                 Value::Object(all)
             }
-            Source::Code(_) => data_of(settings),
+            Source::Code { .. } => data_of(settings),
         }
     }
 
@@ -399,7 +405,7 @@ impl Widgets {
         for id in old.map(|(id, _)| id.clone()).collect::<Vec<_>>() {
             self.items.remove(&id);
             // The daemon sends it again before the next `Show`.
-            if let Source::Code(granted) = &mut self.source {
+            if let Source::Code { granted, .. } = &mut self.source {
                 granted.remove(&id);
             }
         }
@@ -468,6 +474,10 @@ fn receive(item: &Known, text: &str) {
             let settings = match &mut open.code {
                 // Never the code, whatever the page calls it.
                 Some(code) => {
+                    // Nobody changed anything yet.
+                    if code.is_null() {
+                        *code = json!({});
+                    }
                     if !code.is_object() {
                         return;
                     }

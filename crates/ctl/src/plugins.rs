@@ -8,6 +8,7 @@ use std::io::{self, IsTerminal, Read, Write};
 use std::path::Path;
 
 use serde_json::{Map, Value};
+use usrdeck_core::action::ActionInfo;
 use usrdeck_core::grant::{CodeState, Permission, SubjectKind};
 use usrdeck_core::ipc::{Call, PluginInfo};
 
@@ -17,6 +18,8 @@ use crate::session::{Session, find, items};
 use crate::spot::Spot;
 use crate::values::value;
 use crate::{Problem, done, json, print, words};
+
+const CUSTOM: &str = "web/custom";
 
 pub fn plugin(cli: &Cli, client: &mut Client, command: &PluginCommand) -> Result<(), Problem> {
     let named = |client: &mut Client, name: &str| -> Result<PluginInfo, Problem> {
@@ -121,8 +124,10 @@ pub fn code(cli: &Cli, client: &mut Client, command: &CodeCommand) -> Result<(),
         }
         CodeCommand::Show { place, part, at } => {
             let (_, settings) = item(client, place, at)?;
+            let usual = usual_code(client)?;
             let text = |part: CodePart| {
-                let text = settings.get(part.name()).and_then(Value::as_str);
+                let text = settings.get(part.name()).or(usual.get(part.name()));
+                let text = text.and_then(Value::as_str);
                 text.unwrap_or_default().to_owned()
             };
             if let Some(part) = part {
@@ -155,6 +160,17 @@ pub fn code(cli: &Cli, client: &mut Client, command: &CodeCommand) -> Result<(),
                 (CodePart::Js, js),
             ];
             let mut is_changed = wants.is_some();
+            // The example of a new widget does not belong to the code from the files.
+            let usual = usual_code(client)?;
+            let is_new = files.iter().all(|(part, _)| {
+                let own = settings.get(part.name());
+                own.is_none() || own == usual.get(part.name())
+            });
+            if is_new && files.iter().any(|(_, file)| file.is_some()) {
+                for (part, _) in &files {
+                    settings[part.name()] = "".into();
+                }
+            }
             for (part, file) in files {
                 if let Some(file) = file {
                     settings[part.name()] = read(file)?.into();
@@ -178,6 +194,15 @@ pub fn code(cli: &Cli, client: &mut Client, command: &CodeCommand) -> Result<(),
             print(cli, &json(&state)?, text)
         }
     }
+}
+
+/// The example that a new widget starts with, by the names of its parts. What nobody changed is
+/// not in the settings.
+fn usual_code(client: &mut Client) -> Result<Map<String, Value>, Problem> {
+    let actions: Vec<ActionInfo> = client.get(Call::Actions)?;
+    let custom = actions.into_iter().find(|action| action.id == CUSTOM);
+    let fields = custom.into_iter().flat_map(|action| action.fields);
+    Ok(fields.map(|field| (field.key, field.default)).collect())
 }
 
 /// The id and the settings.

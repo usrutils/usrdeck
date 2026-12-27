@@ -26,6 +26,14 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use webkit6::{glib, gtk};
 
+/// The texts of an item that does not have its own.
+#[derive(Deserialize)]
+struct CustomStart {
+    html: String,
+    css: String,
+    js: String,
+}
+
 /// Seconds between two looks for pages that nobody needs.
 const CLEAN: u32 = 30;
 
@@ -34,7 +42,7 @@ const CLEAN: u32 = 30;
 enum Start {
     Widget(WidgetStart),
     /// The widget "Custom", with code in the settings of its items.
-    Custom,
+    Custom(CustomStart),
     Plugin(PageStart),
     Settings(PageStart),
 }
@@ -111,7 +119,9 @@ fn main() -> ExitCode {
             let widgets = widget::Widgets::folder(start, storage);
             run_widgets(widgets, lines, ending);
         }
-        Start::Custom => run_widgets(widget::Widgets::code(storage), lines, ending),
+        Start::Custom(start) => {
+            run_widgets(widget::Widgets::code(start, storage), lines, ending);
+        }
         Start::Plugin(start) => {
             let page = page::Plugin::open(&start);
             glib::spawn_future_local(async move {

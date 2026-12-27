@@ -107,7 +107,17 @@ fn run(cli: &Cli) -> Result<(), Problem> {
         Command::Completions { shell } => return completions(*shell),
         Command::Crashes => return crashes(cli),
         Command::Picture(command) => return pictures::picture(cli, command),
-        Command::Icons(command) => return pictures::icons(cli, command).map(drop),
+        Command::Icons(command) => {
+            if pictures::icons(cli, command)? {
+                match Client::connect() {
+                    Ok(mut client) => client.call(Call::ReloadIcons).map(drop)?,
+                    // It reads them when it starts.
+                    Err(Problem::NotRunning) => {}
+                    Err(problem) => return Err(problem),
+                }
+            }
+            return Ok(());
+        }
         _ => {}
     }
     let mut client = Client::connect()?;

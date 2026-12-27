@@ -302,6 +302,11 @@ pub fn widget(folder: &Path, id: &str) -> Result<Plugin, String> {
     })
 }
 
+/// What a new one starts with.
+const HTML: &str = include_str!("custom/start.html");
+const CSS: &str = include_str!("custom/start.css");
+const JS: &str = include_str!("custom/start.js");
+
 /// The widget with code in its settings. It is always there and needs no folder.
 pub fn custom(folder: &Path) -> Result<Plugin, String> {
     let code = |key: &str, label: &str, language: &str, default: &str| {
@@ -319,15 +324,15 @@ pub fn custom(folder: &Path) -> Result<Plugin, String> {
         "places": ["key", "strip", "dial"],
         "width": 200,
         "fields": [
-            code("html", "HTML", "html", include_str!("custom/start.html")),
-            code("css", "CSS", "css", include_str!("custom/start.css")),
-            code("js", "JavaScript", "js", include_str!("custom/start.js")),
+            code("html", "HTML", "html", HTML),
+            code("css", "CSS", "css", CSS),
+            code("js", "JavaScript", "js", JS),
         ],
     });
     let action = serde_json::from_value(action).map_err(|error| error.to_string())?;
     // It runs in there, although it reads nothing from it.
     fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
-    let start = json!({"mode": "custom"});
+    let start = json!({"mode": "custom", "html": HTML, "css": CSS, "js": JS});
     Ok(Plugin {
         name: "Custom".into(),
         version: String::new(),

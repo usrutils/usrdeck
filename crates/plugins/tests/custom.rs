@@ -135,20 +135,23 @@ fn custom() {
     let (server, heard) = server();
     let bench = Bench::start(home("custom"));
     let mut stage = Stage { bench };
-    let fields = stage.bench.wait("actions", |name, message| match message {
-        FromProvider::Actions { mut actions } if name == "web" => Some(actions.remove(0).fields),
-        _ => None,
-    });
     assert!(stage.bench.host.list().is_empty());
 
-    // What new ones start with works.
-    let mut start = json!({});
-    for field in fields {
-        start[&field.key] = field.default;
-    }
+    // A new one has no settings yet, and is a clock.
     stage.allow("new", "1", &[]);
-    stage.bench.show("new", "web/custom", start, Place::Key);
-    stage.bench.drawing("new", |_| true);
+    stage
+        .bench
+        .show("new", "web/custom", Value::Null, Place::Key);
+    let first = stage.bench.drawing("new", |_| true);
+    // A text of its own takes the place of only this one.
+    stage.allow("part", "1", &[]);
+    let own = json!({"js": "console.log(document.querySelector('#time').id)"});
+    stage.bench.show("part", "web/custom", own, Place::Key);
+    stage.console("part", "time");
+    if let Some(folder) = std::env::var_os("USRDECK_KEEP") {
+        let path = std::path::Path::new(&folder).join("custom.json");
+        std::fs::write(path, serde_json::to_string(&first).unwrap()).unwrap();
+    }
 
     // Code that nobody allowed does not run, even if it is shown.
     stage.show("stranger", "console.log('I run')", json!({}));

@@ -167,6 +167,10 @@ Every message has a `type` and an `item`. An item is one action on one key, dial
 
 Commands are `{"name": "next-page"}`, `{"name": "previous-page"}`, `{"name": "page", "id": "…"}`, `{"name": "profile", "id": "…"}`, `{"name": "brightness", "value": 70}` and `{"name": "change-brightness", "by": -10}`.
 
+## Plugins that come with usrdeck
+
+Spotify, OpenXLR and Discord are plugins too, but they are part of usrdeck and have no folder. You can remove them in the list of plugins, or with `usrdeckctl plugin remove discord`. A removed plugin does not run, connects to nothing and is not in the action list, also after an update. Its items stay in your profiles and work again when you add it back.
+
 ## Control usrdeck
 
 A plugin can do most of what the editor can do, such as saving a profile, changing a volume or running an action. It names the permissions in `wants` and sends `call`:
