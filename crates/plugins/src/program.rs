@@ -1,0 +1,205 @@
+// SPDX-FileCopyrightText: 2026 Arne K.
+// SPDX-License-Identifier: EUPL-1.2
+
+//! Runs the program of a plugin, and everything it starts, until it has to go.
+
+use std::ffi::OsString;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::PathBuf;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{SyncSender, sync_channel};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crate::limits::{MESSAGE, Pace};
+use crate::log::Log;
+
+/// How long a program may take to end by itself.
+const GRACE: Duration = Duration::from_secs(1);
+/// Lines that wait for a program that does not read them.
+const WAITING: usize = 2000;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Launch {
+    pub program: PathBuf,
+    pub arguments: Vec<OsString>,
+    pub folder: PathBuf,
+    pub environment: Vec<(&'static str, String)>,
+    /// Lines on the standard output are messages. Otherwise they go to the log.
+    pub is_talking: bool,
+    /// The first line on the standard input. Without it and `is_talking` there is no input.
+    pub first_line: Option<String>,
+}
+
+pub enum Heard {
+    Line(String),
+    /// It sent something that is not allowed.
+    Broken(String),
+    /// It is gone, but was not collected yet.
+    Ended,
+}
+
+pub struct Program {
+    child: Child,
+    input: Option<SyncSender<String>>,
+    pub started: Instant,
+}
+
+impl Program {
+    /// `hear` is called on other threads.
+    pub fn start(
+        launch: &Launch,
+        log: &Log,
+        hear: impl Fn(Heard) + Clone + Send + 'static,
+    ) -> io::Result<Self> {
+        let has_input = launch.is_talking || launch.first_line.is_some();
+        let mut command = Command::new(&launch.program);
+        command
+            .args(&launch.arguments)
+            .current_dir(&launch.folder)
+            .envs(launch.environment.iter().map(|(key, value)| (key, value)))
+            .stdin(if has_input {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0);
+        // SAFETY: only calls prctl, which is fine between fork and exec. The thread that starts a
+        // program lives as long as the program, so the signal means that usrdeckd is gone.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) == 0 {
+                    Ok(())
+                } else {
+                    Err(io::Error::last_os_error())
+                }
+            });
+        }
+        let mut child = command.spawn()?;
+        if let Some(errors) = child.stderr.take() {
+            log.follow(errors);
+        }
+        if let Some(output) = child.stdout.take() {
+            if launch.is_talking {
+                read_lines(output, hear.clone());
+            } else {
+                log.follow(output);
+            }
+        }
+        let input = child.stdin.take().map(|mut pipe| {
+            let (input, lines) = sync_channel::<String>(WAITING);
+            thread::spawn(move || {
+                for line in lines {
+                    if pipe.write_all(line.as_bytes()).is_err() || pipe.flush().is_err() {
+                        break;
+                    }
+                }
+            });
+            input
+        });
+        let id = child.id();
+        thread::spawn(move || {
+            wait_without_collecting(id);
+            hear(Heard::Ended);
+        });
+        let program = Self {
+            child,
+            input,
+            started: Instant::now(),
+        };
+        if let Some(line) = &launch.first_line {
+            program.send(line.clone());
+        }
+        Ok(program)
+    }
+
+    /// False: the program does not read its messages.
+    pub fn send(&self, mut line: String) -> bool {
+        line.push('\n');
+        match &self.input {
+            Some(input) => input.try_send(line).is_ok(),
+            None => true,
+        }
+    }
+
+    /// Asks it to end, and ends it with everything it started if it does not.
+    pub fn stop(mut self) -> Option<ExitStatus> {
+        self.input = None;
+        // SAFETY: takes only numbers. The program was not collected yet, so its number is its own.
+        unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
+        let until = Instant::now() + GRACE;
+        while !is_over(self.child.id()) && Instant::now() < until {
+            thread::sleep(Duration::from_millis(10));
+        }
+        self.collect()
+    }
+
+    /// Ends what is left of it at once.
+    pub fn collect(&mut self) -> Option<ExitStatus> {
+        // SAFETY: as above. The program is the first of its own group.
+        unsafe { libc::kill(-(self.child.id() as i32), libc::SIGKILL) };
+        self.child.wait().ok()
+    }
+}
+
+/// Why it ended, for people.
+pub fn reason(status: Option<ExitStatus>) -> String {
+    match status.map(|status| (status.code(), status.signal())) {
+        Some((Some(code), _)) => format!("The program ended with code {code}"),
+        Some((_, Some(signal))) => format!("The program was ended by signal {signal}"),
+        _ => "The program ended".into(),
+    }
+}
+
+fn wait(id: u32, options: i32) -> Option<libc::siginfo_t> {
+    // SAFETY: `info` is plain data that waitid fills. WNOWAIT leaves the program to its owner.
+    unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        let options = libc::WEXITED | libc::WNOWAIT | options;
+        (libc::waitid(libc::P_PID, id, &mut info, options) == 0).then_some(info)
+    }
+}
+
+fn wait_without_collecting(id: u32) {
+    while wait(id, 0).is_none() {
+        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            break;
+        }
+    }
+}
+
+fn is_over(id: u32) -> bool {
+    // SAFETY: waitid filled it, and leaves zeros when the program still runs.
+    wait(id, libc::WNOHANG).is_none_or(|info| unsafe { info.si_pid() } != 0)
+}
+
+fn read_lines(output: impl Read + Send + 'static, hear: impl Fn(Heard) + Send + 'static) {
+    thread::spawn(move || {
+        let mut output = BufReader::new(output);
+        let mut pace = Pace::new();
+        loop {
+            let mut line = Vec::new();
+            let limit = MESSAGE as u64 + 1;
+            match (&mut output).take(limit).read_until(b'\n', &mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            if line.len() > MESSAGE {
+                let limit = MESSAGE / 1024 / 1024;
+                hear(Heard::Broken(format!(
+                    "It wrote a line of more than {limit} MiB"
+                )));
+                break;
+            }
+            pace.wait(line.len());
+            match String::from_utf8(line) {
+                Ok(line) if line.trim().is_empty() => {}
+                Ok(line) => hear(Heard::Line(line)),
+                Err(_) => hear(Heard::Broken("It wrote text that is not UTF-8".into())),
+            }
+        }
+    });
+}
