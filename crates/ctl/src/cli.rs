@@ -524,6 +524,28 @@ pub enum ItemCommand {
         #[command(flatten)]
         at: Where,
     },
+    /// Let a free dial control what is on a key, or a free key press a widget
+    ///
+    /// It works while nothing on the page has the dial or key itself. A key that only shows
+    /// something counts as free.
+    Link {
+        /// Such as key3, strip200 or an id
+        #[arg(add = complete::places())]
+        place: Spot,
+        /// Such as dial2 for what is on a key, or key5 for a widget
+        #[arg(add = complete::places())]
+        to: Spot,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Take the linked dial or key away from an item
+    Unlink {
+        /// Such as key3, strip200 or an id
+        #[arg(add = complete::places())]
+        place: Spot,
+        #[command(flatten)]
+        at: Where,
+    },
     /// Own actions for pressing, turning, tapping and swiping
     #[command(subcommand)]
     Extra(ExtraCommand),
@@ -739,6 +761,18 @@ pub enum SlideCommand {
         slide: u16,
         #[arg(value_parser = clap::value_parser!(u16).range(1..))]
         position: u16,
+        #[command(flatten)]
+        at: OnPage,
+    },
+    /// Set how long a slide stays. Without a time it stays as long as the slideshow says
+    Time {
+        /// Its name or id
+        #[arg(add = complete::slideshows())]
+        slideshow: String,
+        #[arg(value_parser = clap::value_parser!(u16).range(1..))]
+        slide: u16,
+        #[arg(value_parser = clap::value_parser!(u32).range(1..))]
+        seconds: Option<u32>,
         #[command(flatten)]
         at: OnPage,
     },
@@ -997,7 +1031,7 @@ impl ChangeName {
 
 impl ValueEnum for ChangeName {
     fn value_variants<'a>() -> &'a [Self] {
-        const ALL: [ChangeName; 8] = [
+        const ALL: [ChangeName; 9] = [
             ChangeName(ChangeKind::None),
             ChangeName(ChangeKind::Fade),
             ChangeName(ChangeKind::SlideLeft),

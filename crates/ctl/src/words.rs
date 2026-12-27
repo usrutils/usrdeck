@@ -11,7 +11,7 @@ use usrdeck_core::action::{ActionInfo, Place};
 use usrdeck_core::deck::{DeckDetails, DeckStatus};
 use usrdeck_core::grant::{CodeState, Permission};
 use usrdeck_core::ipc::{Event, Input, PluginInfo, Status};
-use usrdeck_core::model::{Gesture, Item, Page, Profile, Widget};
+use usrdeck_core::model::{Gesture, Item, Link, Page, Profile, Widget};
 use usrdeck_core::show::Show;
 use usrdeck_core::stats::{Statistics, meters};
 
@@ -162,7 +162,7 @@ pub fn place(place: Place) -> &'static str {
     }
 }
 
-fn title(item: &Item) -> String {
+pub fn title(item: &Item) -> String {
     match &item.look.title {
         Some(title) => format!("{} ({})", item.action, title.replace('\n', " ")),
         None => item.action.clone(),
@@ -177,8 +177,20 @@ fn dials(widget: &Widget) -> String {
     }
 }
 
+/// The dial or key that an item is linked to.
+pub fn linked_to(link: Link) -> Spot {
+    match link {
+        Link::Key(key) => Spot::Key(key),
+        Link::Dial(dial) => Spot::Dial(dial),
+    }
+}
+
 fn row(place: &str, item: &Item, more: &str) -> String {
-    format!("{place:<10}  {}{more}", title(item))
+    let links = item.links.iter();
+    let links: String = links
+        .map(|link| format!(", linked to {}", linked_to(*link)))
+        .collect();
+    format!("{place:<10}  {}{more}{links}", title(item))
 }
 
 pub fn items(items: &[(Spot, &Item)]) -> String {
@@ -221,7 +233,10 @@ fn slides(show: &Show) -> Vec<String> {
     for (ix, slide) in show.slides.iter().enumerate() {
         let picture = slide.picture.as_ref();
         let picture = picture.map_or(String::new(), |picture| format!(", picture {picture}"));
-        lines.push(format!("Slide {}{picture}", ix + 1));
+        // Without a time of the slideshow, nothing changes by itself.
+        let time = show.time_of(ix).filter(|_| slide.stay.is_some());
+        let time = time.map_or(String::new(), |time| format!(", {time} s"));
+        lines.push(format!("Slide {}{time}{picture}", ix + 1));
         let places = places(&slide.keys, &BTreeMap::new(), &slide.strip).into_iter();
         lines.extend(places.map(|line| format!("  {line}")));
     }
@@ -282,6 +297,9 @@ pub fn item(heading: &str, item: &Item, widget: Option<&Widget>, actions: &[Acti
             widget.x,
             dials(widget)
         ));
+    }
+    for link in &item.links {
+        lines.push(format!("Linked to   {}", linked_to(*link)));
     }
     about(item, actions, &mut lines);
     let gesture = |when: Gesture| match when {

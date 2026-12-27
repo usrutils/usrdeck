@@ -258,6 +258,7 @@ pub fn slide(cli: &Cli, client: &mut Client, command: &SlideCommand) -> Result<(
     let (SlideCommand::New { slideshow, at, .. }
     | SlideCommand::Duplicate { slideshow, at, .. }
     | SlideCommand::Move { slideshow, at, .. }
+    | SlideCommand::Time { slideshow, at, .. }
     | SlideCommand::Picture { slideshow, at, .. }
     | SlideCommand::Delete { slideshow, at, .. }) = command
     else {
@@ -290,6 +291,10 @@ pub fn slide(cli: &Cli, client: &mut Client, command: &SlideCommand) -> Result<(
             let slide = show.slides.remove(slide);
             let ix = usize::from(position - 1).min(show.slides.len());
             show.slides.insert(ix, slide);
+        }
+        SlideCommand::Time { slide, seconds, .. } => {
+            let ix = number(show, *slide)?;
+            show.slides[ix].stay = *seconds;
         }
         SlideCommand::Picture {
             slide,

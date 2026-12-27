@@ -6,7 +6,7 @@
 use serde_json::Value;
 use usrdeck_core::action::{ActionInfo, Place};
 use usrdeck_core::ipc::Call;
-use usrdeck_core::model::{Item, Profile, Widget};
+use usrdeck_core::model::{Item, Link, Page, Profile, Widget};
 
 use crate::cli::{Cli, ItemCommand, New, Numbers, Pair, Target, Where};
 use crate::client::Client;
@@ -16,9 +16,9 @@ use crate::session::{
     Found, PageAt, Session, Site, board, find, items, page_of, page_position, site_name,
 };
 use crate::settings::font_name;
-use crate::spot::{Spot, Width, range_of, renew};
+use crate::spot::{Shape, Spot, Width, range_of, renew};
 use crate::values::{change_look, change_settings, new_item, suggested};
-use crate::{Problem, done, json, print, words};
+use crate::{Problem, done, json, notes, print, words};
 
 pub fn item(cli: &Cli, client: &mut Client, command: &ItemCommand) -> Result<(), Problem> {
     let mut session = Session::open(client)?;
@@ -113,6 +113,14 @@ pub fn item(cli: &Cli, client: &mut Client, command: &ItemCommand) -> Result<(),
                 board.link(&Spot::Strip(x.unwrap_or(old)), dials)?;
             }
             session.save(profile)?;
+        }
+        ItemCommand::Link { place, to, at } => link(cli, session, place, to, at)?,
+        ItemCommand::Unlink { place, at } => {
+            let found = session.locate_whole(place, at)?;
+            session.change_item(&found, |item| {
+                item.links.clear();
+                Ok(())
+            })?;
         }
         ItemCommand::Extra(command) => return parts::extra(cli, session, command),
         ItemCommand::Menu(command) => return parts::menu(cli, session, command),
@@ -324,6 +332,68 @@ fn width_of(actions: &[ActionInfo], item: &Item, old: Option<u32>) -> Width {
     Width::About(old.unwrap_or_else(|| info.map_or(200, |info| info.width)))
 }
 
+/// A key takes a dial, and a widget takes a key.
+fn wanted_link(shape: &Shape, from: &Spot, to: &Spot) -> Result<Link, String> {
+    match (from, to) {
+        (Spot::Key(_), Spot::Dial(dial)) if *dial < shape.dials => Ok(Link::Dial(*dial)),
+        (Spot::Strip(_), Spot::Key(key)) if *key < shape.keys => Ok(Link::Key(*key)),
+        (Spot::Key(_), Spot::Dial(_)) | (Spot::Strip(_), Spot::Key(_)) => {
+            Err(format!("{} has no {to}", shape.name))
+        }
+        (Spot::Key(_), _) => Err("an item on a key takes a dial, such as dial2".into()),
+        (Spot::Strip(_), _) => Err("a widget takes a key, such as key5".into()),
+        _ => Err("only items on keys and widgets can be linked".into()),
+    }
+}
+
+/// Why the item does not get anything from there now. The link is good anyway, because it works
+/// as soon as the place is free.
+fn in_the_way(page: &Page, link: Link, id: &str, actions: &[ActionInfo]) -> Option<String> {
+    let only_shows = |item: &Item| {
+        let mut actions = actions.iter();
+        actions.any(|info| info.id == item.action && info.ignores_press)
+    };
+    let is_taken = match link {
+        Link::Dial(dial) => page.dial(dial).is_some(),
+        Link::Key(key) => {
+            page.show_on_key(key).is_some()
+                || page.keys.get(&key).is_some_and(|item| !only_shows(item))
+        }
+    };
+    let place = words::linked_to(link);
+    if is_taken {
+        return Some(format!(
+            "{place} is in use on this page, so the link does nothing until it is free"
+        ));
+    }
+    let first = page.linked(link).next().filter(|item| item.id != id)?;
+    let title = words::title(first);
+    Some(format!("{place} is linked to {title} too, which gets it"))
+}
+
+fn link(
+    cli: &Cli,
+    session: &mut Session,
+    place: &Spot,
+    to: &Spot,
+    at: &Where,
+) -> Result<(), Problem> {
+    let found = session.locate_whole(place, at)?;
+    let link = wanted_link(&session.shape, &found.spot, to)?;
+    let id = session.change_item(&found, |item| {
+        item.links = vec![link];
+        Ok(item.id.clone())
+    })?;
+    let actions = session.actions()?;
+    let profiles: Vec<Profile> = session.client.get(Call::Profiles)?;
+    let own = &session.profiles[found.profile].id;
+    let profile = profiles.iter().find(|profile| profile.id == *own);
+    let page = profile.map(|profile| page_of(profile, found.site.page));
+    let note = page.and_then(|page| in_the_way(page, link, &id, &actions));
+    notes(cli, note.as_slice());
+    Ok(())
+}
+
 fn move_item(
     session: &mut Session,
     from: &Spot,
@@ -336,10 +406,15 @@ fn move_item(
     let actions = session.actions()?;
     let mut profile = session.profiles[from.profile].clone();
     let shape = &session.shape;
-    let moved = board(&mut profile, from.site, shape)?
+    let mut moved = board(&mut profile, from.site, shape)?
         .find(&from.spot)?
         .clone();
     check_kind(&actions, &moved, &from.spot, &to.spot)?;
+    // A key is linked to a dial, and a widget to a key.
+    let changes_kind = from.spot.kind() != to.spot.kind();
+    if changes_kind {
+        moved.links.clear();
+    }
     let mut goal = board(&mut profile, to.site, shape)?;
     let is_free = goal.is_empty(&to.spot);
     if let (Spot::Strip(_), Spot::Strip(x)) = (&from.spot, &to.spot)
@@ -351,12 +426,15 @@ fn move_item(
     } else if is_free {
         let taken = board(&mut profile, from.site, shape)?.take(&from.spot)?;
         let width = width_of(&actions, &taken.item, taken.width);
-        board(&mut profile, to.site, shape)?.put(&to.spot, taken.item, width)?;
+        board(&mut profile, to.site, shape)?.put(&to.spot, moved, width)?;
     } else {
         // Both get the size of the place where they go, so this always fits.
         let place = goal.find(&to.spot)?;
         check_kind(&actions, place, &to.spot, &from.spot)?;
-        let other = std::mem::replace(place, moved);
+        let mut other = std::mem::replace(place, moved);
+        if changes_kind {
+            other.links.clear();
+        }
         *board(&mut profile, from.site, shape)?.find(&from.spot)? = other;
     }
     session.save(profile)
@@ -381,6 +459,9 @@ fn copy_item(
         .clone();
     check_kind(&actions, &item, &from.spot, &to.spot)?;
     renew(&mut item);
+    if from.spot.kind() != to.spot.kind() {
+        item.links.clear();
+    }
     let id = item.id.clone();
     let mut goal = board(&mut profile, to.site, shape)?;
     if goal.is_empty(&to.spot) {
@@ -409,4 +490,53 @@ fn remove(session: &mut Session, places: &[Spot], at: &Where) -> Result<(), Prob
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::spot::tests::item;
+
+    #[test]
+    fn links_go_from_keys_to_dials_and_from_widgets_to_keys() {
+        let link = |from: &str, to: &str| {
+            wanted_link(
+                &Shape::of(None),
+                &from.parse().unwrap(),
+                &to.parse().unwrap(),
+            )
+        };
+        assert_eq!(link("key3", "dial2"), Ok(Link::Dial(1)));
+        assert_eq!(link("strip0", "key8"), Ok(Link::Key(7)));
+        for (from, to) in [
+            ("key3", "key4"),
+            ("key3", "dial5"),
+            ("strip0", "key9"),
+            ("strip0", "dial1"),
+            ("dial1", "key1"),
+            ("background", "key1"),
+        ] {
+            assert!(link(from, to).is_err(), "{from} {to}");
+        }
+    }
+
+    #[test]
+    fn a_link_that_does_nothing_now_is_told() {
+        let mut linked = item("a");
+        linked.links = vec![Link::Dial(1)];
+        let mut page = Page {
+            keys: [(0, linked.clone())].into(),
+            ..Page::default()
+        };
+        assert_eq!(in_the_way(&page, Link::Dial(1), "a", &[]), None);
+        linked.id = "b".into();
+        page.keys.insert(1, linked);
+        let note = in_the_way(&page, Link::Dial(1), "b", &[]).unwrap();
+        assert!(note.contains("is linked to"), "{note}");
+        page.dials.insert(1, item("c"));
+        let note = in_the_way(&page, Link::Dial(1), "a", &[]).unwrap();
+        assert!(note.contains("dial2 is in use"), "{note}");
+        assert!(in_the_way(&page, Link::Key(0), "w", &[]).is_some());
+        assert!(in_the_way(&page, Link::Key(2), "w", &[]).is_none());
+    }
 }

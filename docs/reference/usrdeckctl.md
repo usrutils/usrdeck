@@ -76,6 +76,8 @@ An item is an action on a key, a dial or the touch strip. Its place is written l
 | `item move FROM TO` | Two items change places |
 | `item copy FROM TO` | |
 | `item resize PLACE` | Change a widget with `--x`, `--width` and `--dials 1,2` |
+| `item link PLACE DIAL_OR_KEY` | Let a free dial control what is on a key, such as `item link key3 dial2`, or a free key press a widget, such as `item link strip0 key5` |
+| `item unlink PLACE` | |
 | `item remove PLACE...` | |
 | `item extra add PLACE GESTURE ACTION [NAME=VALUE]...` | An action of your own for `press`, `turn`, `tap` or `swipe` on a dial or widget |
 | `item extra move ID POSITION`, `item extra remove ID` | |
@@ -118,6 +120,7 @@ When somebody changes the same profile in the window at the same moment, `usrdec
 | `slide switch SLIDE [SLIDESHOW]` | |
 | `slide new SLIDESHOW` | Add an empty slide |
 | `slide duplicate SLIDESHOW SLIDE`, `slide move SLIDESHOW SLIDE POSITION` | |
+| `slide time SLIDESHOW SLIDE [SECONDS]` | How long this slide stays. Without a time as long as the slideshow says |
 | `slide picture SLIDESHOW SLIDE [PICTURE]` | A picture over all its places. Without one it is taken away |
 | `slide delete SLIDESHOW SLIDE` | |
 
