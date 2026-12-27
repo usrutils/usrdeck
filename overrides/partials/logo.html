@@ -1,0 +1,7 @@
+{# SPDX-FileCopyrightText: 2026 Arne K. #}
+{# SPDX-License-Identifier: EUPL-1.2 #}
+{#- The name where there is room for it, otherwise only the mark. Neither has a background. -#}
+{% for theme, on in [("dark", "dark"), ("light", "light")] %}
+<img class="only-{{ theme }} logo-name" src="{{ ('assets/usrdeck-lockup-on-' ~ on ~ '.svg') | url }}" alt="usrdeck" width="816" height="160">
+<img class="only-{{ theme }} logo-mark" src="{{ ('assets/usrdeck-mark-on-' ~ on ~ '.svg') | url }}" alt="usrdeck" width="160" height="160">
+{% endfor %}
