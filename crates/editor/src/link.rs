@@ -20,6 +20,7 @@ use image::{ImageFormat, ImageReader, RgbaImage};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use usrdeck_core::action::ActionInfo;
+use usrdeck_core::deck::{DeckDetails, DeckStatus};
 use usrdeck_core::ipc::{
     Call, Event, Input, Message, Outcome, Part, PluginInfo, Request, Settings, Status,
 };
@@ -44,8 +45,11 @@ pub enum News {
     Plugins(Vec<PluginInfo>),
     /// Those of the daemon.
     Settings(Settings),
-    #[expect(dead_code)]
     Statistics(Box<Statistics>),
+    Fonts(Vec<String>),
+    Decks(Vec<DeckStatus>),
+    /// None: there is no deck.
+    Details(Option<Box<DeckDetails>>),
     /// A slideshow is at this slide now.
     Slide {
         show: String,
@@ -73,6 +77,8 @@ enum Asked {
     Plugins,
     Settings,
     Statistics,
+    Fonts,
+    Details,
     Save(Box<Profile>),
     Delete(String),
     Other,
@@ -244,6 +250,8 @@ fn talk(
             Call::Actions => Asked::Actions,
             Call::Plugins | Call::ReloadPlugins => Asked::Plugins,
             Call::Settings => Asked::Settings,
+            Call::Fonts => Asked::Fonts,
+            Call::DeckDetails => Asked::Details,
             Call::Statistics { .. } => Asked::Statistics,
             Call::SaveProfile(profile) => Asked::Save(Box::new(profile.clone())),
             Call::DeleteProfile { id } => Asked::Delete(id.clone()),
@@ -262,6 +270,7 @@ fn talk(
         Call::Profiles,
         Call::Plugins,
         Call::Settings,
+        Call::Fonts,
         Call::Subscribe,
     ] {
         send(call)?;
@@ -315,6 +324,7 @@ fn from_event(event: Event) -> Option<News> {
         Event::ProfileDeleted { id } => News::ProfileDeleted(id),
         Event::Actions(actions) => News::Actions(actions),
         Event::Picture { part, png } => News::Picture(part, decode(&png)?),
+        Event::Decks(decks) => News::Decks(decks),
         Event::Settings(settings) => News::Settings(settings),
         Event::Slide { show, index } => News::Slide { show, index },
         Event::Input(input) => News::Input(input),
@@ -333,8 +343,10 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
     }
     let value = match result {
         Outcome::Ok(value) => value,
-        // An older daemon does not know this call. The switches stay away then.
-        Outcome::Error(_) if matches!(asked, Asked::Settings) => return None,
+        // An older daemon does not know these calls. What they are for stays away then.
+        Outcome::Error(_) if matches!(asked, Asked::Settings | Asked::Fonts | Asked::Details) => {
+            return None;
+        }
         Outcome::Error(message) => return Some(News::Refused(message)),
     };
     match asked {
@@ -345,6 +357,8 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
         Asked::Plugins if value.is_null() => None,
         Asked::Plugins => parsed(value, News::Plugins),
         Asked::Settings => parsed(value, News::Settings),
+        Asked::Fonts => parsed(value, News::Fonts),
+        Asked::Details => parsed(value, News::Details),
         Asked::Statistics => parsed(value, |all| News::Statistics(Box::new(all))),
         Asked::Save(profile) => Some(News::Profile(profile)),
         Asked::Delete(id) => Some(News::ProfileDeleted(id)),
@@ -398,8 +412,8 @@ mod tests {
                 || -> Request { serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap() };
             assert!(matches!(next(&news), News::Connected), "round {round}");
             assert_eq!(request().call, Call::Status);
-            let rest: Vec<_> = (0..5).map(|_| request().call).collect();
-            assert_eq!(rest[4], Call::Subscribe);
+            let rest: Vec<_> = (0..6).map(|_| request().call).collect();
+            assert_eq!(rest[5], Call::Subscribe);
 
             link.send(Call::Command(Command::NextPage));
             let id = request().id;

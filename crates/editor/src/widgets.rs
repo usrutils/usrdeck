@@ -4,9 +4,9 @@
 //! Small parts that several pages use.
 
 use gpui::{
-    AnimationExt, AnyElement, AnyView, App, BoxShadow, Context, Div, ElementId, FontWeight,
-    MouseButton, Rgba, SharedString, Stateful, Transformation, Window, div, percentage, prelude::*,
-    px, relative,
+    AnimationExt, AnyElement, AnyView, App, BoxShadow, ClickEvent, Context, Div, ElementId,
+    FontWeight, MouseButton, Rgba, SharedString, Stateful, Transformation, Window, div, percentage,
+    prelude::*, px, relative, transparent_black,
 };
 
 use usrdeck_core::action::Place;
@@ -123,11 +123,47 @@ pub fn window_glyph(path: &str, color: Rgba) -> gpui::Svg {
         .text_color(color)
 }
 
+/// A button that brings the default back. Its place stays free, so nothing jumps.
+pub fn reset_slot(
+    id: impl Into<SharedString>,
+    goal: Option<String>,
+    theme: Theme,
+    run: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let id = id.into();
+    let is_shown = goal.is_some();
+    let button = div()
+        .when(is_shown, |button| button.debug_selector(|| id.to_string()))
+        .id(id)
+        .size(px(26.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(px(7.))
+        // It lies on different backgrounds, so no ring as in `keyboard`.
+        .border_1()
+        .border_color(transparent_black())
+        // After a click it holds the focus, and the keyboard has to go on from there.
+        .tab_index(0)
+        .tab_stop(is_shown);
+    let Some(goal) = goal else {
+        return button;
+    };
+    button
+        .cursor_pointer()
+        .hover(|button| button.bg(theme.hover))
+        .focus_visible(|button| button.border_color(theme.text))
+        .child(Icon::ArrowUUpLeft.draw(14., theme.muted))
+        .tooltip(tip(format!("Reset to {goal}")))
+        .on_click(run)
+}
+
 /// Where an action fits, as the shapes of the deck. What is missing leaves its place free, so
 /// the columns line up.
 pub fn place_icons(places: &[Place], color: Rgba) -> Div {
     let all = [
-        (Place::Key, Icon::Square),
+        (Place::Key, Icon::SquaresFour),
         (Place::Strip, Icon::Rectangle),
         (Place::Dial, Icon::Circle),
     ];

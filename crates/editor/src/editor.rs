@@ -12,16 +12,18 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Bounds, ClipboardItem, Context, DismissEvent, Entity, FocusHandle, Focusable, MouseMoveEvent,
-    Pixels, Point, RenderImage, ScrollHandle, SharedString, Subscription, Task, Window, prelude::*,
-    px,
+    Pixels, Point, RenderImage, ScrollHandle, SharedString, Size, Subscription, Task, Window,
+    prelude::*, px,
 };
 use image::{Frame, RgbaImage};
 use usrdeck_core::action::{ActionInfo, Place};
+use usrdeck_core::deck::{DeckDetails, DeckStatus};
 use usrdeck_core::ipc::{
     Call, Input as Press, Part, PluginInfo, Settings as DaemonSettings, Status,
 };
 use usrdeck_core::model::{Item, Look, Page, Profile};
 use usrdeck_core::provider::Command;
+use usrdeck_core::stats::Statistics;
 
 use crate::color_picker::ColorPicker;
 use crate::document::{Change, Document};
@@ -39,11 +41,13 @@ use crate::theme;
 
 mod actions_list;
 mod deck;
+mod deck_details;
 mod drag;
 mod gestures;
 mod inspector;
 mod menus;
 mod settings_page;
+mod statistics;
 mod view;
 
 use drag::Hint;
@@ -105,6 +109,19 @@ pub struct Editor {
     plugins: Vec<PluginInfo>,
     /// The settings of the daemon. None: not known.
     daemon: Option<DaemonSettings>,
+    /// The families that are installed.
+    fonts: Vec<String>,
+    decks: Vec<DeckStatus>,
+    details: Option<Box<DeckDetails>>,
+    statistics: Option<Box<Statistics>>,
+    /// None: this year.
+    statistics_year: Option<i16>,
+    /// The question before everything is deleted.
+    deletes_statistics: bool,
+    /// Asks again as long as a page with numbers is open.
+    asks: Option<Task<()>>,
+    /// The window as the next crash report tells it.
+    told_window: Option<(Size<Pixels>, bool)>,
     /// Which slide each slideshow is at.
     slides: HashMap<String, usize>,
     shape: Shape,
@@ -236,6 +253,14 @@ impl Editor {
             actions: Rc::default(),
             plugins: Vec::new(),
             daemon: None,
+            fonts: Vec::new(),
+            decks: Vec::new(),
+            details: None,
+            statistics: None,
+            statistics_year: None,
+            deletes_statistics: false,
+            asks: None,
+            told_window: None,
             slides: HashMap::new(),
             shape: Shape::default(),
             on_deck: None,
@@ -324,7 +349,10 @@ impl Editor {
             }
             News::Plugins(plugins) => self.plugins = plugins,
             News::Settings(settings) => self.hear_settings(settings, cx),
-            News::Statistics(_) => {}
+            News::Fonts(fonts) => self.fonts = fonts,
+            News::Decks(decks) => self.decks = decks,
+            News::Details(details) => self.details = details,
+            News::Statistics(all) => self.statistics = Some(all),
             News::Slide { show, index } => {
                 self.slides.insert(show, index as usize);
             }

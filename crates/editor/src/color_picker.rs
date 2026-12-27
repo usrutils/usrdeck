@@ -8,8 +8,8 @@ use std::rc::Rc;
 
 use gpui::{
     Bounds, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Point, Rgba, Window, anchored, black, canvas, deferred, div,
-    linear_color_stop, linear_gradient, prelude::*, px, relative, rgb, white,
+    MouseMoveEvent, Pixels, Point, Rgba, SharedString, Window, anchored, black, canvas, deferred,
+    div, linear_color_stop, linear_gradient, prelude::*, px, relative, rgb, white,
 };
 
 use crate::motion::drop_in;
@@ -98,6 +98,8 @@ pub struct ColorPicker {
     square: Rc<Cell<Bounds<Pixels>>>,
     hue: Rc<Cell<Bounds<Pixels>>>,
     focus: FocusHandle,
+    /// What a color of its own can be taken away for.
+    automatic: SharedString,
 }
 
 impl EventEmitter<Picked> for ColorPicker {}
@@ -105,6 +107,7 @@ impl EventEmitter<Picked> for ColorPicker {}
 impl ColorPicker {
     pub fn new(
         current: Option<Rgba>,
+        automatic: String,
         at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -118,6 +121,7 @@ impl ColorPicker {
             square: Rc::default(),
             hue: Rc::default(),
             focus,
+            automatic: automatic.into(),
         }
     }
 
@@ -292,10 +296,12 @@ impl Render for ColorPicker {
             .child(hue)
             .child(div().flex().justify_between().children(presets))
             .child(
-                keyboard(button("Automatic", theme), theme).on_click(cx.listener(|_, _, _, cx| {
-                    cx.emit(Picked::Color(None));
-                    cx.emit(Picked::Done);
-                })),
+                keyboard(button(self.automatic.clone(), theme), theme).on_click(cx.listener(
+                    |_, _, _, cx| {
+                        cx.emit(Picked::Color(None));
+                        cx.emit(Picked::Done);
+                    },
+                )),
             )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 if this.held.is_some() && event.dragging() {

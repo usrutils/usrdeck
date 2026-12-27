@@ -216,6 +216,10 @@ impl Test<'_> {
         self.cx.debug_bounds(name).is_some()
     }
 
+    fn is_drawn_by(&mut self, name: &str) -> bool {
+        self.is_drawn(Box::leak(name.to_string().into_boxed_str()))
+    }
+
     fn click(&mut self, name: &str) {
         self.click_with(name, NONE);
     }
@@ -823,7 +827,11 @@ fn help_opens_in_the_browser(cx: &mut TestAppContext) {
     let mut all = actions();
     all[0].help = Some("https://deck.usrutils.org/guide/clock/".into());
     all[1].help = Some("file:///etc/passwd".into());
+    all[0].fields[2].help = Some("https://deck.usrutils.org/guide/clock/#styles".into());
     test.tell(News::Actions(all));
+    test.click("help style");
+    let opened = test.cx.opened_url();
+    assert!(opened.is_some_and(|address| address.ends_with("#styles")));
     test.click("help");
     let opened = test.cx.opened_url();
     assert_eq!(
@@ -1094,4 +1102,287 @@ fn a_click_leaves_a_field(cx: &mut TestAppContext) {
     assert_eq!(test.selected(), [Spot::Key(1)]);
     let title = test.page().keys[&0].look.title.clone();
     assert_eq!(title.as_deref(), Some("Now"));
+}
+
+#[gpui::test]
+fn options_go_back_to_their_defaults(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(1500.)));
+    let mut all = actions();
+    all[0]
+        .fields
+        .push(field("tint", json!(""), FieldKind::Color));
+    all[0].fields.push(field(
+        "zone",
+        json!(""),
+        FieldKind::Text {
+            placeholder: String::new(),
+        },
+    ));
+    test.tell(News::Actions(all));
+    let settings = |test: &mut Test<'_>| test.page().keys[&0].settings.clone();
+    test.click("key 0");
+    for name in ["seconds", "size", "style", "tint", "zone"] {
+        assert!(
+            !test.is_drawn_by(&format!("reset setting {name}")),
+            "{name}"
+        );
+    }
+    test.click("switch seconds");
+    test.click("setting size 1");
+    test.click("choice Analog");
+    for (name, text) in [("tint", "ff8800"), ("zone", "UTC")] {
+        // Beside the small buttons at the ends of the field.
+        let at = test.at(&format!("field setting {name}"));
+        test.cx.simulate_click(at, NONE);
+        test.cx.simulate_input(text);
+        test.cx.run_until_parked();
+    }
+    let changed = json!({
+        "seconds": true, "size": 45, "style": "Analog", "tint": "#ff8800", "zone": "UTC",
+    });
+    assert_eq!(settings(&mut test), changed);
+    let names = ["zone", "tint", "style", "size", "seconds"];
+    for (ix, name) in names.iter().enumerate() {
+        test.click(&format!("reset setting {name}"));
+        let left = settings(&mut test);
+        assert_eq!(
+            left.as_object().unwrap().len(),
+            names.len() - ix - 1,
+            "{name}"
+        );
+        assert!(left.get(name).is_none());
+        assert!(
+            !test.is_drawn_by(&format!("reset setting {name}")),
+            "{name}"
+        );
+    }
+    let text = test
+        .editor
+        .read_with(&*test.cx, |this, cx| this.field_texts(cx));
+    assert!(
+        !text.iter().any(|text| text == "UTC" || text == "#ff8800"),
+        "{text:?}"
+    );
+    // Each was one step.
+    test.keys("ctrl-z ctrl-z");
+    assert_eq!(settings(&mut test), json!({"seconds": true, "size": 45}));
+}
+
+#[gpui::test]
+fn the_look_goes_back_too(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(1500.)));
+    test.tell(News::Fonts(vec!["Hack".into(), "Noto Sans".into()]));
+    test.click("key 0");
+    test.click("field title");
+    test.cx.simulate_input("Now");
+    test.click("advanced");
+    test.click("field accent");
+    test.cx.simulate_input("ff8800");
+    test.click("font");
+    test.cx.simulate_input("noto");
+    test.keys("enter");
+    let look = |test: &mut Test<'_>| test.page().keys[&0].look.clone();
+    let changed = Look {
+        title: Some("Now".into()),
+        accent: Some("#ff8800".into()),
+        font: Some("Noto Sans".into()),
+        ..Look::default()
+    };
+    assert_eq!(look(&mut test), changed);
+    test.click("reset all");
+    let expected = Look {
+        title: Some("Now".into()),
+        ..Look::default()
+    };
+    assert_eq!(look(&mut test), expected);
+    test.click("reset title");
+    assert_eq!(look(&mut test), Look::default());
+    test.keys("ctrl-z ctrl-z");
+    assert_eq!(look(&mut test), changed);
+    test.click("reset font");
+    assert_eq!(look(&mut test).font, None);
+}
+
+fn open_page(test: &mut Test<'_>, name: &str) {
+    if !test.is_drawn("back to the deck") {
+        test.editor
+            .update(test.cx, |this, cx| this.toggle_settings(cx));
+        test.cx.run_until_parked();
+    }
+    test.click(&format!("settings {name}"));
+}
+
+fn saved(test: &mut Test<'_>) -> Vec<DaemonSettings> {
+    let calls = (test.calls)().into_iter();
+    let saved = calls.filter_map(|call| match call {
+        Call::SaveSettings(settings) => Some(settings),
+        _ => None,
+    });
+    saved.collect()
+}
+
+#[gpui::test]
+fn settings_of_the_daemon_go_there_and_back(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(1500.)));
+    open_page(&mut test, "Deck");
+    assert!(!test.is_drawn("rate 10"));
+    let default = DaemonSettings::default();
+    test.tell(News::Settings(default.clone()));
+    (test.calls)();
+    for name in ["rate", "limit", "Temperature", "font of all"] {
+        assert!(!test.is_drawn_by(&format!("reset {name}")), "{name}");
+    }
+    test.click("tray");
+    test.click("rate 10");
+    assert!(!test.is_drawn("limit 60"));
+    test.click("slow when busy");
+    test.click("limit 60");
+    test.click("Temperature °F");
+    let expected = DaemonSettings {
+        tray: false,
+        pictures_per_second: 10,
+        slow_when_busy: true,
+        busy_limit: 60,
+        units: usrdeck_core::units::Units {
+            temperature: usrdeck_core::units::Temperature::Fahrenheit,
+            ..Default::default()
+        },
+        ..default.clone()
+    };
+    assert_eq!(saved(&mut test).last(), Some(&expected));
+    for name in ["reset rate", "reset limit", "reset Temperature"] {
+        test.click(name);
+    }
+    let expected = DaemonSettings {
+        tray: false,
+        slow_when_busy: true,
+        ..default
+    };
+    assert_eq!(saved(&mut test).last(), Some(&expected));
+}
+
+#[gpui::test]
+fn fonts_of_all_decks_and_of_one(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(1500.)));
+    test.tell(News::Fonts(vec!["Hack".into(), "Noto Sans".into()]));
+    test.tell(News::Settings(DaemonSettings::default()));
+    open_page(&mut test, "Deck");
+    test.click("font of all");
+    test.cx.simulate_input("noto");
+    test.keys("enter");
+    test.click("font of deck");
+    test.cx.simulate_input("hack");
+    test.keys("enter");
+    let last = saved(&mut test).pop().unwrap();
+    assert_eq!(last.font.as_deref(), Some("Noto Sans"));
+    assert_eq!(last.decks["test"].font.as_deref(), Some("Hack"));
+    test.click("reset font of deck");
+    test.click("reset font of all");
+    assert_eq!(saved(&mut test).pop(), Some(DaemonSettings::default()));
+}
+
+fn statistics(days: &[(&str, u64)]) -> Statistics {
+    use usrdeck_core::stats::{Day, Year};
+    let days = days.iter().map(|(name, presses)| {
+        let day = Day {
+            keys: [(0, *presses), (5, 1)].into(),
+            actions: [("builtin/clock".to_string(), *presses)].into(),
+            ..Day::default()
+        };
+        (name.to_string(), day)
+    });
+    Statistics {
+        is_on: true,
+        years: vec![2025, 2026],
+        year: Year {
+            year: 2026,
+            days: days.collect(),
+            ..Year::default()
+        },
+    }
+}
+
+#[gpui::test]
+fn statistics_ask_before_they_are_deleted(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(1800.)));
+    test.tell(News::Settings(DaemonSettings::default()));
+    (test.calls)();
+    open_page(&mut test, "Statistics");
+    let asked = |test: &mut Test<'_>| -> Vec<Call> {
+        let calls = (test.calls)().into_iter();
+        let about = |call: &Call| matches!(call, Call::Statistics { .. } | Call::DeleteStatistics);
+        calls.filter(about).collect()
+    };
+    assert_eq!(asked(&mut test), [Call::Statistics { year: None }]);
+    test.click("statistics");
+    assert!(saved(&mut test).pop().unwrap().statistics);
+    test.tell(News::Statistics(Box::new(statistics(&[
+        ("03-01", 12),
+        ("03-02", 3),
+    ]))));
+    test.click("button Delete…");
+    test.click("button Keep");
+    assert!(asked(&mut test).is_empty());
+    test.click("button Delete…");
+    test.click("button Delete for good");
+    let expected = [Call::DeleteStatistics, Call::Statistics { year: None }];
+    assert_eq!(asked(&mut test), expected);
+    // Nothing is asked any more when the page is closed.
+    test.click("back to the deck");
+    test.cx.executor().advance_clock(Duration::from_secs(60));
+    test.cx.run_until_parked();
+    assert!(asked(&mut test).is_empty());
+}
+
+#[gpui::test]
+fn chooses_between_decks_and_tells_about_one(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    let deck = |id: &str, is_chosen| DeckStatus {
+        deck: DeckInfo {
+            id: id.into(),
+            ..status("main").deck.unwrap()
+        },
+        problem: None,
+        is_chosen,
+        profile: "one".into(),
+        page: "main".into(),
+    };
+    test.tell(News::Decks(vec![
+        deck("AAAA1111", true),
+        deck("BBBB2222", false),
+    ]));
+    test.click("deck state");
+    test.keys("down down enter");
+    let uses = |call: &Call| matches!(call, Call::UseDeck { .. });
+    let used: Vec<_> = (test.calls)().into_iter().filter(uses).collect();
+    let second = Call::UseDeck {
+        deck: Some("BBBB2222".into()),
+    };
+    assert_eq!(used, [second]);
+    test.click("deck state");
+    test.keys("down down down enter");
+    let details = |test: &mut Test<'_>| {
+        let calls = (test.calls)().into_iter();
+        calls.filter(|call| *call == Call::DeckDetails).count()
+    };
+    assert_eq!(details(&mut test), 1);
+    test.tell(News::Details(Some(Box::new(DeckDetails {
+        deck: status("main").deck.unwrap(),
+        facts: Default::default(),
+        traffic: Default::default(),
+        limit: 30,
+        is_slowed: false,
+        processor: None,
+    }))));
+    test.click("button Copy");
+    let text = test.cx.read_from_clipboard().and_then(|item| item.text());
+    assert!(text.unwrap().contains("Serial number: test\n"));
+    test.cx.executor().advance_clock(Duration::from_secs(1));
+    test.cx.run_until_parked();
+    assert_eq!(details(&mut test), 1);
 }

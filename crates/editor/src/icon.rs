@@ -75,9 +75,12 @@ icons! {
     ArrowUp = "arrow-up",
     ArrowDown = "arrow-down",
     ArrowSquareOut = "arrow-square-out",
-    Square = "square",
     Rectangle = "rectangle",
     Circle = "circle",
+    ArrowUUpLeft = "arrow-u-up-left",
+    TextAa = "text-aa",
+    ChartBar = "chart-bar",
+    HardDrives = "hard-drives",
 }
 
 impl Icon {

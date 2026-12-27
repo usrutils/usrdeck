@@ -116,6 +116,54 @@ impl Editor {
             .is_some_and(|status| status.deck.is_some())
     }
 
+    /// The decks to choose from, and what there is to know about the chosen one.
+    pub(super) fn deck_menu(
+        &mut self,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let this = cx.entity();
+        let mut items = Vec::new();
+        for status in &self.decks {
+            let (id, name) = (status.deck.id.clone(), &status.deck.name);
+            let same = self.decks.iter().filter(|other| other.deck.name == *name);
+            // Two of a kind differ only in the serial number.
+            let name = if same.count() > 1 {
+                let start = id.char_indices().rev().nth(3).map_or(0, |(at, _)| at);
+                format!("{name} ({})", &id[start..])
+            } else {
+                name.clone()
+            };
+            let choose = with(&this, move |this: &mut Self, _, cx| {
+                this.use_deck(id.clone(), cx);
+            });
+            items.push(Entry::action(name, choose).checked(status.is_chosen));
+        }
+        let page = |category| {
+            with(&this, move |this: &mut Self, _, cx| {
+                this.open_settings(category, cx);
+            })
+        };
+        items.extend([
+            Entry::Separator,
+            Entry::action("About this deck", page(Category::Details)).icon(Icon::Info),
+            Entry::action("Deck settings", page(Category::Deck)).icon(Icon::GearSix),
+        ]);
+        self.show_menu(items, at, window, cx);
+    }
+
+    fn use_deck(&mut self, id: String, cx: &mut Context<Self>) {
+        for status in &mut self.decks {
+            status.is_chosen = status.deck.id == id;
+        }
+        // The pictures of the other deck do not count here.
+        self.strip_picture = None;
+        self.details = None;
+        self.link.send(Call::UseDeck { deck: Some(id) });
+        cx.notify();
+    }
+
     pub(super) fn profile_menu(
         &mut self,
         at: Point<Pixels>,

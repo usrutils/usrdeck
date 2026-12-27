@@ -234,6 +234,13 @@ fn gesture_shots() {
             this.add_extra(Gesture::Turn, &brightness.unwrap(), cx);
             this.add_extra(Gesture::Turn, &volume.unwrap(), cx);
         });
+        shots.settle(8);
+        shots.act(|this, _, cx| {
+            let end = this.inspector_scroll.max_offset().y;
+            let at = point(px(0.), -(end - px(170.)).max(px(0.)));
+            this.inspector_scroll.set_offset(at);
+            cx.notify();
+        });
         shots.take("gestures");
         shots.act(|this, _, cx| {
             this.open_extra = None;
@@ -249,5 +256,107 @@ fn gesture_shots() {
             this.select(Vec::new(), cx);
         });
         shots.take("nothing");
+    }
+}
+
+/// A year with more use on some keys and in some weeks.
+fn busy_year() -> Statistics {
+    use usrdeck_core::stats::{Day, Dial, Year};
+    let mut days = std::collections::BTreeMap::new();
+    let first = jiff::civil::date(2026, 1, 1);
+    for (ix, date) in first
+        .series(jiff::Span::new().days(1))
+        .take(340)
+        .enumerate()
+    {
+        let some = |step: u64| (ix as u64 * 7919 + step * 104_729) % 97;
+        if some(1) < 25 {
+            continue;
+        }
+        let dial = |at: u64| Dial {
+            turns: some(at) / 8,
+            steps: some(at) * 3,
+            presses: some(at) / 20,
+        };
+        let day = Day {
+            on: 3600 * 8,
+            keys: (0..7)
+                .map(|key: u8| (key, some(u64::from(key)) / (u64::from(key) * 3 + 2)))
+                .collect(),
+            dials: [(0, dial(3)), (1, dial(4)), (3, dial(9))].into(),
+            taps: (4..19).map(|x| (x, some(u64::from(x)) / 30)).collect(),
+            swipes: some(5) / 40,
+            actions: [
+                ("builtin/clock".to_string(), some(2) / 9),
+                ("builtin/volume".to_string(), some(3) / 2),
+                ("builtin/open".to_string(), some(6) / 5),
+                ("builtin/hotkey".to_string(), some(7) / 7),
+            ]
+            .into(),
+        };
+        days.insert(date.strftime("%m-%d").to_string(), day);
+    }
+    Statistics {
+        is_on: true,
+        years: vec![2025, 2026],
+        year: Year {
+            year: 2026,
+            days,
+            ..Year::default()
+        },
+    }
+}
+
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn settings_shots() {
+    for (theme, width, height) in [
+        ("dark", 1180., 1250.),
+        ("light", 1180., 1250.),
+        ("dark", 760., 1250.),
+    ] {
+        let mut shots = Shots::new(theme, width, height);
+        shots.name += "-settings";
+        shots.act(|this, _, cx| {
+            this.select(vec![Spot::Key(0)], cx);
+            this.change_item(
+                "test",
+                |item| {
+                    item.look.title = Some("Now".into());
+                    item.look.color = Some("#ff8800".into());
+                    item.look.accent = Some("#8b61e3".into());
+                },
+                cx,
+            );
+            this.advanced_open = true;
+            cx.notify();
+        });
+        shots.take("resets");
+        shots.act(|this, window, cx| this.undo(&Undo, window, cx));
+        for category in [Category::Appearance, Category::Deck, Category::Details] {
+            shots.act(|this, _, cx| this.open_settings(category, cx));
+            shots.act(|this, _, _| {
+                if let Some(settings) = &mut this.daemon {
+                    settings.slow_when_busy = true;
+                    settings.pictures_per_second = 15;
+                }
+            });
+            shots.take(&format!("{category:?}").to_lowercase());
+        }
+        shots.act(|this, _, cx| this.open_settings(Category::Statistics, cx));
+        shots.take("statistics-off");
+        shots.act(|this, _, cx| {
+            this.daemon.as_mut().unwrap().statistics = true;
+            this.statistics = Some(Box::new(busy_year()));
+            cx.notify();
+        });
+        shots.take("statistics");
+        shots.act(|this, _, cx| this.open_settings(Category::About, cx));
+        shots.take("about");
+        shots.act(|this, window, cx| {
+            this.toggle_settings(cx);
+            this.deck_menu(point(px(width - 420.), px(44.)), window, cx);
+        });
+        shots.take("decks");
     }
 }

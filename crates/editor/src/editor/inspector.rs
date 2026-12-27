@@ -11,7 +11,9 @@ use super::*;
 use crate::color_picker::Picked;
 use crate::icon::Icon;
 use crate::theme::{MONO, Theme};
-use crate::widgets::{button, chevron, heading, keyboard, segment, segments, switch, tip};
+use crate::widgets::{
+    button, chevron, heading, keyboard, reset_slot, segment, segments, switch, tip,
+};
 
 pub(super) const LABEL: f32 = 116.;
 pub(super) const ROW: f32 = 32.;
@@ -353,6 +355,117 @@ impl Editor {
         });
     }
 
+    /// What a reset would lead to, in words. None: there is nothing to reset.
+    fn reset_goal(&self, key: &Key) -> Option<String> {
+        let changed = |part: fn(&Look) -> bool| self.items().any(|item| part(&item.look));
+        let automatic = |is_changed: bool| is_changed.then(|| "Automatic".to_string());
+        match key {
+            Key::Title => changed(|look| look.title.is_some()).then(|| self.own_name()),
+            Key::Accent => automatic(changed(|look| look.accent.is_some())),
+            Key::Color => automatic(changed(|look| look.color.is_some())),
+            Key::Background => automatic(changed(|look| look.background.is_some())),
+            Key::X | Key::Width => None,
+            Key::Setting(key) => {
+                let (item, field) = (self.owner(key.extra.as_deref())?, self.field_of(key)?);
+                let value = item.settings.get(&field.key)?;
+                let is_empty = |value: &Value| value.is_null() || value == "";
+                if *value == field.default || is_empty(value) && is_empty(&field.default) {
+                    return None;
+                }
+                Some(self.default_text(key, field))
+            }
+        }
+    }
+
+    fn default_text(&self, key: &SettingKey, field: &Field) -> String {
+        let text = value_text(&field.default);
+        match &field.kind {
+            FieldKind::Switch if field.default == true => "on".into(),
+            FieldKind::Switch => "off".into(),
+            FieldKind::Choice { options } => {
+                let mut options = options.iter();
+                let option = options.find(|option| option.value == field.default);
+                option.map_or(text, |option| option.label.clone())
+            }
+            FieldKind::Color if text.is_empty() => self.empty_color(key).into(),
+            FieldKind::Shortcut if !text.is_empty() => shortcut_text(&text),
+            _ if text.is_empty() => "nothing".into(),
+            _ => text,
+        }
+    }
+
+    /// Takes the value away instead of writing the default, so a later default counts too.
+    fn reset(&mut self, key: &Key, cx: &mut Context<Self>) {
+        self.document.end_field();
+        let name = format!("reset {}", key.name());
+        match key {
+            Key::Title => self.change_item(&name, |item| item.look.title = None, cx),
+            Key::Accent => self.change_item(&name, |item| item.look.accent = None, cx),
+            Key::Color => self.change_item(&name, |item| item.look.color = None, cx),
+            Key::Background => self.change_item(&name, |item| item.look.background = None, cx),
+            Key::X | Key::Width => {}
+            Key::Setting(key) => self.unset(&name, key, cx),
+        }
+        self.document.end_field();
+    }
+
+    fn unset(&mut self, name: &str, key: &SettingKey, cx: &mut Context<Self>) {
+        let Some(id) = self.owner(key.extra.as_deref()).map(|item| item.id.clone()) else {
+            return;
+        };
+        self.document.change_page(Some(name), |page| {
+            let settings = page.find_mut(&id).map(|item| &mut item.settings);
+            if let Some(settings) = settings.and_then(Value::as_object_mut) {
+                settings.remove(&key.key);
+            }
+        });
+        self.changed(cx);
+    }
+
+    /// At the end of a control.
+    fn reset_slot(&self, key: Key, theme: Theme, cx: &mut Context<Self>) -> Stateful<Div> {
+        let name = format!("reset {}", key.name());
+        let goal = self.reset_goal(&key);
+        let run = cx.listener(move |this, _, _, cx| this.reset(&key, cx));
+        reset_slot(name, goal, theme, run)
+    }
+
+    fn advanced_keys(&self) -> Vec<Key> {
+        let mut keys = vec![Key::Accent, Key::Color, Key::Background];
+        let info = self.only_item().and_then(|item| self.info(&item.action));
+        let fields = info.map_or(&[][..], |info| &info.fields);
+        keys.extend(fields.iter().filter(|field| field.advanced).map(|field| {
+            Key::Setting(SettingKey {
+                extra: None,
+                key: field.key.clone(),
+            })
+        }));
+        keys
+    }
+
+    fn reset_advanced(&mut self, cx: &mut Context<Self>) {
+        let keys = self.advanced_keys();
+        self.document.end_field();
+        self.change_item(
+            "reset all",
+            |item| {
+                item.look.accent = None;
+                item.look.color = None;
+                item.look.background = None;
+                item.look.font = None;
+                for key in &keys {
+                    if let (Key::Setting(key), Some(settings)) =
+                        (key, item.settings.as_object_mut())
+                    {
+                        settings.remove(&key.key);
+                    }
+                }
+            },
+            cx,
+        );
+        self.document.end_field();
+    }
+
     /// What the deck shows as long as there is no title.
     fn own_name(&self) -> String {
         let name = self.only_item().map(|item| self.name_of(item));
@@ -425,7 +538,10 @@ impl Editor {
                     },
                     FieldKind::Color => match read_color(text) {
                         Some(Some(color)) => Value::String(color),
-                        Some(None) => field.default.clone(),
+                        Some(None) => {
+                            self.unset(&name, setting, cx);
+                            return true;
+                        }
                         None => return false,
                     },
                     _ => Value::String(text.into()),
@@ -476,6 +592,14 @@ impl Editor {
         if self.take_text(key, &text, cx) {
             self.refresh_fields(cx);
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn field_texts(&self, cx: &gpui::App) -> Vec<String> {
+        let fields = self.fields.text.iter();
+        fields
+            .map(|field| field.input.read(cx).text().to_string())
+            .collect()
     }
 
     pub(super) fn focus_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -531,7 +655,14 @@ impl Editor {
     ) {
         self.close_popups(window, cx);
         let current = theme::color(&self.text_of(&key));
-        let picker = cx.new(|cx| ColorPicker::new(current, at, window, cx));
+        let automatic = match &key {
+            Key::Setting(key) => {
+                let field = self.field_of(key);
+                field.map_or_else(String::new, |field| self.default_text(key, field))
+            }
+            _ => "Automatic".into(),
+        };
+        let picker = cx.new(|cx| ColorPicker::new(current, automatic, at, window, cx));
         self.popup = vec![cx.subscribe_in(
             &picker,
             window,
@@ -547,6 +678,31 @@ impl Editor {
             },
         )];
         self.color_picker = Some(picker);
+        cx.notify();
+    }
+
+    fn pick_font(
+        &mut self,
+        choose: fn(&mut Self, Option<String>, &mut Context<Self>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::quick::{Goal, Quick};
+        self.close_popups(window, cx);
+        let goals = self.fonts.iter().cloned().map(Goal::Font).collect();
+        let quick = cx.new(|cx| Quick::new(goals, "Fonts", window, cx));
+        self.popup = vec![cx.subscribe_in(
+            &quick,
+            window,
+            move |this, _, goal: &Option<Goal>, window, cx| {
+                this.close_popups(window, cx);
+                if let Some(Goal::Font(font)) = goal {
+                    choose(this, Some(font.clone()), cx);
+                }
+                cx.notify();
+            },
+        )];
+        self.quick = Some(quick);
         cx.notify();
     }
 
@@ -635,28 +791,8 @@ impl Editor {
             ),
         };
         let help = info.and_then(|info| info.help.clone());
-        let help = help.filter(|address| is_web(address)).map(|address| {
-            div()
-                .id("help")
-                .debug_selector(|| "help".into())
-                .px(px(6.))
-                .py(px(2.))
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(6.))
-                .rounded(px(5.))
-                .bg(theme.panel)
-                .text_size(px(12.))
-                .text_color(theme.muted)
-                .cursor_pointer()
-                .hover(|help| help.text_color(theme.text))
-                .child("Help")
-                .child(Icon::ArrowSquareOut.draw(13., theme.muted))
-                .tooltip(tip(address.clone()))
-                .on_click(move |_, _, cx| cx.open_url(&address))
-                .map(|help| keyboard(help, theme))
-        });
+        let help = help.filter(|address| is_web(address));
+        let help = help.map(|address| web_link("help", "Help", address, theme));
         let title = div()
             .flex()
             .flex_col()
@@ -724,6 +860,7 @@ impl Editor {
                 }));
             row("Title", "", theme)
                 .child(self.text_box(&Key::Title, theme, window, cx).flex_1())
+                .child(self.reset_slot(Key::Title, theme, cx))
                 .child(shown)
         });
         let icon = row("Icon", "", theme)
@@ -735,16 +872,15 @@ impl Editor {
                     .children(icon)
                     .on_click(cx.listener(|this, _, window, cx| this.pick_icon(window, cx))),
             )
-            .when(own_icon, |row| {
-                row.child(
-                    tool("reset icon", Icon::X, theme)
-                        .tooltip(tip("Use the icon of the action"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.document.end_field();
-                            this.change_item("icon", |item| item.look.icon = None, cx);
-                        })),
-                )
-            });
+            .child(reset_slot(
+                "reset icon",
+                own_icon.then(|| "the icon of the action".into()),
+                theme,
+                cx.listener(|this, _, _, cx| {
+                    this.document.end_field();
+                    this.change_item("icon", |item| item.look.icon = None, cx);
+                }),
+            ));
         div()
             .flex()
             .flex_col()
@@ -781,11 +917,37 @@ impl Editor {
                 }
                 cx.notify();
             }));
-        let section = div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(div().flex().child(keyboard(head, theme)));
+        let has_font = self.items().any(|item| item.look.font.is_some());
+        let mut keys = self.advanced_keys().into_iter();
+        let can_reset = is_open && (has_font || keys.any(|key| self.reset_goal(&key).is_some()));
+        let all = is_open.then(|| {
+            // Stays without its text, because it still has the focus after a click.
+            let all = div()
+                .when(can_reset, |all| all.debug_selector(|| "reset all".into()))
+                .id("reset all")
+                .px(px(6.))
+                .py(px(2.))
+                .rounded(px(5.))
+                .bg(theme.panel)
+                .text_size(px(12.))
+                .text_color(theme.muted);
+            keyboard(all, theme)
+                .tab_stop(can_reset)
+                .when(can_reset, |all| {
+                    all.cursor_pointer()
+                        .hover(|all| all.text_color(theme.text))
+                        .child("Reset all")
+                        .on_click(cx.listener(|this, _, _, cx| this.reset_advanced(cx)))
+                })
+        });
+        let section = div().flex().flex_col().gap(px(8.)).child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(keyboard(head, theme))
+                .children(all),
+        );
         if !is_open {
             return section;
         }
@@ -799,9 +961,37 @@ impl Editor {
             (Key::Background, "Background", ""),
         ];
         let colors = colors.map(|(key, name, note)| {
-            row(name, note, theme).child(self.color_box(key, theme, window, cx))
+            row(name, note, theme)
+                .child(self.color_box(key.clone(), theme, window, cx))
+                .child(self.reset_slot(key, theme, cx))
         });
-        let colors = div().flex().flex_col().gap(px(8.)).children(colors);
+        let font = self.items().next().and_then(|item| item.look.font.clone());
+        let font = row("Font", "", theme)
+            .child(font_button(
+                "font",
+                font.clone(),
+                theme,
+                cx,
+                |this, font, cx| {
+                    this.document.end_field();
+                    this.change_item("font", |item| item.look.font.clone_from(&font), cx);
+                },
+            ))
+            .child(reset_slot(
+                "reset font",
+                font.is_some().then(|| "Automatic".into()),
+                theme,
+                cx.listener(|this, _, _, cx| {
+                    this.document.end_field();
+                    this.change_item("font", |item| item.look.font = None, cx);
+                }),
+            ));
+        let colors = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .children(colors)
+            .child(font);
         let place =
             self.chosen_widget().map(|_| {
                 div()
@@ -896,8 +1086,22 @@ impl Editor {
                     extra: extra.map(str::to_string),
                     key: field.key.clone(),
                 };
-                row(field.label.clone(), field.note.clone(), theme)
-                    .child(self.control(key, field, value, theme, window, cx))
+                let name = format!("help {}", key.name());
+                let text = if key.key.contains("format") {
+                    "All codes and examples"
+                } else {
+                    "Learn more"
+                };
+                let help = field.help.clone().filter(|address| is_web(address));
+                let help = help.map(|address| {
+                    // Below the control, not below the name.
+                    let link = web_link(name, text, address, theme);
+                    div().flex().pl(px(LABEL + 2.)).child(link)
+                });
+                let reset = self.reset_slot(Key::Setting(key.clone()), theme, cx);
+                let control = self.control(key, field, value, theme, window, cx);
+                let row = row(field.label.clone(), field.note.clone(), theme);
+                div().child(row.child(control).child(reset)).children(help)
             })
             .collect();
         let page = info.settings_page.as_ref().filter(|_| !advanced).map(|_| {
@@ -1052,14 +1256,6 @@ impl Editor {
             (false, "") => ("Click to record".to_string(), theme.muted),
             (false, keys) => (shortcut_text(keys), theme.text),
         };
-        let clear = (!keys.is_empty() && !is_recording).then(|| {
-            let key = key.clone();
-            tool(format!("clear {name}"), Icon::X, theme)
-                .tooltip(tip("Remove the shortcut"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_once(&key, json!(""), cx);
-                }))
-        });
         let field = div()
             .id(SharedString::from(format!("shortcut {name}")))
             .debug_selector(|| format!("shortcut {name}"))
@@ -1101,7 +1297,6 @@ impl Editor {
             .items_center()
             .gap(px(6.))
             .child(keyboard(field, theme))
-            .children(clear)
             .into_any_element()
     }
 
@@ -1237,6 +1432,73 @@ impl Editor {
                 }))
             })
     }
+}
+
+/// Shows the name in the font itself. `choose` gets none for the usual one.
+pub(super) fn font_button(
+    id: &'static str,
+    current: Option<String>,
+    theme: Theme,
+    cx: &mut Context<Editor>,
+    choose: fn(&mut Editor, Option<String>, &mut Context<Editor>),
+) -> Stateful<Div> {
+    let name = current.clone().unwrap_or_else(|| "Automatic".into());
+    let select = div()
+        .id(id)
+        .debug_selector(|| id.into())
+        .h(px(ROW))
+        .min_w(px(138.))
+        .max_w(px(240.))
+        .pl(px(12.))
+        .pr(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .rounded(px(8.))
+        .bg(theme.hover)
+        .cursor_pointer()
+        .hover(|select| select.bg(theme.track))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .when_some(current, |text, font| text.font_family(font))
+                .child(name),
+        )
+        .child(Icon::CaretDown.draw(11., theme.muted))
+        .on_click(cx.listener(move |this, _, window, cx| this.pick_font(choose, window, cx)));
+    keyboard(select, theme)
+}
+
+/// Opens in the browser.
+pub(super) fn web_link(
+    id: impl Into<SharedString>,
+    text: &'static str,
+    address: String,
+    theme: Theme,
+) -> Stateful<Div> {
+    let id = id.into();
+    let link = div()
+        .debug_selector(|| id.to_string())
+        .id(id)
+        .px(px(6.))
+        .py(px(2.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .rounded(px(5.))
+        .bg(theme.panel)
+        .text_size(px(12.))
+        .text_color(theme.muted)
+        .cursor_pointer()
+        .hover(|link| link.text_color(theme.text))
+        .child(text)
+        .child(Icon::ArrowSquareOut.draw(13., theme.muted))
+        .tooltip(tip(address.clone()))
+        .on_click(move |_, _, cx| cx.open_url(&address));
+    keyboard(link, theme)
 }
 
 /// Plugins name the address, so nothing else is opened.

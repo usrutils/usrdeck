@@ -33,6 +33,7 @@ pub enum Goal {
         name: String,
     },
     Settings,
+    Font(String),
     Action {
         info: Rc<ActionInfo>,
         icon: Drawn,
@@ -46,6 +47,7 @@ impl Goal {
             Self::Page { name, of, .. } => (name, format!("Page in {of}")),
             Self::Profile { name, .. } => (name, "Profile".into()),
             Self::Settings => ("Settings", "Page".into()),
+            Self::Font(name) => (name, String::new()),
             Self::Action { info, .. } => (&info.name, info.category.clone()),
         }
     }
@@ -156,6 +158,7 @@ impl Render for Quick {
                 Goal::Page { .. } => Icon::Browsers.draw(16., color).into_any_element(),
                 Goal::Profile { .. } => Icon::SquaresFour.draw(16., color).into_any_element(),
                 Goal::Settings => Icon::GearSix.draw(16., color).into_any_element(),
+                Goal::Font(_) => Icon::TextAa.draw(16., color).into_any_element(),
                 Goal::Action { icon, .. } => icon(16., color),
             };
             div()
@@ -176,6 +179,9 @@ impl Render for Quick {
                         .flex_1()
                         .min_w_0()
                         .truncate()
+                        .when(matches!(goal, Goal::Font(_)), |text| {
+                            text.font_family(name.to_string())
+                        })
                         .child(SharedString::from(name.to_string())),
                 )
                 .child(

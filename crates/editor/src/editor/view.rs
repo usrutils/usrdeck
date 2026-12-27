@@ -4,7 +4,8 @@
 //! The title bar with profile and pages, and how the parts of the window are arranged.
 
 use gpui::{
-    AnimationExt, AnyElement, Div, FontWeight, MouseButton, MouseDownEvent, Stateful, div, img,
+    AnimationExt, AnyElement, ClickEvent, Div, FontWeight, MouseButton, MouseDownEvent, Stateful,
+    div, img,
 };
 
 use super::deck::Scale;
@@ -74,6 +75,7 @@ impl Render for Editor {
         if !cx.has_active_drag() {
             self.hint = None;
         }
+        self.tell_crashes(theme, window);
         let shadow = if rounding(window) > px(0.) { 26. } else { 0. };
         let size = window.viewport_size();
         let width = f32::from(size.width) - shadow - actions_list::WIDTH - MARGIN;
@@ -287,7 +289,7 @@ impl Editor {
             .child(self.logo(narrow, theme))
             .children(self.profile_button(theme, cx))
             .child(self.page_tabs(theme, cx))
-            .child(self.deck_state(narrow, theme))
+            .child(self.deck_state(narrow, theme, cx))
             .child(
                 self.bar_tool(
                     "undo",
@@ -609,7 +611,7 @@ impl Editor {
     }
 
     /// The name of the deck, or what is wrong in two words.
-    fn deck_state(&self, narrow: bool, theme: Theme) -> Stateful<Div> {
+    fn deck_state(&self, narrow: bool, theme: Theme, cx: &mut Context<Self>) -> Stateful<Div> {
         let status = self.status.as_ref();
         let deck = status.and_then(|status| status.deck.as_ref());
         let (text, color): (SharedString, _) = match (&self.connection, deck) {
@@ -623,10 +625,16 @@ impl Editor {
             }
             _ => ("No deck".into(), theme.muted),
         };
-        div()
+        let state = div()
             .id("deck state")
             .debug_selector(|| "deck state".into())
-            .mx(px(10.))
+            .h(px(34.))
+            .mx(px(4.))
+            .px(px(8.))
+            .rounded(px(9.))
+            .bg(theme.frame)
+            .cursor_pointer()
+            .hover(|state| state.bg(theme.raised).text_color(theme.text))
             .flex()
             .flex_none()
             .items_center()
@@ -641,6 +649,11 @@ impl Editor {
                     state.child(text)
                 }
             })
+            .child(Icon::CaretDown.draw(10., theme.muted))
+            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                this.deck_menu(event.position(), window, cx);
+            }));
+        keyboard(no_drag(state), theme)
     }
 
     // Messages
@@ -746,12 +759,12 @@ impl Editor {
                 match goal {
                     Some(Goal::Page { profile, page, .. }) => this.open(profile, Some(page), cx),
                     Some(Goal::Profile { id, .. }) => this.open(id, None, cx),
-                    Some(Goal::Settings) => this.settings_open = Some(Category::Appearance),
+                    Some(Goal::Settings) => this.open_settings(Category::Appearance, cx),
                     Some(Goal::Action { info, .. }) => {
                         this.settings_open = None;
                         this.add(&Rc::clone(info), None, cx);
                     }
-                    None => {}
+                    Some(Goal::Font(_)) | None => {}
                 }
                 cx.notify();
             },

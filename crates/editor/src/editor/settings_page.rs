@@ -9,17 +9,22 @@ use gpui::{
     AnyElement, Div, FontWeight, Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent,
     Stateful, canvas, div, img, relative,
 };
-use usrdeck_core::ipc::PluginKind;
+use usrdeck_core::crash;
+use usrdeck_core::deck::DeckSettings;
+use usrdeck_core::ipc::{PluginKind, RATES, SLOW_RATE};
+use usrdeck_core::units::{Data, Distance, Temperature, Units};
 use usrdeck_core::version::version;
 
+use super::inspector::font_button;
+use super::statistics::facts_list;
 use super::view::panel;
 use super::*;
 use crate::icon::Icon;
 use crate::settings::{Logo, ThemeChoice};
 use crate::theme::{MONO, Theme};
 use crate::widgets::{
-    action_button, button, keyboard, mono, segment, segments, setting, setting_label, setting_row,
-    settings_panel, switch, wide_setting, window_glyph,
+    action_button, button, keyboard, mono, reset_slot, segment, segments, setting, setting_label,
+    setting_row, settings_panel, switch, wide_setting, window_glyph,
 };
 
 const CONTENT: f32 = 760.;
@@ -76,6 +81,8 @@ fn svg_image(bytes: &[u8]) -> Arc<Image> {
 pub(super) enum Category {
     Appearance,
     Deck,
+    Details,
+    Statistics,
     Plugins,
     Shortcuts,
     About,
@@ -89,10 +96,85 @@ pub(super) fn usrdeck_logo(theme: Theme) -> &'static Arc<Image> {
     }
 }
 
+/// Before the control, so all controls end at the same edge. Below the name there is no such edge.
+fn with_reset(control: impl IntoElement, back: Stateful<Div>, narrow: bool) -> Div {
+    div()
+        .when(narrow, |row| row.flex_row_reverse())
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .child(back)
+        .child(control)
+}
+
+/// The first of the options is the usual one.
+fn unit_row<T: Clone + std::marker::Copy + PartialEq + 'static, const N: usize>(
+    title: &'static str,
+    note: &'static str,
+    options: [(&'static str, T); N],
+    current: T,
+    set: fn(&mut Units, T),
+    (narrow, theme): (bool, Theme),
+    cx: &mut Context<Editor>,
+) -> AnyElement {
+    let (usual, first) = options[0];
+    let control = segments(title, theme).children(options.map(|(name, value)| {
+        segment(name, value == current, theme)
+            .debug_selector(|| format!("{title} {name}"))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.change_daemon(|settings| set(&mut settings.units, value), cx);
+            }))
+    }));
+    let back = reset_slot(
+        format!("reset {title}"),
+        (current != first).then(|| usual.into()),
+        theme,
+        cx.listener(move |this, _, _, cx| {
+            this.change_daemon(|settings| set(&mut settings.units, first), cx);
+        }),
+    );
+    wide_setting(
+        title,
+        note,
+        with_reset(control, back, narrow),
+        narrow,
+        theme,
+    )
+    .into_any_element()
+}
+
+/// What the system does not know about this window.
+fn window_facts(theme: Theme, window: &Window) -> Vec<(&'static str, String)> {
+    let mut facts = Vec::new();
+    if let Some(gpu) = window.gpu_specs() {
+        let by_cpu = if gpu.is_software_emulated {
+            ", drawn by the CPU"
+        } else {
+            ""
+        };
+        facts.push(("Graphics", format!("{}{by_cpu}", gpu.device_name)));
+        let driver = [gpu.driver_name, gpu.driver_info];
+        let driver = driver.into_iter().filter(|text| !text.is_empty());
+        let driver = driver.collect::<Vec<_>>().join(" ");
+        if !driver.is_empty() {
+            facts.push(("Driver", driver));
+        }
+    }
+    let size = window.viewport_size();
+    let (width, height) = (f32::from(size.width), f32::from(size.height));
+    let scale = window.scale_factor();
+    facts.push(("Window", format!("{width:.0} x {height:.0}, scale {scale}")));
+    facts.push(("Theme", if theme.dark { "dark" } else { "light" }.into()));
+    facts
+}
+
 impl Category {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 7] = [
         Self::Appearance,
         Self::Deck,
+        Self::Details,
+        Self::Statistics,
         Self::Plugins,
         Self::Shortcuts,
         Self::About,
@@ -102,6 +184,8 @@ impl Category {
         match self {
             Self::Appearance => "Appearance",
             Self::Deck => "Deck",
+            Self::Details => "About this deck",
+            Self::Statistics => "Statistics",
             Self::Plugins => "Plugins",
             Self::Shortcuts => "Shortcuts",
             Self::About => "About",
@@ -112,6 +196,8 @@ impl Category {
         match self {
             Self::Appearance => Icon::Palette,
             Self::Deck => Icon::SquaresFour,
+            Self::Details => Icon::HardDrives,
+            Self::Statistics => Icon::ChartBar,
             Self::Plugins => Icon::PuzzlePiece,
             Self::Shortcuts => Icon::Keyboard,
             Self::About => Icon::Info,
@@ -131,11 +217,50 @@ fn read_accent(text: &str) -> Option<Option<String>> {
 
 impl Editor {
     pub(super) fn toggle_settings(&mut self, cx: &mut Context<Self>) {
-        self.settings_open = match self.settings_open {
-            Some(_) => None,
-            None => Some(Category::Appearance),
-        };
+        if self.settings_open.is_some() {
+            self.settings_open = None;
+            self.asks = None;
+            cx.notify();
+        } else {
+            self.open_settings(Category::Appearance, cx);
+        }
+    }
+
+    pub(super) fn open_settings(&mut self, category: Category, cx: &mut Context<Self>) {
+        self.settings_open = Some(category);
+        self.deletes_statistics = false;
         self.look_at_autostart(cx);
+        let every = match category {
+            Category::Details => Duration::from_secs(1),
+            Category::Statistics => Duration::from_secs(10),
+            _ => {
+                self.asks = None;
+                cx.notify();
+                return;
+            }
+        };
+        self.asks = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let is_open = this.update(cx, |this, _| {
+                    // The page can close in many ways.
+                    let is_open = this.settings_open == Some(category);
+                    if is_open && this.connection == Connection::Online {
+                        this.link.send(if category == Category::Details {
+                            Call::DeckDetails
+                        } else {
+                            Call::Statistics {
+                                year: this.statistics_year,
+                            }
+                        });
+                    }
+                    is_open
+                });
+                if !is_open.unwrap_or(false) {
+                    break;
+                }
+                cx.background_executor().timer(every).await;
+            }
+        }));
         cx.notify();
     }
 
@@ -165,7 +290,11 @@ impl Editor {
     }
 
     /// Settings that the daemon keeps.
-    fn change_daemon(&mut self, change: impl FnOnce(&mut DaemonSettings), cx: &mut Context<Self>) {
+    pub(super) fn change_daemon(
+        &mut self,
+        change: impl FnOnce(&mut DaemonSettings),
+        cx: &mut Context<Self>,
+    ) {
         let Some(settings) = &mut self.daemon else {
             return;
         };
@@ -279,10 +408,12 @@ impl Editor {
         let narrow = f32::from(window.viewport_size().width) < NARROW;
         let rows = match open {
             Category::Appearance => self.appearance(narrow, theme, cx),
-            Category::Deck => self.deck_settings(theme, cx),
+            Category::Deck => self.deck_settings(narrow, theme, cx),
+            Category::Details => self.details_page(theme, cx),
+            Category::Statistics => self.statistics_page(narrow, theme, cx),
             Category::Plugins => self.plugin_list(theme, cx),
             Category::Shortcuts => vec![shortcuts(theme)],
-            Category::About => about(theme),
+            Category::About => self.about(theme, window, cx),
         };
         let content = div()
             .w_full()
@@ -352,8 +483,7 @@ impl Editor {
                 .child(category.icon().draw(16., color))
                 .child(category.name())
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings_open = Some(category);
-                    cx.notify();
+                    this.open_settings(category, cx);
                 }));
             keyboard(item, theme)
         });
@@ -430,7 +560,19 @@ impl Editor {
             wide_setting(
                 "Accent color",
                 "For what is selected or active",
-                self.accents(theme, cx),
+                with_reset(
+                    self.accents(theme, cx),
+                    reset_slot(
+                        "reset accent of all",
+                        self.settings
+                            .accent
+                            .is_some()
+                            .then(|| "usrdeck green".into()),
+                        theme,
+                        cx.listener(|this, _, _, cx| this.set_accent(None, cx)),
+                    ),
+                    narrow,
+                ),
                 narrow,
                 theme,
             )
@@ -495,7 +637,7 @@ impl Editor {
             .child(field)
     }
 
-    fn deck_settings(&self, theme: Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn deck_settings(&self, narrow: bool, theme: Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let follows = self.settings.select_on_press;
         let follow = keyboard(switch("select on press", follows, theme), theme).on_click(
             cx.listener(move |this, _, _, cx| {
@@ -505,7 +647,7 @@ impl Editor {
         let starts = self.autostart.unwrap_or_default();
         let start = keyboard(switch("autostart", starts, theme), theme)
             .on_click(cx.listener(move |this, _, _, cx| this.set_autostart(!starts, cx)));
-        let rows = vec![
+        let mut rows = vec![
             self.brightness_row(theme, cx),
             setting(
                 "Select on press",
@@ -522,32 +664,233 @@ impl Editor {
             .child(start)
             .into_any_element(),
         ];
-        let facts = self.status.as_ref().map(|status| {
-            let mut facts = vec![("Daemon", format!("usrdeckd {}", version(&status.version)))];
-            if let Some(deck) = &status.deck {
-                facts.push(("Deck", deck.name.clone()));
-                facts.push(("Serial number", deck.id.clone()));
-            }
-            let rows = facts.into_iter().map(|(name, value)| {
-                div()
-                    .flex()
-                    .gap(px(16.))
-                    .line_height(px(22.))
-                    .child(
-                        div()
-                            .w(px(110.))
-                            .flex_none()
-                            .text_color(theme.muted)
-                            .child(name),
-                    )
-                    .child(mono(value).flex_1().min_w_0())
-            });
-            let rows = div().p(px(16.)).flex().flex_col().children(rows);
-            settings_panel(vec![rows.into_any_element()], theme).into_any_element()
-        });
-        let mut parts = vec![settings_panel(rows, theme).into_any_element()];
-        parts.extend(facts);
+        let mut parts = Vec::new();
+        if let Some(daemon) = &self.daemon {
+            let tray = daemon.tray;
+            let control = keyboard(switch("tray", tray, theme), theme).on_click(cx.listener(
+                move |this, _, _, cx| this.change_daemon(|settings| settings.tray = !tray, cx),
+            ));
+            rows.push(
+                setting("Tray icon", "With the profiles in its menu", theme)
+                    .child(control)
+                    .into_any_element(),
+            );
+            parts.push(self.picture_rates(daemon, narrow, theme, cx));
+            parts.push(self.fonts(daemon, theme, cx));
+            parts.push(self.units(daemon, narrow, theme, cx));
+        }
+        parts.insert(0, settings_panel(rows, theme).into_any_element());
         parts
+    }
+
+    /// Fewer pictures leave more of the computer to others.
+    fn picture_rates(
+        &self,
+        daemon: &DaemonSettings,
+        narrow: bool,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let default = DaemonSettings::default();
+        let rate = daemon.pictures_per_second;
+        let rates = segments("rates", theme).children(RATES.map(|value| {
+            segment(value.to_string(), value == rate, theme)
+                .debug_selector(|| format!("rate {value}"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.change_daemon(|settings| settings.pictures_per_second = value, cx);
+                }))
+        }));
+        let back = reset_slot(
+            "reset rate",
+            (rate != default.pictures_per_second).then(|| default.pictures_per_second.to_string()),
+            theme,
+            cx.listener(move |this, _, _, cx| {
+                let rate = DaemonSettings::default().pictures_per_second;
+                this.change_daemon(|settings| settings.pictures_per_second = rate, cx);
+            }),
+        );
+        let mut rows = vec![
+            wide_setting(
+                "Pictures per second",
+                "The most that a key or the touch strip gets",
+                with_reset(rates, back, narrow),
+                narrow,
+                theme,
+            )
+            .into_any_element(),
+        ];
+        let slows = daemon.slow_when_busy;
+        let slow = keyboard(switch("slow when busy", slows, theme), theme).on_click(cx.listener(
+            move |this, _, _, cx| {
+                this.change_daemon(|settings| settings.slow_when_busy = !slows, cx);
+            },
+        ));
+        rows.push(
+            setting(
+                "Fewer pictures when the computer is busy",
+                format!("Then at most {SLOW_RATE} per second"),
+                theme,
+            )
+            .child(slow)
+            .into_any_element(),
+        );
+        if slows {
+            let current = daemon.busy_limit;
+            let mut limits = vec![50, 60, 70, 80, 90];
+            // Written by hand or by a plugin.
+            if !limits.contains(&current) {
+                limits.push(current);
+                limits.sort_unstable();
+            }
+            let limits = segments("limits", theme).children(limits.into_iter().map(|value| {
+                segment(format!("{value} %"), value == current, theme)
+                    .debug_selector(|| format!("limit {value}"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.change_daemon(|settings| settings.busy_limit = value, cx);
+                    }))
+            }));
+            let back = reset_slot(
+                "reset limit",
+                (current != default.busy_limit).then(|| format!("{} %", default.busy_limit)),
+                theme,
+                cx.listener(|this, _, _, cx| {
+                    let limit = DaemonSettings::default().busy_limit;
+                    this.change_daemon(|settings| settings.busy_limit = limit, cx);
+                }),
+            );
+            rows.push(
+                wide_setting(
+                    "Busy from",
+                    "Use of the whole processor",
+                    with_reset(limits, back, narrow),
+                    narrow,
+                    theme,
+                )
+                .into_any_element(),
+            );
+        }
+        settings_panel(rows, theme).into_any_element()
+    }
+
+    fn deck_id(&self) -> Option<String> {
+        let deck = self.status.as_ref()?.deck.as_ref()?;
+        Some(deck.id.clone())
+    }
+
+    fn set_deck_font(&mut self, font: Option<String>, cx: &mut Context<Self>) {
+        let Some(id) = self.deck_id() else {
+            return;
+        };
+        self.change_daemon(
+            |settings| {
+                let mut deck = settings.decks.remove(&id).unwrap_or_default();
+                deck.font = font;
+                // Only decks with settings of their own are kept.
+                if deck != DeckSettings::default() {
+                    settings.decks.insert(id, deck);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn fonts(&self, daemon: &DaemonSettings, theme: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let font = daemon.font.clone();
+        let back = reset_slot(
+            "reset font of all",
+            font.is_some().then(|| "Automatic".into()),
+            theme,
+            cx.listener(|this, _, _, cx| this.change_daemon(|settings| settings.font = None, cx)),
+        );
+        let choose = font_button("font of all", font, theme, cx, |this, font, cx| {
+            this.change_daemon(|settings| settings.font = font, cx);
+        });
+        let mut rows = vec![
+            setting(
+                "Font",
+                "For the text on all decks. An item can have its own.",
+                theme,
+            )
+            .child(with_reset(choose, back, false))
+            .into_any_element(),
+        ];
+        if let Some(id) = self.deck_id() {
+            let font = daemon.decks.get(&id).and_then(|deck| deck.font.clone());
+            let back = reset_slot(
+                "reset font of deck",
+                font.is_some().then(|| "Automatic".into()),
+                theme,
+                cx.listener(|this, _, _, cx| this.set_deck_font(None, cx)),
+            );
+            let choose = font_button("font of deck", font, theme, cx, Self::set_deck_font);
+            rows.push(
+                setting("Font of this deck", "Instead of the one above", theme)
+                    .child(with_reset(choose, back, false))
+                    .into_any_element(),
+            );
+        }
+        settings_panel(rows, theme).into_any_element()
+    }
+
+    fn units(
+        &self,
+        daemon: &DaemonSettings,
+        narrow: bool,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let units = daemon.units;
+        let here = Units::default().resolve();
+        let temperature = match here.temperature {
+            Temperature::Fahrenheit => "In your region: °F",
+            _ => "In your region: °C",
+        };
+        let distance = match here.distance {
+            Distance::Miles => "In your region: miles",
+            _ => "In your region: km",
+        };
+        let rows = vec![
+            unit_row(
+                "Temperature",
+                temperature,
+                [
+                    ("Region", Temperature::System),
+                    ("°C", Temperature::Celsius),
+                    ("°F", Temperature::Fahrenheit),
+                ],
+                units.temperature,
+                |units, value| units.temperature = value,
+                (narrow, theme),
+                cx,
+            ),
+            unit_row(
+                "Distance",
+                distance,
+                [
+                    ("Region", Distance::System),
+                    ("km", Distance::Km),
+                    ("miles", Distance::Miles),
+                ],
+                units.distance,
+                |units, value| units.distance = value,
+                (narrow, theme),
+                cx,
+            ),
+            unit_row(
+                "Memory and data",
+                "GB counts in steps of 1000, GiB in steps of 1024",
+                [("GiB", Data::System), ("GB", Data::Gb)],
+                // GiB without a choice, so both mean the same.
+                match units.data {
+                    Data::Gib => Data::System,
+                    data => data,
+                },
+                |units, value| units.data = value,
+                (narrow, theme),
+                cx,
+            ),
+        ];
+        settings_panel(rows, theme).into_any_element()
     }
 
     fn brightness_row(&self, theme: Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -758,9 +1101,10 @@ fn shortcuts(theme: Theme) -> AnyElement {
     settings_panel(rows.collect(), theme).into_any_element()
 }
 
-fn about(theme: Theme) -> Vec<AnyElement> {
-    let logo = usrdeck_logo(theme);
-    let head = div()
+impl Editor {
+    fn about(&self, theme: Theme, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let logo = usrdeck_logo(theme);
+        let head = div()
         .p(px(24.))
         .flex()
         .flex_col()
@@ -779,32 +1123,74 @@ fn about(theme: Theme) -> Vec<AnyElement> {
                         .child("For stream controllers on Linux. usrdeck is part of usrutils, together with usrfm, vetctl and odfs."),
                 ),
         );
-    let last = LINKS.len() - 1;
-    let links = LINKS.iter().enumerate().map(|(ix, (name, text, url))| {
-        let row = setting_row()
-            .id(*name)
-            // The highlight has the corners of the card.
-            .when(ix == 0, |row| row.rounded_t(px(12.)))
-            .when(ix == last, |row| row.rounded_b(px(12.)))
-            .cursor_pointer()
-            .hover(|row| row.bg(theme.hover))
-            .child(setting_label(name, *text, theme.muted))
-            // An arrow that leaves its box.
-            .child(window_glyph("M3 9L9 3M4.5 3H9V7.5", theme.muted))
-            .on_click(move |_, _, cx| cx.open_url(url));
-        keyboard(row, theme).into_any_element()
-    });
-    let trademark = "Works with devices from Elgato. usrdeck does not come from Elgato and is not \
+        let last = LINKS.len() - 1;
+        let links = LINKS.iter().enumerate().map(|(ix, (name, text, url))| {
+            let row = setting_row()
+                .id(*name)
+                // The highlight has the corners of the card.
+                .when(ix == 0, |row| row.rounded_t(px(12.)))
+                .when(ix == last, |row| row.rounded_b(px(12.)))
+                .cursor_pointer()
+                .hover(|row| row.bg(theme.hover))
+                .child(setting_label(name, *text, theme.muted))
+                // An arrow that leaves its box.
+                .child(window_glyph("M3 9L9 3M4.5 3H9V7.5", theme.muted))
+                .on_click(move |_, _, cx| cx.open_url(url));
+            keyboard(row, theme).into_any_element()
+        });
+        let mut facts = crash::facts();
+        facts.extend(window_facts(theme, window));
+        let text = crash::as_text(&facts);
+        let copy =
+            keyboard(button("Copy", theme), theme).on_click(cx.listener(move |this, _, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                this.tell("Copied.", false, cx);
+            }));
+        let count = crash::reports().len();
+        let note = match count {
+            0 => "None yet. When a part of usrdeck crashes, it writes one here and sends nothing."
+                .into(),
+            1 => "1 report on this computer. usrdeck sends nothing.".into(),
+            _ => format!("{count} reports on this computer. usrdeck sends nothing."),
+        };
+        let open = action_button("Open folder", false, count > 0, theme)
+            .when(count > 0, |button| {
+                button.on_click(|_, _, cx| cx.open_with_system(&crash::folder()))
+            });
+        let help = vec![
+            setting("This computer", "Helps when you report a problem", theme)
+                .child(copy)
+                .into_any_element(),
+            div()
+                .p(px(16.))
+                .child(facts_list(facts, theme))
+                .into_any_element(),
+            setting("Crash reports", note, theme)
+                .child(open)
+                .into_any_element(),
+        ];
+        let trademark = "Works with devices from Elgato. usrdeck does not come from Elgato and is not \
         connected to it. Elgato and Stream Deck are trademarks of Corsair Memory, Inc.";
-    vec![
-        settings_panel(vec![head.into_any_element()], theme).into_any_element(),
-        settings_panel(links.collect(), theme).into_any_element(),
-        div()
-            .px(px(16.))
-            .text_size(px(12.))
-            .line_height(px(18.))
-            .text_color(theme.muted)
-            .child(trademark)
-            .into_any_element(),
-    ]
+        vec![
+            settings_panel(vec![head.into_any_element()], theme).into_any_element(),
+            settings_panel(links.collect(), theme).into_any_element(),
+            settings_panel(help, theme).into_any_element(),
+            div()
+                .px(px(16.))
+                .text_size(px(12.))
+                .line_height(px(18.))
+                .text_color(theme.muted)
+                .child(trademark)
+                .into_any_element(),
+        ]
+    }
+
+    /// So a crash report can tell it, when nobody can be asked any more.
+    pub(super) fn tell_crashes(&mut self, theme: Theme, window: &Window) {
+        let now = Some((window.viewport_size(), theme.dark));
+        if self.told_window != now {
+            self.told_window = now;
+            crash::remember(&window_facts(theme, window));
+        }
+    }
 }
