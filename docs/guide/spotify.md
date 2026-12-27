@@ -51,7 +51,7 @@ Only the bar can be tapped to go to a place in the track. With the background, a
 | Shuffle | Green when it is on |
 | Repeat | From off to all tracks to one track |
 | Volume of the player | The volume in Spotify, not the one of the system |
-| Cover | Only the cover. A press plays or pauses |
+| Cover | Only the cover. A press plays or pauses, a dial changes the volume |
 
 ## Other players
 
@@ -84,6 +84,6 @@ usrdeck is connected to Spotify only while something is shown, a page listens, o
 
 Players often give a web address for the cover. usrdeck loads that picture from the internet over HTTPS and keeps the last 200 in `~/.local/state/usrutils/usrdeck/covers/`. This happens only while an action from this page is on the deck, or when a page asks for the cover.
 
-When Spotify's DJ speaks between the songs ("Up Next" or DJ Ben), usrdeck shows a cover of its own and loads nothing.
+When Spotify's DJ speaks between the songs ("Up Next" or DJ Ben), usrdeck shows a cover of its own and loads nothing. Its colors move slowly, on the cover and behind the widget, and stand still while Spotify pauses. **Move the DJ background** under Advanced turns that off.
 
 usrdeck is not made, approved or supported by Spotify.

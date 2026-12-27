@@ -56,7 +56,7 @@ const SETTLE: Duration = Duration::from_millis(600);
 /// when the track has settled.
 const CHECK: Duration = Duration::from_millis(1500);
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Player {
     /// The end of the bus name.
     pub name: String,

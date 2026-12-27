@@ -1,0 +1,10 @@
+<!--
+SPDX-FileCopyrightText: 2026 Arne K.
+SPDX-License-Identifier: EUPL-1.2
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <g fill="none" stroke="#fff" stroke-linecap="round" stroke-width="7">
+    <circle cx="60" cy="60" r="36" stroke-opacity=".35" stroke-width="3"/>
+    <path d="M42 54v12M54 44v32M66 50v20M78 56v8"/>
+  </g>
+</svg>

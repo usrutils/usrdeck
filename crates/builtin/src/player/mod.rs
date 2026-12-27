@@ -5,10 +5,12 @@
 
 pub mod bus;
 pub mod cover;
+mod dj;
 mod page;
 mod scene;
 pub mod state;
 mod view;
+mod watch;
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -30,9 +32,12 @@ use crate::pen::{ACCENT, FAINT, Pen, TEXT};
 use crate::worker::{Event, Out, Worker, number, spawn, switch, text};
 use bus::{Bus, News, Order};
 use page::Pages;
+pub use scene::Scene as Song;
 use scene::{Art, Change, Scene};
 use state::{Player, Players};
 use view::Touch;
+pub use view::cover_behind;
+pub use watch::Watch;
 
 pub use page::APIS;
 
@@ -94,6 +99,7 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
     ));
     settings.extend(dress::progress_fields());
     settings.extend(equalizer::fields().map(fields::advanced));
+    settings.push(drift());
     settings.push(fields::advanced(step()));
     let mut now = action(
         "now",
@@ -124,7 +130,10 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
             "play-pause",
             fields::ALL,
             "Starts Spotify when it is not running",
-            vec![fields::switch("cover", "Cover behind the icon", true)],
+            vec![
+                fields::switch("cover", "Cover behind the icon", true),
+                drift(),
+            ],
         ),
         action(
             "next",
@@ -171,8 +180,8 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
             "Cover",
             "vinyl-record",
             fields::PICTURES,
-            "Shows the cover. Press to play or pause.",
-            vec![],
+            "Shows the cover. Press to play or pause. A dial changes the volume.",
+            vec![drift()],
         ),
     ]
 }
@@ -221,6 +230,11 @@ impl Item {
                 _ => false,
             }
     }
+}
+
+/// While Spotify's DJ speaks.
+pub fn drift() -> Field {
+    fields::advanced(fields::switch("dj", "Move the DJ background", true))
 }
 
 /// The sound of a player, for the bars behind its widget.
@@ -489,7 +503,7 @@ impl Engine {
                 self.order(id, order, now);
                 return;
             }
-            "volume" | "now" => {}
+            "volume" | "now" | "cover" => {}
             _ => return,
         }
         let step = (number(&item.settings, "step", 5.0) / 100.0).clamp(0.01, 0.25);
@@ -625,6 +639,7 @@ impl Engine {
                 animate: is_now && switch(&item.settings, "animate", false),
                 scroll: is_now && pen.dress.long == Long::Scroll,
                 back,
+                drift: switch(&item.settings, "dj", true),
             };
             item.scene.update(player, art, &how, now);
             if item.shows_cover() {
@@ -641,7 +656,7 @@ impl Engine {
             }
         };
         behind(&mut pen, item, player, now, || hears(id));
-        let art = item.scene.cover.now.as_deref();
+        let scene = &item.scene;
         let color = if player.is_some() { TEXT } else { FAINT };
         match (item.action.as_str(), player) {
             ("now", Some(player)) => {
@@ -656,11 +671,11 @@ impl Engine {
             ("now", None) => view::away(&mut pen, &label(item.player())),
             ("play", player) => {
                 let plays = player.is_some_and(Player::plays);
-                if let Some(art) = art.filter(|_| switch(&item.settings, "cover", true)) {
+                if scene.cover.now.is_some() && switch(&item.settings, "cover", true) {
                     // The cover is square, and a widget on the strip may be wider.
                     let side = pen.height.min(pen.width);
                     let place = crate::pen::area((pen.width - side) / 2.0, 0.0, side, side);
-                    pen.image(place, art.into(), 0.0);
+                    view::cover_now(&mut pen, place, scene, 0.0, 1.0, now);
                     pen.fill(place, "#00000080", 0.0);
                 }
                 pen.button(if plays { "pause" } else { "play" }, color, "");
@@ -694,7 +709,7 @@ impl Engine {
             ("cover", _) => {
                 let side = pen.height.min(pen.width);
                 let place = crate::pen::area((pen.width - side) / 2.0, 0.0, side, side);
-                view::cover(&mut pen, place, art, 0.0, 1.0);
+                view::cover_now(&mut pen, place, scene, 0.0, 1.0, now);
             }
             ("next", _) => pen.button("skip-forward", color, ""),
             _ => pen.button("skip-back", color, ""),
@@ -753,10 +768,8 @@ fn behind<W: Fn() + Send + 'static>(
         "now" => text(&item.settings, "behind", "none"),
         _ => "none",
     };
-    if matches!(kind, "cover" | "both")
-        && let Some(art) = item.scene.cover.now.clone()
-    {
-        view::cover_behind(pen, art);
+    if matches!(kind, "cover" | "both") && player.is_some() {
+        view::cover_behind(pen, &item.scene, now);
     }
     let Some(player) = player.filter(|_| matches!(kind, "equalizer" | "both")) else {
         item.ear = None;

@@ -35,6 +35,7 @@ use crate::dress::Dress;
 use crate::known::Known;
 use crate::listen::{self, Ear, Source};
 use crate::pen::Pen;
+use crate::player::Watch;
 use crate::worker::{Event, Out, Worker};
 use alarm::Alarm;
 use keyboard::Keyboard;
@@ -46,7 +47,7 @@ pub enum Own {
     /// The alarm went off, or somebody changed the clock.
     Tick,
     Sound(Option<Sound>),
-    /// It is loud again, so the equalizers move.
+    /// It is loud again, or there is another cover, so the equalizers move.
     Heard,
     /// A profile was saved or deleted.
     Profiles,
@@ -92,6 +93,10 @@ trait Action {
     }
     /// About the large control over the strip that this action opened.
     fn panel(&mut self, _event: PanelEvent, _cx: &Context) {}
+    /// Somebody touched the deck while all of it flashed for this item, or that ended by itself.
+    fn flash_ended(&mut self, _cx: &Context) {}
+    /// Another profile is open now.
+    fn away(&mut self) {}
     /// Nothing is drawn for a dial without a widget.
     fn draw(&mut self, pen: &mut Pen, now: Now);
     /// When it has to be drawn again. Only called with `shown == false` if `stays` is true.
@@ -116,6 +121,11 @@ trait Action {
         None
     }
     fn listen(&mut self, _ear: Option<Ear>) {}
+    /// Whose cover it shows.
+    fn wants_cover(&self) -> Option<Source> {
+        None
+    }
+    fn watch(&mut self, _watch: Option<Watch>) {}
 }
 
 fn create(action: &str) -> Option<Box<dyn Action>> {
@@ -177,6 +187,7 @@ struct Item {
     look: Look,
     dress: Dress,
     listens_to: Option<Source>,
+    watches: Option<Source>,
     /// Shown, or changed by the user.
     since: Duration,
     /// When it has to be drawn or woken up again.
@@ -281,6 +292,7 @@ impl Engine {
                     look,
                     dress: Dress::default(),
                     listens_to: None,
+                    watches: None,
                     since: Duration::ZERO,
                     due: None,
                 };
@@ -328,6 +340,16 @@ impl Engine {
             }
             ToProvider::Panel { item, event } => {
                 self.act(&item, |action, cx| action.panel(event, cx));
+            }
+            ToProvider::FlashEnded { item } => {
+                self.act(&item, |action, cx| action.flash_ended(cx));
+            }
+            ToProvider::Away { item, is_deleted } => {
+                if is_deleted {
+                    self.resting.remove(&item);
+                } else {
+                    self.with(&item, |action, _| action.away());
+                }
             }
             ToProvider::Units(units) => {
                 self.units = units;
@@ -437,16 +459,23 @@ impl Engine {
             }));
         }
         for item in self.shown.values_mut() {
+            let wake = || {
+                let own = self.own.clone();
+                move || {
+                    let _ = own.send(Event::Own(Own::Heard));
+                }
+            };
+            let source = item.action.wants_cover();
+            if source != item.watches {
+                let watch = source.as_ref().map(|source| Watch::start(source, wake()));
+                item.action.watch(watch);
+                item.watches = source;
+            }
             let source = item.action.listens_to();
             if source == item.listens_to {
                 continue;
             }
-            let ear = source.as_ref().map(|source| {
-                let own = self.own.clone();
-                listen::start(source, move || {
-                    let _ = own.send(Event::Own(Own::Heard));
-                })
-            });
+            let ear = source.as_ref().map(|source| listen::start(source, wake()));
             item.action.listen(ear);
             item.listens_to = source;
         }

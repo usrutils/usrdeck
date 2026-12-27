@@ -6,6 +6,7 @@
 
 use std::time::{Duration, Instant};
 
+use super::dj;
 use super::state::Player;
 
 /// About what the daemon draws at most.
@@ -72,6 +73,8 @@ pub struct Change {
     pub scroll: bool,
     /// From the left, because one went back to it.
     pub back: bool,
+    /// The cover of the DJ moves.
+    pub drift: bool,
 }
 
 /// Paths. None is the placeholder.
@@ -110,9 +113,45 @@ pub struct Scene {
     waits: bool,
     /// The place in the track, from 0 to 1.
     progress: f32,
+    drift: Drift,
+}
+
+/// The time of the moving cover, see `dj`. It stands still while the player pauses.
+#[derive(Default)]
+struct Drift {
+    is_on: bool,
+    passed: Duration,
+    /// It moves since then.
+    since: Option<Instant>,
 }
 
 impl Scene {
+    /// Which picture of the moving cover is due. None when the cover of the DJ stands still.
+    pub fn moment(&self, now: Instant) -> Option<u32> {
+        let drift = &self.drift;
+        let more = drift
+            .since
+            .map(|since| now.saturating_duration_since(since));
+        let passed = drift.passed + more.unwrap_or_default();
+        drift.is_on.then(|| dj::moment(passed))
+    }
+
+    pub fn drifts(&self) -> bool {
+        self.drift.is_on && self.drift.since.is_some()
+    }
+
+    fn drift(&mut self, moves: bool, now: Instant) {
+        let drift = &mut self.drift;
+        match drift.since {
+            None if moves => drift.since = Some(now),
+            Some(since) if !moves => {
+                drift.passed += now.saturating_duration_since(since);
+                drift.since = None;
+            }
+            _ => {}
+        }
+    }
+
     pub fn turn(&mut self, now: Instant) {
         let from = self.volume(now);
         self.turn = Some(Turn { from, at: now });
@@ -141,6 +180,8 @@ impl Scene {
             self.turn = None;
         }
         self.scroll = how.scroll;
+        self.drift.is_on = how.drift;
+        self.drift(player.plays(), now);
         let track = &player.track;
         let is_new = match &self.song {
             Some(song) => song.id != track.id || song.title != track.title,

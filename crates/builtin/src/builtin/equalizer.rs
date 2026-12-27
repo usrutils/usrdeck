@@ -14,8 +14,9 @@ use crate::fields;
 use crate::known::Known;
 use crate::listen::{Ear, Source};
 use crate::pen::{ACCENT, Pen, area};
+use crate::player::{self, Song, Watch};
 use crate::spectrum::BANDS;
-use crate::worker::text;
+use crate::worker::{switch, text};
 
 pub fn info(apps: &Known) -> ActionInfo {
     let options = apps.options(&[("", "Everything on the default output")]);
@@ -26,8 +27,13 @@ pub fn info(apps: &Known) -> ActionInfo {
             "Apps are in the list once they have played something",
         ),
         fields::note(color, "Empty for the accent color"),
+        fields::note(
+            fields::switch("cover", "Cover of the song", false),
+            "Dim behind the bars, from the player you listen to",
+        ),
     ];
     settings.extend(equalizer::fields());
+    settings.push(player::drift());
     let mut info = fields::action(
         "builtin/equalizer",
         "Equalizer",
@@ -38,6 +44,7 @@ pub fn info(apps: &Known) -> ActionInfo {
         settings,
     );
     info.width = 400;
+    info.ignores_press = true;
     info.help = Some("https://deck.usrutils.org/guide/equalizer/".into());
     info
 }
@@ -46,6 +53,10 @@ pub struct Equalizer {
     source: Source,
     paint: Paint,
     ear: Option<Ear>,
+    has_cover: bool,
+    drift: bool,
+    watch: Option<Watch>,
+    song: Song,
 }
 
 impl Equalizer {
@@ -54,6 +65,10 @@ impl Equalizer {
             source: Source::Output,
             paint: Paint::new(&Value::Null),
             ear: None,
+            has_cover: false,
+            drift: true,
+            watch: None,
+            song: Song::default(),
         }
     }
 }
@@ -65,6 +80,8 @@ impl Action for Equalizer {
             app => Source::App(app.into()),
         };
         self.paint = Paint::new(settings);
+        self.has_cover = switch(settings, "cover", false);
+        self.drift = switch(settings, "dj", true);
     }
 
     fn listens_to(&self) -> Option<Source> {
@@ -75,7 +92,24 @@ impl Action for Equalizer {
         self.ear = ear;
     }
 
+    fn wants_cover(&self) -> Option<Source> {
+        self.has_cover.then(|| self.source.clone())
+    }
+
+    fn watch(&mut self, watch: Option<Watch>) {
+        self.watch = watch;
+        self.song = Song::default();
+    }
+
     fn draw(&mut self, pen: &mut Pen, _now: Now) {
+        if let Some(watch) = &self.watch {
+            let now = Instant::now();
+            watch.update(&mut self.song, self.drift, now);
+            player::cover_behind(pen, &self.song, now);
+            if let Some(until) = self.song.waits(now) {
+                pen.wake(until - now);
+            }
+        }
         let bands = self.ear.as_ref().and_then(|ear| ear.bands(Instant::now()));
         if bands.is_some() {
             pen.wake(FRAME);
@@ -85,5 +119,23 @@ impl Action for Equalizer {
         let behind = equalizer::is_behind(pen.width, pen.height);
         let bands = bands.unwrap_or([0.0; BANDS]);
         self.paint.draw(pen, at, &bands, &color, behind);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_cover_is_wanted_only_when_it_is_switched_on() {
+        let mut equalizer = Equalizer::new();
+        equalizer.settings(&json!({"app": "Spotify"}));
+        assert_eq!(equalizer.wants_cover(), None);
+        equalizer.settings(&json!({"app": "Spotify", "cover": true}));
+        let spotify = Source::App("Spotify".into());
+        assert_eq!(equalizer.wants_cover(), Some(spotify));
+        equalizer.settings(&json!({"cover": true}));
+        assert_eq!(equalizer.wants_cover(), Some(Source::Output));
     }
 }

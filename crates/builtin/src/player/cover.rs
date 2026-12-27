@@ -33,6 +33,11 @@ pub fn own(track: &Track) -> Option<&'static str> {
     is_dj.then_some(DJ.as_str())
 }
 
+/// True for what `own` gives.
+pub fn is_own(source: &str) -> bool {
+    source == DJ.as_str()
+}
+
 const LARGEST: u64 = 5 * 1024 * 1024;
 /// Larger covers would be slow for a page.
 const LARGEST_ADDRESS: u64 = 400 * 1024;

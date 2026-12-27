@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 
 use usrdeck_core::draw::{Area, Shape};
 
-use super::scene::{LEAVES, Scene, between, progress, soft_end};
+use super::scene::{FRAME, LEAVES, Scene, between, progress, soft_end};
 use super::state::{Player, Repeat};
+use super::{cover as covers, dj};
 use crate::dress::{Long, Progress};
 use crate::pen::{
     ACCENT, FAINT, MUTED, Pen, RAISED, TEXT, Title, area, duration, faded, measure, moved, size,
@@ -203,10 +204,10 @@ pub fn draw(
         let radius = if place.x > 0.0 { 6.0 } else { 0.0 };
         let mut part = 1.0;
         if let Some((old, new)) = scene.old_cover(now) {
-            cover(pen, place, old, radius, 1.0);
+            cover(pen, place, old, radius, (1.0, scene.moment(now)));
             part = new;
         }
-        cover(pen, place, scene.cover.now.as_deref(), radius, part);
+        cover_now(pen, place, scene, radius, part, now);
         if !player.plays() {
             pen.fill(place, "#00000099", radius);
             let side = place.width * 0.45;
@@ -238,23 +239,51 @@ pub fn draw(
     next
 }
 
-/// The middle of the cover, as wide as the widget and dim.
-pub fn cover_behind(pen: &mut Pen, art: String) {
-    let side = pen.width.max(pen.height);
+/// How bright a cover is behind text.
+const DIM: f32 = 0.25;
+
+/// The middle of the cover, as wide as the widget and dim. The one before goes when a new one
+/// comes.
+pub fn cover_behind(pen: &mut Pen, scene: &Scene, now: Instant) {
     let mut only = Pen::new(pen.width as u32, pen.height as u32);
-    let place = area(
-        (pen.width - side) / 2.0,
-        (pen.height - side) / 2.0,
-        side,
-        side,
-    );
-    only.fading_image(place, art, 0.0, 0.25);
+    let mut part = 1.0;
+    if let Some((old, new)) = scene.old_cover(now) {
+        only_behind(&mut only, old, scene, now, 1.0 - new);
+        pen.wake(FRAME);
+        part = new;
+    }
+    only_behind(&mut only, scene.cover.now.as_deref(), scene, now, part);
+    if let Some(after) = only.next {
+        pen.wake(after);
+    }
     pen.drawing.shapes.push(Shape::Group {
         area: area(0.0, 0.0, pen.width, pen.height),
         shapes: only.finish().shapes,
         stretch: 1.0,
         middle: 0.0,
     });
+}
+
+fn only_behind(pen: &mut Pen, art: Option<&str>, scene: &Scene, now: Instant, part: f32) {
+    let Some(art) = art else {
+        return;
+    };
+    let moment = scene.moment(now).filter(|_| covers::is_own(art));
+    if let Some(moment) = moment {
+        dj::behind(pen, moment, part);
+        if scene.drifts() {
+            pen.wake(dj::FRAME);
+        }
+        return;
+    }
+    let side = pen.width.max(pen.height);
+    let place = area(
+        (pen.width - side) / 2.0,
+        (pen.height - side) / 2.0,
+        side,
+        side,
+    );
+    pen.fading_image(place, art.into(), 0.0, DIM * part);
 }
 
 /// Title and artist. Those of the track before leave to one side, then the new ones come from
@@ -431,8 +460,27 @@ fn progress_line(
     }
 }
 
-pub fn cover(pen: &mut Pen, place: Area, source: Option<&str>, radius: f32, part: f32) {
+pub fn cover_now(pen: &mut Pen, place: Area, scene: &Scene, radius: f32, part: f32, now: Instant) {
+    let art = scene.cover.now.as_deref();
+    cover(pen, place, art, radius, (part, scene.moment(now)));
+    if scene.drifts() && art.is_some_and(covers::is_own) {
+        pen.wake(dj::FRAME);
+    }
+}
+
+fn cover(
+    pen: &mut Pen,
+    place: Area,
+    source: Option<&str>,
+    radius: f32,
+    (part, moment): (f32, Option<u32>),
+) {
     if let Some(source) = source {
+        if let Some(moment) = moment.filter(|_| covers::is_own(source)) {
+            pen.fading_image(place, dj::cover(moment), radius, part);
+            pen.fading_image(place, dj::SIGN.clone(), radius, part);
+            return;
+        }
         pen.fading_image(place, source.into(), radius, part);
         return;
     }
@@ -503,6 +551,7 @@ mod tests {
         animate: true,
         scroll: true,
         back: false,
+        drift: true,
     };
 
     /// A picture `after` the last change of the scene.
@@ -574,7 +623,7 @@ mod tests {
             for width in [100, 200, 400, 800] {
                 let mut pen = Pen::new(width, 100);
                 if on_cover {
-                    cover_behind(&mut pen, art.into());
+                    cover_behind(&mut pen, &scene, start);
                 }
                 if !style.is_empty() {
                     let at = area(0.0, 0.0, pen.width, pen.height);
@@ -590,6 +639,82 @@ mod tests {
                 save(&drawing, &format!("now-over-{cover}{style}"), width, 100);
             }
         }
+    }
+
+    #[test]
+    fn the_cover_of_the_dj_moves_until_the_player_pauses() {
+        let start = Instant::now();
+        let mut players = playing("Up Next");
+        let own = covers::own(&players.find("spotify").unwrap().track).unwrap();
+        let bands = crate::spectrum::tests::music().bands;
+        let mut scene = Scene::default();
+        let art = Art::Ready("/a/cover");
+        scene.update(players.find("spotify").unwrap(), art, &HOW, start);
+        let begin = start + Duration::from_secs(1);
+        let show = |scene: &Scene, players: &Players, width, eq: bool, at| {
+            let mut pen = Pen::new(width, 100);
+            cover_behind(&mut pen, scene, at);
+            if eq {
+                let whole = area(0.0, 0.0, pen.width, pen.height);
+                let paint = crate::equalizer::Paint::new(&serde_json::json!({}));
+                paint.draw(&mut pen, whole, &bands, ACCENT, true);
+            }
+            draw(&mut pen, players.find("spotify").unwrap(), scene, false, at);
+            let next = pen.next;
+            (pen.finish(), next)
+        };
+        let ready = Art::Ready(own);
+        scene.update(players.find("spotify").unwrap(), ready, &HOW, begin);
+        // It fades over from the other cover, and then it moves slowly.
+        assert_eq!(
+            show(&scene, &players, 800, false, begin).1,
+            Some(Duration::from_millis(33))
+        );
+        for (count, moment) in [0, 2, 4, 6, 8].into_iter().enumerate() {
+            let at = begin + Duration::from_secs(1 + moment);
+            for width in [100, 200, 400, 800, 1200] {
+                for eq in [false, true] {
+                    let (drawing, next) = show(&scene, &players, width, eq, at);
+                    assert_eq!(next, Some(dj::FRAME));
+                    // Large pictures take long in a test, so not all of them are drawn.
+                    if count > 0 && std::env::var_os("USRDECK_PREVIEW").is_none() {
+                        continue;
+                    }
+                    check(&drawing, width, 100);
+                    save(&drawing, &format!("dj-{eq}-{count}"), width, 100);
+                }
+            }
+            let mut key = Pen::new(120, 120);
+            let place = area(0.0, 0.0, 120.0, 120.0);
+            cover_now(&mut key, place, &scene, 0.0, 1.0, at);
+            save(&key.finish(), &format!("dj-key-{count}"), 120, 120);
+        }
+        // Paused, it stands still, and goes on from there.
+        let at = begin + Duration::from_secs(3);
+        let before = scene.moment(at);
+        let news = |status| {
+            let change = bus::Change {
+                status: Some(status),
+                ..bus::Change::default()
+            };
+            News::Changed("spotify".into(), change)
+        };
+        players.hear(news(Status::Paused), at);
+        scene.update(players.find("spotify").unwrap(), ready, &HOW, at);
+        let later = at + Duration::from_secs(100);
+        assert_eq!(scene.moment(later), before);
+        assert_eq!(show(&scene, &players, 800, false, later).1, None);
+        players.hear(news(Status::Plays), later);
+        scene.update(players.find("spotify").unwrap(), ready, &HOW, later);
+        assert_eq!(scene.moment(later), before);
+        // Switched off, it is the cover that it always was.
+        let how = Change {
+            drift: false,
+            ..HOW
+        };
+        scene.update(players.find("spotify").unwrap(), ready, &how, later);
+        let still = format!("{:?}", show(&scene, &players, 800, false, later).0);
+        assert!(still.contains(own));
     }
 
     #[test]

@@ -17,10 +17,17 @@ You can use it in three places:
 |---|---|
 | Listen to | Everything on the default output, or one app. An app is in the list once it has played something |
 | Color | Empty means the accent color |
+| Cover of the song | The cover of what plays, dim behind the bars. Off at first |
 | Shape of the equalizer | Bars, mirrored bars or a wave |
 | Strength | How much of the color you see, in percent. 0 chooses it: 25 behind other widgets, so text over it stays readable, and 85 for a widget of its own. A widget as wide as the whole strip counts as a background |
 
 The bars use their whole height for quiet music too. The volume of the player makes little difference.
+
+## Cover behind the bars { #cover }
+
+With **Cover of the song** the bars lie over the cover, on a key, in a widget and behind the whole strip. It is the cover of the app you listen to. For the default output it is that of the player that plays.
+
+usrdeck gets the cover from the player, as for the Spotify widget, so this works with players that tell what they play (MPRIS). Without a cover the background stays black. The picture changes only with the song.
 
 ## What it listens to { #privacy }
 

@@ -6505,6 +6505,7 @@ dependencies = [
  "evdev",
  "futures-lite",
  "jiff 1.1.1",
+ "png",
  "pulseaudio",
  "rustix",
  "rustls",
