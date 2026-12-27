@@ -31,6 +31,7 @@ nav = [
     { "Slideshows" = "guide/slideshows.md" },
     { "Clock" = "guide/clock.md" },
     { "Volume and system monitor" = "guide/levels.md" },
+    { "Equalizer" = "guide/equalizer.md" },
     { "Spotify" = "guide/spotify.md" },
     { "OpenXLR" = "guide/openxlr.md" },
     { "Statistics" = "guide/statistics.md" },
