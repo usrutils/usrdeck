@@ -528,6 +528,7 @@ impl Plugin {
                 position,
                 width,
                 height,
+                look: _,
             } => {
                 let Some(action) = self.find_action(&action) else {
                     let problem = format!("The plugin has no action {action}");
@@ -614,6 +615,8 @@ impl Plugin {
             ToProvider::Page { item, message } => {
                 self.item_event("sendToPlugin", &item, Some(message));
             }
+            // The format does not know them.
+            ToProvider::Units(_) => {}
         }
     }
 

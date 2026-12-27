@@ -90,6 +90,7 @@ impl Bench {
             position: if place == Place::Key { 5 } else { 0 },
             width,
             height,
+            look: Default::default(),
         };
         self.tell(plugin, message);
     }
