@@ -24,7 +24,11 @@ pub struct DeckInfo {
     pub rows: u8,
     pub key_size: u32,
     pub dials: u8,
-    /// Width and height of the touch strip.
+    /// Keys without a screen that light up in one color, as on the Neo. They are `Page::keys` too
+    /// and come after the others.
+    #[serde(default)]
+    pub touch_keys: u8,
+    /// Width and height of the strip. The one of the Neo is only for showing.
     pub strip: Option<(u32, u32)>,
     pub simulated: bool,
 }
@@ -166,7 +170,26 @@ pub struct Look {
     /// Takes the place of the color `accent` in the drawing. Without it the one of the settings.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accent: Option<String>,
+    /// The family of the font. Without it the one of the deck, and then the one of the settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
     pub hide_title: bool,
+}
+
+impl Look {
+    /// Whether everything is left to the action.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl DeckInfo {
+    /// All keys, with the touch keys at the end.
+    pub fn keys(&self) -> u8 {
+        self.columns
+            .saturating_mul(self.rows)
+            .saturating_add(self.touch_keys)
+    }
 }
 
 impl Item {

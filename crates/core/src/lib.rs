@@ -5,6 +5,7 @@
 
 pub mod action;
 pub mod crash;
+pub mod deck;
 pub mod draw;
 pub mod folder;
 pub mod ipc;

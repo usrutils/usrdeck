@@ -55,6 +55,7 @@ impl Bench {
             rows: 2,
             key_size: 120,
             dials: 4,
+            touch_keys: 0,
             strip: Some((800, 100)),
             simulated: true,
         };

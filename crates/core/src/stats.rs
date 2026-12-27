@@ -16,6 +16,26 @@ pub const FORMAT: u32 = 1;
 /// Taps are counted in this many columns of the same width over the whole strip.
 pub const STRIP_COLUMNS: u8 = 32;
 
+/// Clicks of a dial of the Stream Deck + in one turn. Elgato does not publish it. Users counted 30:
+/// <https://community.flexradio.com/discussion/comment/20601604>
+pub const STEPS_PER_TURN: u32 = 30;
+
+/// Width of such a dial in millimeters. This is a guess: Elgato does not publish it either, and
+/// replacements of 20.43 mm are called a bit larger than the original:
+/// <https://www.printables.com/model/887939-stream-deck-plus-knob-2043mm>
+pub const DIAL_MM: f64 = 19.;
+
+const MILE: f64 = 1609.344;
+
+/// How far the edge of a dial moved, in meters. An estimate, see the constants.
+pub fn meters(steps: u64) -> f64 {
+    steps as f64 / f64::from(STEPS_PER_TURN) * DIAL_MM * std::f64::consts::PI / 1000.
+}
+
+pub fn miles(meters: f64) -> f64 {
+    meters / MILE
+}
+
 /// The answer to `Call::Statistics`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Statistics {
@@ -136,5 +156,44 @@ impl Year {
             total.add(day);
         }
         total
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_turn_is_about_six_centimeters() {
+        assert!((meters(30) - 0.0597).abs() < 0.0001);
+        assert!((miles(1609.344) - 1.).abs() < 1e-9);
+    }
+
+    #[test]
+    fn days_add_up() {
+        let day = Day {
+            keys: [(0, 2), (7, 1)].into(),
+            dials: [(
+                1,
+                Dial {
+                    turns: 1,
+                    steps: 30,
+                    presses: 2,
+                },
+            )]
+            .into(),
+            taps: [(31, 4)].into(),
+            ..Day::default()
+        };
+        let year = Year {
+            days: [("01-01".into(), day.clone()), ("12-31".into(), day)].into(),
+            ..Year::default()
+        };
+        let text = serde_json::to_string(&year).unwrap();
+        assert!(!text.contains("swipes"), "{text}");
+        let year: Year = serde_json::from_str(&text).unwrap();
+        let total = year.total();
+        assert_eq!((total.key_presses(), total.steps()), (6, 60));
+        assert_eq!((total.all_taps(), total.keys[&0]), (8, 4));
     }
 }

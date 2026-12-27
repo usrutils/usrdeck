@@ -11,6 +11,8 @@ use serde_json::Value;
 
 use crate::action::{ActionInfo, Place};
 use crate::draw::Drawing;
+use crate::model::Look;
+use crate::units::Units;
 
 /// To a provider. `item` is `Item::id`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -27,6 +29,10 @@ pub enum ToProvider {
         position: u8,
         width: u32,
         height: u32,
+        /// What the user chose. The daemon puts the title and the icon into the drawing, unless it
+        /// says `Drawing::has_look`. `Show` comes again when one of the two changes.
+        #[serde(default, skip_serializing_if = "Look::is_empty")]
+        look: Look,
     },
     /// It is not on the deck any more. Do not draw it.
     Hide {
@@ -74,6 +80,8 @@ pub enum ToProvider {
         item: String,
         message: Value,
     },
+    /// Which units to use, never `system`. Comes before the first `Show` and after a change.
+    Units(Units),
 }
 
 /// From a provider.

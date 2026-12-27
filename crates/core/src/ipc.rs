@@ -9,6 +9,7 @@ use serde_json::Value;
 use crate::action::ActionInfo;
 use crate::model::{DeckInfo, Profile};
 use crate::provider::Command;
+use crate::units::Units;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Request {
@@ -106,6 +107,7 @@ pub struct Settings {
     pub statistics: bool,
     /// `#rrggbb`, for items without a `Look::accent`. None: the green of `core::draw`.
     pub accent: Option<String>,
+    pub units: Units,
 }
 
 impl Default for Settings {
@@ -114,6 +116,7 @@ impl Default for Settings {
             tray: true,
             statistics: false,
             accent: None,
+            units: Units::default(),
         }
     }
 }
