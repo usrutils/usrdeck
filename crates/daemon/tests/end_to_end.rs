@@ -562,3 +562,51 @@ fn a_plugin_that_comes_with_usrdeck_can_be_removed() {
         assert!(matches!(result, Outcome::Error(_)), "{id}");
     }
 }
+
+/// With the conditions that come with usrdeck.
+#[test]
+fn an_if_block_follows_a_file() {
+    let daemon = Daemon::start();
+    let file = daemon.home.join("sign");
+    let mut client = daemon.connect();
+    // Their provider tells them in a moment.
+    let start = Instant::now();
+    while !client
+        .call(Call::Conditions)
+        .to_string()
+        .contains("when/file")
+    {
+        assert!(start.elapsed() < PATIENCE);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    client.call(Call::Subscribe);
+    let test = json!({ "id": "t", "kind": "when/file", "settings": { "path": file } });
+    let mut profile = profile();
+    profile.pages[0].blocks = vec![
+        serde_json::from_value(json!({
+            "id": "block",
+            "keys": [4],
+            "branches": [
+                { "id": "yes", "when": test, "keys": { "4": item("yes", "missing/action") } },
+                { "id": "else", "keys": { "4": item("else", "missing/action") } },
+            ],
+        }))
+        .unwrap(),
+    ];
+    client.call(Call::SaveProfile(profile));
+    client.call(Call::Command(Order::Profile { id: "games".into() }));
+    let mut wait = |open, value| {
+        loop {
+            if let Event::Block(state) = client.event()
+                && (state.open, state.tests[0].value) == (Some(open), Some(value))
+            {
+                break;
+            }
+        }
+    };
+    wait(1, false);
+    fs::write(&file, "").unwrap();
+    wait(0, true);
+    fs::remove_file(&file).unwrap();
+    wait(1, false);
+}

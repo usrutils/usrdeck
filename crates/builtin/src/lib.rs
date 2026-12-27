@@ -21,6 +21,7 @@ mod player;
 pub mod services;
 pub mod slider;
 mod spectrum;
+mod when;
 mod widths;
 pub mod worker;
 
@@ -59,6 +60,11 @@ pub const BUNDLED: [Bundled; 2] = [
 /// The actions that are always there.
 pub fn start_system(outbox: Outbox) -> Box<dyn Provider> {
     builtin::start(outbox)
+}
+
+/// The conditions for if blocks that are always there.
+pub fn start_conditions(outbox: Outbox) -> Box<dyn Provider> {
+    when::start(outbox)
 }
 
 #[cfg(test)]
