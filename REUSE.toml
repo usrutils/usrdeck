@@ -153,3 +153,9 @@ path = ["vendor/gpui_platform_linux/**", "vendor/gpui_platform_linux.patch"]
 precedence = "override"
 SPDX-FileCopyrightText = "Zed Industries, Inc."
 SPDX-License-Identifier = "Apache-2.0"
+
+# What a new HTML widget starts with. A header in it would end up in the code of the user.
+[[annotations]]
+path = "crates/plugins/src/custom/start.*"
+SPDX-FileCopyrightText = "2026 Arne K."
+SPDX-License-Identifier = "EUPL-1.2"
