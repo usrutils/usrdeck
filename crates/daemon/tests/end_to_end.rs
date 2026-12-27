@@ -58,6 +58,8 @@ impl Daemon {
         command
             .arg(format!("--simulate={models}"))
             .env("USRDECK_HOME", home)
+            // Not the player of whoever runs this test.
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nowhere")
             .stdin(Stdio::null());
         command
     }
@@ -470,4 +472,70 @@ fn lists_fonts_and_reads_icon_packs_again() {
     let fonts: Vec<String> = serde_json::from_value(client.call(Call::Fonts)).unwrap();
     assert!(fonts.is_sorted_by_key(|font| font.to_lowercase()));
     assert_eq!(client.call(Call::ReloadIcons), Value::Null);
+}
+
+#[test]
+fn a_plugin_that_comes_with_usrdeck_can_be_removed() {
+    let mut daemon = Daemon::start();
+    let mut client = daemon.connect();
+    let actions = |client: &mut Client| {
+        let actions = client.call(Call::Actions);
+        let actions = actions.as_array().unwrap().iter();
+        let of_spotify =
+            actions.filter(|info| info["id"].as_str().unwrap().starts_with("spotify/"));
+        of_spotify.count()
+    };
+    let start = Instant::now();
+    while actions(&mut client) == 0 {
+        assert!(start.elapsed() < PATIENCE);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let spotify = |client: &mut Client| {
+        let plugins = client.call(Call::Plugins);
+        let plugins = plugins.as_array().unwrap().iter();
+        let mut found = plugins.filter(|plugin| plugin["id"] == "spotify").cloned();
+        found.next().unwrap()
+    };
+    let info = spotify(&mut client);
+    assert_eq!(
+        (&info["kind"], &info["running"]),
+        (&json!("built-in"), &json!(true))
+    );
+
+    let mut profile: Profile =
+        serde_json::from_value(client.call(Call::Profiles)[0].clone()).unwrap();
+    profile.pages[0].keys.insert(0, item("song", "spotify/now"));
+    client.call(Call::SaveProfile(profile.clone()));
+    client.call(Call::Subscribe);
+    let id = || "spotify".to_owned();
+    client.call(Call::RemovePlugin { id: id() });
+    assert_eq!(actions(&mut client), 0);
+    let told = loop {
+        if let Event::Plugins(plugins) = client.event() {
+            break plugins;
+        }
+    };
+    let told = told.iter().find(|plugin| plugin.id == "spotify").unwrap();
+    assert!(told.removed && !told.running && told.problem.is_none());
+    // The item is still there, and the plugin stays away after a new start.
+    let saved = client.call(Call::Profiles)[0].clone();
+    assert_eq!(serde_json::from_value::<Profile>(saved).unwrap(), profile);
+    client.call(Call::Quit);
+    assert!(daemon.ends());
+    daemon.child = Daemon::command(&daemon.home, "plus").spawn().unwrap();
+    let mut client = daemon.connect();
+    assert_eq!(actions(&mut client), 0);
+    assert_eq!(spotify(&mut client)["removed"], true);
+
+    client.call(Call::AddPlugin { id: id() });
+    let start = Instant::now();
+    while actions(&mut client) == 0 {
+        assert!(start.elapsed() < PATIENCE);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(spotify(&mut client)["running"], true);
+    for id in ["builtin", "nothing"] {
+        let result = client.try_call(Call::RemovePlugin { id: id.into() });
+        assert!(matches!(result, Outcome::Error(_)), "{id}");
+    }
 }

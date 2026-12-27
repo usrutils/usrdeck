@@ -23,7 +23,7 @@ use crate::testing::Folder;
 const PATIENCE: Duration = Duration::from_secs(5);
 const ITEM: SubjectKind = SubjectKind::Item;
 
-struct Plain;
+pub(super) struct Plain;
 
 impl Painter for Plain {
     fn paint(&mut self, _: &Drawing, width: u32, height: u32) -> RgbaImage {
@@ -49,8 +49,8 @@ impl Provider for Ear {
 }
 
 /// `web` shows pages, `lights` offers something, `greedy` wants something for itself.
-struct Three {
-    new: Vec<Box<dyn Provider>>,
+pub(super) struct Three {
+    pub(super) new: Vec<Box<dyn Provider>>,
 }
 
 impl Plugins for Three {

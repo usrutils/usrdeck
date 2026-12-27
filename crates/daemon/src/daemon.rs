@@ -6,6 +6,9 @@
 //! It sleeps until an event arrives or something is due, such as saving.
 
 mod api;
+mod bundled;
+#[cfg(test)]
+mod bundled_tests;
 mod code;
 #[cfg(test)]
 mod code_tests;
@@ -43,6 +46,7 @@ use usrdeck_device::{Blocked, Decks, Event as DeckEvent, Screen, Simulated};
 use usrdeck_pictures::Store as Pictures;
 
 use self::api::Api;
+use self::bundled::Bundle;
 use self::code::Pass;
 use self::desk::{Desk, named};
 use self::menu::OpenMenu;
@@ -179,6 +183,7 @@ pub struct Daemon {
     tray: Option<Box<dyn Tray>>,
     /// In the order of the action list.
     workers: Vec<Worker>,
+    bundle: Bundle,
     store: Store,
     state: State,
     state_path: PathBuf,
@@ -235,6 +240,7 @@ impl Daemon {
             plugins,
             tray,
             workers: Vec::new(),
+            bundle: Bundle::default(),
             store,
             state,
             state_path: paths.state,
@@ -393,6 +399,7 @@ impl Daemon {
                 self.workers.retain(|worker| worker.name != name);
                 self.tell_actions();
                 self.arrange_all();
+                self.tell_plugins();
             }
             Event::Stop => return true,
         }
@@ -467,12 +474,10 @@ impl Daemon {
             } => self.grant(kind, &subject, &hash, permissions)?,
             Call::Revoke { kind, subject } => self.revoke(kind, &subject)?,
             Call::SaveCode { item, settings } => return json(self.save_code(&item, settings)?),
-            Call::RemovePlugin { .. }
-            | Call::AddPlugin { .. }
-            | Call::SetPluginOptions { .. }
-            | Call::PressPluginButton { .. } => {
-                return Err("this version of usrdeckd cannot do that yet".into());
-            }
+            Call::RemovePlugin { id } => self.remove_plugin(&id)?,
+            Call::AddPlugin { id } => self.add_plugin(&id)?,
+            Call::SetPluginOptions { id, values } => self.set_options(&id, values)?,
+            Call::PressPluginButton { id, button } => self.press_option(&id, button)?,
             // `handle` looks for them.
             Call::Quit | Call::Fonts | Call::ReloadIcons => {}
         }
@@ -577,6 +582,7 @@ impl Daemon {
         self.add_providers(new, true);
         self.tell_actions();
         self.arrange_all();
+        self.tell_plugins();
     }
 }
 

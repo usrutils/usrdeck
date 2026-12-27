@@ -129,7 +129,8 @@ impl Daemon {
 
     /// The plugins with what the user allowed them.
     pub(super) fn plugin_list(&self) -> Vec<PluginInfo> {
-        let mut list = self.plugins.list();
+        let mut list = self.list_bundled();
+        list.extend(self.plugins.list());
         for info in &mut list {
             // Whatever the host says, only the file of the grants counts.
             info.granted = self.grants.get(SubjectKind::Plugin, &info.id, &info.hash);

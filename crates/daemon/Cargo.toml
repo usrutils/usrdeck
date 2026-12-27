@@ -13,6 +13,7 @@ publish.workspace = true
 [dependencies]
 serde_json.workspace = true
 usrdeck-builtin.workspace = true
+usrdeck-discord.workspace = true
 usrdeck-core.workspace = true
 usrdeck-device.workspace = true
 usrdeck-plugins.workspace = true

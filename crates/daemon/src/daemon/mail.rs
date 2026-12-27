@@ -72,9 +72,8 @@ impl Daemon {
                 }
                 FromProvider::Log { message } => eprintln!("usrdeckd: {name}: {message}"),
                 // The plugin host passes these on itself.
-                FromProvider::Page { .. }
-                // Nobody asks for these yet.
-                | FromProvider::Options(_) => {}
+                FromProvider::Page { .. } => {}
+                FromProvider::Options(options) => self.options_from(&name, options),
                 FromProvider::Call { id, item, call } => self.page_calls(&name, id, item, call),
                 FromProvider::Answer { id, result } => self.plugin_answers(&name, id, result),
                 FromProvider::Emit { name: event, with } => {

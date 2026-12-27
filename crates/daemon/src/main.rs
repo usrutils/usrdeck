@@ -29,6 +29,7 @@ use std::sync::mpsc::{SyncSender, channel, sync_channel};
 use std::thread;
 
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+use usrdeck_builtin::Bundled;
 use usrdeck_core::paths;
 use usrdeck_core::version::version;
 use usrdeck_device::{Decks, Event as DeckEvent, Simulated, Usb};
@@ -138,11 +139,29 @@ fn run(simulate: Option<String>) -> Result<(), String> {
         let _ = answers.send(Event::Answer(answer));
     })));
     // After `Daemon::new`, which creates the folder of the profiles. An action watches it.
-    daemon.add_providers(usrdeck_builtin::start(outbox), false);
+    let system = usrdeck_builtin::start_system(outbox.clone());
+    daemon.add_providers(vec![system], false);
+    let kept = paths::config().join("plugins.json");
+    daemon.add_bundled(bundled(), outbox, kept);
     server::start(&socket, sender)?;
     daemon.run(events);
     let _ = std::fs::remove_file(socket);
     Ok(())
+}
+
+/// The plugins that come with usrdeck, in the order of the lists.
+fn bundled() -> Vec<Bundled> {
+    let builtin = usrdeck_builtin::BUNDLED.iter().map(|one| Bundled {
+        id: one.id,
+        name: one.name,
+        start: one.start,
+    });
+    let discord = Bundled {
+        id: usrdeck_discord::NAME,
+        name: "Discord",
+        start: usrdeck_discord::start,
+    };
+    builtin.chain([discord]).collect()
 }
 
 fn lock(path: &Path) -> Result<File, String> {
