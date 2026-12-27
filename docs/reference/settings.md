@@ -16,6 +16,9 @@ Everything has a place in the window. The files are plain text, so you can also 
 | `~/.local/share/usrutils/usrdeck/pictures/` | Pictures from imported profiles |
 | `~/.local/state/usrutils/usrdeck/daemon.json` | The open profile and pages, and the brightness |
 | `~/.local/state/usrutils/usrdeck/logs/` | One log for each plugin |
+| `~/.local/state/usrutils/usrdeck/covers/` | The last covers |
+
+The state folder also has small lists with names of apps, players and OpenXLR channels, for the choices in the settings. You can delete the whole state folder at any time.
 
 If you have set `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `XDG_STATE_HOME`, usrdeck uses those.
 
@@ -52,4 +55,4 @@ journalctl --user -u usrdeckd
 
 ## Privacy
 
-usrdeck has no account and no telemetry, and it does not look for updates. Plugins are programs of their own and can use the network. HTML widgets can only reach the servers that their `widget.toml` names.
+usrdeck has no account and no telemetry, and it does not look for updates. The daemon itself loads only one thing from the internet: [covers](../guide/spotify.md#covers), and only while a music action is on the deck. Plugins are programs of their own and can use the network. HTML widgets can only reach the servers that their `widget.toml` names.

@@ -30,4 +30,4 @@ usrdeck contains no code, artwork, icons or software from Elgato. It was written
 
 If you own one of these names and something here is wrong, please [open an issue](https://github.com/usrutils/usrdeck/issues).
 
-usrdeck is part of [usrutils](https://usrutils.org).
+usrdeck is part of [usrutils](https://github.com/usrutils).

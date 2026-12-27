@@ -37,6 +37,8 @@ You can drop a PNG, JPEG, WebP or SVG file from your file manager onto a key tha
 | Keyboard | Shortcut, text, media key |
 | Deck | Page, profile, brightness |
 | Sound | Volume of a device, volume of an app |
+| [Spotify](spotify.md) | Now playing, play, next, previous, shuffle, repeat, volume, cover |
+| [OpenXLR](openxlr.md) | Channel, mix, microphone gain, output, soundboard |
 
 **Shortcut** holds the keys for as long as you hold the key of the deck. On a dial it can press one shortcut for each direction.
 

@@ -37,6 +37,7 @@ usrdeck is made for the Stream Deck + and tested with it. Other Stream Deck mode
 
 - **Touch strip:** widgets of any width at any place, with their dials
 - **Actions:** clocks, timers, shortcuts, text, commands, volume, system monitor, pages and profiles
+- **Music and sound:** Spotify and other players, and the mixer [OpenXLR](https://github.com/emaspa/openxlr)
 - **Icons:** 17 families in one search, and your own SVG and PNG files
 - **Plugins:** programs in any language that read and write lines of JSON
 - **HTML widgets:** pages in HTML, CSS and JavaScript, on a key or the strip

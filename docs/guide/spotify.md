@@ -1,0 +1,50 @@
+<!--
+SPDX-FileCopyrightText: 2026 Arne K.
+SPDX-License-Identifier: CC-BY-NC-4.0
+-->
+
+# Spotify
+
+usrdeck controls the Spotify app on your computer. It uses the same interface as the media keys of your desktop (MPRIS), so there is no login and no Spotify account to connect.
+
+## Now playing
+
+This is a widget for the touch strip. It shows more when it is wider:
+
+| Width | Shows |
+|---|---|
+| Less than 150 pixels | Cover and progress |
+| 150 to 299 | Cover, title, artist and progress |
+| 300 to 559 | The same, larger, with the time |
+| 560 and more | Buttons for previous, play and next too |
+
+| On the widget | |
+|---|---|
+| Tap | Play or pause |
+| Tap the progress bar | Go to that place in the track |
+| Swipe left, swipe right | Next track, previous track |
+| Turn the linked dial | Volume of the player |
+| Press the linked dial | Play or pause |
+
+Long titles move. You can turn that off in the settings of the widget.
+
+## For keys and dials
+
+| Action | |
+|---|---|
+| Play or pause | With the cover behind the icon, if you like. Starts Spotify when it is not running |
+| Next track, Previous track | |
+| Shuffle | Green when it is on |
+| Repeat | From off to all tracks to one track |
+| Volume of the player | The volume in Spotify, not the one of the system |
+| Cover | Only the cover. A press plays or pauses |
+
+## Other players
+
+Every action has the setting **Player**. Choose "The one that plays" or another player from the list. A player is in the list once usrdeck has seen it. All players with MPRIS work, and that includes most music apps and browsers.
+
+## Covers
+
+Players often give a web address for the cover. usrdeck loads that picture from the internet over HTTPS and keeps the last 200 in `~/.local/state/usrutils/usrdeck/covers/`. This happens only while an action from this page is on the deck.
+
+usrdeck is not made, approved or supported by Spotify.

@@ -44,10 +44,10 @@
 
 .band { grid-template-columns: minmax(0, 1fr); }
 .band { padding: clamp(2.6rem, 6vw, 4.8rem) var(--side); display: grid; gap: clamp(1.6rem, 3vw, 2.6rem); }
-.words { display: grid; gap: 1rem; align-content: center; justify-items: start; }
+.words { display: grid; gap: 1rem; align-content: start; justify-items: start; }
 .choices { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .3rem; }
 @media (min-width: 56em) {
-  .split { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 4rem; align-items: center; }
+  .split { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 4rem; }
   .find { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
 }
 
