@@ -6754,6 +6754,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "usrdeck-weather"
+version = "1.0.0-r"
+dependencies = [
+ "jiff 1.1.1",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
+ "usrdeck-builtin",
+ "usrdeck-core",
+ "usrdeck-render",
+]
+
+[[package]]
 name = "usrdeck-web"
 version = "1.0.0-r"
 dependencies = [
