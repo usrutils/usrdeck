@@ -13,6 +13,9 @@ mod state;
 mod store;
 #[cfg(test)]
 mod testing;
+// The daemon does not use it yet.
+#[expect(dead_code)]
+mod tray;
 mod worker;
 
 use std::fs::{File, TryLockError};

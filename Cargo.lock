@@ -6529,7 +6529,9 @@ dependencies = [
 name = "usrdeckd"
 version = "1.0.0-r"
 dependencies = [
+ "async-channel",
  "base64 0.22.1",
+ "futures-lite",
  "image",
  "rustix",
  "serde",
@@ -6540,6 +6542,7 @@ dependencies = [
  "usrdeck-device",
  "usrdeck-plugins",
  "usrdeck-render",
+ "zbus 6.9.0",
 ]
 
 [[package]]
