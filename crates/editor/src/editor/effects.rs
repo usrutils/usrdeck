@@ -141,10 +141,7 @@ impl Editor {
             let color = own.unwrap_or(theme.accent);
             let color = [color.r, color.g, color.b].map(|part| (part * 255.).round() as u8);
             let [on_key, on_dial] = self.samples.get((key, dial, color), cx);
-            let sample = |picture, width| {
-                let picture = img(picture).w(px(width)).h(px(60.));
-                div().rounded(px(8.)).overflow_hidden().child(picture)
-            };
+            let sample = |picture, width| img(picture).w(px(width)).h(px(60.)).rounded(px(8.));
             let samples = div()
                 .debug_selector(|| "samples of effects".into())
                 .flex()
@@ -153,7 +150,7 @@ impl Editor {
                 .when(key != Effect::Off, |row| row.child(sample(on_key, 60.)))
                 .when(dial != Effect::Off, |row| row.child(sample(on_dial, 120.)));
             rows.push(
-                setting("Sample", "", theme)
+                setting("Sample", "A press, and then a turn of the dial", theme)
                     .child(samples)
                     .into_any_element(),
             );
@@ -180,9 +177,9 @@ impl Editor {
             .items_center()
             .gap(px(8.))
             .rounded(px(8.))
-            .bg(theme.raised)
+            .bg(theme.hover)
             .cursor_pointer()
-            .hover(|pick| pick.bg(theme.hover))
+            .hover(|pick| pick.bg(theme.track))
             .child(
                 div()
                     .size(px(16.))
@@ -208,7 +205,7 @@ impl Editor {
         );
         setting(
             "Color",
-            "Items with an accent color of their own use that one",
+            "Accent color: the one of the item, if it has its own",
             theme,
         )
         .child(back)

@@ -317,9 +317,9 @@ fn busy_year() -> Statistics {
 #[ignore = "needs a simulated deck, see above"]
 fn settings_shots() {
     for (theme, width, height) in [
-        ("dark", 1180., 1250.),
-        ("light", 1180., 1250.),
-        ("dark", 760., 1250.),
+        ("dark", 1180., 1700.),
+        ("light", 1180., 1700.),
+        ("dark", 760., 1700.),
     ] {
         let mut shots = Shots::new(theme, width, height);
         shots.name += "-settings";
@@ -345,6 +345,8 @@ fn settings_shots() {
                 if let Some(settings) = &mut this.daemon {
                     settings.slow_when_busy = true;
                     settings.pictures_per_second = 15;
+                    settings.key_effect = usrdeck_core::effect::Effect::Ripple;
+                    settings.dial_effect = usrdeck_core::effect::Effect::Glow;
                 }
             });
             shots.take(&format!("{category:?}").to_lowercase());
