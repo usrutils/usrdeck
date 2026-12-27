@@ -1,0 +1,92 @@
+// SPDX-FileCopyrightText: 2026 Arne K.
+// SPDX-License-Identifier: EUPL-1.2
+
+//! Short ways to describe settings and actions.
+
+use serde_json::{Value, json};
+use usrdeck_core::action::{ActionInfo, Choice, Field, FieldKind, Place};
+
+pub const ALL: &[Place] = &[Place::Key, Place::Dial, Place::Strip];
+pub const PICTURES: &[Place] = &[Place::Key, Place::Strip];
+
+pub fn action(
+    id: &str,
+    name: &str,
+    category: &str,
+    icon: &str,
+    places: &[Place],
+    note: &str,
+    fields: Vec<Field>,
+) -> ActionInfo {
+    ActionInfo {
+        id: id.into(),
+        name: name.into(),
+        category: category.into(),
+        note: note.into(),
+        icon: format!("ph-bold:{icon}"),
+        places: places.into(),
+        width: 200,
+        fields,
+        settings_page: None,
+    }
+}
+
+fn field(key: &str, label: &str, default: Value, kind: FieldKind) -> Field {
+    Field {
+        key: key.into(),
+        label: label.into(),
+        note: String::new(),
+        default,
+        kind,
+    }
+}
+
+pub fn text(key: &str, label: &str, placeholder: &str) -> Field {
+    let placeholder = placeholder.into();
+    field(key, label, json!(""), FieldKind::Text { placeholder })
+}
+
+pub fn number(key: &str, label: &str, default: u32, (min, max, step): (u32, u32, u32)) -> Field {
+    let kind = FieldKind::Number {
+        min: min.into(),
+        max: max.into(),
+        step: step.into(),
+    };
+    field(key, label, json!(default), kind)
+}
+
+pub fn switch(key: &str, label: &str, default: bool) -> Field {
+    field(key, label, json!(default), FieldKind::Switch)
+}
+
+pub fn color(key: &str, label: &str, default: &str) -> Field {
+    field(key, label, json!(default), FieldKind::Color)
+}
+
+pub fn shortcut(key: &str, label: &str) -> Field {
+    field(key, label, json!(""), FieldKind::Shortcut)
+}
+
+pub fn folder(key: &str, label: &str) -> Field {
+    field(key, label, json!(""), FieldKind::Folder)
+}
+
+/// The first option is the default.
+pub fn choice<V: AsRef<str>, L: AsRef<str>>(key: &str, label: &str, options: &[(V, L)]) -> Field {
+    let options: Vec<Choice> = options
+        .iter()
+        .map(|(value, label)| Choice {
+            value: json!(value.as_ref()),
+            label: label.as_ref().into(),
+        })
+        .collect();
+    let default = options
+        .first()
+        .map_or(json!(""), |option| option.value.clone());
+    field(key, label, default, FieldKind::Choice { options })
+}
+
+pub fn note(mut field: Field, note: &str) -> Field {
+    field.note = note.into();
+    field
+}
