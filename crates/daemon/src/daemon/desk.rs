@@ -129,7 +129,8 @@ pub(super) fn named(desk: usize, mut message: ToProvider) -> ToProvider {
         | ToProvider::Ask { .. }
         | ToProvider::Watch { .. }
         | ToProvider::Unwatch { .. }
-        | ToProvider::Listened { .. } => {}
+        | ToProvider::Listened { .. }
+        | ToProvider::LookedAt { .. } => {}
     }
     message
 }

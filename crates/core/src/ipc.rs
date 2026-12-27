@@ -107,7 +107,7 @@ pub enum Call {
     AddPlugin {
         id: String,
     },
-    /// The user looks at the settings of these plugins, so they run and say how they are. It
+    /// The user looks at the settings of these plugins or of their items, so they run and say how they are. It
     /// replaces the list from before, and the end of the connection empties it.
     LookAtPlugins {
         ids: Vec<String>,

@@ -56,6 +56,8 @@ fn own_plugins() {
     unsafe {
         std::env::set_var("NOTIFY_SOCKET", "/nowhere");
         std::env::set_var("SECRET", "1");
+        // The widget Custom is there on every computer, and never runs here.
+        std::env::set_var("USRDECK_WEB", "/nowhere/usrdeck-web");
     }
     write(home.join("radio"), RADIO);
     let own = |id: &str| Own {
@@ -157,5 +159,14 @@ fn own_plugins() {
     until("the start for the settings", || {
         info(&bench, "radio").running
     });
+    let hears = |bench: &Bench, is_on: &str| {
+        let line = format!(r#"{{"type": "looked-at", "is_on": {is_on}}}"#);
+        until("the look at its settings", || {
+            bench.log("radio").contains(&line)
+        });
+    };
+    hears(&bench, "true");
+    bench.host.look_at(BTreeSet::new());
+    hears(&bench, "false");
     assert!(fs::read_dir(&plugins).unwrap().count() >= 4);
 }

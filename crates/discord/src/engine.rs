@@ -1000,12 +1000,12 @@ impl Engine {
                     has_any,
                 ),
             ],
-            values: Map::new(),
             warning: if has_any {
                 WARNING.into()
             } else {
                 String::new()
             },
+            ..Options::default()
         }
     }
 

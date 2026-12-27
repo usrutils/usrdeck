@@ -139,6 +139,8 @@ impl Native {
                 Ok(Event::Looked(is_on)) => {
                     self.is_looked_at = is_on;
                     self.rest();
+                    // Without a program, the start tells it.
+                    self.write(&ToProvider::LookedAt { is_on });
                     if is_on {
                         self.wake();
                     }
@@ -202,6 +204,9 @@ impl Native {
                 self.program = Some(program);
                 self.shared.set_running(true);
                 let mut messages: Vec<_> = self.first.of_plugin().cloned().collect();
+                if self.is_looked_at {
+                    messages.push(ToProvider::LookedAt { is_on: true });
+                }
                 for (id, show) in self.shown.iter().chain(&self.watched) {
                     messages.extend(self.first.items.get(id).cloned());
                     messages.push(show.clone());

@@ -68,14 +68,19 @@ impl Editor {
     }
 
     /// Those that come with usrdeck run only when something needs them, and can say how they are
-    /// only then.
+    /// only then. They also hear that the settings of one of their items are open.
     pub(super) fn look_at_plugins(&mut self) {
         if self.connection != Connection::Online {
             return;
         }
         let is_open = self.settings_open == Some(settings_page::Category::Plugins);
+        let action = self.only_item().map(|item| item.action.as_str());
+        let shown = action.and_then(|action| Some(action.split_once('/')?.0));
         let plugins = self.plugins.iter().filter(|plugin| {
-            is_open && plugin.kind == PluginKind::BuiltIn && !plugin.removed && !plugin.changed
+            (is_open || shown == Some(plugin.id.as_str()))
+                && plugin.kind == PluginKind::BuiltIn
+                && !plugin.removed
+                && !plugin.changed
         });
         let ids: Vec<String> = plugins.map(|plugin| plugin.id.clone()).collect();
         if self.looks_at != ids {

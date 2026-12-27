@@ -299,9 +299,7 @@ fn a_name_is_searched_for_once_and_nothing_is_chosen() {
     let (address, requests) = server(vec![]);
     let folder = folder();
     let mut stage = Stage::new(&address, folder.path(), "");
-    // An old search in the settings starts none.
-    stage.show("a", json!({"search": "Paris"}));
-    assert!(requests.recv_timeout(QUIET).is_err());
+    stage.show("a", json!({}));
     for name in ["B", "Be", "Berl", "Berlin"] {
         stage.set("a", json!({"search": name}));
     }
@@ -317,6 +315,65 @@ fn a_name_is_searched_for_once_and_nothing_is_chosen() {
     stage.reads("a", "Berlin");
     let request = requests.recv_timeout(WAIT).unwrap();
     assert!(request.path.contains("/v1/forecast?latitude=52.52"));
+}
+
+#[test]
+fn a_name_that_came_with_an_item_waits_until_somebody_looks() {
+    let (address, requests) = server(vec![]);
+    let folder = folder();
+    let mut stage = Stage::new(&address, folder.path(), "");
+    let look = |stage: &Stage, is_on| stage.send(ToProvider::LookedAt { is_on });
+    stage.show("a", json!({"search": "Berlin"}));
+    stage.show("chosen", json!({"search": "Rome", "place": "bad"}));
+    stage.show("typed", json!({"search": "48.86, 2.35"}));
+    stage.set(
+        "chosen",
+        json!({"search": "Rome", "place": "41.89 12.48 Rome"}),
+    );
+    // The weather for the chosen place, and no name.
+    let request = requests.recv_timeout(WAIT).unwrap();
+    assert!(request.path.starts_with("/v1/forecast"), "{}", request.path);
+    assert!(requests.recv_timeout(QUIET).is_err());
+
+    look(&stage, true);
+    stage.until("search", |message| match message {
+        FromProvider::Options(options) => options.is_searching.then_some(()),
+        _ => None,
+    });
+    let places = stage.offers("Berlin, New Jersey, United States");
+    assert!(places.iter().any(|(_, label)| label == "48.86, 2.35"));
+    stage.until("end", |message| match message {
+        FromProvider::Options(options) => (!options.is_searching).then_some(()),
+        _ => None,
+    });
+    let request = requests.recv_timeout(WAIT).unwrap();
+    assert_eq!(request.path, "/v1/search?name=Berlin&count=10&format=json");
+
+    // Not again when it moves, or when the settings are opened again.
+    stage.show("a", json!({"search": "Berlin"}));
+    look(&stage, false);
+    look(&stage, true);
+    assert!(requests.recv_timeout(QUIET).is_err());
+    // One that comes while somebody looks, and only that one.
+    stage.show("b", json!({"search": "Oslo"}));
+    let request = requests.recv_timeout(WAIT).unwrap();
+    assert!(request.path.contains("name=Oslo"), "{}", request.path);
+    assert!(requests.recv_timeout(QUIET).is_err());
+}
+
+#[test]
+fn a_search_that_failed_is_tried_when_the_settings_open_again() {
+    let (address, requests) = server(vec![500]);
+    let folder = folder();
+    let mut stage = Stage::new(&address, folder.path(), "");
+    stage.show("a", json!({"search": "Berlin"}));
+    let look = |stage: &Stage, is_on| stage.send(ToProvider::LookedAt { is_on });
+    look(&stage, true);
+    assert!(requests.recv_timeout(WAIT).is_ok());
+    assert!(requests.recv_timeout(QUIET).is_err());
+    look(&stage, false);
+    look(&stage, true);
+    stage.offers("Berlin, New Jersey, United States");
 }
 
 #[test]

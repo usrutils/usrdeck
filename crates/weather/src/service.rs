@@ -166,6 +166,32 @@ pub fn search(server: &Server, name: &str) -> Result<Found, Problem> {
     Ok(found(&answer))
 }
 
+/// The places with one of these names. Coordinates are places without a search.
+pub fn search_all(server: Result<Server, Problem>, names: &[String]) -> Result<Found, Problem> {
+    let mut all = Found::new();
+    let mut last = None;
+    for name in names {
+        let result = match Place::typed(name) {
+            Some(place) => Ok(vec![(place.clone(), place.name())]),
+            None => server.clone().and_then(|server| search(&server, name)),
+        };
+        match result {
+            Ok(found) => {
+                for one in found {
+                    if !all.contains(&one) {
+                        all.push(one);
+                    }
+                }
+            }
+            Err(problem) => last = Some(problem),
+        }
+    }
+    match last {
+        Some(problem) if all.is_empty() => Err(problem),
+        _ => Ok(all),
+    }
+}
+
 fn found(answer: &Value) -> Found {
     let mut all = Found::new();
     for one in answer["results"].as_array().into_iter().flatten() {

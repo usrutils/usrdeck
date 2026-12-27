@@ -27,6 +27,35 @@ const CUSTOM: &str = "web/custom";
 /// How long a plugin may take until it runs, and then until it has said how it is.
 const STARTING: Duration = Duration::from_secs(1);
 const ANSWERING: Duration = Duration::from_millis(200);
+/// How long a plugin may take to look something up for its settings.
+const SEARCHING: Duration = Duration::from_secs(15);
+
+/// Tells the plugin of this action that somebody looks at its settings, and waits until it has
+/// looked up what belongs into them. Only plugins that come with usrdeck do that.
+pub fn look_at_action(client: &mut Client, action: &str) -> Result<(), Problem> {
+    let own = |client: &mut Client| -> Result<Option<PluginInfo>, Problem> {
+        let all: Vec<PluginInfo> = client.get(Call::Plugins)?;
+        let id = action.split('/').next();
+        let mut all = all
+            .into_iter()
+            .filter(|info| info.kind == PluginKind::BuiltIn && !info.removed && !info.changed);
+        Ok(all.find(|info| Some(info.id.as_str()) == id))
+    };
+    let Some(info) = own(client)? else {
+        return Ok(());
+    };
+    let _: Value = client.get(Call::LookAtPlugins { ids: vec![info.id] })?;
+    let start = Instant::now();
+    while own(client)?.is_some_and(|info| !info.running) && start.elapsed() < STARTING {
+        sleep(ANSWERING / 10);
+    }
+    sleep(ANSWERING);
+    let is_searching = |info: PluginInfo| info.options.is_some_and(|own| own.is_searching);
+    while own(client)?.is_some_and(is_searching) && start.elapsed() < SEARCHING {
+        sleep(ANSWERING / 2);
+    }
+    Ok(())
+}
 
 pub fn plugin(cli: &Cli, client: &mut Client, command: &PluginCommand) -> Result<(), Problem> {
     let named = |client: &mut Client, name: &str| -> Result<PluginInfo, Problem> {

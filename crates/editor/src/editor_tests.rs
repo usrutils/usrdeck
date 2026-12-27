@@ -1977,6 +1977,29 @@ fn plugins_run_while_their_settings_are_open(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn plugins_hear_that_the_settings_of_their_item_are_open(cx: &mut TestAppContext) {
+    use usrdeck_core::ipc::PluginKind;
+    let mut test = open(cx);
+    test.tell(News::Plugins(vec![
+        plugin("builtin", PluginKind::BuiltIn),
+        plugin("weather", PluginKind::BuiltIn),
+    ]));
+    let looks = |test: &mut Test<'_>| {
+        let calls = test.calls().into_iter().filter_map(|call| match call {
+            Call::LookAtPlugins { ids } => Some(ids),
+            _ => None,
+        });
+        calls.collect::<Vec<_>>().pop()
+    };
+    test.click("key 5");
+    looks(&mut test);
+    test.click("key 0");
+    assert_eq!(looks(&mut test), Some(vec!["builtin".into()]));
+    test.click("key 5");
+    assert_eq!(looks(&mut test), Some(Vec::new()));
+}
+
+#[gpui::test]
 fn plugins_have_settings_and_can_be_removed(cx: &mut TestAppContext) {
     use usrdeck_core::ipc::PluginKind;
     let mut test = open(cx);

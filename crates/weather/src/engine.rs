@@ -41,6 +41,8 @@ pub const APIS: Apis = &[
 ];
 
 const NO_PLACE: &str = "Choose a place in the settings";
+/// So many names that came with items are searched for at once.
+const MOST_NAMES: usize = 5;
 /// A sleeping computer does not count the time, so nothing waits longer than this in one go.
 const LONGEST: i64 = 5 * 60;
 
@@ -132,7 +134,18 @@ pub struct Engine {
     options: Options,
 
     // The search.
-    search: Option<(Instant, String)>,
+    /// The names to search for, and when.
+    search: Option<(Instant, Vec<String>)>,
+    /// The names that are searched for now or were the last ones. Empty after an answer.
+    wanted: Vec<String>,
+    /// Their places come after those in `found`, and do not replace them.
+    is_more: bool,
+    /// The names that `found` belongs to.
+    listed: Vec<String>,
+    /// All names that need no search until somebody opens the settings again.
+    searched: Vec<String>,
+    /// Somebody has the settings of the plugin or of an item open.
+    is_looked_at: bool,
     searches: u64,
     found: Vec<(String, String)>,
     note: String,
@@ -226,6 +239,11 @@ impl Engine {
             new_server: None,
             options: Options::default(),
             search: None,
+            wanted: Vec::new(),
+            is_more: false,
+            listed: Vec::new(),
+            searched: Vec::new(),
+            is_looked_at: false,
             searches: 0,
             found: Vec::new(),
             note: String::new(),
@@ -283,9 +301,9 @@ impl Engine {
 
     fn wake(&mut self, now: Instant) {
         if self.search.as_ref().is_some_and(|(at, _)| now >= *at)
-            && let Some((_, name)) = self.search.take()
+            && let Some((_, names)) = self.search.take()
         {
-            self.start_search(name);
+            self.start_search(names);
         }
         if self.new_server.is_some_and(|at| now >= at) {
             self.take_server();
@@ -418,51 +436,99 @@ impl Engine {
         self.search = None;
         self.searches += 1;
         self.note.clear();
+        self.wanted.clear();
+        self.is_more = false;
         let name = name.trim();
+        self.searched.push(name.into());
         if let Some(place) = Place::typed(name) {
             // Nobody has to be asked for this.
+            self.listed = vec![name.into()];
             self.offer(vec![(place.clone(), place.name())]);
         } else if name.chars().count() >= 2 {
-            self.search = Some((now + self.pace.typing, name.into()));
-            self.note = "Searching".into();
+            self.search_soon(vec![name.into()], now);
         } else {
+            self.listed.clear();
             self.found.clear();
         }
     }
 
-    fn start_search(&mut self, name: String) {
-        let search = self.searches;
-        match Server::read(self.setting("search_server"), service::SEARCH) {
-            Err(problem) => self.finds(search, Err(problem)),
-            Ok(server) => {
-                let own = self.own.clone();
-                spawn("weather-search", move || {
-                    let result = service::search(&server, &name);
-                    let _ = own.send(Event::Own(Own::Found(search, result)));
-                });
-            }
+    fn search_soon(&mut self, names: Vec<String>, now: Instant) {
+        self.wanted.clone_from(&names);
+        self.search = Some((now + self.pace.typing, names));
+        self.note = "Searching".into();
+    }
+
+    /// Names that nobody typed here, but that came with an item: from `usrdeckctl`, an import or a
+    /// copy. They are only searched for while somebody looks, so showing an item sends nothing.
+    fn look_for_others(&mut self, now: Instant) {
+        if !self.is_looked_at {
+            return;
         }
+        let items = self.items.values().map(|item| {
+            let get = |key| text(&item.settings, key, "");
+            (get("place"), get("search"))
+        });
+        let own = (self.setting("place"), self.setting("search"));
+        let open = items.chain([own]).filter(|(place, search)| {
+            Place::read(place).is_none() && search.trim().chars().count() >= 2
+        });
+        let mut names: Vec<String> = open.map(|(_, search)| search.trim().into()).collect();
+        names.sort();
+        names.dedup();
+        names.retain(|name| !self.listed.contains(name));
+        names.truncate(MOST_NAMES);
+        if names.iter().all(|name| self.searched.contains(name)) {
+            return;
+        }
+        self.searches += 1;
+        self.is_more = true;
+        self.searched.extend(names.iter().cloned());
+        self.search_soon(names, now);
+    }
+
+    fn start_search(&mut self, names: Vec<String>) {
+        let search = self.searches;
+        let server = Server::read(self.setting("search_server"), service::SEARCH);
+        let own = self.own.clone();
+        spawn("weather-search", move || {
+            let result = service::search_all(server, &names);
+            let _ = own.send(Event::Own(Own::Found(search, result)));
+        });
     }
 
     fn finds(&mut self, search: u64, result: Result<Found, Problem>) {
         if search != self.searches {
             return;
         }
+        let names = std::mem::take(&mut self.wanted);
         match result {
-            Ok(found) => self.offer(found),
+            Ok(found) => {
+                if !self.is_more {
+                    self.listed.clear();
+                }
+                self.listed.extend(names);
+                self.offer(found);
+            }
             Err(problem) => self.note = problem.text().into(),
         }
     }
 
     fn offer(&mut self, found: Found) {
-        let count = found.len();
+        if !self.is_more {
+            self.found.clear();
+        }
+        for (place, name) in found {
+            let one = (place.setting(), name);
+            if !self.found.contains(&one) {
+                self.found.push(one);
+            }
+        }
+        let count = self.found.len();
         self.note = match count {
             0 => "No place has this name".into(),
             1 => "Found one place. Choose it here.".into(),
             count => format!("Found {count} places. Choose one here."),
         };
-        let found = found.into_iter();
-        self.found = found.map(|(place, name)| (place.setting(), name)).collect();
         self.labels.extend(self.found.iter().cloned());
     }
 
@@ -517,6 +583,7 @@ impl Engine {
                     (shown.view, shown.since) = (old.view, old.since);
                 }
                 self.items.insert(item.clone(), shown);
+                self.look_for_others(now);
                 self.out.forget(&item);
                 self.draw(&item);
             }
@@ -556,6 +623,14 @@ impl Engine {
                 self.listened = is_on;
                 self.told = None;
             }
+            ToProvider::LookedAt { is_on } => {
+                self.is_looked_at = is_on;
+                // The others failed, or the user has searched for something else since.
+                if self.wanted.is_empty() {
+                    self.searched.clone_from(&self.listed);
+                }
+                self.look_for_others(now);
+            }
             _ => {}
         }
     }
@@ -583,6 +658,7 @@ impl Engine {
                 self.look_for(&name, now);
             }
         }
+        self.look_for_others(now);
         self.draw_all();
     }
 
@@ -656,6 +732,7 @@ impl Engine {
         );
         Options {
             status: status.into(),
+            is_searching: !self.wanted.is_empty(),
             fields: vec![
                 fields::help(fields::note(search, &credit), "weather/#source"),
                 fields::note(place, about),
