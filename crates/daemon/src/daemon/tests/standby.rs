@@ -411,3 +411,46 @@ fn new_settings_count_at_once() {
     still.save(|settings| settings.standby.on = false);
     still.until(100, Still::is_awake);
 }
+
+/// `USRDECK_PREVIEW=folder cargo test -p usrdeckd -- --ignored standby`
+#[test]
+#[ignore = "writes pictures of the clock for somebody to look at"]
+fn pictures() {
+    let Some(folder) = std::env::var_os("USRDECK_PREVIEW").map(PathBuf::from) else {
+        return;
+    };
+    for model in ["plus", "mk2", "xl", "mini", "neo"] {
+        let mut still = resting(model, |_| {});
+        still.daemon.painter = Box::new(crate::parts::Pixels::new());
+        still.until(MINUTE + 100, Still::is_on);
+        for time in ["22:05", "22:06", "08:47"] {
+            let clock = format!("2026-12-27T{time}+01[Europe/Berlin]");
+            let clock = clock.parse().unwrap();
+            still.daemon.time_has_come(clock, Instant::now());
+            still.until(MINUTE + 100, |_| true);
+            std::thread::sleep(Duration::from_millis(50));
+            let deck = &still.decks[0];
+            let info = deck.deck_info();
+            let (side, gap) = (info.key_size, 16);
+            let (width, height) = info.strip.unwrap_or_default();
+            let keys = u32::from(info.columns) * (side + gap);
+            let wide = keys.max(width);
+            let rows = u32::from(info.rows) * (side + gap);
+            let gray = Rgba([70, 70, 85, 255]);
+            let mut sheet = RgbaImage::from_pixel(wide, rows + height, gray);
+            for key in 0..info.columns * info.rows {
+                let (row, column) = (key / info.columns, key % info.columns);
+                let place = |at: u8| i64::from(at) * i64::from(side + gap) + i64::from(gap / 2);
+                let left = i64::from((wide - keys) / 2);
+                if let Some(key) = deck.key(key) {
+                    imageops::replace(&mut sheet, &key, left + place(column), place(row));
+                }
+            }
+            if height > 0 {
+                imageops::replace(&mut sheet, &deck.strip(), 0, rows.into());
+            }
+            let name = format!("standby-{model}-{}.png", time.replace(':', ""));
+            sheet.save(folder.join(name)).unwrap();
+        }
+    }
+}
