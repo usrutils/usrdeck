@@ -84,7 +84,7 @@ fn part_after(passed: Duration) -> u8 {
     PULSE[(step % PULSE.len() as u128) as usize]
 }
 
-fn parse(color: &str) -> Option<[u8; 3]> {
+pub(super) fn parse(color: &str) -> Option<[u8; 3]> {
     let digits = color.strip_prefix('#').filter(|text| text.len() == 6)?;
     let number = u32::from_str_radix(digits, 16).ok()?;
     let [_, red, green, blue] = number.to_be_bytes();

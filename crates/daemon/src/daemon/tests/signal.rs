@@ -94,7 +94,7 @@ impl Still {
     }
 
     /// The clock shows this at `ms`.
-    fn announce(&mut self, time: &str, ms: u64) {
+    pub(super) fn announce(&mut self, time: &str, ms: u64) {
         let clock = format!("2026-05-04T{time}+02[Europe/Berlin]");
         let now = self.start + Duration::from_millis(ms);
         self.daemon.announce(&clock.parse().unwrap(), now);

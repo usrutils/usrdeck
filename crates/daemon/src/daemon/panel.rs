@@ -130,6 +130,12 @@ impl Daemon {
         Some(panel.item.clone())
     }
 
+    /// Also while they go away.
+    pub(super) fn has_panel_keys(&self) -> bool {
+        let panel = self.desk.panel.as_ref();
+        panel.is_some_and(|panel| panel.keys.is_some())
+    }
+
     pub(super) fn is_panel_open(&self) -> bool {
         self.open_panel().is_some()
     }

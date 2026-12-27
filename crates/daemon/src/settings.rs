@@ -52,6 +52,12 @@ pub fn check(settings: &Settings) -> Result<(), String> {
             "{color} is not a color such as #4a9c6d for the accent"
         ));
     }
+    let effect = settings.effect_color.as_ref();
+    if let Some(color) = effect.filter(|color| !is_color(color)) {
+        return Err(format!(
+            "{color} is not a color such as #4a9c6d for the effects"
+        ));
+    }
     let rate = settings.pictures_per_second;
     if !RATES.contains(&rate) {
         let rates = RATES.map(|rate| rate.to_string()).join(", ");
@@ -83,12 +89,8 @@ pub fn check(settings: &Settings) -> Result<(), String> {
 /// Keeps what is fine of a file that somebody changed by hand.
 fn repair(settings: &mut Settings) {
     let good = Settings::default();
-    if settings
-        .accent
-        .as_ref()
-        .is_some_and(|color| !is_color(color))
-    {
-        settings.accent = None;
+    for color in [&mut settings.accent, &mut settings.effect_color] {
+        color.take_if(|color| !is_color(color));
     }
     if !RATES.contains(&settings.pictures_per_second) {
         settings.pictures_per_second = good.pictures_per_second;
@@ -184,6 +186,11 @@ mod tests {
         ] {
             let settings = Settings {
                 accent: Some(text.into()),
+                ..Settings::default()
+            };
+            assert_eq!(check(&settings).is_ok(), is_good, "{text}");
+            let settings = Settings {
+                effect_color: Some(text.into()),
                 ..Settings::default()
             };
             assert_eq!(check(&settings).is_ok(), is_good, "{text}");

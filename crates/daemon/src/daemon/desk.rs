@@ -4,6 +4,7 @@
 //! One for each deck: what is open on it and what it shows. The daemon works on one at a time,
 //! `Daemon::desk`, and turns to another one when something is about that.
 
+use super::effects::Effects;
 use super::flash::Flash;
 use super::panel::Panel;
 use super::signal::Signal;
@@ -35,6 +36,7 @@ pub(super) struct Desk {
     pub(super) pressed: Option<(String, Instant)>,
     pub(super) flash: Flash,
     pub(super) signal: Option<Signal>,
+    pub(super) effects: Effects,
     pub(super) shown: BTreeMap<String, Shown>,
     /// The items that providers got to know on this deck, with the provider of each, until
     /// `ToProvider::Away`.
@@ -67,6 +69,7 @@ impl Desk {
             pressed: None,
             flash: Flash::default(),
             signal: None,
+            effects: Effects::default(),
             shown: BTreeMap::new(),
             known: BTreeMap::new(),
             pictures: HashMap::new(),

@@ -14,10 +14,12 @@ mod code;
 #[cfg(test)]
 mod code_tests;
 mod desk;
+mod effects;
 mod flash;
 mod input;
 mod mail;
 mod menu;
+mod overlay;
 mod pages;
 mod paint;
 mod panel;

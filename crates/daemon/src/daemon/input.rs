@@ -45,6 +45,7 @@ impl Daemon {
         if self.flash_input(input, connection) || self.panel_input(input, connection) {
             return;
         }
+        self.begin_effect(input, Instant::now());
         match input {
             Input::KeyDown { key } => {
                 if self.desk.keys.contains_key(&key) {

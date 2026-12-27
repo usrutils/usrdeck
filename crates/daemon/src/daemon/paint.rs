@@ -7,7 +7,6 @@ use image::{GrayImage, Luma};
 use usrdeck_render::Scene;
 
 use super::panel::Panel;
-use super::signal::Signal;
 use super::*;
 use crate::glide::Glide;
 use crate::slides::{Piece, lay_over};
@@ -39,7 +38,7 @@ impl Daemon {
         due.extend(self.desk.menu.as_ref().and_then(OpenMenu::due));
         due.extend(self.desk.panel.as_ref().and_then(Panel::due));
         due.extend(self.desk.flash.due());
-        due.extend(self.desk.signal.as_ref().and_then(Signal::due));
+        due.extend(self.due_for_overlay());
         due.extend(self.due_for_blocks());
         if self.can_paint() || self.is_moving(Instant::now()) {
             due.push(self.desk.next_paint);
@@ -69,7 +68,7 @@ impl Daemon {
 
     /// Something needs a new picture all the time.
     pub(super) fn is_moving(&self, now: Instant) -> bool {
-        self.desk.shows.is_moving() || self.is_cover_moving() || self.is_signal_moving(now)
+        self.desk.shows.is_moving() || self.is_cover_moving() || self.is_overlay_moving(now)
     }
 
     /// Something that comes up over the strip, or goes away.
@@ -121,7 +120,7 @@ impl Daemon {
         self.do_what_is_due_for_menu(now);
         self.do_what_is_due_for_panel(now);
         self.do_what_is_due_for_flash(now);
-        self.do_what_is_due_for_signal(now);
+        self.do_what_is_due_for_overlay(now);
         self.do_what_is_due_for_blocks(now);
         let is_moving = self.is_moving(now);
         if (is_moving || self.can_paint()) && self.desk.next_paint <= now {
@@ -177,9 +176,7 @@ impl Daemon {
         if self.is_cover_moving() {
             self.desk.is_strip_outdated = true;
         }
-        if self.is_signal_moving(now) {
-            self.redraw_below_signal();
-        }
+        self.redraw_below_overlay(now);
         let turns = self
             .desk
             .shows
@@ -249,7 +246,7 @@ impl Daemon {
         }
         self.desk.dirty_keys.clear();
         for (part, mut picture) in new {
-            self.lay_signal_over(part, &mut picture, now);
+            self.lay_overlay_over(part, &mut picture, now);
             self.publish(part, picture);
         }
     }

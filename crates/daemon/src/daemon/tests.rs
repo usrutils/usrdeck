@@ -5,6 +5,7 @@
 
 mod blocks;
 mod decks;
+mod effects;
 mod flash;
 mod links;
 mod panel;

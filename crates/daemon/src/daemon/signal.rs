@@ -226,13 +226,14 @@ impl Daemon {
     }
 
     pub(super) fn redraw_below_signal(&mut self) {
-        match self.desk.signal.as_ref().map(|signal| signal.part) {
-            Some(Part::Strip) => self.desk.is_strip_outdated = true,
-            Some(Part::Key(key)) => {
-                self.desk.dirty_keys.insert(key);
-            }
-            None => {}
+        if let Some(part) = self.desk.signal.as_ref().map(|signal| signal.part) {
+            self.redraw(part);
         }
+    }
+
+    pub(super) fn has_signal_on(&self, part: Part) -> bool {
+        let signal = self.desk.signal.as_ref();
+        signal.is_some_and(|signal| signal.part == part)
     }
 
     pub(super) fn do_what_is_due_for_signal(&mut self, now: Instant) {
@@ -245,8 +246,7 @@ impl Daemon {
     }
 
     pub(super) fn lay_signal_over(&mut self, part: Part, picture: &mut RgbaImage, now: Instant) {
-        let signal = self.desk.signal.as_ref();
-        if signal.is_none_or(|signal| signal.part != part) {
+        if !self.has_signal_on(part) {
             return;
         }
         let (accent, font) = self.accent_and_font(&Look::default());
