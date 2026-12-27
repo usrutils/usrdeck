@@ -639,3 +639,26 @@ fn many_shapes_in_groups_are_limited() {
     let image = draw(vec![crowd, marker], 10, 10);
     assert_eq!(ink(&image), Some((0, 0, 0, 0)));
 }
+
+#[test]
+fn an_svg_becomes_a_picture_without_a_border() {
+    let svg = r##"<svg viewBox="0 0 20 10"><rect width="20" height="10" fill="#ff8000" fill-opacity="0.5"/></svg>"##;
+    for (size, expected) in [
+        ((100, 100), (100, 50)),
+        ((5, 5), (5, 3)),
+        ((300, 40), (80, 40)),
+    ] {
+        let image = draw_svg(svg, size.0, size.1).unwrap();
+        assert_eq!(image.dimensions(), expected);
+        let last = image.get_pixel(expected.0 - 1, expected.1 - 1);
+        assert_eq!(last.0, [255, 128, 0, 128], "{size:?}");
+    }
+    // Nothing is cut off when one side becomes a pixel.
+    let line = r#"<svg viewBox="0 0 1000 1"><path d="M0 0h500v1H0z"/></svg>"#;
+    let image = draw_svg(line, 50, 50).unwrap();
+    assert_eq!(image.dimensions(), (50, 1));
+    assert_eq!(image.get_pixel(10, 0).0[3], 255);
+    assert_eq!(image.get_pixel(40, 0).0[3], 0);
+    assert!(draw_svg(svg, 0, 5).is_none());
+    assert!(draw_svg("<svg", 5, 5).is_none());
+}

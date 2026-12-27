@@ -219,6 +219,19 @@ fn resize(image: &DynamicImage, width: u32, height: u32) -> Picture {
     }
 }
 
+/// Back to plain RGBA.
+pub fn divide(mut pixels: Vec<u8>) -> Vec<u8> {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        let alpha = u32::from(pixel[3]);
+        if alpha > 0 && alpha < 255 {
+            for channel in &mut pixel[..3] {
+                *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+            }
+        }
+    }
+    pixels
+}
+
 /// From plain RGBA.
 pub fn multiply((width, height): (u32, u32), mut pixels: Vec<u8>) -> Picture {
     for pixel in pixels.as_chunks_mut::<4>().0 {

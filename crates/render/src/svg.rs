@@ -41,24 +41,43 @@ pub enum Fit {
 pub fn draw(text: &str, width: u32, height: u32, fit: Fit) -> Option<Picture> {
     let draw = || {
         let tree = parse(text)?;
-        let mut pixels = tiny_skia::Pixmap::new(width, height)?;
         let size = tree.size();
         let scale = (width as f32 / size.width(), height as f32 / size.height());
         let scale = match fit {
             Fit::Inside => scale.0.min(scale.1),
             Fit::Cover => scale.0.max(scale.1),
         };
-        let x = (width as f32 - size.width() * scale) / 2.;
-        let y = (height as f32 - size.height() * scale) / 2.;
-        let place = tiny_skia::Transform::from_scale(scale, scale).post_translate(x, y);
-        resvg::render(&tree, place, &mut pixels.as_mut());
-        Some(Picture {
-            width,
-            height,
-            pixels: pixels.take(),
-        })
+        render(&tree, (width, height), (scale, scale))
     };
     catch_unwind(AssertUnwindSafe(draw)).ok().flatten()
+}
+
+/// As large as it fits into the size, without a border.
+pub fn draw_whole(text: &str, width: u32, height: u32) -> Option<Picture> {
+    let draw = || {
+        let tree = parse(text)?;
+        let size = tree.size();
+        let scale = (width as f32 / size.width()).min(height as f32 / size.height());
+        let side = |side: f32, most: u32| ((side * scale).round() as u32).clamp(1, most);
+        let (width, height) = (side(size.width(), width), side(size.height(), height));
+        // A bit more or less than `scale`, to end exactly at the last pixel.
+        let scale = (width as f32 / size.width(), height as f32 / size.height());
+        render(&tree, (width, height), scale)
+    };
+    catch_unwind(AssertUnwindSafe(draw)).ok().flatten()
+}
+
+fn render(tree: &usvg::Tree, (width, height): (u32, u32), scale: (f32, f32)) -> Option<Picture> {
+    let mut pixels = tiny_skia::Pixmap::new(width, height)?;
+    let x = (width as f32 - tree.size().width() * scale.0) / 2.;
+    let y = (height as f32 - tree.size().height() * scale.1) / 2.;
+    let place = tiny_skia::Transform::from_scale(scale.0, scale.1).post_translate(x, y);
+    resvg::render(tree, place, &mut pixels.as_mut());
+    Some(Picture {
+        width,
+        height,
+        pixels: pixels.take(),
+    })
 }
 
 /// The drawing without scripts, styles, and links to other files.

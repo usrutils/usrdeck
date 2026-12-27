@@ -266,6 +266,18 @@ impl Renderer {
     }
 }
 
+/// Draws an SVG that nobody checked, as large as it fits into the size and without a border. The
+/// colors are not multiplied by alpha. None when it is broken or takes too much work.
+pub fn draw_svg(text: &str, width: u32, height: u32) -> Option<RgbaImage> {
+    let (width, height) = (width.min(MAX_SIDE), height.min(MAX_SIDE));
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let picture = svg::draw_whole(text, width, height)?;
+    let pixels = picture::divide(picture.pixels);
+    RgbaImage::from_raw(picture.width, picture.height, pixels)
+}
+
 /// How wide a text is in pixels, for titles that move only when they are too long.
 pub fn text_width(text: &str, size: f32, bold: bool, mono: bool) -> f32 {
     static WRITER: LazyLock<Mutex<Writer>> = LazyLock::new(|| Mutex::new(Writer::new()));
