@@ -12,6 +12,7 @@ use gpui::{
 use usrdeck_core::crash;
 use usrdeck_core::deck::DeckSettings;
 use usrdeck_core::ipc::{RATES, SLOW_RATES};
+use usrdeck_core::signal::{DigitAnimation, TimeSignal};
 use usrdeck_core::units::{Data, Distance, Rain, Temperature, Units, Wind};
 use usrdeck_core::version::version;
 
@@ -109,12 +110,12 @@ fn with_reset(control: impl IntoElement, back: Stateful<Div>, narrow: bool) -> D
 }
 
 /// The first of the options is the usual one.
-fn unit_row<T: Clone + std::marker::Copy + PartialEq + 'static, const N: usize>(
+fn choice_row<T: Clone + std::marker::Copy + PartialEq + 'static, const N: usize>(
     title: &'static str,
     note: &'static str,
     options: [(&'static str, T); N],
     current: T,
-    set: fn(&mut Units, T),
+    set: fn(&mut DaemonSettings, T),
     (narrow, theme): (bool, Theme),
     cx: &mut Context<Editor>,
 ) -> AnyElement {
@@ -123,7 +124,7 @@ fn unit_row<T: Clone + std::marker::Copy + PartialEq + 'static, const N: usize>(
         segment(name, value == current, theme)
             .debug_selector(|| format!("{title} {name}"))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.change_daemon(|settings| set(&mut settings.units, value), cx);
+                this.change_daemon(|settings| set(settings, value), cx);
             }))
     }));
     let back = reset_slot(
@@ -131,7 +132,7 @@ fn unit_row<T: Clone + std::marker::Copy + PartialEq + 'static, const N: usize>(
         (current != first).then(|| usual.into()),
         theme,
         cx.listener(move |this, _, _, cx| {
-            this.change_daemon(|settings| set(&mut settings.units, first), cx);
+            this.change_daemon(|settings| set(settings, first), cx);
         }),
     );
     wide_setting(
@@ -693,6 +694,7 @@ impl Editor {
                     .into_any_element(),
             );
             parts.push(self.picture_rates(daemon, narrow, theme, cx));
+            parts.push(self.time_signal(daemon, narrow, theme, cx));
             parts.push(self.fonts(daemon, theme, cx));
             parts.push(self.units(daemon, narrow, theme, cx));
         }
@@ -816,6 +818,55 @@ impl Editor {
         settings_panel(rows, theme).into_any_element()
     }
 
+    /// The time over the deck before an hour.
+    fn time_signal(
+        &self,
+        daemon: &DaemonSettings,
+        narrow: bool,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut rows = vec![choice_row(
+            "Announce the time",
+            "Large on the deck, from 7 seconds before to 2 seconds after",
+            [
+                ("Off", TimeSignal::Off),
+                ("Hour", TimeSignal::Hour),
+                ("Half hour", TimeSignal::HalfHour),
+                ("Quarter", TimeSignal::Quarter),
+            ],
+            daemon.time_signal,
+            |settings, value| settings.time_signal = value,
+            (narrow, theme),
+            cx,
+        )];
+        if daemon.time_signal != TimeSignal::Off {
+            rows.push(choice_row(
+                "Change of the digits",
+                "As on the clock",
+                [
+                    ("Flip", DigitAnimation::Flip),
+                    ("Roll up", DigitAnimation::RollUp),
+                    ("Roll down", DigitAnimation::RollDown),
+                    ("Fade", DigitAnimation::Fade),
+                    ("None", DigitAnimation::None),
+                ],
+                daemon.time_signal_animation,
+                |settings, value| settings.time_signal_animation = value,
+                (narrow, theme),
+                cx,
+            ));
+        }
+        let show = keyboard(button("Show it now", theme), theme)
+            .on_click(cx.listener(|this, _, _, _| this.link.send(Call::ShowTime)));
+        rows.push(
+            setting("Try it", "For five seconds, on all decks", theme)
+                .child(show)
+                .into_any_element(),
+        );
+        settings_panel(rows, theme).into_any_element()
+    }
+
     fn deck_id(&self) -> Option<String> {
         let deck = self.status.as_ref()?.deck.as_ref()?;
         Some(deck.id.clone())
@@ -902,7 +953,7 @@ impl Editor {
             _ => "In your region: mm",
         };
         let rows = vec![
-            unit_row(
+            choice_row(
                 "Temperature",
                 temperature,
                 [
@@ -911,11 +962,11 @@ impl Editor {
                     ("°F", Temperature::Fahrenheit),
                 ],
                 units.temperature,
-                |units, value| units.temperature = value,
+                |settings, value| settings.units.temperature = value,
                 (narrow, theme),
                 cx,
             ),
-            unit_row(
+            choice_row(
                 "Distance",
                 distance,
                 [
@@ -924,11 +975,11 @@ impl Editor {
                     ("miles", Distance::Miles),
                 ],
                 units.distance,
-                |units, value| units.distance = value,
+                |settings, value| settings.units.distance = value,
                 (narrow, theme),
                 cx,
             ),
-            unit_row(
+            choice_row(
                 "Wind",
                 wind,
                 [
@@ -939,11 +990,11 @@ impl Editor {
                     ("knots", Wind::Knots),
                 ],
                 units.wind,
-                |units, value| units.wind = value,
+                |settings, value| settings.units.wind = value,
                 (narrow, theme),
                 cx,
             ),
-            unit_row(
+            choice_row(
                 "Rain",
                 rain,
                 [
@@ -952,11 +1003,11 @@ impl Editor {
                     ("inches", Rain::Inch),
                 ],
                 units.rain,
-                |units, value| units.rain = value,
+                |settings, value| settings.units.rain = value,
                 (narrow, theme),
                 cx,
             ),
-            unit_row(
+            choice_row(
                 "Memory and data",
                 "GB counts in steps of 1000, GiB in steps of 1024",
                 [("GiB", Data::System), ("GB", Data::Gb)],
@@ -965,7 +1016,7 @@ impl Editor {
                     Data::Gib => Data::System,
                     data => data,
                 },
-                |units, value| units.data = value,
+                |settings, value| settings.units.data = value,
                 (narrow, theme),
                 cx,
             ),

@@ -1474,6 +1474,30 @@ fn settings_of_the_daemon_go_there_and_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_time_is_announced_and_shown_at_once(cx: &mut TestAppContext) {
+    use usrdeck_core::signal::{DigitAnimation, TimeSignal};
+    let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(1500.)));
+    test.tell(News::Settings(DaemonSettings::default()));
+    open_page(&mut test, "Deck");
+    (test.calls)();
+    assert!(!test.is_drawn("Change of the digits Fade"));
+    test.click("Announce the time Quarter");
+    test.click("Change of the digits Fade");
+    let expected = DaemonSettings {
+        time_signal: TimeSignal::Quarter,
+        time_signal_animation: DigitAnimation::Fade,
+        ..DaemonSettings::default()
+    };
+    assert_eq!(saved(&mut test).last(), Some(&expected));
+    test.click("button Show it now");
+    assert_eq!((test.calls)(), [Call::ShowTime]);
+    test.click("reset Change of the digits");
+    test.click("reset Announce the time");
+    assert_eq!(saved(&mut test).pop(), Some(DaemonSettings::default()));
+}
+
+#[gpui::test]
 fn fonts_of_all_decks_and_of_one(cx: &mut TestAppContext) {
     let mut test = open(cx);
     test.cx.simulate_resize(size(px(1180.), px(1500.)));
