@@ -10,8 +10,8 @@ use std::time::Duration;
 use futures_lite::{StreamExt, future};
 use zbus::message::{Flags, Type};
 use zbus::names::BusName;
-use zbus::zvariant::{ObjectPath, OwnedVariant, Variant};
-use zbus::{Connection, MatchRule, Message, MessageStream};
+use zbus::zvariant::{OwnedVariant, Variant};
+use zbus::{Connection, MatchRule, Message, MessageStream, ObjectPath};
 
 use super::state::{Repeat, Status};
 use crate::worker::spawn;

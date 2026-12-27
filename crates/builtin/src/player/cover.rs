@@ -96,6 +96,11 @@ pub fn load(address: &str) -> Option<PathBuf> {
 
 fn fetch(address: &str) -> Option<Vec<u8>> {
     static AGENT: LazyLock<Agent> = LazyLock::new(|| {
+        // The other one needs a C compiler and more than doubles the build. Covers are public.
+        #[expect(
+            deprecated,
+            reason = "no post-quantum keys, and there is no secret here"
+        )]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let tls = TlsConfig::builder()
             .unversioned_rustls_crypto_provider(provider)
