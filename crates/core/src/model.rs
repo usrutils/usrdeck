@@ -5,7 +5,8 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::de::Error;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 /// The format of the profile files. Goes up when old files need a conversion.
@@ -41,11 +42,24 @@ pub struct Page {
     pub id: String,
     pub name: String,
     /// By position, from the top left.
+    #[serde(deserialize_with = "by_number")]
     pub keys: BTreeMap<u8, Item>,
     /// Dials that have no widget on the strip.
+    #[serde(deserialize_with = "by_number")]
     pub dials: BTreeMap<u8, Item>,
     /// Widgets on the touch strip. They do not overlap.
     pub strip: Vec<Widget>,
+}
+
+/// JSON has only text as keys. Inside of the socket messages, serde does not turn it into numbers
+/// by itself.
+fn by_number<'de, D: Deserializer<'de>>(source: D) -> Result<BTreeMap<u8, Item>, D::Error> {
+    let items = BTreeMap::<String, Item>::deserialize(source)?;
+    let items = items.into_iter().map(|(number, item)| {
+        let number = number.parse().map_err(D::Error::custom)?;
+        Ok((number, item))
+    });
+    items.collect()
 }
 
 /// Something on the touch strip, at any place and in any width.

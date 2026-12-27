@@ -146,6 +146,24 @@ mod tests {
     }
 
     #[test]
+    fn profiles_with_keys_get_through() {
+        let text = r#"{"format":1,"id":"a","name":"A","pages":[{"id":"p","name":"P",
+            "keys":{"7":{"id":"k","action":"builtin/clock"}},
+            "dials":{"2":{"id":"d","action":"builtin/clock"}}}]}"#;
+        let profile: Profile = serde_json::from_str(text).unwrap();
+        assert!(profile.pages[0].keys.contains_key(&7));
+        let request = Request {
+            id: 1,
+            call: Call::SaveProfile(profile.clone()),
+        };
+        let text = serde_json::to_string(&request).unwrap();
+        assert_eq!(serde_json::from_str::<Request>(&text).unwrap(), request);
+        let message = Message::Event(Event::Profile(profile));
+        let text = serde_json::to_string(&message).unwrap();
+        assert_eq!(serde_json::from_str::<Message>(&text).unwrap(), message);
+    }
+
+    #[test]
     fn replies_and_events_are_told_apart() {
         let messages = [
             Message::Reply {
