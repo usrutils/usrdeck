@@ -37,7 +37,7 @@ usrdeck is made for the Stream Deck + and tested with it. Other Stream Deck mode
 
 - **Touch strip:** widgets of any width at any place, with their dials
 - **Actions:** clocks, timers, shortcuts, text, commands, volume, system monitor, pages and profiles
-- **Music and sound:** Spotify and other players, and the mixer [OpenXLR](https://github.com/emaspa/openxlr)
+- **Music and sound:** Spotify and other players, the mixer [OpenXLR](https://github.com/emaspa/openxlr), and mute and volumes in Discord
 - **Icons:** 17 families in one search, and your own SVG and PNG files
 - **Plugins:** programs in any language that read and write lines of JSON
 - **HTML widgets:** pages in HTML, CSS and JavaScript, on a key or the strip
@@ -78,7 +78,7 @@ Contributions need a sign-off (`git commit -s`) under the [Developer Certificate
 
 usrdeck is an independent project. It is not made, approved or supported by Elgato or Corsair.
 
-Elgato and Stream Deck are trademarks of their owners. The names are used here only to say what usrdeck works with. usrdeck contains no code, artwork or software from Elgato. Plugins come from their authors, under their own licenses.
+Elgato and Stream Deck are trademarks of their owners, and so are Spotify and Discord. The names are used here only to say what usrdeck works with. usrdeck contains no code, artwork or software from Elgato. Plugins come from their authors, under their own licenses.
 
 ## License
 

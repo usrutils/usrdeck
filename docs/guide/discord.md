@@ -1,0 +1,84 @@
+<!--
+SPDX-FileCopyrightText: 2026 Arne K.
+SPDX-License-Identifier: CC-BY-NC-4.0
+-->
+
+# Discord
+
+usrdeck can mute you in Discord, change volumes and show who is in your voice channel. It talks to the Discord app on your computer. Discord in a browser does not work.
+
+| Action | |
+|---|---|
+| Voice channel | A widget with the channel, the people in it and who speaks. Tap the icons at the right to mute or deafen yourself. A dial changes the call volume |
+| Mute | Turns your microphone in Discord off and on |
+| Deafen | Turns the sound of the call off and on |
+| Microphone volume | Turn for the volume in Discord, press to mute |
+| Call volume | Turn for the volume in Discord, up to 200 %, press to deafen |
+| Volume of a person | How loud you hear somebody in your channel. Nobody else hears the change |
+| Push to talk | Changes between push to talk and voice activity. Set the key for it in Discord |
+| Join a channel | Goes into a voice channel that you choose |
+| Leave the channel | Ends the call for you |
+
+The settings for names, progress and colors above 100 % are the same as for [other levels](levels.md#look). The hold menu of the widget is off at first. When you turn it on, it has buttons for mute and leave.
+
+## Make an application { #application }
+
+Discord lets a program control the voice settings only with an application that is registered there. Until Discord has approved an application, only its owner and up to 50 people whom the owner invited as testers can use it. usrdeck has no approved application, so you make one for yourself.
+
+1. Open the [Discord Developer Portal](https://discord.com/developers/applications) and sign in with the account that you use in the Discord app.
+2. Create a new application. The name is up to you. You see it when you sign in, so choose one that you recognize, such as "My deck".
+3. Open the page **OAuth2** of the application and switch on **Public Client**. Without it you would have to sign in again after some days.
+4. On the same page, add `http://127.0.0.1` as a redirect and save.
+5. Copy the **Application ID**. Leave the client secret alone: usrdeck never asks for it.
+6. In usrdeck, open the settings of the Discord plugin, enter the Application ID and press **Connect**.
+7. Discord opens a window that says what the application may do. Confirm it.
+
+!!! note "About the redirect"
+
+    Discord's documentation does not say if a sign-in inside of the app needs a redirect. usrdeck first tries without it, and names this address only if Discord asks for one. Nothing has to run at the address.
+
+The window in Discord opens only when you press **Connect**, never by itself.
+
+## Muted from the deck
+
+!!! warning "You can be heard again when usrdeck ends"
+
+    Discord puts your voice settings back to what they were as soon as the program that changed them disconnects. If you muted yourself from the deck and `usrdeckd` then stops, crashes or restarts after an update, **you are no longer muted**.
+
+    The same happens when you sign out or remove the plugin. If it matters, mute yourself in Discord too.
+
+usrdeck does what it can about this:
+
+- It stays connected when you change to a page without Discord.
+- It shows only what Discord reports, not what you pressed. If you mute yourself in Discord, the deck shows that too.
+- Without a connection, every item says "Not connected" instead of the last state.
+
+When usrdeck connects again, Discord can bring back the settings that usrdeck had made before. Look at the deck or at Discord before you speak.
+
+Discord also lets only one program change the voice settings at a time. After usrdeck has changed one, other programs that use the same way cannot change them until usrdeck disconnects. The other way around, usrdeck shows an error when another program was first.
+
+## Join a channel
+
+The list has the voice channels of your servers while Discord is connected. If you are in another channel, a press does nothing but show an error. Turn on **Leave the other channel** if a press should move you.
+
+## What is saved
+
+- Your sign-in is in `discord.json` in the [state folder](../reference/settings.md). Only your user can read the file. It is not in profiles, exports, logs, crash reports or the output of `usrdeckctl`.
+- Profiles have the number of the channel or person that you chose, not the name.
+- The names of the channels and people that you chose are in `discord-names.json` next to it, so items have a name while Discord is closed. usrdeck does not save or log any other names.
+
+usrdeck asks Discord for the permissions `rpc`, `rpc.voice.read` and `rpc.voice.write`. That covers the list of your servers and channels, and your voice settings. usrdeck does not read messages.
+
+**Sign out** deletes both files and ends the sign-in at Discord. If Discord cannot be reached at that moment, usrdeck says so. Then remove the application in the settings of Discord, under Authorized Apps.
+
+## When it does not work
+
+| usrdeck says | |
+|---|---|
+| Discord is not running | Start the Discord app. usrdeck finds the usual packages, Flatpak and Snap, and tries again by itself |
+| Discord does not know this Application ID | Compare the number with the one in the Developer Portal |
+| The sign-in was not confirmed in Discord | The window was closed, or your account is neither the owner nor a tester of the application |
+| Switch on Public Client for your application | See step 3 above, then press **Connect** |
+| Discord refused this. Maybe another app controls it | Close other programs that control Discord, such as another program for a deck |
+
+usrdeck is not made, approved or supported by Discord. Discord is a trademark of its owner. See [License and trademarks](../project/license.md#trademarks).

@@ -24,7 +24,7 @@ A plugin or widget comes from its author, under the license that its author chos
 
 usrdeck is an independent project. It is not made, approved or supported by Elgato or Corsair.
 
-Elgato, Stream Deck and Corsair are trademarks of their owners. This project uses the names only to say which devices, plugins and files usrdeck works with. The same goes for OpenDeck, OpenXLR, Spotify and the companies whose logos are in the icon pack Simple Icons.
+Elgato, Stream Deck and Corsair are trademarks of their owners. This project uses the names only to say which devices, plugins and files usrdeck works with. The same goes for OpenDeck, OpenXLR, Spotify, Discord and the companies whose logos are in the icon pack Simple Icons.
 
 usrdeck contains no code, artwork, icons or software from Elgato. It was written from public documentation, from what the device sends over USB, and from files that people have published.
 

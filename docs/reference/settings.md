@@ -20,8 +20,10 @@ Everything has a place in the window. The files are plain text, so you can also 
 | `~/.local/state/usrutils/usrdeck/logs/` | One log for each plugin |
 | `~/.local/state/usrutils/usrdeck/crashes/` | [Crash reports](crash-reports.md) |
 | `~/.local/state/usrutils/usrdeck/covers/` | The last covers |
+| `~/.local/state/usrutils/usrdeck/discord.json` | The sign-in of the [Discord plugin](../guide/discord.md#what-is-saved). Do not share it |
+| `~/.local/state/usrutils/usrdeck/discord-names.json` | Names of the channels and people that you chose for an item |
 
-The state folder also has small lists with names of apps, players and OpenXLR channels, for the choices in the settings. You can delete the state folder while the daemon is not running. Only the statistics are lost for good.
+The state folder also has small lists with names of apps, players and OpenXLR channels, for the choices in the settings. You can delete the state folder while the daemon is not running. Only the statistics are lost for good, and you have to sign in to Discord again. Sign out first if you delete it for good, so that the sign-in ends at Discord too.
 
 If you have set `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `XDG_STATE_HOME`, usrdeck uses those.
 
@@ -58,4 +60,4 @@ journalctl --user -u usrdeckd
 
 ## Privacy
 
-usrdeck has no account and no telemetry, and it does not look for updates. [Statistics](../guide/statistics.md) are off at first and stay on your computer. The daemon itself loads only one thing from the internet: [covers](../guide/spotify.md#covers), and only while a music action is on the deck. Plugins are programs of their own and can use the network. HTML widgets can only reach the servers that their `widget.toml` names.
+usrdeck has no account and no telemetry, and it does not look for updates. [Statistics](../guide/statistics.md) are off at first and stay on your computer. The daemon itself uses the internet for two things: [covers](../guide/spotify.md#covers), only while a music action is on the deck, and the sign-in to [Discord](../guide/discord.md), only after you have pressed Connect. Plugins are programs of their own and can use the network. HTML widgets can only reach the servers that their `widget.toml` names.

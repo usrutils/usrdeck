@@ -34,6 +34,7 @@ nav = [
     { "Equalizer" = "guide/equalizer.md" },
     { "Spotify" = "guide/spotify.md" },
     { "OpenXLR" = "guide/openxlr.md" },
+    { "Discord" = "guide/discord.md" },
     { "Statistics" = "guide/statistics.md" },
     { "Import and export" = "guide/import-and-export.md" },
   ] },
