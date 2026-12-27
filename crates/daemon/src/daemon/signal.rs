@@ -22,7 +22,7 @@ const SHORT_LEAD: Duration = Duration::from_secs(3);
 /// slept.
 const TOLERANCE: Duration = Duration::from_millis(200);
 /// How dark it gets behind the digits, and at the ends of the strip.
-const DARK: [f32; 2] = [0.94, 0.78];
+const DARK: [f32; 2] = [0.99, 0.78];
 
 /// What the daemon needs to know the time of day.
 #[derive(Default)]
@@ -273,7 +273,8 @@ impl Daemon {
         }
         if let Some((_, digits)) = &signal.digits {
             darken(picture, stage.level);
-            lay_part_over(picture, digits, stage.level);
+            // The digits come last and go first, so they never mix with other text.
+            lay_part_over(picture, digits, ((stage.level - 0.4) / 0.6).max(0.));
         }
     }
 }
