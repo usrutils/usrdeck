@@ -21,11 +21,15 @@ usrdeck is free software under the [European Union Public Licence 1.2](https://e
 
 A plugin or widget comes from its author, under the license that its author chose. usrdeck brings none of Elgato's plugins and has no store for them.
 
+## Data from others
+
+The [Weather](../guide/weather.md#source) plugin shows data from [Open-Meteo](https://open-meteo.com/) and names of places from [GeoNames](https://www.geonames.org/), both under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The free service of Open-Meteo is only for non-commercial use. usrdeck contains none of this data.
+
 ## Trademarks
 
 usrdeck is an independent project. It is not made, approved or supported by Elgato or Corsair.
 
-Elgato, Stream Deck and Corsair are trademarks of their owners. This project uses the names only to say which devices, plugins and files usrdeck works with. The same goes for OpenDeck, OpenXLR, Spotify, Discord and the companies whose logos are in the icon pack Simple Icons.
+Elgato, Stream Deck and Corsair are trademarks of their owners. This project uses the names only to say which devices, plugins and files usrdeck works with. The same goes for OpenDeck, OpenXLR, Spotify, Discord, Open-Meteo, GeoNames and the companies whose logos are in the icon pack Simple Icons.
 
 usrdeck contains no code, artwork, icons or software from Elgato. It was written from public documentation, from what the device sends over USB, and from files that people have published.
 

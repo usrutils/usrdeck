@@ -33,6 +33,7 @@ What you have allowed is in `~/.local/state/usrutils/usrdeck/grants.json`. Only 
 | `network:example.org` | Talking to this server. `*.example.org` and `localhost:8080` work too |
 | `plugin:lights` | Everything that the plugin with the id `lights` offers |
 | `plugin:discord` | Muting you in Discord and moving you between voice channels, and the names of the people in your call. Together with `network:…` a page could send those names away |
+| `plugin:weather` | The weather at your place, but not where it is. Together with `network:…` a page could send it away, and somebody could guess your region from it |
 | `profiles` | Reading and changing all profiles and settings |
 | `commands` | Running any program |
 

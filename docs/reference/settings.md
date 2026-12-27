@@ -39,6 +39,7 @@ Stop the daemon first with `usrdeckctl quit` if you want to delete something her
 | `web/*.json` | What widgets with a page keep for themselves | 1 | The widgets start from the beginning |
 | `discord.json` | The sign-in of the [Discord plugin](../guide/discord.md#what-is-saved). Do not share it | 1 | You have to sign in again. Sign out instead, so that the sign-in ends at Discord too |
 | `discord-names.json` | Names of the channels and people that you chose for an item | 1 | Safe |
+| `weather.json` | The last [weather](../guide/weather.md#source) of up to 20 places, with their coordinates. Only you can read it | 1 | Safe. It is asked for again |
 | `apps.json`, `players.json`, `openxlr-*.json` | Names of apps, players and OpenXLR channels, for the choices in the settings | 1 | Safe. The lists fill again |
 | `covers/` | The last covers | | Safe |
 | `logs/` | One log for each plugin | | Safe |
@@ -89,4 +90,4 @@ journalctl --user -u usrdeckd
 
 ## Privacy
 
-usrdeck has no account and no telemetry, and it does not look for updates. [Statistics](../guide/statistics.md) are off at first and stay on your computer. The daemon itself uses the internet for two things: [covers](../guide/spotify.md#covers), only while a music action is on the deck, and the sign-in to [Discord](../guide/discord.md), only after you have pressed Connect. Plugins are programs of their own and can use the network. HTML widgets can only reach the servers that their `widget.toml` names.
+usrdeck has no account and no telemetry, and it does not look for updates. [Statistics](../guide/statistics.md) are off at first and stay on your computer. The daemon itself uses the internet for three things: [covers](../guide/spotify.md#covers), only while a music action is on the deck, the sign-in to [Discord](../guide/discord.md), only after you have pressed Connect, and the [weather](../guide/weather.md#source), only after you have searched for a place or chosen one. Plugins are programs of their own and can use the network. HTML widgets can only reach the servers that their `widget.toml` names.

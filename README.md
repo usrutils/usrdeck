@@ -38,6 +38,7 @@ Your user needs the right to open the deck. The packages take care of that, and 
 - **Touch strip:** widgets of any width at any place, with their dials
 - **Actions:** clocks, timers, shortcuts, text, commands, volume, system monitor, pages and profiles
 - **Music and sound:** Spotify and other players, the mixer [OpenXLR](https://github.com/emaspa/openxlr), and mute and volumes in Discord
+- **Weather:** now, the next hours and the next days, from [Open-Meteo](https://open-meteo.com/)
 - **Icons:** 17 families in one search, and your own SVG and PNG files
 - **Plugins:** programs in any language that read and write lines of JSON
 - **HTML widgets:** pages in HTML, CSS and JavaScript, on a key or the strip

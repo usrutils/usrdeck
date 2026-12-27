@@ -204,6 +204,47 @@ declare namespace Usrdeck {
     on(event: "change", run: (state: DiscordState) => void): () => void;
   }
 
+  /** In °C, mm and km/h. `code` is a WMO weather code. */
+  interface WeatherNow {
+    /** Seconds since 1970. */
+    updated: number;
+    temperature: number;
+    feels_like: number | null;
+    high: number | null;
+    low: number | null;
+    /** Of today, in percent. */
+    rain_chance: number | null;
+    rain: number | null;
+    wind: number | null;
+    code: number;
+    is_day: boolean;
+  }
+  interface WeatherHour {
+    /** Seconds since 1970. */
+    time: number;
+    temperature: number;
+    rain_chance: number | null;
+    rain: number | null;
+    code: number;
+    is_day: boolean;
+  }
+  interface WeatherDay {
+    /** 0 is today at the place. */
+    in_days: number;
+    high: number;
+    low: number;
+    rain_chance: number | null;
+    rain: number | null;
+    code: number;
+  }
+  /** Needs `plugin:weather`. Name Open-Meteo.com where you show the data. */
+  interface Weather {
+    now(): Promise<WeatherNow>;
+    hours(): Promise<WeatherHour[]>;
+    days(): Promise<WeatherDay[]>;
+    on(event: "change", run: (now: WeatherNow) => void): () => void;
+  }
+
   interface Api {
     readonly place: "key" | "dial" | "strip";
     /** Pixels of the deck. */
@@ -284,6 +325,7 @@ declare namespace Usrdeck {
       readonly spotify: Spotify;
       readonly openxlr: OpenXLR;
       readonly discord: Discord;
+      readonly weather: Weather;
     } & Record<string, Plugin>;
   }
 }
