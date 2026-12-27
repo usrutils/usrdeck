@@ -29,7 +29,7 @@ Discord lets a program control the voice settings only with an application that 
 2. Create a new application. The name is up to you. You see it when you sign in, so choose one that you recognize, such as "My deck".
 3. Open the page **OAuth2** of the application and switch on **Public Client**. Without it you would have to sign in again after some days.
 4. On the same page, add `http://127.0.0.1` as a redirect and save.
-5. Copy the **Application ID**. Leave the client secret alone: usrdeck never asks for it.
+5. Go back to the page **General Information** and copy the **Application ID** there. Leave the client secret alone: usrdeck never asks for it.
 6. In usrdeck, open the settings of the Discord plugin, enter the Application ID and press **Connect**.
 7. Discord opens a window that says what the application may do. Confirm it.
 
