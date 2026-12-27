@@ -765,6 +765,17 @@ fn pictures_stay_with_their_item(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_panel_borrows_empty_keys_too(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.tell(News::Panel(Some("a".into())));
+    let arrow = RgbaImage::from_pixel(120, 120, image::Rgba([9, 0, 0, 255]));
+    test.tell(News::Picture(Part::Key(7), arrow));
+    assert!(test.is_drawn("picture on key 7"));
+    test.tell(News::Panel(None));
+    assert!(!test.is_drawn("picture on key 7"));
+}
+
+#[gpui::test]
 fn the_window_can_be_narrow(cx: &mut TestAppContext) {
     let test = open(cx);
     test.cx.simulate_resize(size(px(760.), px(560.)));

@@ -223,8 +223,9 @@ impl Editor {
         let Some(item) = item else {
             let page = self.document.page();
             let controlled = self.controlled(&spot);
-            // Of a slide, or of a widget that it controls.
-            let has_picture = controlled.is_some() || self.is_on_picture(key);
+            // Of a slide, of a widget that it controls, or of a widget that borrows the keys.
+            let has_picture =
+                controlled.is_some() || self.panel.is_some() || self.is_on_picture(key);
             let picture = page.filter(|_| has_picture);
             let picture = picture.and_then(|page| self.pictures.get(&empty_key(page, key)));
             let note = self.control_note(&spot);
@@ -238,6 +239,7 @@ impl Editor {
             let tile = tile.when_some(note, |tile, note| tile.tooltip(tip(note)));
             return tile.children(picture.map(|picture| {
                 img(Arc::clone(&picture.image))
+                    .debug_selector(|| format!("picture on key {key}"))
                     .size(size - px(2.))
                     .flex_none()
                     .rounded(px(9.))
