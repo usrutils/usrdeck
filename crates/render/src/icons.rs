@@ -17,6 +17,10 @@ use crate::canvas::Picture;
 use crate::picture;
 use crate::svg::{self, Fit};
 
+/// The start of `image:…`, the names of the user's pictures.
+const PICTURES: &str = "image";
+/// Tells more about a pack in its folder.
+const ABOUT: &str = "pack.json";
 /// Icons in one pack of the user.
 const MAX_OWN: usize = 20_000;
 const MAX_PNG_SIDE: u32 = 2048;
@@ -154,7 +158,8 @@ impl Packs {
             let Some(id) = folder.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };
-            if id.contains(':') || id.starts_with('.') || infos.iter().any(|pack| pack.id == id) {
+            let is_taken = id == PICTURES || infos.iter().any(|pack| pack.id == id);
+            if id.contains(':') || id.starts_with('.') || is_taken {
                 continue;
             }
             let icons: BTreeMap<String, PathBuf> = entries(&folder)
@@ -168,14 +173,16 @@ impl Packs {
             if icons.is_empty() {
                 continue;
             }
+            let about = About::read(&folder.join(ABOUT));
+            let or_id = |text: String| if text.is_empty() { id.into() } else { text };
             infos.push(PackInfo {
                 id: id.into(),
-                family: id.into(),
-                name: id.into(),
-                style: String::new(),
-                author: String::new(),
-                license: String::new(),
-                url: String::new(),
+                family: or_id(about.family),
+                name: or_id(about.name),
+                style: about.style,
+                author: about.author,
+                license: about.license,
+                url: about.url,
                 count: icons.len(),
                 folder: Some(folder.clone()),
                 ending: String::new(),
@@ -186,6 +193,25 @@ impl Packs {
             infos: infos.leak(),
             own,
         }
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct About {
+    family: String,
+    name: String,
+    style: String,
+    author: String,
+    license: String,
+    url: String,
+}
+
+impl About {
+    /// Empty when there is none or it is broken.
+    fn read(path: &Path) -> Self {
+        let bytes = picture::from_file(path).unwrap_or_default();
+        serde_json::from_slice(&bytes).unwrap_or_default()
     }
 }
 
@@ -443,17 +469,33 @@ mod tests {
     #[test]
     fn packs_of_the_user() {
         let folder = std::env::temp_dir().join(format!("usrdeck-icons-{}", std::process::id()));
-        for pack in ["mine", "ph", "empty"] {
+        for pack in ["mine", "ph", "empty", "image", "told", "broken"] {
             fs::create_dir_all(folder.join(pack)).unwrap();
         }
         fs::write(folder.join("ph/play.svg"), "<svg/>").unwrap();
         fs::write(folder.join("mine/one.svg"), "<svg/>").unwrap();
         fs::write(folder.join("mine/two.PNG"), "").unwrap();
         fs::write(folder.join("mine/notes.txt"), "").unwrap();
+        for pack in ["image", "told", "broken"] {
+            fs::write(folder.join(pack).join("one.svg"), "<svg/>").unwrap();
+        }
+        let about = r#"{"family":"set","name":"Set","style":"Bold","license":"MIT","more":1}"#;
+        fs::write(folder.join("told/pack.json"), about).unwrap();
+        fs::write(folder.join("broken/pack.json"), r#"{"name":5}"#).unwrap();
         let packs = Packs::read(&folder);
         fs::remove_dir_all(&folder).unwrap();
-        assert_eq!(packs.infos.len(), BUNDLED.len() + 1);
-        assert_eq!(packs.infos.last().unwrap().id, "mine");
+        let [broken, mine, told] = &packs.infos[BUNDLED.len()..] else {
+            panic!("not three packs");
+        };
+        assert_eq!(
+            (broken.id.as_str(), broken.name.as_str()),
+            ("broken", "broken")
+        );
+        assert_eq!((mine.id.as_str(), mine.family.as_str()), ("mine", "mine"));
+        assert_eq!((told.id.as_str(), told.family.as_str()), ("told", "set"));
+        assert_eq!((told.name.as_str(), told.style.as_str()), ("Set", "Bold"));
+        assert_eq!((told.license.as_str(), told.author.as_str()), ("MIT", ""));
+        assert_eq!(told.count, 1);
         let names: Vec<&String> = packs.own["mine"].keys().collect();
         assert_eq!(names, ["one", "two"]);
     }

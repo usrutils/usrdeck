@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! Pictures from files and `data:` addresses, in the size in which they are drawn.
+//! Pictures from files, `data:` addresses and the collection of the user, in the size in which they are drawn.
 
 use std::borrow::Cow;
 use std::fs::{self, File};
@@ -52,6 +52,8 @@ impl Pictures {
     }
 
     pub fn get(&mut self, source: &str, width: u32, height: u32) -> Option<Arc<Picture>> {
+        let own = usrdeck_core::paths::picture(source);
+        let source = own.as_ref().map_or(Some(source), |path| path.to_str())?;
         let is_data = source.starts_with("data:");
         let changed = if is_data {
             None

@@ -103,7 +103,7 @@ fn icon_shape(icon: &str, area: Area, color: &str) -> Shape {
 }
 
 fn is_picture(icon: &str) -> bool {
-    icon.starts_with('/') || icon.starts_with("data:")
+    icon.starts_with('/') || icon.starts_with("data:") || icon.starts_with("image:")
 }
 
 fn text_shape(text: &str, area: Area, size: f32, color: &str, align: Align) -> Shape {
@@ -694,6 +694,16 @@ mod tests {
         assert!(matches!(&new.shapes[2], Shape::Icon { name, .. } if name == "ph:heart"));
         let new = apply_look(drawing(vec![]), &look("Songs", "ph:heart"), 200, 100);
         assert_eq!(new.shapes.len(), 2);
+    }
+
+    #[test]
+    fn a_picture_of_the_user_can_be_the_icon() {
+        let name = "image:0123456789abcdef0123456789abcdef";
+        let new = apply_look(drawing(vec![icon(20.)]), &look("", name), 120, 120);
+        let [Shape::Image { source, area, .. }] = &new.shapes[..] else {
+            panic!("no picture");
+        };
+        assert_eq!((source.as_str(), area.width), (name, 120.));
     }
 
     #[test]
