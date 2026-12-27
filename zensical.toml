@@ -28,6 +28,7 @@ nav = [
   { "Your deck" = [
     { "Pages and profiles" = "guide/pages-and-profiles.md" },
     { "Touch strip and dials" = "guide/touch-strip.md" },
+    { "Decks" = "guide/decks.md" },
     { "Slideshows" = "guide/slideshows.md" },
     { "Clock" = "guide/clock.md" },
     { "Volume and system monitor" = "guide/levels.md" },
@@ -43,6 +44,7 @@ nav = [
     { "Native plugins" = "customize/plugins.md" },
     { "Elgato-format plugins" = "customize/elgato-plugins.md" },
     { "HTML widgets" = "customize/html-widgets.md" },
+    { "Calls and permissions" = "customize/permissions.md" },
   ] },
   { "Reference" = [
     { "usrdeckctl" = "reference/usrdeckctl.md" },

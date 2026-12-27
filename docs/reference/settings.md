@@ -15,7 +15,8 @@ Everything has a place in the window. The files are plain text, so you can also 
 | `~/.local/share/usrutils/usrdeck/plugins/` | Plugins and HTML widgets |
 | `~/.local/share/usrutils/usrdeck/icons/` | Your [icon packs](../customize/icon-packs.md) |
 | `~/.local/share/usrutils/usrdeck/pictures/` | Copies of [your own pictures](../customize/icon-packs.md#use-a-single-picture). `index.sqlite` is a list of them. usrdeck makes it again if it is missing |
-| `~/.local/state/usrutils/usrdeck/daemon.json` | The open profile and pages, and the brightness |
+| `~/.local/state/usrutils/usrdeck/daemon.json` | The open profile and pages, and the brightness, of each deck |
+| `~/.local/state/usrutils/usrdeck/grants.json` | What you have [allowed code of others](../customize/permissions.md) to do. Only you can read it |
 | `~/.local/state/usrutils/usrdeck/stats/` | [Statistics](../guide/statistics.md), if you turned them on |
 | `~/.local/state/usrutils/usrdeck/logs/` | One log for each plugin |
 | `~/.local/state/usrutils/usrdeck/crashes/` | [Crash reports](crash-reports.md) |
@@ -23,7 +24,7 @@ Everything has a place in the window. The files are plain text, so you can also 
 | `~/.local/state/usrutils/usrdeck/discord.json` | The sign-in of the [Discord plugin](../guide/discord.md#what-is-saved). Do not share it |
 | `~/.local/state/usrutils/usrdeck/discord-names.json` | Names of the channels and people that you chose for an item |
 
-The state folder also has small lists with names of apps, players and OpenXLR channels, for the choices in the settings. You can delete the state folder while the daemon is not running. Only the statistics are lost for good, and you have to sign in to Discord again. Sign out first if you delete it for good, so that the sign-in ends at Discord too.
+The state folder also has small lists with names of apps, players and OpenXLR channels, for the choices in the settings. You can delete the state folder while the daemon is not running. Then you are asked again before code of others runs. Only the statistics are lost for good, and you have to sign in to Discord again. Sign out first if you delete it for good, so that the sign-in ends at Discord too.
 
 If you have set `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `XDG_STATE_HOME`, usrdeck uses those.
 
@@ -54,7 +55,7 @@ journalctl --user -u usrdeckd
 | Option | |
 |---|---|
 | `--check-deck` | Shows a test picture for 20 seconds and prints what you press. Stop the running daemon first |
-| `--simulate` | Uses a deck in memory instead of a real one |
+| `--simulate[=MODELS]` | Uses decks in memory instead of real ones, such as `--simulate=plus,xl` |
 
 `USRDECK_HOME` puts all files and the socket into one folder. That is handy for trying something without touching your own profiles.
 
