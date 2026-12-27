@@ -3,10 +3,13 @@
 
 //! The socket of the daemon: JSON, one message per line. The editor and `usrdeckctl` use it.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::action::ActionInfo;
+use crate::deck::{DeckSettings, DeckStatus};
 use crate::model::{DeckInfo, Profile};
 use crate::provider::Command;
 use crate::units::Units;
@@ -24,6 +27,19 @@ pub struct Request {
 #[serde(tag = "call", content = "with", rename_all = "kebab-case")]
 pub enum Call {
     Status,
+    /// All decks that are plugged in, the first one first.
+    Decks,
+    /// From now on, all calls and events of this connection are about this deck. None: about the
+    /// first one, as in the beginning. A connection that has subscribed gets its `Status` and
+    /// pictures after the reply. While the deck is unplugged, the first one takes its place.
+    UseDeck {
+        #[serde(default)]
+        deck: Option<String>,
+    },
+    /// Everything about the deck, for people who want to know.
+    DeckDetails,
+    /// The families of the fonts that are installed, sorted by name.
+    Fonts,
     Profiles,
     Actions,
     Plugins,
@@ -79,8 +95,8 @@ pub enum Message {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Outcome {
-    /// `Status`, `Vec<Profile>`, `Vec<ActionInfo>`, `Vec<PluginInfo>`, `Settings`,
-    /// `Statistics` or null.
+    /// `Status`, `Vec<DeckStatus>`, `DeckDetails` or null when there is no deck, `Vec<String>`,
+    /// `Vec<Profile>`, `Vec<ActionInfo>`, `Vec<PluginInfo>`, `Settings`, `Statistics` or null.
     Ok(Value),
     Error(String),
 }
@@ -108,7 +124,23 @@ pub struct Settings {
     /// `#rrggbb`, for items without a `Look::accent`. None: the green of `core::draw`.
     pub accent: Option<String>,
     pub units: Units,
+    /// The family of the font. None: the one that comes with usrdeck.
+    pub font: Option<String>,
+    /// The most pictures of a key or the strip in a second, one of `RATES`.
+    pub pictures_per_second: u8,
+    /// Only `SLOW_RATE` pictures while the processor is busier than `busy_limit`.
+    pub slow_when_busy: bool,
+    /// In percent, from 20 to 100.
+    pub busy_limit: u8,
+    /// By serial number, only of decks that have settings of their own.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub decks: BTreeMap<String, DeckSettings>,
 }
+
+/// What to offer for `Settings::pictures_per_second`.
+pub const RATES: [u8; 5] = [10, 15, 20, 30, 60];
+/// While the computer is busy.
+pub const SLOW_RATE: u8 = 5;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -117,6 +149,11 @@ impl Default for Settings {
             statistics: false,
             accent: None,
             units: Units::default(),
+            font: None,
+            pictures_per_second: 30,
+            slow_when_busy: false,
+            busy_limit: 80,
+            decks: BTreeMap::new(),
         }
     }
 }
@@ -153,6 +190,8 @@ pub enum Part {
 #[serde(tag = "event", content = "with", rename_all = "kebab-case")]
 pub enum Event {
     Status(Status),
+    /// A deck was plugged in or unplugged, or shows another page. Also comes after `Subscribe`.
+    Decks(Vec<DeckStatus>),
     /// A profile was saved, also by an action or another program.
     Profile(Profile),
     ProfileDeleted {
@@ -182,6 +221,17 @@ pub enum Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn older_settings_get_the_new_defaults() {
+        let settings: Settings = serde_json::from_str(r#"{"tray":false}"#).unwrap();
+        let expected = Settings {
+            tray: false,
+            ..Settings::default()
+        };
+        assert_eq!(settings, expected);
+        assert!(RATES.contains(&settings.pictures_per_second));
+    }
 
     #[test]
     fn requests_are_easy_to_write_by_hand() {
