@@ -25,7 +25,8 @@ pub(super) struct Shows {
 #[derive(Default)]
 struct Open {
     index: usize,
-    every: Option<u32>,
+    /// How many seconds the slide stays.
+    time: Option<u32>,
     /// None: it does not change by itself, nobody can see it, or a panel is open.
     next: Option<Instant>,
 }
@@ -112,7 +113,7 @@ impl Daemon {
             Step::To(_) => return,
         };
         // The time starts again, also when somebody chooses the slide that is there.
-        let next = self.next_slide_at(&show);
+        let next = self.next_slide_at(&show, new);
         let is_new = new != old;
         let deck = self.layout_deck();
         if is_new
@@ -120,13 +121,14 @@ impl Daemon {
             && let Some(area) = Area::of(&show, &deck)
         {
             let from = self.canvas_now(id, &area, &deck);
-            match Turn::new(&show, area, from, is_back) {
+            match Turn::new(&show, new, area, from, is_back) {
                 Some(turn) => self.desk.shows.turns.insert(id.to_owned(), turn),
                 None => self.desk.shows.turns.remove(id),
             };
         }
         let open = self.desk.shows.open.entry(id.to_owned()).or_default();
         (open.index, open.next) = (new, next);
+        open.time = show.time_of(new);
         if is_new {
             self.tell_here(&Told::Slide {
                 show: id.to_owned(),
@@ -135,13 +137,13 @@ impl Daemon {
         }
     }
 
-    fn next_slide_at(&self, show: &Show) -> Option<Instant> {
-        let every = show.every.filter(|_| show.slides.len() > 1)?;
+    fn next_slide_at(&self, show: &Show, index: usize) -> Option<Instant> {
+        let time = show.time_of(index).filter(|_| show.slides.len() > 1)?;
         self.desk.deck.as_ref()?;
         if self.is_panel_open() {
             return None;
         }
-        Some(Instant::now() + Duration::from_secs(every.max(1).into()))
+        Some(Instant::now() + Duration::from_secs(time.into()))
     }
 
     /// The spaces as they look at this moment.
@@ -191,14 +193,21 @@ impl Daemon {
                 open.next = None;
             }
         }
+        let last = |show: &Show| show.slides.len().saturating_sub(1);
         let shows: Vec<_> = self.desk.base.shows.iter().collect();
-        let nexts: Vec<_> = shows.iter().map(|show| self.next_slide_at(show)).collect();
-        for (show, next) in shows.into_iter().zip(nexts) {
+        let nexts: Vec<_> = shows
+            .iter()
+            .map(|show| {
+                let index = self.desk.shows.index(&show.id).min(last(show));
+                (index, self.next_slide_at(show, index))
+            })
+            .collect();
+        for (show, (index, next)) in shows.into_iter().zip(nexts) {
             let open = self.desk.shows.open.entry(show.id.clone()).or_default();
-            open.index = open.index.min(show.slides.len().saturating_sub(1));
-            if open.every != show.every || open.next.is_some() != next.is_some() {
-                open.every = show.every;
-                open.next = next;
+            open.index = index;
+            let time = show.time_of(index);
+            if open.time != time || open.next.is_some() != next.is_some() {
+                (open.time, open.next) = (time, next);
             }
         }
 

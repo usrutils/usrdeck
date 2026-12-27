@@ -147,12 +147,18 @@ pub struct Turn {
 
 impl Turn {
     /// None: the new slide is there at once.
-    pub fn new(show: &Show, area: Area, from: RgbaImage, is_back: bool) -> Option<Self> {
+    pub fn new(
+        show: &Show,
+        index: usize,
+        area: Area,
+        from: RgbaImage,
+        is_back: bool,
+    ) -> Option<Self> {
         let mut change = show.change;
         change.ms = change.ms.min(LONGEST);
         // It must be over long before the next one.
-        if let Some(every) = show.every {
-            change.ms = change.ms.min(every.max(1).saturating_mul(500));
+        if let Some(time) = show.time_of(index) {
+            change.ms = change.ms.min(time.saturating_mul(500));
         }
         if change.kind == ChangeKind::None || change.ms == 0 {
             return None;
@@ -340,7 +346,7 @@ mod tests {
         let show = show(&[0, 1], None, kind);
         let area = Area::of(&show, &Simulated::info()).unwrap();
         let picture = |color| RgbaImage::from_pixel(area.width, area.height, color);
-        let turn = Turn::new(&show, area.clone(), picture(OLD), is_back).unwrap();
+        let turn = Turn::new(&show, 0, area.clone(), picture(OLD), is_back).unwrap();
         let to = picture(NEW);
         assert_eq!(turn.at(&to, 1.), to, "{kind:?} does not arrive");
         // Eased, this is seven eighths of the way.
@@ -380,7 +386,7 @@ mod tests {
                 },
                 ..Show::default()
             };
-            Turn::new(&show, area(), RgbaImage::new(1, 1), false).map(|turn| turn.change.ms)
+            Turn::new(&show, 0, area(), RgbaImage::new(1, 1), false).map(|turn| turn.change.ms)
         };
         assert_eq!(length(None, 9000), Some(2000));
         assert_eq!(length(Some(1), 9000), Some(500));

@@ -5,6 +5,7 @@
 
 mod decks;
 mod panel;
+mod times;
 
 use std::fs;
 use std::sync::mpsc::{Sender, channel, sync_channel};
