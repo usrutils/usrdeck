@@ -12,3 +12,10 @@ publish.workspace = true
 
 [dependencies]
 usrdeck-core.workspace = true
+base64.workspace = true
+cosmic-text = "0.19.0"
+image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+resvg = { version = "0.49.0", default-features = false, features = ["memmap-fonts", "raster-images", "system-fonts", "text"] }
+serde.workspace = true
+serde_json.workspace = true
+zstd = { version = "0.14.6", default-features = false }
