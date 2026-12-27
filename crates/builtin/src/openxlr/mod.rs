@@ -359,7 +359,7 @@ impl Engine {
                 self.act(&item, Press::Up, now);
             }
             ToProvider::DialTurn { item, steps, .. } => self.act(&item, Press::Turn(steps), now),
-            ToProvider::Swipe { .. } | ToProvider::Page { .. } | ToProvider::Units(_) => {}
+            _ => {}
         }
     }
 

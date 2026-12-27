@@ -387,10 +387,7 @@ impl Engine {
                     self.order(&item, Order::Previous, now);
                 }
             }
-            ToProvider::KeyUp { .. }
-            | ToProvider::DialUp { .. }
-            | ToProvider::Page { .. }
-            | ToProvider::Units(_) => {}
+            _ => {}
         }
     }
 

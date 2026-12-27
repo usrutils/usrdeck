@@ -22,6 +22,7 @@ The clock fits on a key and on the touch strip.
 | Time zone | Automatic is the time zone of your computer. The other zones have the name of a city |
 | Time format, Date format | Your own way to write them, see [below](#formats) |
 | Color | Of the parts that stand out. Empty means the accent color |
+| Animation | How a digit becomes the next one: Flip, Roll up, Roll down, Fade or None. See [below](#animation) |
 | First day of the week | Under Advanced. At first it is the one of your system |
 
 For several cities, put several clocks next to each other and give each its time zone.
@@ -79,6 +80,18 @@ For several cities, put several clocks next to each other and give each its time
 Names of days and months are in English. The clock wakes up every second only if a format shows seconds. If a code is wrong, the clock shows which format to correct.
 
 The calendar page itself always shows month, day and weekday, and hands have no format. Your formats are for the text next to them. The style Large digits has no date.
+
+## Animation { #animation }
+
+With **Flip** the upper half of a digit falls over the line in its middle, like on a split-flap board. **Roll up** and **Roll down** push the old digit out, and **Fade** lets it go before the new one comes. Only the digits that change move, and the date does the same at midnight.
+
+Under Advanced, each digit can have an animation of its own, for example Flip for the minutes and None for the last digit of the seconds. "Same as above" uses the one of the whole clock, and so do formats of your own. The timer and the stopwatch have one animation for all digits.
+
+A change takes a third of a second. Between the changes the clock draws nothing. With the seconds and an animation it draws about ten more pictures each second, so without the seconds it is lighter.
+
+## Title and icon
+
+A title in the inspector takes the place of the date, for example the name of a city. Styles without a date show it below. An icon is dim behind the digits.
 
 ## Timer and stopwatch
 

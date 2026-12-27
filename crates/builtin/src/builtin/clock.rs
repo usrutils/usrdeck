@@ -4,6 +4,7 @@
 //! The clock, in five styles. It wakes up once a minute, or once a second with seconds. Time and
 //! date can have a format of their own.
 
+use std::cell::{Cell, RefCell};
 use std::fmt::Write;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
@@ -20,9 +21,11 @@ use usrdeck_core::draw::Area;
 use usrdeck_core::units::TimeStyle;
 
 use super::{Action, Now};
+use crate::dress;
 use crate::fields;
+use crate::flip::{self, Kinds};
 use crate::pen::{
-    ACCENT, DANGER, DIGIT, FAINT, MUTED, Pen, RAISED, Style, TEXT, area, measure, size,
+    ACCENT, DANGER, DIGIT, FAINT, MUTED, Pen, RAISED, Style, TEXT, area, faded, measure, size,
 };
 use crate::worker::{switch, text};
 
@@ -49,6 +52,10 @@ pub struct Clock {
     date_format: Option<String>,
     /// Shown instead of the clock: what is wrong, and what was typed.
     problem: Option<(&'static str, String)>,
+    kinds: Kinds,
+    /// Instead of the date, while it is drawn, and whether it found a place.
+    title: RefCell<Option<String>>,
+    has_title: Cell<bool>,
     /// Something in the picture changes every second.
     ticks: bool,
     /// Where the zone of this computer comes from, to notice when it changes.
@@ -81,7 +88,7 @@ pub fn info() -> ActionInfo {
         let field = fields::note(field, "Empty for the one of the style");
         fields::help(field, &format!("clock/#{codes}"))
     };
-    let settings: Vec<Field> = vec![
+    let mut settings: Vec<Field> = vec![
         fields::choice("style", "Style", &options),
         fields::choice("hours", "Hours", &hours),
         fields::switch("seconds", "Seconds", false),
@@ -92,8 +99,11 @@ pub fn info() -> ActionInfo {
             fields::color("color", "Color", ""),
             "Empty for the accent color",
         ),
+        flip::field(),
+        dress::long_field(),
         fields::advanced(fields::choice("first", "First day of the week", &first)),
     ];
+    settings.extend(flip::place_fields());
     let info = fields::action(
         "builtin/clock",
         "Clock",
@@ -121,6 +131,9 @@ impl Clock {
             time_format: None,
             date_format: None,
             problem: None,
+            kinds: Kinds::default(),
+            title: RefCell::default(),
+            has_title: Cell::default(),
             ticks: false,
             system: None,
         }
@@ -159,6 +172,16 @@ impl Clock {
         (digits, half.into())
     }
 
+    /// Which digits these are, starting with the hours. Nobody knows it in a format of the user.
+    fn places(&self, digits: &str) -> String {
+        if self.time_format.is_some() {
+            return String::new();
+        }
+        let hours = digits.split(':').next().unwrap_or_default();
+        let hours = if hours.len() == 1 { "h" } else { "Hh" };
+        format!("{hours}:Mm")
+    }
+
     /// Draws the digits as large as they fit, from the left or in the middle. Returns their end.
     fn time(&self, pen: &mut Pen, at: Area, time: &ZonedDateTime, center: bool) -> f32 {
         let (digits, half) = self.digits(time);
@@ -175,11 +198,9 @@ impl Clock {
         } else {
             at.x
         };
-        pen.text(
-            area(x, at.y, width + 1.0, at.height),
-            digits,
-            size(large).digits().center(),
-        );
+        let place = area(x, at.y, width + 1.0, at.height);
+        let style = size(large).digits().center();
+        pen.marked(place, &digits, &self.places(&digits), style);
         if small {
             let x = x + width + 0.08 * large;
             let letters = large * 0.4;
@@ -189,7 +210,7 @@ impl Clock {
             let away = (large - letters) * 0.365;
             let mut line = |y: f32, text: String, color: &str| {
                 let place = area(x, y - letters / 2.0, 2.0 * DIGIT * letters + 1.0, letters);
-                pen.text(place, text, style.color(color));
+                pen.marked(place, &text, "Ss", style.color(color));
             };
             if seconds {
                 line(middle + away, format!("{:02}", time.second()), &self.color);
@@ -223,11 +244,13 @@ impl Clock {
                 let room = if small.is_empty() { 0.0 } else { 18.0 };
                 let y = (120.0 - 2.0 * height - room) / 2.0;
                 let line = |line: f32| area(0.0, y + line * height, 120.0, height);
-                pen.text(line(0.0), hours, size(large).digits().center());
-                let minute_style = size(large).digits().center().color(&self.color);
-                pen.text(line(1.0), minutes, minute_style);
+                let style = size(large).digits().center();
+                pen.marked(line(0.0), hours, &self.places(hours), style);
+                pen.marked(line(1.0), minutes, "Mm", style.color(&self.color));
                 let under = area(0.0, y + 2.0 * height, 120.0, 18.0);
-                pen.text(under, small, size(15.0).digits().center().color(MUTED));
+                let places = if self.seconds { "Ss" } else { "" };
+                let style = size(15.0).digits().center().color(MUTED);
+                pen.marked(under, &small, places, style);
             }
             Look::Date | Look::Week => {
                 self.time(pen, area(6.0, 14.0, 108.0, 46.0), time, true);
@@ -310,7 +333,9 @@ impl Clock {
                         let end = self.time(pen, area(left, 14.0, room, 72.0), time, false);
                         self.date_block(pen, end + 26.0, width - edge - end - 26.0, time);
                     }
-                } else if let Some(date) = self.date(time).filter(|_| width >= 200.0) {
+                } else if width >= 200.0
+                    && let Some(date) = self.date(time)
+                {
                     let place = area(112.0, 20.0, width - 120.0, 60.0);
                     lines(pen, place, &date, 15.0, &self.color, false);
                 } else if width >= 200.0 {
@@ -388,6 +413,8 @@ impl Clock {
                         let date = date.replace('\n', " ");
                         pen.text(line, date, size(letters).bold().center().color(&self.color));
                         place = below;
+                    } else {
+                        self.has_title.set(false);
                     }
                 }
                 self.stacked(pen, place, time);
@@ -467,7 +494,13 @@ impl Clock {
         for (number, row) in rows.into_iter().enumerate() {
             let line = area(x, top + number as f32 * height, width + 1.0, height);
             let color = if number == 0 { TEXT } else { &self.color };
-            pen.text(line, row, size(large).digits().center().color(color));
+            let style = size(large).digits().center().color(color);
+            let places = match (number, &self.time_format) {
+                (_, Some(_)) => String::new(),
+                (0, None) => self.places(&row),
+                (_, None) => "Mm".into(),
+            };
+            pen.marked(line, &row, &places, style);
         }
         if is_below {
             let seconds = if has_seconds {
@@ -478,7 +511,9 @@ impl Clock {
             let text = format!("{seconds}{half}").trim().to_string();
             let letters = f32::min(large * 0.4, at.width / 5.0 / DIGIT);
             let line = area(at.x, top + height * (last + 1) as f32, at.width, under);
-            pen.text(line, text, size(letters).digits().center().color(MUTED));
+            let places = if has_seconds { "Ss" } else { "" };
+            let style = size(letters).digits().center().color(MUTED);
+            pen.marked(line, &text, places, style);
             return;
         }
         let letters = large * 0.4;
@@ -491,7 +526,7 @@ impl Clock {
                 2.0 * DIGIT * letters + 1.0,
                 letters,
             );
-            pen.text(line, text, size(letters).digits().color(MUTED));
+            pen.marked(line, &text, "Ss", size(letters).digits().color(MUTED));
         };
         if !half.is_empty() {
             small(top + height / 2.0 - away, half);
@@ -530,8 +565,12 @@ impl Clock {
         pen.text(area(x, 52.0, width, 26.0), date, size(18.0).color(MUTED));
     }
 
-    /// In the format of the user, if there is one.
+    /// In the format of the user, if there is one, or the title of the user instead of a date.
     fn date(&self, time: &ZonedDateTime) -> Option<String> {
+        if let Some(title) = self.title.borrow().clone() {
+            self.has_title.set(true);
+            return Some(title);
+        }
         Some(written(self.date_format.as_deref()?, time))
     }
 
@@ -601,6 +640,51 @@ impl Clock {
             }
         }
         dot(0.0, 0.0, 9.0);
+    }
+}
+
+impl Clock {
+    fn paint(&self, pen: &mut Pen, time: &ZonedDateTime) {
+        pen.drawing.has_look = true;
+        self.behind(pen);
+        self.has_title.set(false);
+        let first = pen.drawing.shapes.len();
+        self.title.replace(pen.dress.title.clone());
+        if pen.height >= 110.0 {
+            self.on_key(pen, time);
+        } else {
+            self.on_strip(pen, time);
+        }
+        let Some(title) = self.title.take().filter(|_| !self.has_title.get()) else {
+            return;
+        };
+        // This style has no words that it could replace, so everything makes room for it.
+        let (width, height) = (pen.width, pen.height);
+        let room = if height >= 110.0 { 20.0 } else { 18.0 };
+        for shape in &mut pen.drawing.shapes[first..] {
+            flip::scale(shape, 1.0 - room / height, width);
+        }
+        let line = area(4.0, height - room - 1.0, width - 8.0, room);
+        pen.long_text(line, &title, size(14.0).bold().center().color(&self.color));
+    }
+
+    /// An icon of the user has no place beside the digits, so it is dim behind them.
+    fn behind(&self, pen: &mut Pen) {
+        let Some(icon) = pen.dress.icon.clone() else {
+            return;
+        };
+        if icon.starts_with('/') || icon.starts_with("data:") {
+            pen.fading_image(area(0.0, 0.0, pen.width, pen.height), icon, 0.0, 0.4);
+            return;
+        }
+        let side = f32::min(pen.height * 0.86, pen.width - 8.0);
+        let place = area(
+            (pen.width - side) / 2.0,
+            (pen.height - side) / 2.0,
+            side,
+            side,
+        );
+        pen.symbol(place, "", &faded(TEXT, 0.2));
     }
 }
 
@@ -771,6 +855,7 @@ impl Action for Clock {
             color if color.eq_ignore_ascii_case("#3fd15f") => ACCENT.into(),
             color => color.into(),
         };
+        self.kinds = Kinds::new(settings);
         self.problem = None;
         self.zone = match text(settings, "zone", "").trim() {
             "" => None,
@@ -814,13 +899,22 @@ impl Action for Clock {
             return;
         }
         let zone = self.zone.clone().unwrap_or_else(|| self.automatic());
-        let time = Timestamp::try_from(now.wall)
-            .unwrap_or_default()
-            .to_zoned_datetime(zone);
-        if pen.height >= 110.0 {
-            self.on_key(pen, &time);
-        } else {
-            self.on_strip(pen, &time);
+        let at = |wall: SystemTime| {
+            let time = Timestamp::try_from(wall).unwrap_or_default();
+            time.to_zoned_datetime(zone.clone())
+        };
+        self.paint(pen, &at(now.wall));
+        let step = if self.ticks { 1 } else { 60 };
+        let Ok(since) = now.wall.duration_since(SystemTime::UNIX_EPOCH) else {
+            return;
+        };
+        let passed = since - Duration::from_secs(since.as_secs() / step * step);
+        if passed < flip::TIME && self.kinds.is_on() {
+            // Just before, also when the hour changes for the summer.
+            let before = now.wall - passed - Duration::from_millis(1);
+            let mut old = Pen::new(pen.width as u32, pen.height as u32).dressed(pen.dress.clone());
+            self.paint(&mut old, &at(before));
+            flip::animate(pen, old.finish(), &self.kinds, passed);
         }
     }
 
@@ -883,6 +977,105 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn picture(
+        settings: &serde_json::Value,
+        look: &usrdeck_core::model::Look,
+        now: Now,
+        (width, height): (u32, u32),
+    ) -> Pen {
+        let mut clock = Clock::new();
+        clock.settings(settings);
+        let mut pen = Pen::new(width, height).dressed(dress::Dress::new(settings, look));
+        clock.draw(&mut pen, now);
+        pen
+    }
+
+    #[test]
+    fn titles_and_icons_of_the_user_have_a_place() {
+        let look = usrdeck_core::model::Look {
+            title: Some("Tokyo".into()),
+            icon: Some("ph-bold:heart".into()),
+            ..usrdeck_core::model::Look::default()
+        };
+        for style in ["digits", "date", "analog", "week", "calendar"] {
+            let settings = json!({"style": style, "seconds": true, "zone": "Asia/Tokyo"});
+            for (width, height) in [(120, 120), (100, 100), (200, 100), (300, 100), (800, 100)] {
+                let pen = picture(
+                    &settings,
+                    &look,
+                    at("2026-09-30T22:58:59.9Z"),
+                    (width, height),
+                );
+                let drawing = pen.finish();
+                check(&drawing, width, height);
+                let text = format!("{drawing:?}");
+                assert!(
+                    drawing.has_look && text.matches("Tokyo").count() == 1,
+                    "{style} {width} {text}"
+                );
+                save(&drawing, &format!("titled-{style}"), width, height);
+            }
+        }
+    }
+
+    #[test]
+    fn digits_change_with_an_animation() {
+        let none = usrdeck_core::model::Look::default();
+        for (name, before, zone) in [
+            // Ten hours, midnight with the date, and one o'clock that becomes three.
+            ("ten", "2026-09-30T09:59:59Z", "UTC"),
+            ("midnight", "2026-09-30T23:59:59Z", "UTC"),
+            ("summer", "2026-03-29T00:59:59Z", "Europe/Berlin"),
+        ] {
+            let start = at(before);
+            for style in ["digits", "date", "calendar", "week"] {
+                for kind in ["flip", "roll-up", "fade"] {
+                    let settings = json!({
+                        "style": style, "seconds": true, "zone": zone, "hours": "24",
+                        "animation": kind,
+                    });
+                    for size in [(120, 120), (200, 100), (400, 100)] {
+                        // A page on a key has no time.
+                        if style == "calendar" && size.0 == 120 {
+                            continue;
+                        }
+                        let draw = |millis: u64| {
+                            let wall = start.wall + Duration::from_millis(1000 + millis);
+                            picture(&settings, &none, Now { wall, ..start }, size)
+                        };
+                        for part in [0, 25, 50, 75, 100] {
+                            let pen = draw(flip::TIME.as_millis() as u64 * part / 100);
+                            assert_eq!(
+                                pen.next.is_some(),
+                                part < 100,
+                                "{name} {style} {kind} {size:?} {part}"
+                            );
+                            let drawing = pen.finish();
+                            assert!(drawing.shapes.len() < 60);
+                            save(
+                                &drawing,
+                                &format!("flip-{name}-{style}-{kind}-{part}"),
+                                size.0,
+                                size.1,
+                            );
+                        }
+                        // Nothing more is drawn until the next second.
+                        assert_eq!(draw(341).next, None);
+                        assert_eq!(draw(341).finish(), draw(999).finish());
+                    }
+                }
+            }
+        }
+        let all = picture(
+            &json!({"seconds": true, "zone": "Europe/Berlin", "hours": "24", "animation": "fade"}),
+            &none,
+            at("2026-03-29T01:00:00Z"),
+            (400, 100),
+        );
+        let text = format!("{:?}", all.finish());
+        assert!(text.contains(" 1 59") && !text.contains("02:"), "{text}");
     }
 
     #[test]

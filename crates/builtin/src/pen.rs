@@ -10,6 +10,7 @@ use usrdeck_core::draw::{Align, Area, Drawing, Shape};
 use usrdeck_core::units::Units;
 
 use crate::dress::Dress;
+use crate::flip::Mark;
 use crate::widths;
 
 pub const TEXT: &str = "#e8e8e8";
@@ -118,6 +119,8 @@ pub struct Pen {
     pub units: Units,
     /// How long the widget is there, for what moves.
     pub passed: Duration,
+    /// Which texts are the digits of a time.
+    pub marks: Vec<Mark>,
     /// When it looks different, if nothing else happens until then.
     pub next: Option<Duration>,
 }
@@ -131,6 +134,7 @@ impl Pen {
             dress: Dress::default(),
             units: Units::default().resolve(),
             passed: Duration::ZERO,
+            marks: Vec::new(),
             next: None,
         }
     }
@@ -170,6 +174,15 @@ impl Pen {
             mono: style.mono,
             align: style.align,
         });
+    }
+
+    /// Digits of a time. `places` has a letter for each of them, see `flip`.
+    pub fn marked(&mut self, area: Area, text: &str, places: &str, style: Style) {
+        self.marks.push(Mark {
+            shape: self.drawing.shapes.len(),
+            places: places.into(),
+        });
+        self.text(area, text, style);
     }
 
     pub fn moving(&mut self, area: Area, text: String, style: Style, offset: f32) {

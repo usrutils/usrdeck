@@ -316,7 +316,7 @@ impl Engine {
                     self.draw(&item);
                 }
             }
-            ToProvider::Swipe { .. } | ToProvider::Page { .. } => {}
+            _ => {}
         }
     }
 

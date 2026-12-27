@@ -13,6 +13,7 @@ use zbus::zvariant::Variant;
 use super::{Action, Context, Now};
 use crate::dress::{self, Progress};
 use crate::fields;
+use crate::flip::{self, Kinds};
 use crate::pen::{ACCENT, DANGER, DIGIT, MUTED, Pen, TEXT, YELLOW, area, duration, size};
 use crate::worker::{Out, number, spawn, switch, text};
 
@@ -27,6 +28,7 @@ pub fn timer_info() -> ActionInfo {
         fields::text("name", "Name", "Tea"),
         dress::long_field(),
         fields::switch("notify", "Notification at the end", true),
+        flip::field(),
     ];
     settings.extend(dress::progress_fields());
     fields::action(
@@ -48,7 +50,11 @@ pub fn stopwatch_info() -> ActionInfo {
         "clock-clockwise",
         fields::ALL,
         "Press to start and pause, hold to reset",
-        vec![fields::text("name", "Name", "Run"), dress::long_field()],
+        vec![
+            fields::text("name", "Name", "Run"),
+            dress::long_field(),
+            flip::field(),
+        ],
     )
 }
 
@@ -99,6 +105,7 @@ pub struct Timer {
     name: String,
     notify: bool,
     press: Press,
+    kinds: Kinds,
 }
 
 impl Timer {
@@ -111,6 +118,7 @@ impl Timer {
             name: String::new(),
             notify: true,
             press: Press::default(),
+            kinds: Kinds::default(),
         }
     }
 
@@ -165,6 +173,40 @@ impl Timer {
     }
 }
 
+impl Timer {
+    fn paint(&self, pen: &mut Pen, now: Now) {
+        // Rounded up, so 5:00 stays for a whole second and 0:00 means that it is over.
+        let left = self.left(now);
+        let seconds = left.as_secs_f64().ceil() as u64;
+        let part = left.as_secs_f32() / self.whole.as_secs_f32().max(1.0);
+        let color = match self.state {
+            State::Over => DANGER,
+            State::Paused { .. } => YELLOW,
+            _ => ACCENT,
+        };
+        let icon = match self.state {
+            State::Runs { .. } => "pause",
+            State::Over => "bell-ringing",
+            _ => "play",
+        };
+        let part = if self.state == State::Over { 1.0 } else { part };
+        let digits = if self.state == State::Over {
+            DANGER
+        } else {
+            TEXT
+        };
+        face(
+            pen,
+            &self.name,
+            "Timer",
+            icon,
+            &duration(seconds),
+            digits,
+            Some((part, color)),
+        );
+    }
+}
+
 impl Action for Timer {
     fn settings(&mut self, settings: &Value) {
         let minutes = number(settings, "minutes", 5.0).clamp(0.0, 1439.0) as u64;
@@ -175,6 +217,7 @@ impl Action for Timer {
             self.reset();
         }
         self.name = text(settings, "name", "").into();
+        self.kinds = Kinds::new(settings);
         self.notify = switch(settings, "notify", true);
     }
 
@@ -218,35 +261,14 @@ impl Action for Timer {
     }
 
     fn draw(&mut self, pen: &mut Pen, now: Now) {
-        // Rounded up, so 5:00 stays for a whole second and 0:00 means that it is over.
-        let left = self.left(now);
-        let seconds = left.as_secs_f64().ceil() as u64;
-        let part = left.as_secs_f32() / self.whole.as_secs_f32().max(1.0);
-        let color = match self.state {
-            State::Over => DANGER,
-            State::Paused { .. } => YELLOW,
-            _ => ACCENT,
-        };
-        let icon = match self.state {
-            State::Runs { .. } => "pause",
-            State::Over => "bell-ringing",
-            _ => "play",
-        };
-        let part = if self.state == State::Over { 1.0 } else { part };
-        let digits = if self.state == State::Over {
-            DANGER
-        } else {
-            TEXT
-        };
-        face(
-            pen,
-            &self.name,
-            "Timer",
-            icon,
-            &duration(seconds),
-            digits,
-            Some((part, color)),
-        );
+        self.paint(pen, now);
+        if matches!(self.state, State::Runs { .. }) {
+            let left = self.left(now).as_secs_f64();
+            let passed = Duration::from_secs_f64(left.ceil() - left);
+            animated(pen, now, passed, &self.kinds, |pen, now| {
+                self.paint(pen, now)
+            });
+        }
     }
 
     fn next(&self, now: Now, shown: bool) -> Option<SystemTime> {
@@ -279,6 +301,7 @@ pub struct Stopwatch {
     since: Option<Duration>,
     name: String,
     press: Press,
+    kinds: Kinds,
 }
 
 impl Stopwatch {
@@ -288,6 +311,7 @@ impl Stopwatch {
             since: None,
             name: String::new(),
             press: Press::default(),
+            kinds: Kinds::default(),
         }
     }
 
@@ -310,9 +334,22 @@ impl Stopwatch {
     }
 }
 
+impl Stopwatch {
+    fn paint(&self, pen: &mut Pen, now: Now) {
+        let icon = if self.since.is_some() {
+            "pause"
+        } else {
+            "play"
+        };
+        let passed = duration(self.passed(now).as_secs());
+        face(pen, &self.name, "Stopwatch", icon, &passed, TEXT, None);
+    }
+}
+
 impl Action for Stopwatch {
     fn settings(&mut self, settings: &Value) {
         self.name = text(settings, "name", "").into();
+        self.kinds = Kinds::new(settings);
     }
 
     fn press(&mut self, cx: &Context) {
@@ -340,13 +377,13 @@ impl Action for Stopwatch {
     }
 
     fn draw(&mut self, pen: &mut Pen, now: Now) {
-        let icon = if self.since.is_some() {
-            "pause"
-        } else {
-            "play"
-        };
-        let passed = duration(self.passed(now).as_secs());
-        face(pen, &self.name, "Stopwatch", icon, &passed, TEXT, None);
+        self.paint(pen, now);
+        if self.since.is_some() {
+            let passed = Duration::from_nanos(self.passed(now).subsec_nanos().into());
+            animated(pen, now, passed, &self.kinds, |pen, now| {
+                self.paint(pen, now)
+            });
+        }
     }
 
     fn next(&self, now: Now, shown: bool) -> Option<SystemTime> {
@@ -367,6 +404,26 @@ fn earliest(now: Now, times: [Option<Duration>; 2]) -> Option<SystemTime> {
     Some(now.wall + next.saturating_sub(now.boot))
 }
 
+/// `passed` is the time since the last second changed.
+fn animated(
+    pen: &mut Pen,
+    now: Now,
+    passed: Duration,
+    kinds: &Kinds,
+    paint: impl Fn(&mut Pen, Now),
+) {
+    if passed >= flip::TIME || !kinds.is_on() {
+        return;
+    }
+    let before = passed + Duration::from_millis(1);
+    let Some(boot) = now.boot.checked_sub(before) else {
+        return;
+    };
+    let mut old = Pen::new(pen.width as u32, pen.height as u32).dressed(pen.dress.clone());
+    paint(&mut old, Now { boot, ..now });
+    flip::animate(pen, old.finish(), kinds, passed);
+}
+
 /// Digits, an icon that says what a press does, and what is left.
 fn face(
     pen: &mut Pen,
@@ -378,6 +435,9 @@ fn face(
     part: Option<(f32, &str)>,
 ) {
     let letters = digits.chars().count() as f32 * DIGIT;
+    // `4:05` has only the last places of a longer time.
+    let places = "Hh:Mm:Ss";
+    let places = &places[places.len().saturating_sub(digits.len())..];
     let progress = part.map(|_| pen.dress.progress);
     let (part, level) = part.unwrap_or((0.0, ACCENT));
     if progress == Some(Progress::Background) {
@@ -405,7 +465,12 @@ fn face(
         }
         let large = f32::min(room / letters, if has_bar { 32.0 } else { 36.0 });
         let line = area(6.0, 49.0, 108.0, 34.0);
-        pen.text(line, digits, size(large).digits().center().color(color));
+        pen.marked(
+            line,
+            digits,
+            places,
+            size(large).digits().center().color(color),
+        );
         let width = if has_bar { 68.0 } else { 108.0 };
         let line = area(
             (120.0 - width) / 2.0,
@@ -432,7 +497,7 @@ fn face(
     if wide {
         let line = area(edge, 8.0, inner * 0.5, bottom - 8.0);
         let large = f32::min(line.width / letters, 58.0);
-        pen.text(line, digits, size(large).digits().color(color));
+        pen.marked(line, digits, places, size(large).digits().color(color));
         let left = edge + inner * 0.5 + 16.0;
         let middle = 8.0 + (bottom - 8.0) / 2.0;
         pen.symbol(area(end - 36.0, middle - 18.0, 36.0, 36.0), icon, muted);
@@ -457,7 +522,12 @@ fn face(
         };
         let line = area(edge, 30.0, inner, bottom - 32.0);
         let large = f32::min(inner / letters, 46.0);
-        pen.text(line, digits, size(large).digits().center().color(color));
+        pen.marked(
+            line,
+            digits,
+            places,
+            size(large).digits().center().color(color),
+        );
     }
     if has_bar {
         let color = pen.dress.tone(level);
@@ -543,6 +613,29 @@ mod tests {
         assert_eq!(timer.whole.as_secs(), 0);
         timer.toggle(at(0.0));
         assert_eq!(timer.state, State::Ready);
+    }
+
+    #[test]
+    fn digits_change_with_an_animation() {
+        let mut watch = Stopwatch::new();
+        watch.settings(&serde_json::json!({"animation": "flip"}));
+        watch.toggle(at(0.0));
+        let mut moves = |seconds| {
+            let mut pen = Pen::new(200, 100);
+            watch.draw(&mut pen, at(seconds));
+            pen.next.is_some()
+        };
+        assert!(moves(1.1) && !moves(1.5) && moves(2.0));
+        let mut timer = Timer::new();
+        timer.settings(&serde_json::json!({"seconds": 10, "minutes": 0, "animation": "fade"}));
+        let moves = |timer: &mut Timer, seconds| {
+            let mut pen = Pen::new(200, 100);
+            timer.draw(&mut pen, at(seconds));
+            pen.next.is_some()
+        };
+        assert!(!moves(&mut timer, 0.1));
+        timer.toggle(at(0.0));
+        assert!(moves(&mut timer, 1.1) && !moves(&mut timer, 1.5));
     }
 
     #[test]
