@@ -240,6 +240,13 @@ pub enum FromProvider {
         #[serde(default)]
         color: Option<String>,
     },
+    /// Ends the standby of the deck, and keeps it from starting for this time, for example while an
+    /// alarm rings. 0: it may start again after its usual time. Only for items in the open
+    /// profile. A plugin needs `Permission::Deck`.
+    Wake {
+        item: String,
+        seconds: u32,
+    },
     /// Something only the daemon can do.
     Command {
         command: Command,
@@ -438,6 +445,10 @@ pub enum Command {
         #[serde(default)]
         show: Option<String>,
         index: u32,
+    },
+    /// Starts or ends the standby at once, also when the settings have it off.
+    Standby {
+        is_on: bool,
     },
 }
 

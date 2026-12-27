@@ -429,7 +429,7 @@ impl Daemon {
                 worker.map(|worker| worker.desk)
             }
         };
-        if !desk.is_some_and(|desk| self.turn_to(desk)) {
+        if !desk.is_some_and(|desk| self.turn_to_or_awake(desk)) {
             self.turn_to(self.first().number);
         }
     }

@@ -8,6 +8,7 @@ use super::effects::Effects;
 use super::flash::Flash;
 use super::panel::Panel;
 use super::signal::Signal;
+use super::standby::{Night, Rest};
 use super::*;
 use crate::state::Open;
 
@@ -37,6 +38,9 @@ pub(super) struct Desk {
     pub(super) flash: Flash,
     pub(super) signal: Option<Signal>,
     pub(super) effects: Effects,
+    pub(super) rest: Rest,
+    /// Some: it only stands in for another one, see `standby`.
+    pub(super) night: Option<Night>,
     pub(super) shown: BTreeMap<String, Shown>,
     /// The items that providers got to know on this deck, with the provider of each, until
     /// `ToProvider::Away`.
@@ -70,6 +74,8 @@ impl Desk {
             flash: Flash::default(),
             signal: None,
             effects: Effects::default(),
+            rest: Rest::default(),
+            night: None,
             shown: BTreeMap::new(),
             known: BTreeMap::new(),
             pictures: HashMap::new(),
@@ -139,7 +145,13 @@ pub(super) fn named(desk: usize, mut message: ToProvider) -> ToProvider {
 }
 
 impl Daemon {
+    /// One for each deck.
     fn desks(&self) -> impl Iterator<Item = &Desk> {
+        self.all_desks().filter(|desk| !desk.is_for_standby())
+    }
+
+    /// Also those that stand in for a deck in standby.
+    fn all_desks(&self) -> impl Iterator<Item = &Desk> {
         std::iter::once(&self.desk).chain(&self.others)
     }
 
@@ -159,7 +171,7 @@ impl Daemon {
     /// Turns to each deck, and back.
     pub(super) fn on_all(&mut self, mut work: impl FnMut(&mut Self)) {
         let current = self.desk.number;
-        let numbers: Vec<usize> = self.desks().map(|desk| desk.number).collect();
+        let numbers: Vec<usize> = self.all_desks().map(|desk| desk.number).collect();
         for number in numbers {
             if self.turn_to(number) {
                 work(self);
@@ -176,7 +188,7 @@ impl Daemon {
     }
 
     pub(super) fn shown_on(&self, desk: usize, item: &str) -> Option<&Shown> {
-        let desk = self.desks().find(|one| one.number == desk)?;
+        let desk = self.all_desks().find(|one| one.number == desk)?;
         desk.shown.get(item)
     }
 
@@ -211,7 +223,7 @@ impl Daemon {
 
     /// How providers know an item, on the current deck if it is there.
     pub(super) fn name_of(&self, item: &str) -> String {
-        let mut desks = self.desks();
+        let mut desks = self.all_desks();
         let desk = desks.find(|desk| desk.shown.get(item).is_some_and(|shown| shown.is_told));
         name(item, desk.map_or(0, |desk| desk.number))
     }
@@ -266,6 +278,7 @@ impl Daemon {
         self.desk.pictures.clear();
         self.desk.deck = Some(info);
         self.desk.screen = Some(screen);
+        self.note_use();
         self.settle();
         self.state_changed();
         self.decks_changed();
@@ -279,6 +292,7 @@ impl Daemon {
             return;
         };
         self.turn_to(number);
+        self.end_standby();
         self.stats.disconnected(id);
         self.desk.deck = None;
         self.desk.screen = None;
@@ -287,7 +301,9 @@ impl Daemon {
             self.release(|held| held.connection.is_none());
         } else {
             self.empty();
-            self.desk = self.others.swap_remove(0);
+            let mut others = self.others.iter();
+            let next = others.position(|desk| !desk.is_for_standby());
+            self.desk = self.others.swap_remove(next.unwrap_or_default());
         }
         self.decks_changed();
         self.tell_status();

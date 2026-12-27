@@ -8,6 +8,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::model::DeckInfo;
+use crate::standby::Standby;
 
 /// A deck in the list of `Call::Decks`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -32,6 +33,9 @@ pub struct DeckSettings {
     /// The family of the font. None: the one for all decks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<String>,
+    /// All of it takes the place of `Settings::standby`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub standby: Option<Standby>,
 }
 
 /// Everything that usrdeck knows about a deck. The serial number and the paths are for the user

@@ -23,7 +23,7 @@ pub const STATISTICS: Kind = Kind::new(stats::FORMAT, &[same])
     .private()
     .compact();
 /// `daemon.json` in the config folder.
-pub const SETTINGS: Kind = Kind::new(2, &[same, same]);
+pub const SETTINGS: Kind = Kind::new(3, &[same, same, same]);
 /// `editor.toml`
 pub const EDITOR: Kind = Kind::new(1, &[same]);
 /// `daemon.json` in the state folder.
@@ -145,6 +145,11 @@ mod tests {
         let newest: Settings = old(&SETTINGS, "settings-2.json");
         assert_eq!(newest.time_signal, TimeSignal::HalfHour);
         assert_eq!(newest.dial_effect, Effect::Glow);
+        assert!(!newest.standby.on);
+        let newest: Settings = old(&SETTINGS, "settings-3.json");
+        assert!(newest.standby.on && newest.standby.minutes == 5);
+        assert_eq!(newest.decks["A1"].standby.as_ref().unwrap().brightness, 5);
+        assert!(!settings.standby.on);
         let text = SETTINGS.to_text(&settings).unwrap();
         assert_eq!(SETTINGS.parse(text.as_bytes()), Ok(settings));
     }

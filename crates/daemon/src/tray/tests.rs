@@ -70,6 +70,7 @@ fn view(page: &str) -> View {
             version: String::new(),
             problem: None,
             brightness: 50,
+            standby: false,
         },
         profiles: vec![pair("a", "Main_1"), pair("b", "Games")],
         pages: vec![pair("p1", "First"), pair("p2", "Second")],

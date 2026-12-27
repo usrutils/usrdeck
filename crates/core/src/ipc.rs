@@ -17,6 +17,7 @@ use crate::grant::{CodeState, Permission, SubjectKind};
 use crate::model::{DeckInfo, Profile};
 use crate::provider::{Command, Line, Options};
 use crate::signal::{DigitAnimation, TimeSignal};
+use crate::standby::Standby;
 use crate::units::Units;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -186,7 +187,12 @@ pub struct Status {
     pub problem: Option<String>,
     pub profile: String,
     pub page: String,
+    /// Also in standby the one for normal use.
     pub brightness: u8,
+    /// Nobody has used the deck for a while, see `Settings::standby`. The profile and the page
+    /// here are the ones that come back.
+    #[serde(default)]
+    pub standby: bool,
 }
 
 /// What the daemon does for all profiles.
@@ -219,6 +225,7 @@ pub struct Settings {
     pub dial_effect: Effect,
     /// `#rrggbb`. None: the accent color of the item.
     pub effect_color: Option<String>,
+    pub standby: Standby,
     /// By serial number, only of decks that have settings of their own.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub decks: BTreeMap<String, DeckSettings>,
@@ -246,6 +253,7 @@ impl Default for Settings {
             key_effect: Effect::default(),
             dial_effect: Effect::default(),
             effect_color: None,
+            standby: Standby::default(),
             decks: BTreeMap::new(),
         }
     }

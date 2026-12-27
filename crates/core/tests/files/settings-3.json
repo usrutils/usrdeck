@@ -1,0 +1,12 @@
+{
+  "format": 3,
+  "app": "0.1.0",
+  "tray": true,
+  "time_signal": "half-hour",
+  "time_signal_animation": "roll-up",
+  "key_effect": "push",
+  "dial_effect": "glow",
+  "effect_color": "#ff8800",
+  "standby": {"on": true, "minutes": 5, "shows": "profile", "profile": "night"},
+  "decks": {"A1": {"standby": {"on": true, "brightness": 5}}}
+}

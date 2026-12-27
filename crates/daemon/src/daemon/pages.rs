@@ -29,6 +29,7 @@ impl Daemon {
     /// Makes sure that the open profile exists.
     pub(super) fn settle(&mut self) {
         if self.profile().is_none()
+            && !self.desk.is_for_standby()
             && let Some(first) = self.store.all().first()
         {
             self.desk.state.profile = first.id.clone();
@@ -45,11 +46,17 @@ impl Daemon {
             }
         });
         self.arrange_all();
+        // A profile for standby may be gone.
+        self.draw_clocks(&ZonedDateTime::now());
+        self.wait_for_mark();
         // A name may be new.
         self.show_tray();
     }
 
     pub(super) fn command(&mut self, command: Command) -> Result<(), String> {
+        if let Some(result) = self.command_in_standby(&command) {
+            return result;
+        }
         match command {
             Command::Profile { id } => {
                 let Some(profile) = self.store.get(&id) else {
@@ -94,6 +101,8 @@ impl Daemon {
             Command::ChangeBrightness { by } => {
                 self.set_brightness(self.desk.state.brightness.saturating_add_signed(by));
             }
+            // `command_in_standby` has done it.
+            Command::Standby { .. } => return Ok(()),
         }
         self.state_changed();
         self.arrange();
@@ -132,6 +141,10 @@ impl Daemon {
 
     pub(super) fn state_changed(&mut self) {
         let desk = &self.desk;
+        if desk.is_for_standby() {
+            // After a restart the deck is as before.
+            return;
+        }
         self.state.decks.insert(desk.id.clone(), desk.state.clone());
         self.is_state_unsaved = true;
         self.save_soon();

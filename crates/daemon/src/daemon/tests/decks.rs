@@ -201,7 +201,10 @@ fn the_font_of_an_item_wins_over_the_deck_and_the_deck_over_all() {
     running.key_becomes(0, RED);
     let settings = |all: &str, deck: &str| {
         let font = |name: &str| Some(name.to_owned()).filter(|name| !name.is_empty());
-        let own = DeckSettings { font: font(deck) };
+        let own = DeckSettings {
+            font: font(deck),
+            ..DeckSettings::default()
+        };
         running.call(Call::SaveSettings(Settings {
             font: font(all),
             decks: [("simulated".to_owned(), own)].into(),

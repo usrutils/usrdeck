@@ -7,8 +7,6 @@
 //! fixed here, and nothing that a provider sends can change them. More than three flashes in a
 //! second count as dangerous, and this is one in two seconds.
 
-use usrdeck_core::grant::Permission;
-
 use super::paint::BUSY;
 use super::*;
 use crate::slides::blend;
@@ -113,9 +111,12 @@ impl Daemon {
             }
             return;
         }
-        if let Err(problem) = self.may_flash(provider, &id) {
+        if let Err(problem) = self.may_take_deck(provider, &id) {
             eprintln!("usrdeckd: {provider}: cannot flash: {problem}");
             return;
+        }
+        if self.is_resting() {
+            self.wake();
         }
         let now = Instant::now();
         let flash = &mut self.desk.flash;
@@ -135,22 +136,6 @@ impl Daemon {
             (flash.since, flash.next) = (Some(now), Some(now + STEP));
             self.send_brightness();
         }
-    }
-
-    fn may_flash(&self, provider: &str, id: &str) -> Result<(), String> {
-        let item = self.profile().and_then(|profile| profile.find(id));
-        let item = item.ok_or("this item is not in the open profile")?;
-        if provider_of(&item.action) != provider {
-            return Err("this item belongs to somebody else".into());
-        }
-        let mut workers = self.workers.iter();
-        if workers.any(|worker| worker.name == provider && worker.is_plugin) {
-            let granted = self.granted_to(provider)?;
-            if !granted.contains(&Permission::Deck) {
-                return Err("it needs the permission deck".into());
-            }
-        }
-        Ok(())
     }
 
     /// Ends it for all. They hear about it, because somebody touched the deck or it was too long.
@@ -256,7 +241,7 @@ impl Daemon {
         }
     }
 
-    fn send_all_pictures(&mut self) {
+    pub(super) fn send_all_pictures(&mut self) {
         let deck = self.layout_deck();
         let keys = (0..deck.keys()).map(Part::Key);
         for part in keys.chain(deck.strip.map(|_| Part::Strip)) {

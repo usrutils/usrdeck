@@ -241,7 +241,7 @@ impl Daemon {
 
     /// With nobody to see it, the actions can rest.
     pub(super) fn is_visible(&self) -> bool {
-        self.desk.deck.is_some() || self.is_watched(self.desk.number)
+        (self.desk.deck.is_some() && !self.is_resting()) || self.is_watched(self.desk.number)
     }
 
     pub(super) fn release_item(&mut self, item: &str) {

@@ -10,6 +10,7 @@ mod flash;
 mod links;
 mod panel;
 mod signal;
+mod standby;
 mod times;
 
 use std::fs;

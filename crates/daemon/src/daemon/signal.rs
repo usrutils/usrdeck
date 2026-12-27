@@ -27,7 +27,7 @@ const DARK: [f32; 2] = [0.99, 0.78];
 /// What the daemon needs to know the time of day.
 #[derive(Default)]
 pub(super) struct TimeOfDay {
-    local: Local,
+    pub(super) local: Local,
     /// None until somebody wants announcements.
     alarm: Option<Alarm>,
 }
@@ -125,7 +125,8 @@ impl Daemon {
     /// Sets the alarm for the next announcement.
     pub(super) fn wait_for_mark(&mut self) {
         let is_wanted = self.settings.time_signal.minutes().is_some();
-        if is_wanted && self.time.alarm.is_none() {
+        let has_clock = self.has_clock();
+        if (is_wanted || has_clock) && self.time.alarm.is_none() {
             let events = self.events.clone();
             let ring = move || events.send(Event::Time).is_ok();
             self.time.alarm = Some(Alarm::start(ring));
@@ -134,7 +135,8 @@ impl Daemon {
         if let Some(alarm) = &self.time.alarm {
             let now = ZonedDateTime::now().with_time_zone(zone);
             let wake = is_wanted.then(|| marks::wake(&now)).flatten();
-            alarm.set(wake);
+            let minute = has_clock.then(|| marks::next_minute(&now)).flatten();
+            alarm.set(wake.into_iter().chain(minute).min());
         }
     }
 
@@ -142,6 +144,7 @@ impl Daemon {
     pub(super) fn time_has_come(&mut self, clock: ZonedDateTime, now: Instant) {
         let clock = clock.with_time_zone(self.time.local.zone());
         self.announce(&clock, now);
+        self.draw_clocks(&clock);
         self.wait_for_mark();
     }
 
@@ -186,6 +189,8 @@ impl Daemon {
         let desk = &self.desk;
         if desk.state.brightness == 0 {
             Some("the deck is dark")
+        } else if self.is_asleep() {
+            Some("the deck is in standby")
         } else if desk.menu.is_some() || desk.panel.is_some() || desk.flash.is_on() {
             Some("something else is over the deck")
         } else {

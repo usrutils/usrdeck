@@ -15,6 +15,7 @@ impl Daemon {
             profile: desk.state.profile.clone(),
             page: self.page_id(desk),
             brightness: desk.state.brightness,
+            standby: self.is_in_standby(desk),
         }
     }
 
@@ -48,7 +49,7 @@ impl Daemon {
 
     /// Everything about the deck, or null.
     pub(super) fn details(&self) -> Option<DeckDetails> {
-        let screen = self.desk.screen.as_ref()?;
+        let screen = self.any_screen()?;
         Some(DeckDetails {
             deck: screen.info().clone(),
             facts: screen.facts().clone(),
@@ -91,6 +92,9 @@ impl Daemon {
 
     /// To those who want to know about the current deck.
     pub(super) fn tell_here(&self, event: &Told) {
+        if self.desk.is_for_standby() {
+            return;
+        }
         self.api.overhear(Some(self.desk.number), event);
         for output in self.watchers(self.desk.number) {
             output.send(&Message::Event(event.clone()));

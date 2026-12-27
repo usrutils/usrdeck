@@ -65,7 +65,7 @@ impl Daemon {
                     // It does not say which deck it means, so it is the one that was used last.
                     let worker = self.workers.iter().find(|worker| worker.name == name);
                     let desk = worker.map(|worker| worker.desk);
-                    if !desk.is_some_and(|desk| self.turn_to(desk)) {
+                    if !desk.is_some_and(|desk| self.turn_to_or_awake(desk)) {
                         self.turn_to(self.first().number);
                     }
                     if let Err(error) = self.command(command) {
@@ -76,6 +76,7 @@ impl Daemon {
                 FromProvider::Flash { item, is_on, color } => {
                     self.flash_from(&name, &item, is_on, color.as_deref());
                 }
+                FromProvider::Wake { item, seconds } => self.wake_from(&name, &item, seconds),
                 FromProvider::Log { message } => eprintln!("usrdeckd: {name}: {message}"),
                 // The plugin host passes these on itself.
                 FromProvider::Page { .. } | FromProvider::Busy { .. } => {}

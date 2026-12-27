@@ -53,6 +53,12 @@ pub fn wake(now: &ZonedDateTime) -> Option<SystemTime> {
     SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(mark.try_into().ok()?) - LEAD)
 }
 
+/// When the clock shows something else.
+pub fn next_minute(now: &ZonedDateTime) -> Option<SystemTime> {
+    let second = next(now, 1)?.timestamp().as_second().try_into().ok()?;
+    SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(second))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -22,6 +22,7 @@ pub mod services;
 pub mod signal;
 pub mod slider;
 mod spectrum;
+pub mod standby;
 mod when;
 mod widths;
 pub mod worker;

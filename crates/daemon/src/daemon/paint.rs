@@ -27,6 +27,9 @@ impl Daemon {
 
     /// On the current deck.
     fn due_here(&self) -> Option<Instant> {
+        if self.is_asleep() {
+            return None;
+        }
         let mut due = Vec::new();
         for shown in self.desk.shown.values() {
             due.extend(shown.mark.map(|(_, end)| end));
@@ -40,6 +43,7 @@ impl Daemon {
         due.extend(self.desk.flash.due());
         due.extend(self.due_for_overlay());
         due.extend(self.due_for_blocks());
+        due.extend(self.due_for_standby());
         if self.can_paint() || self.is_moving(Instant::now()) {
             due.push(self.desk.next_paint);
         }
@@ -107,6 +111,10 @@ impl Daemon {
     }
 
     pub(super) fn do_what_is_due_here(&mut self, now: Instant) {
+        self.do_what_is_due_for_standby(now);
+        if self.is_asleep() {
+            return;
+        }
         for shown in self.desk.shown.values_mut() {
             if shown.mark.is_some_and(|(_, end)| end <= now) {
                 shown.mark = None;
@@ -313,7 +321,7 @@ impl Daemon {
             .pieces()
             .find(|(piece, _)| piece.part == part);
         let mut ground = ground.map_or_else(
-            || blank(size(part, &self.layout_deck())),
+            || self.desk.ground(part, &self.layout_deck()),
             |(piece, picture)| piece.cut(picture),
         );
         let hint = self.desk.hints.get(&key);
@@ -329,7 +337,7 @@ impl Daemon {
         let mut shown = self.desk.shown.values();
         let behind = shown.find(|shown| shown.slot.spot == Spot::Behind);
         let behind = behind.and_then(|shown| shown.picture.clone());
-        let mut strip = behind.unwrap_or_else(|| blank(size(Part::Strip, deck)));
+        let mut strip = behind.unwrap_or_else(|| self.desk.ground(Part::Strip, deck));
         for (piece, picture) in self.desk.shows.pieces() {
             if piece.part == Part::Strip {
                 imageops::replace(&mut strip, &piece.cut(picture), piece.column.into(), 0);

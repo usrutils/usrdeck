@@ -480,7 +480,11 @@ impl Native {
                 }
             }
             // Pages have no way to use them yet.
-            FromProvider::Panel { .. } | FromProvider::Flash { .. } if self.is_web => return,
+            FromProvider::Panel { .. } | FromProvider::Flash { .. } | FromProvider::Wake { .. }
+                if self.is_web =>
+            {
+                return;
+            }
             FromProvider::Page { .. }
             | FromProvider::Listed
             | FromProvider::Conditions { .. }
@@ -492,7 +496,8 @@ impl Native {
             FromProvider::Done { .. }
             | FromProvider::Command { .. }
             | FromProvider::Panel { .. }
-            | FromProvider::Flash { .. } => {}
+            | FromProvider::Flash { .. }
+            | FromProvider::Wake { .. } => {}
         }
         self.shared.send(message);
     }

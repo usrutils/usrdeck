@@ -9,6 +9,8 @@ use usrdeck_core::file::Problem;
 use usrdeck_core::file::kinds::SETTINGS;
 use usrdeck_core::ipc::{RATES, SLOW_RATES, Settings};
 
+use usrdeck_core::standby::{LONGEST, Standby};
+
 use crate::store::keep_aside;
 
 const LIMITS: std::ops::RangeInclusive<u8> = 20..=100;
@@ -78,10 +80,31 @@ pub fn check(settings: &Settings) -> Result<(), String> {
             LIMITS.end()
         ));
     }
+    let own = settings.decks.values();
+    let own = own.filter_map(|deck| deck.standby.as_ref());
+    for standby in own.chain([&settings.standby]) {
+        check_standby(standby)?;
+    }
     let own = settings.decks.values().map(|deck| &deck.font);
     let mut fonts = own.chain([&settings.font]).flatten();
     if fonts.any(|font| font.trim().is_empty() || font.len() > LONGEST_FONT) {
         return Err("the name of a font is empty or too long".into());
+    }
+    Ok(())
+}
+
+fn check_standby(standby: &Standby) -> Result<(), String> {
+    if !(1..=LONGEST).contains(&standby.minutes) {
+        let minutes = standby.minutes;
+        return Err(format!(
+            "standby after {minutes} minutes is not from 1 to {LONGEST}"
+        ));
+    }
+    if standby.brightness > 100 {
+        return Err(format!(
+            "a brightness of {} % in standby is not from 0 to 100 %",
+            standby.brightness
+        ));
     }
     Ok(())
 }
@@ -100,6 +123,12 @@ fn repair(settings: &mut Settings) {
     }
     if !SLOW_RATES.contains(&settings.slow_rate) {
         settings.slow_rate = good.slow_rate;
+    }
+    let own = settings.decks.values_mut();
+    let own = own.filter_map(|deck| deck.standby.as_mut());
+    for standby in own.chain([&mut settings.standby]) {
+        standby.minutes = standby.minutes.clamp(1, LONGEST);
+        standby.brightness = standby.brightness.min(100);
     }
     if check(settings).is_err() {
         settings.font = None;
@@ -174,6 +203,8 @@ mod tests {
         assert!(!wrong(|settings| settings.slow_rate = 20));
         assert!(wrong(|settings| settings.font = Some(" ".into())));
         assert!(!wrong(|settings| settings.busy_limit = 20));
+        assert!(wrong(|settings| settings.standby.minutes = 0));
+        assert!(wrong(|settings| settings.standby.brightness = 101));
     }
 
     #[test]

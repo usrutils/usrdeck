@@ -26,6 +26,7 @@ mod panel;
 mod show;
 mod shows;
 mod signal;
+mod standby;
 mod tell;
 #[cfg(test)]
 mod tests;
@@ -490,6 +491,7 @@ impl Daemon {
             Call::HoldBranch { block, branch } => self.hold_branch(number, &block, branch)?,
             Call::SaveProfile(profile) => {
                 let id = profile.id.clone();
+                self.note_use();
                 self.mark_used(&profile);
                 self.store.save(profile)?;
                 self.unsaved.remove(&id);
@@ -514,7 +516,7 @@ impl Daemon {
                 }
                 self.after_change();
             }
-            Call::Command(command) => self.command(command)?,
+            Call::Command(command) => self.command_by_hand(command)?,
             Call::Input(input) => {
                 self.check(input)?;
                 self.input(input, Some(number));
@@ -600,6 +602,7 @@ impl Daemon {
                 daemon.draw_menu();
             });
         }
+        self.change_standby(&old);
         self.tell(&Told::Settings(self.settings.clone()));
         self.show_tray();
         Ok(())

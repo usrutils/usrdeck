@@ -146,6 +146,7 @@ fn status(page: &str) -> Status {
         profile: "one".into(),
         page: page.into(),
         brightness: 70,
+        standby: false,
     }
 }
 
