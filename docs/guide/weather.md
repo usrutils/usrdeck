@@ -24,6 +24,22 @@ The wider the widget, the more hours and days fit. A widget of 600 pixels or mor
 
 You can also enter coordinates, such as `52.52, 13.41`. Then nothing is searched for on the internet.
 
+With [`usrdeckctl`](../reference/usrdeckctl.md), search for a name first and then choose one of the places:
+
+```sh
+usrdeckctl item add key2 weather/weather search=Berlin
+usrdeckctl action show weather/weather
+usrdeckctl item set key2 "place=52.52 13.41 Berlin"
+```
+
+`action show` searches, waits for the answer and lists the places under `place`. With `--json` it also says in which region and country each one is.
+
+If you know the coordinates, you need no search. `place` is the latitude, the longitude and a name of your choice, with spaces between them and a point in both numbers. As this place is in no list, add `--unchecked`:
+
+```sh
+usrdeckctl item add key2 weather/weather "place=52.52 13.41 Berlin" --unchecked
+```
+
 To use one place for all widgets, choose it in the settings of the Weather plugin instead. Widgets use that one as long as they have none of their own.
 
 usrdeck never finds out by itself where you are, not from your IP address and not from the system.
@@ -34,11 +50,11 @@ Temperature, wind and rain follow the units in the [settings of usrdeck](../refe
 
 ## What goes where { #source }
 
-Nothing is sent before you have searched for a place or chosen one.
+Nothing is sent before you have searched for a place or chosen one. A name that came with a widget is not sent just because the widget is on the deck.
 
 | To | When | What |
 |---|---|---|
-| `geocoding-api.open-meteo.com` | You enter a name under **Find a place** | The name |
+| `geocoding-api.open-meteo.com` | You enter a name under **Find a place**. Or a widget without a place came with a name, from `usrdeckctl`, an import or a copy, and you open its settings or run `usrdeckctl action show weather/weather` | The name |
 | `api.open-meteo.com` | A widget with weather is on the deck, or a page listens. For each place at most every 15 minutes | Its coordinates, rounded to two decimals, which is about a kilometer |
 
 Both also see your IP address, as every server does, and the version of usrdeck. Nothing else about you is sent. Open-Meteo says in its [terms](https://open-meteo.com/en/terms) that its logs can have IP addresses and coordinates in them and are deleted after 90 days.

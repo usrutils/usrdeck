@@ -85,7 +85,7 @@ An item is an action on a key, a dial or the touch strip. Its place is written l
 | `item menu suggested PLACE` | The buttons that the action suggests |
 | `item menu remove PLACE [SIDE]` | One button, or the whole menu |
 | `action list [SEARCH]` | All actions. `--place` takes `key`, `dial` or `strip` |
-| `action show ACTION` | Where it fits, and its settings with the values they take |
+| `action show ACTION` | Where it fits, and its settings with the values they take. An action that looks something up, such as [the places of the weather](../guide/weather.md#choose-a-place), does it now |
 | `plugin settings PLACE` | Open the settings page that a plugin has for an item |
 
 These commands work on the open page. `--profile` and `--page` choose another one, and `--pinned` means [what is pinned to all pages](../guide/pages-and-profiles.md).
