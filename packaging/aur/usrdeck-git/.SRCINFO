@@ -1,0 +1,37 @@
+pkgbase = usrdeck-git
+	pkgdesc = Editor and daemon for stream controllers (newest source)
+	pkgver = @PACKAGE@
+	pkgrel = 1
+	url = https://github.com/usrutils/usrdeck
+	arch = x86_64
+	arch = aarch64
+	license = EUPL-1.2
+	makedepends = cargo
+	makedepends = fontconfig
+	makedepends = freetype2
+	makedepends = git
+	makedepends = webkitgtk-6.0
+	depends = glibc
+	depends = hicolor-icon-theme
+	depends = libgcc
+	depends = libxcb
+	depends = libxkbcommon
+	depends = libxkbcommon-x11
+	depends = systemd-libs
+	depends = vulkan-icd-loader
+	depends = wayland
+	optdepends = libglvnd: draw with OpenGL without a Vulkan driver
+	optdepends = nodejs: plugins in the Elgato format that need it
+	optdepends = vulkan-driver: draw the editor with the graphics card
+	optdepends = webkitgtk-6.0: HTML widgets and the settings pages of plugins
+	optdepends = xdg-desktop-portal: choose files in the editor
+	optdepends = xdg-utils: open files and addresses
+	provides = usrdeck=@PACKAGE@
+	conflicts = usrdeck
+	options = !strip
+	options = !debug
+	options = !lto
+	source = git+https://github.com/usrutils/usrdeck.git
+	sha256sums = SKIP
+
+pkgname = usrdeck-git

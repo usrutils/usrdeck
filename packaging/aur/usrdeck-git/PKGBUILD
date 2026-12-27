@@ -1,0 +1,81 @@
+# SPDX-FileCopyrightText: 2026 Arne K.
+# SPDX-License-Identifier: EUPL-1.2
+#
+# Maintainer: Arne K.
+# tools/fill-packages fills in what is between @ signs.
+
+pkgname=usrdeck-git
+# Versions look like 13.1-rwx, but pacman does not allow a hyphen.
+pkgver=@PACKAGE@
+pkgrel=1
+pkgdesc='Editor and daemon for stream controllers (newest source)'
+arch=(x86_64 aarch64)
+url='https://github.com/usrutils/usrdeck'
+license=(EUPL-1.2)
+depends=(
+	glibc
+	hicolor-icon-theme
+	libgcc
+	libxcb
+	libxkbcommon
+	libxkbcommon-x11
+	systemd-libs
+	vulkan-icd-loader
+	wayland
+)
+optdepends=(
+	'libglvnd: draw with OpenGL without a Vulkan driver'
+	'nodejs: plugins in the Elgato format that need it'
+	'vulkan-driver: draw the editor with the graphics card'
+	'webkitgtk-6.0: HTML widgets and the settings pages of plugins'
+	'xdg-desktop-portal: choose files in the editor'
+	'xdg-utils: open files and addresses'
+)
+makedepends=(
+	cargo
+	fontconfig
+	freetype2
+	git
+	webkitgtk-6.0
+)
+provides=("usrdeck=$pkgver")
+conflicts=(usrdeck)
+# Function names are left in, so that crash messages can be read. The C code in some crates does not
+# link with the LTO of makepkg.
+options=(!strip !debug !lto)
+source=("git+$url.git")
+sha256sums=(SKIP)
+
+# 13.1rwx.r4.ga1b2c3d is 4 commits after 13.1-rwx. pacman sorts it after 13.1rwx, and before 13.2r
+# and 14r. After 13.1rw it is also before 13.1rwx.
+pkgver() {
+	cd usrdeck
+	local tag commit
+	commit=$(git rev-parse --short=7 HEAD)
+	if tag=$(git describe --tags --abbrev=0 --match '[0-9]*-r*' 2>/dev/null); then
+		printf '%s.r%s.g%s' "${tag/-/}" "$(git rev-list --count "$tag..HEAD")" "$commit"
+	else
+		printf '0.r%s.g%s' "$(git rev-list --count HEAD)" "$commit"
+	fi
+}
+
+prepare() {
+	cd usrdeck
+	export RUSTUP_TOOLCHAIN=stable
+	cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+	cd usrdeck
+	export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+	cargo build --frozen --release --workspace
+}
+
+# There is no check(): GitHub has run the tests for every commit.
+
+package() {
+	cd usrdeck
+	PREFIX="$pkgdir/usr" tools/install-linux.sh --package target/release
+	install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md REUSE.toml
+	install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE LICENSES/*
+}

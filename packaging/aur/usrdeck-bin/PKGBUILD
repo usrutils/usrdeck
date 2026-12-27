@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 Arne K.
+# SPDX-License-Identifier: EUPL-1.2
+#
+# Maintainer: Arne K.
+# tools/fill-packages fills in what is between @ signs.
+
+pkgname=usrdeck-bin
+# Versions look like 13.1-rwx, but pacman does not allow a hyphen.
+pkgver=@PACKAGE@
+_version=${pkgver/r/-r}
+pkgrel=1
+pkgdesc='Editor and daemon for stream controllers'
+arch=(x86_64 aarch64)
+url='https://github.com/usrutils/usrdeck'
+license=(EUPL-1.2)
+depends=(
+	glibc
+	hicolor-icon-theme
+	libgcc
+	libxcb
+	libxkbcommon
+	libxkbcommon-x11
+	systemd-libs
+	vulkan-icd-loader
+	wayland
+)
+optdepends=(
+	'libglvnd: draw with OpenGL without a Vulkan driver'
+	'nodejs: plugins in the Elgato format that need it'
+	'vulkan-driver: draw the editor with the graphics card'
+	'webkitgtk-6.0: HTML widgets and the settings pages of plugins'
+	'xdg-desktop-portal: choose files in the editor'
+	'xdg-utils: open files and addresses'
+)
+provides=("usrdeck=$pkgver")
+conflicts=(usrdeck)
+# Function names are left in, so that crash messages can be read.
+options=(!strip !debug)
+source_x86_64=("$url/releases/download/$_version/usrdeck-$_version-linux-x86_64.tar.gz")
+source_aarch64=("$url/releases/download/$_version/usrdeck-$_version-linux-aarch64.tar.gz")
+sha256sums_x86_64=('@SHA256_LINUX_X86_64@')
+sha256sums_aarch64=('@SHA256_LINUX_AARCH64@')
+
+package() {
+	cd "usrdeck-$_version-linux-$CARCH"
+	install -d "$pkgdir/usr"
+	cp -R --no-preserve=ownership bin lib share -t "$pkgdir/usr"
+	install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md REUSE.toml
+	install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE LICENSES/*
+}

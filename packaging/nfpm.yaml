@@ -1,0 +1,101 @@
+# SPDX-FileCopyrightText: 2026 Arne K.
+# SPDX-License-Identifier: EUPL-1.2
+#
+# The .deb and .rpm. packaging/linux/packages.sh sets the variables and calls nfpm.
+#
+# readelf -d shows most of the libraries. GPUI loads the others while it runs: libvulkan.so.1,
+# libEGL.so.1 where there is no Vulkan, and on Wayland libwayland-client.so.0 and
+# libwayland-egl.so.1. Only usrdeck-web needs WebKitGTK, and everything else works without it.
+#
+# There are no scripts: apt and dnf update the app menu and the icons by themselves.
+
+name: usrdeck
+arch: ${NFPM_ARCH}
+platform: linux
+version: ${VERSION}
+# Our versions are not semantic, so nfpm must not take them apart.
+version_schema: none
+release: "1"
+section: utils
+priority: optional
+maintainer: Arne K.
+vendor: Arne K.
+homepage: https://deck.usrutils.org
+license: EUPL-1.2
+umask: 0o022
+description: |-
+  Editor and daemon for stream controllers
+  usrdeck sets up the keys, dials and the touch strip of a stream controller.
+  usrdeckd runs in the background and talks to the deck.
+
+contents:
+  # packages.sh fills this folder with tools/install-linux.sh.
+  - src: ${TREE}
+    expand: true
+    dst: /usr
+    type: tree
+  - src: README.md
+    dst: /usr/share/doc/usrdeck/README.md
+    file_info:
+      mode: 0644
+  # Debian looks for the license in a file with this name.
+  - src: LICENSE
+    dst: /usr/share/doc/usrdeck/copyright
+    packager: deb
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/licenses/usrdeck/LICENSE
+    packager: rpm
+    file_info:
+      mode: 0644
+  - src: REUSE.toml
+    dst: /usr/share/doc/usrdeck/REUSE.toml
+    file_info:
+      mode: 0644
+  - src: LICENSES
+    dst: /usr/share/doc/usrdeck/LICENSES
+    type: tree
+
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.35)
+      - libgcc-s1
+      - libudev1
+      - libvulkan1
+      - libwayland-client0
+      - libxcb1
+      - libxkbcommon0
+      - libxkbcommon-x11-0
+    recommends:
+      - fontconfig-config
+      - libegl1
+      - libwayland-egl1
+      - libwebkitgtk-6.0-4
+      - mesa-vulkan-drivers
+      - xdg-utils
+    suggests:
+      - nodejs
+      - xdg-desktop-portal
+  rpm:
+    # The names of the libraries are the same on Fedora and openSUSE, those of the packages differ.
+    depends:
+      - glibc >= 2.35
+      - libgcc_s.so.1()(64bit)
+      - libudev.so.1()(64bit)
+      - libvulkan.so.1()(64bit)
+      - libwayland-client.so.0()(64bit)
+      - libxcb.so.1()(64bit)
+      - libxkbcommon.so.0()(64bit)
+      - libxkbcommon-x11.so.0()(64bit)
+    recommends:
+      - fontconfig
+      - libEGL.so.1()(64bit)
+      - libwayland-egl.so.1()(64bit)
+      - libwebkitgtk-6.0.so.4()(64bit)
+      - mesa-vulkan-drivers
+      - xdg-utils
+    suggests:
+      - nodejs
+      - xdg-desktop-portal
