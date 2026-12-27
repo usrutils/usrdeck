@@ -85,6 +85,8 @@ pub enum Command {
     /// Show or change the settings of the daemon
     #[command(subcommand)]
     Settings(SettingsCommand),
+    /// Show the time over the deck now, as the setting "time_signal" does before an hour
+    ShowTime,
     /// Show how the deck was used. It counts only when the setting "statistics" is on
     #[command(subcommand)]
     Statistics(StatisticsCommand),

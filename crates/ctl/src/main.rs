@@ -178,6 +178,7 @@ fn answer(cli: &Cli, client: &mut Client) -> Result<(), Problem> {
         Command::Slideshow(command) => shows::slideshow(cli, client, command),
         Command::Slide(command) => shows::slide(cli, client, command),
         Command::Settings(command) => settings::settings(cli, client, command),
+        Command::ShowTime => done(cli, client, Call::ShowTime),
         Command::Statistics(StatisticsCommand::Show { year }) => {
             let year = *year;
             let statistics: Statistics = client.get(Call::Statistics { year })?;

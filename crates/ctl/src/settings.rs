@@ -193,6 +193,10 @@ mod tests {
         assert!(set("busy_limit", "x").is_err());
         assert_eq!(set("slow-rate", "10").unwrap().slow_rate, 10);
         assert!(set("slow_rate", "0").is_err());
+        let changed = set("time_signal", "quarter").unwrap();
+        assert_eq!(changed.time_signal.minutes(), Some(15));
+        let error = set("time-signal", "often").unwrap_err();
+        assert!(error.contains("half-hour"), "{error}");
         let decks = set("decks.AB1.font", "Inter").unwrap().decks;
         assert_eq!(decks["AB1"].font.as_deref(), Some("Inter"));
         assert!(known("nothing").is_err());
