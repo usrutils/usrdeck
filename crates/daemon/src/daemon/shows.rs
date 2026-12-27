@@ -52,6 +52,11 @@ impl Shows {
         self.open.get(show).map_or(0, |open| open.index)
     }
 
+    /// Without a change that anybody sees.
+    pub(super) fn open_at(&mut self, show: &str, index: usize) {
+        self.open.entry(show.to_owned()).or_default().index = index;
+    }
+
     fn ground(&self, show: &str) -> Option<&RgbaImage> {
         let ground = self.grounds.iter().find(|ground| ground.show == show);
         ground.map(|ground| &ground.picture)
@@ -78,6 +83,7 @@ impl Daemon {
     pub(super) fn change_slides(&mut self, show: Option<&str>, step: &Step) -> Result<(), String> {
         let shows = self.desk.base.shows.iter();
         let shows = shows.filter(|own| show.is_none_or(|id| own.id == id));
+        let shows = shows.filter(|own| !self.desk.blocks.has(&own.id));
         let ids: Vec<String> = shows.map(|show| show.id.clone()).collect();
         if let Some(id) = show.filter(|_| ids.is_empty()) {
             return Err(format!("there is no slideshow {id} on this page"));
@@ -99,7 +105,7 @@ impl Daemon {
     }
 
     /// `arrange` has to follow.
-    fn change_slide(&mut self, id: &str, step: &Step) {
+    pub(super) fn change_slide(&mut self, id: &str, step: &Step) {
         let Some(show) = self.desk.base.show(id).cloned() else {
             return;
         };
@@ -137,7 +143,7 @@ impl Daemon {
         let open = self.desk.shows.open.entry(id.to_owned()).or_default();
         (open.index, open.next) = (new, next);
         open.time = show.time_of(new);
-        if is_new {
+        if is_new && !self.desk.blocks.has(id) {
             self.tell_here(&Told::Slide {
                 show: id.to_owned(),
                 index: new as u32,
@@ -416,7 +422,8 @@ impl Daemon {
     }
 
     pub(super) fn tell_slides(&self, output: &Output) {
-        for show in &self.desk.base.shows {
+        let shows = self.desk.base.shows.iter();
+        for show in shows.filter(|show| !self.desk.blocks.has(&show.id)) {
             output.send(&Message::Event(Told::Slide {
                 show: show.id.clone(),
                 index: self.desk.shows.index(&show.id) as u32,

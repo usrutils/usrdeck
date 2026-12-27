@@ -179,6 +179,20 @@ impl Daemon {
     fn caller(&self, (provider, item): &Who) -> Result<Caller, String> {
         let nobody = || "this item is not on the deck".to_owned();
         if let Some(name) = item {
+            if let Some(watch) = self
+                .watches
+                .get(name)
+                .filter(|it| it.provider() == provider)
+            {
+                let pass = watch.pass.as_ref().ok_or_else(nobody)?;
+                let granted = self.grants.get(SubjectKind::Item, name, &pass.hash);
+                return Ok(Caller {
+                    subject: name.clone(),
+                    name: "A condition".into(),
+                    hash: pass.hash.clone(),
+                    granted: granted.unwrap_or_default(),
+                });
+            }
             let (id, desk) = self.split(name);
             let shown = self.shown_on(desk, &id).filter(|shown| shown.is_told);
             let shown = shown.ok_or_else(nobody)?;

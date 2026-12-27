@@ -9,7 +9,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use usrdeck_core::block::{Block, DEEPEST, MOST_BRANCHES, MOST_TESTS};
+use serde_json::Value;
+use usrdeck_core::block::{Block, DEEPEST, MOST_BRANCHES, MOST_TESTS, Test};
 use usrdeck_core::file::Problem;
 use usrdeck_core::file::kinds::PROFILE;
 use usrdeck_core::model::{FORMAT, Item, Page, Profile};
@@ -108,6 +109,33 @@ impl Store {
     pub fn item_mut(&mut self, id: &str) -> Option<(&str, &mut Item)> {
         let mut profiles = self.profiles.iter_mut();
         profiles.find_map(|(profile, content)| Some((profile.as_str(), content.find_mut(id)?)))
+    }
+
+    /// The test of a block and the profile that it is in.
+    pub fn test(&self, id: &str) -> Option<(&Profile, &Test)> {
+        let mut profiles = self.profiles.values();
+        profiles.find_map(|profile| {
+            let blocks = profile.all_pages().flat_map(|page| &page.blocks);
+            let test = blocks.flat_map(Block::tests).find(|test| test.id == id)?;
+            Some((profile, test))
+        })
+    }
+
+    /// The settings of an item or a test, see `item_mut`.
+    pub fn settings_mut(&mut self, id: &str) -> Option<(&str, &mut Value)> {
+        if self.item(id).is_some() {
+            return self
+                .item_mut(id)
+                .map(|(profile, item)| (profile, &mut item.settings));
+        }
+        let mut profiles = self.profiles.iter_mut();
+        profiles.find_map(|(profile, content)| {
+            let blocks = content.all_pages_mut().flat_map(|page| &mut page.blocks);
+            let test = blocks
+                .flat_map(Block::tests_mut)
+                .find(|test| test.id == id)?;
+            Some((profile.as_str(), &mut test.settings))
+        })
     }
 
     pub fn save(&mut self, mut profile: Profile) -> Result<(), String> {

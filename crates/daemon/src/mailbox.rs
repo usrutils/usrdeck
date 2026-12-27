@@ -34,6 +34,8 @@ pub struct Mail {
     pub drawings: HashMap<(Name, ItemId), Drawing>,
     pub panels: HashMap<(Name, ItemId), Drawing>,
     pub panel_keys: HashMap<(Name, ItemId), Option<Vec<PanelKey>>>,
+    /// Of tests, by their ids.
+    pub states: HashMap<(Name, ItemId), (Option<bool>, Option<String>)>,
     pub others: Vec<(Name, FromProvider)>,
 }
 
@@ -97,6 +99,11 @@ impl Mailbox {
                 FromProvider::Settings { item, settings } => {
                     if mail.settings.len() < MOST_ITEMS {
                         mail.settings.insert((name, item), settings);
+                    }
+                }
+                FromProvider::State { id, value, message } => {
+                    if mail.states.len() < MOST_ITEMS {
+                        mail.states.insert((name, id), (value, message));
                     }
                 }
                 FromProvider::Actions { actions } => {

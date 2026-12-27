@@ -6,6 +6,7 @@
 //! It sleeps until an event arrives or something is due, such as saving.
 
 mod api;
+mod blocks;
 mod bundled;
 #[cfg(test)]
 mod bundled_tests;
@@ -37,6 +38,7 @@ use image::{RgbaImage, imageops};
 use serde_json::Value;
 use usrdeck_builtin::alarms::{self, Alarm};
 use usrdeck_core::action::ActionInfo;
+use usrdeck_core::block::ConditionInfo;
 use usrdeck_core::deck::{DeckDetails, DeckStatus};
 use usrdeck_core::draw::Drawing;
 use usrdeck_core::grant::CodeState;
@@ -49,6 +51,7 @@ use usrdeck_device::{Blocked, Decks, Event as DeckEvent, Screen, Simulated};
 use usrdeck_pictures::Store as Pictures;
 
 use self::api::Api;
+use self::blocks::{Blocks, Watch};
 use self::bundled::Bundle;
 use self::code::Pass;
 use self::desk::{Desk, named};
@@ -225,6 +228,10 @@ pub struct Daemon {
     grants: Grants,
     /// What the connections were told about code.
     told_code: Vec<CodeState>,
+    told_conditions: Vec<ConditionInfo>,
+    /// The tests of all blocks that somebody can see, by the names that providers know.
+    watches: BTreeMap<String, Watch>,
+    are_watches_outdated: bool,
     api: Api,
 
     /// The deck that everything is about at this moment, see `Desk`.
@@ -281,6 +288,9 @@ impl Daemon {
             connections: HashMap::new(),
             grants: Grants::load(paths.grants),
             told_code: Vec::new(),
+            told_conditions: Vec::new(),
+            watches: BTreeMap::new(),
+            are_watches_outdated: false,
             api: Api::new(Box::new(Nothing)),
             desk,
             others: Vec::new(),
@@ -426,6 +436,7 @@ impl Daemon {
             Event::Closed(number) => {
                 self.connections.remove(&number);
                 self.trial.take_if(|(own, _)| *own == number);
+                self.end_holds(number);
                 self.on_all(|daemon| daemon.release(|held| held.connection == Some(number)));
                 self.arrange_all();
             }
@@ -450,8 +461,9 @@ impl Daemon {
             Call::Profiles => return json(self.store.all()),
             Call::Actions => return json(self.actions()),
             Call::Plugins => return json(self.plugin_list()),
-            Call::Conditions | Call::Blocks => return Ok(Value::Array(Vec::new())),
-            Call::HoldBranch { .. } => return Err("if blocks are not ready yet".into()),
+            Call::Conditions => return json(self.conditions()),
+            Call::Blocks => return json(self.block_states()),
+            Call::HoldBranch { block, branch } => self.hold_branch(number, &block, branch)?,
             Call::SaveProfile(profile) => {
                 let id = profile.id.clone();
                 self.mark_used(&profile);
@@ -496,7 +508,10 @@ impl Daemon {
             }
             Call::Decks => return json(self.decks(self.desk.number)),
             Call::DeckDetails => return json(self.details()),
-            Call::UseDeck { deck } => self.use_deck(number, deck)?,
+            Call::UseDeck { deck } => {
+                self.use_deck(number, deck)?;
+                self.end_holds(number);
+            }
             Call::Settings => return json(&self.settings),
             Call::SaveSettings(settings) => self.save_settings(settings)?,
             Call::Statistics { year } => return json(self.stats.read(year)?),

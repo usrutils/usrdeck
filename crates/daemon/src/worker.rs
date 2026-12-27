@@ -3,6 +3,7 @@
 
 //! Runs each provider on a thread of its own, so one that hangs or panics stops only itself.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use std::thread;
 use std::time::Instant;
 
 use usrdeck_core::action::ActionInfo;
+use usrdeck_core::block::ConditionInfo;
 use usrdeck_core::provider::{Provider, ToProvider};
 
 /// What may wait for a provider. A quick turn of a dial is about 30 messages.
@@ -24,6 +26,10 @@ pub struct Worker {
     /// None: it has not said yet.
     pub actions: Option<Vec<ActionInfo>>,
     pub is_plugin: bool,
+    /// None: it has not said yet, or has none.
+    pub conditions: Option<Vec<ConditionInfo>>,
+    /// The ids of the tests that it watches.
+    pub watched: BTreeSet<String>,
     /// The number of the deck whose input it got last.
     pub desk: usize,
     messages: SyncSender<ToProvider>,
@@ -63,6 +69,8 @@ impl Worker {
             name,
             actions: None,
             is_plugin,
+            conditions: None,
+            watched: BTreeSet::new(),
             desk: 0,
             messages,
             waiting,

@@ -26,6 +26,7 @@ pub(super) struct Desk {
     /// The same with the open slides in place of the slideshows.
     pub(super) now: Page,
     pub(super) shows: Shows,
+    pub(super) blocks: Blocks,
     pub(super) menu: Option<OpenMenu>,
     pub(super) panel: Option<Panel>,
     /// The item that somebody pressed last, and when that was or when they let go. It may open a
@@ -58,6 +59,7 @@ impl Desk {
             base: Page::default(),
             now: Page::default(),
             shows: Shows::default(),
+            blocks: Blocks::default(),
             menu: None,
             panel: None,
             pressed: None,
@@ -312,6 +314,7 @@ impl Daemon {
         }
         self.on_all(Self::arrange);
         self.tell_code();
+        self.tell_conditions();
     }
 
     /// Without a deck there is nothing to slow down.

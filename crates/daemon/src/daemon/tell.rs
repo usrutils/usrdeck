@@ -131,6 +131,9 @@ impl Daemon {
             }
         }
         self.tell_slides(output);
+        for state in self.block_states() {
+            output.send(&Message::Event(Told::Block(state)));
+        }
         let item = self.item_of_panel();
         output.send(&Message::Event(Told::Panel { item }));
     }

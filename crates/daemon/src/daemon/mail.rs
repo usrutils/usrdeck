@@ -89,12 +89,23 @@ impl Daemon {
                     line.item = self.split(&line.item).0;
                     self.tell(&Told::Console(line));
                 }
-                // The part that shows blocks comes next.
-                FromProvider::Conditions { .. } | FromProvider::State { .. } => {}
+                FromProvider::Conditions { mut conditions } => {
+                    conditions.retain(|condition| provider_of(&condition.id) == name);
+                    let mut workers = self.workers.iter_mut();
+                    if let Some(worker) = workers.find(|worker| worker.name == name) {
+                        worker.conditions = Some(conditions);
+                        self.are_watches_outdated = true;
+                        self.tell_conditions();
+                    }
+                }
                 FromProvider::Actions { .. }
                 | FromProvider::Draw { .. }
+                | FromProvider::State { .. }
                 | FromProvider::Settings { .. } => {}
             }
+        }
+        for ((name, id), (value, message)) in mail.states {
+            self.state_from(&name, &id, value, message);
         }
         // Last, because one may have been opened just now.
         for ((name, item), drawing) in mail.panels {

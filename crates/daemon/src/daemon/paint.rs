@@ -38,6 +38,7 @@ impl Daemon {
         due.extend(self.desk.menu.as_ref().and_then(OpenMenu::due));
         due.extend(self.desk.panel.as_ref().and_then(Panel::due));
         due.extend(self.desk.flash.due());
+        due.extend(self.due_for_blocks());
         if self.can_paint() || self.is_moving() {
             due.push(self.desk.next_paint);
         }
@@ -100,6 +101,7 @@ impl Daemon {
         }
         self.busy.look(self.settings.busy_limit, now);
         self.do_what_is_due_for_pages(now);
+        self.arrange_watches();
         self.on_all(|daemon| daemon.do_what_is_due_here(now));
     }
 
@@ -117,6 +119,7 @@ impl Daemon {
         self.do_what_is_due_for_menu(now);
         self.do_what_is_due_for_panel(now);
         self.do_what_is_due_for_flash(now);
+        self.do_what_is_due_for_blocks(now);
         let is_moving = self.is_moving();
         if (is_moving || self.can_paint()) && self.desk.next_paint <= now {
             let screen = self.desk.screen.as_ref();

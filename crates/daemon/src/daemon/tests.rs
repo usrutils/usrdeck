@@ -3,6 +3,7 @@
 
 //! The whole daemon with a simulated deck and made-up providers.
 
+mod blocks;
 mod decks;
 mod flash;
 mod links;

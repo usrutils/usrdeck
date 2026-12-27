@@ -6,7 +6,8 @@
 //! Only programs on the socket get here. Nothing that a provider sends can change a grant.
 
 use usrdeck_core::action::{Field, FieldKind};
-use usrdeck_core::grant::{CodeState, DATA, Permission, SubjectKind, hash_item, is_code, wants_of};
+use usrdeck_core::block::{Block, Test};
+use usrdeck_core::grant::{CodeState, DATA, Permission, SubjectKind, hash_item, wants_of};
 use usrdeck_core::model::Item;
 
 use super::*;
@@ -32,19 +33,25 @@ fn is_blank(field: &Field, settings: &Value) -> bool {
     }
 }
 
-/// None: the item has no code.
-pub(super) fn pass_of(item: &Item, info: &ActionInfo, grants: &Grants) -> Option<Pass> {
-    if !is_code(info) {
+fn is_code(field: &Field) -> bool {
+    matches!(field.kind, FieldKind::Code { .. })
+}
+
+/// Of an item or a test. None: it has no code.
+pub(super) fn pass_of(
+    id: &str,
+    settings: &Value,
+    fields: &[Field],
+    grants: &Grants,
+) -> Option<Pass> {
+    if !fields.iter().any(is_code) {
         return None;
     }
-    let hash = hash_item(&item.id, &item.settings);
-    let granted = grants.get(SubjectKind::Item, &item.id, &hash);
-    let mut code = info
-        .fields
-        .iter()
-        .filter(|field| matches!(field.kind, FieldKind::Code { .. }));
+    let hash = hash_item(id, settings);
+    let granted = grants.get(SubjectKind::Item, id, &hash);
+    let mut code = fields.iter().filter(|field| is_code(field));
     // Without any code there is nothing to ask about. It runs, but gets nothing.
-    let is_empty = code.all(|field| is_blank(field, &item.settings));
+    let is_empty = code.all(|field| is_blank(field, settings));
     let granted = granted.or_else(|| is_empty.then(Vec::new));
     Some(Pass { hash, granted })
 }
@@ -86,7 +93,7 @@ impl Daemon {
 
     fn item_state(&self, item: &Item, profile: &str) -> Option<CodeState> {
         let info = self.info(&item.action)?;
-        let pass = pass_of(item, info, &self.grants)?;
+        let pass = pass_of(&item.id, &item.settings, &info.fields, &self.grants)?;
         let title = item.look.title.as_ref();
         let title = title.filter(|title| !title.trim().is_empty());
         Some(CodeState {
@@ -100,12 +107,30 @@ impl Daemon {
         })
     }
 
+    fn test_state(&self, test: &Test, profile: &str) -> Option<CodeState> {
+        let info = self.condition_info(&test.kind)?;
+        let pass = self.pass_of_test(test)?;
+        Some(CodeState {
+            subject: test.id.clone(),
+            kind: SubjectKind::Item,
+            name: info.name.clone(),
+            profile: Some(profile.into()),
+            hash: pass.hash,
+            wants: wants_of(&test.settings),
+            granted: pass.granted,
+        })
+    }
+
     pub(super) fn code(&self) -> Vec<CodeState> {
         let mut all = Vec::new();
         for profile in self.store.all() {
             let items = profile.all_pages().flat_map(|page| page.items());
             for item in items.flat_map(Item::with_extras) {
                 all.extend(self.item_state(item, &profile.id));
+            }
+            let blocks = profile.all_pages().flat_map(|page| &page.blocks);
+            for test in blocks.flat_map(Block::tests) {
+                all.extend(self.test_state(test, &profile.id));
             }
         }
         for info in self.plugin_list() {
@@ -191,15 +216,20 @@ impl Daemon {
     /// The user typed this. What was allowed stays allowed, new wishes do not come with it.
     pub(super) fn save_code(&mut self, id: &str, mut settings: Value) -> Result<CodeState, String> {
         let missing = || format!("there is no item {id}");
-        let (_, item) = self.store.item(id).ok_or_else(missing)?;
-        let no_code = || format!("{} has no code, or is not running", item.action);
-        let info = self.info(&item.action).ok_or_else(no_code)?;
-        let old = pass_of(item, info, &self.grants).ok_or_else(no_code)?;
+        let (action, own, old) = if let Some((_, item)) = self.store.item(id) {
+            let info = self.info(&item.action);
+            let pass = info.and_then(|it| pass_of(id, &item.settings, &it.fields, &self.grants));
+            (&item.action, &item.settings, pass)
+        } else {
+            let (_, test) = self.store.test(id).ok_or_else(missing)?;
+            (&test.kind, &test.settings, self.pass_of_test(test))
+        };
+        let old = old.ok_or_else(|| format!("{action} has no code, or is not running"))?;
         if !settings.is_object() {
             return Err("the settings have to be an object".into());
         }
         if settings.get(DATA).is_none() {
-            let data = item.settings.get(DATA).cloned();
+            let data = own.get(DATA).cloned();
             settings = with_data(settings, data).unwrap_or_default();
         }
         let hash = hash_item(id, &settings);
@@ -208,14 +238,19 @@ impl Daemon {
             let kept = granted.into_iter().filter(|one| wants.contains(one));
             self.grants.set(SubjectKind::Item, id, &hash, kept)?;
         }
-        let (profile, item) = self.store.item_mut(id).ok_or_else(missing)?;
-        item.settings = settings;
+        let (profile, own) = self.store.settings_mut(id).ok_or_else(missing)?;
+        *own = settings;
         let profile = profile.to_owned();
         self.unsaved.insert(profile.clone());
         self.save_soon();
         self.after_change();
-        let state = self.store.item(id);
-        let state = state.and_then(|(_, item)| self.item_state(item, &profile));
+        let state = match self.store.item(id) {
+            Some((_, item)) => self.item_state(item, &profile),
+            None => {
+                let test = self.store.test(id);
+                test.and_then(|(_, test)| self.test_state(test, &profile))
+            }
+        };
         state.ok_or_else(missing)
     }
 

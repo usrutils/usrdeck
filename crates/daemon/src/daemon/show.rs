@@ -11,15 +11,20 @@ impl Daemon {
     pub(super) fn arrange(&mut self) {
         let deck = self.layout_deck();
         let is_visible = self.is_visible();
-        let base = self.profile().zip(self.page());
-        let base = base.map(|(profile, page)| page.with_pinned(&profile.pinned));
-        let base = base.unwrap_or_default();
+        let open = self.profile().zip(self.page());
+        let open = open.map(|(profile, page)| {
+            let pinned = profile.pinned.clone();
+            (page.with_pinned(&pinned), pinned)
+        });
+        let (base, pinned) = open.unwrap_or_default();
         let is_other_page = base.id != self.desk.base.id;
         if is_other_page && self.desk.menu.take().is_some() {
             self.desk.is_strip_outdated = true;
         }
         self.check_panel(is_other_page, &deck);
-        self.desk.base = base;
+        self.arrange_blocks(base.blocks.clone());
+        let blocks = &self.desk.blocks;
+        self.desk.base = base.with_blocks(&pinned, |block| blocks.index(block));
         self.arrange_shows(&deck);
         self.desk.now = self
             .desk
@@ -39,7 +44,9 @@ impl Daemon {
             .iter()
             .filter_map(|(id, slot)| {
                 let info = self.info(&slot.item.action)?;
-                Some((id.clone(), pass_of(&slot.item, info, &self.grants)?))
+                let settings = &slot.item.settings;
+                let pass = pass_of(id, settings, &info.fields, &self.grants)?;
+                Some((id.clone(), pass))
             })
             .collect();
 
