@@ -70,8 +70,7 @@ impl Ear {
 
 /// The scripts of this usrdeck, and of one that crashed. The name is the same in KWin.
 pub(super) fn folder() -> PathBuf {
-    let socket = paths::socket();
-    socket.parent().map(Into::into).unwrap_or_default()
+    paths::run()
 }
 
 /// Takes away what a crash has left in KWin. Without such a file it does nothing.

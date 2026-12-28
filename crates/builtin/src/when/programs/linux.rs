@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! Which programs run, from the names of all processes. Nothing of it is kept or passed on
-//! except whether a program that somebody asked for is among them.
+//! The folder `/proc`.
 
 use std::collections::HashMap;
 use std::fs;

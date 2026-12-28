@@ -6,7 +6,6 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
-use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -58,8 +57,53 @@ fn source(address: &str) -> Option<Source> {
     let path = address.strip_prefix("file://")?;
     // Other computers are not asked, so a host is only allowed when it is this one.
     let path = path.strip_prefix("localhost").unwrap_or(path);
-    let path = PathBuf::from(std::ffi::OsString::from_vec(decode(path)?));
+    let path = to_path(decode(path)?)?;
     path.is_absolute().then_some(Source::File(path))
+}
+
+#[cfg(target_os = "linux")]
+fn to_path(bytes: Vec<u8>) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    Some(std::ffi::OsString::from_vec(bytes).into())
+}
+
+/// The drive comes after a slash.
+#[cfg(target_os = "windows")]
+fn to_path(bytes: Vec<u8>) -> Option<PathBuf> {
+    let path = String::from_utf8(bytes).ok()?;
+    Some(path.strip_prefix('/')?.into())
+}
+
+/// Keeps a picture that a player gave instead of an address. The answer is its address.
+#[cfg(target_os = "windows")]
+pub fn keep(picture: &[u8]) -> Option<String> {
+    if picture.len() as u64 > LARGEST || !is_picture(picture) {
+        return None;
+    }
+    let path = place_of(&picture);
+    if !path.exists() {
+        save(&path, picture)?;
+    }
+    let path = path.to_str()?.replace('%', "%25").replace('\\', "/");
+    Some(format!("file:///{path}"))
+}
+
+fn place_of(what: &impl Hash) -> PathBuf {
+    let mut name = DefaultHasher::new();
+    what.hash(&mut name);
+    let folder = paths::state().join("covers");
+    folder.join(format!("{:016x}", name.finish()))
+}
+
+fn save(path: &Path, picture: &[u8]) -> Option<()> {
+    let folder = path.parent()?;
+    std::fs::create_dir_all(folder).ok()?;
+    // Written next to it first, so nobody reads half of a picture.
+    let unfinished = path.with_extension("part");
+    std::fs::write(&unfinished, picture).ok()?;
+    std::fs::rename(&unfinished, path).ok()?;
+    clean(folder, KEPT);
+    Some(())
 }
 
 /// Turns `%20` into a space.
@@ -100,20 +144,11 @@ pub fn load(address: &str) -> Option<PathBuf> {
             is_picture(&start).then_some(path)
         }
         Source::Web(address) => {
-            let folder = paths::state().join("covers");
-            let mut name = DefaultHasher::new();
-            address.hash(&mut name);
-            let path = folder.join(format!("{:016x}", name.finish()));
+            let path = place_of(&address);
             if path.exists() {
                 return Some(path);
             }
-            let picture = fetch(&address)?;
-            std::fs::create_dir_all(&folder).ok()?;
-            // Written next to it first, so nobody reads half of a picture.
-            let unfinished = path.with_extension("part");
-            std::fs::write(&unfinished, picture).ok()?;
-            std::fs::rename(&unfinished, &path).ok()?;
-            clean(&folder, KEPT);
+            save(&path, &fetch(&address)?)?;
             Some(path)
         }
     }

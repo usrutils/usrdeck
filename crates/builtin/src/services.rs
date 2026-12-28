@@ -692,14 +692,13 @@ mod tests {
 
     #[test]
     fn devices_have_names_and_levels() {
-        let half = pulseaudio::protocol::ChannelVolume::norm(2);
         let speakers = Device {
             id: "output:speakers".into(),
             is_default: true,
             what: Volumed {
                 kind: Kind::Output,
                 name: "Speakers".into(),
-                parts: vec![(3, half)],
+                parts: vec![audio::full(3)],
                 muted: false,
             },
         };

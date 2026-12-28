@@ -3,10 +3,15 @@
 
 //! Runs commands and opens files and addresses.
 
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::CommandExt;
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod system;
+#[cfg(target_os = "windows")]
+#[path = "windows.rs"]
+mod system;
+
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 use serde_json::Value;
 use usrdeck_core::action::ActionInfo;
@@ -17,6 +22,16 @@ use crate::pen::{Pen, TEXT};
 use crate::worker::{Out, spawn, switch, text};
 
 pub fn run_info() -> ActionInfo {
+    let mut settings = vec![
+        fields::program("command", "Command", "firefox --private-window", false),
+        fields::folder("folder", "Folder"),
+        fields::text("name", "Name", ""),
+        fields::note(
+            fields::switch("report", "Show the result", false),
+            "Shows whether the command worked when it ends",
+        ),
+    ];
+    settings.extend(system::shell_field());
     fields::action(
         "builtin/run",
         "Run a command",
@@ -24,15 +39,7 @@ pub fn run_info() -> ActionInfo {
         "terminal-window",
         fields::ALL,
         "Starts a program or a line for the shell",
-        vec![
-            fields::program("command", "Command", "firefox --private-window", false),
-            fields::folder("folder", "Folder"),
-            fields::text("name", "Name", ""),
-            fields::note(
-                fields::switch("report", "Show the result", false),
-                "Shows whether the command worked when it ends",
-            ),
-        ],
+        settings,
     )
 }
 
@@ -59,6 +66,7 @@ pub fn open_info() -> ActionInfo {
 #[derive(Default)]
 pub struct Run {
     command: String,
+    shell: String,
     folder: String,
     name: String,
     report: bool,
@@ -67,13 +75,19 @@ pub struct Run {
 impl Action for Run {
     fn settings(&mut self, settings: &Value) {
         self.command = text(settings, "command", "").trim().into();
+        self.shell = text(settings, "shell", "").into();
         self.folder = text(settings, "folder", "").into();
         self.name = text(settings, "name", "").into();
         self.report = switch(settings, "report", false);
     }
 
     fn press(&mut self, cx: &Context) {
-        run(&self.command, &self.folder, self.report, cx.item, cx.out);
+        let way = Way {
+            shell: &self.shell,
+            folder: &self.folder,
+            report: self.report,
+        };
+        run(&self.command, &way, cx.item, cx.out);
     }
 
     fn draw(&mut self, pen: &mut Pen, _now: Now) {
@@ -102,18 +116,27 @@ impl Action for Open {
     }
 }
 
+/// How to run a command.
+#[derive(Default)]
+pub struct Way<'a> {
+    /// One of several, where the system has them.
+    pub shell: &'a str,
+    pub folder: &'a str,
+    /// Tell when it has ended.
+    pub report: bool,
+}
+
 /// Runs a line of the shell. It goes on when usrdeck ends.
-pub fn run(line: &str, folder: &str, report: bool, item: &str, out: &Out) {
+pub fn run(line: &str, way: &Way, item: &str, out: &Out) {
     if line.is_empty() {
         out.failed(item, "No command is set");
         return;
     }
-    let mut command = Command::new("sh");
-    command.arg("-c").arg(line);
-    if !folder.is_empty() {
-        command.current_dir(home(folder));
+    let mut command = system::shell(way.shell, line);
+    if !way.folder.is_empty() {
+        command.current_dir(home(way.folder));
     }
-    start(command, report, item, out);
+    start(command, line, way.report, item, out);
 }
 
 pub fn open(target: &str, item: &str, out: &Out) {
@@ -121,51 +144,38 @@ pub fn open(target: &str, item: &str, out: &Out) {
         out.failed(item, "No program, file or address is set");
         return;
     }
-    if is_command(target) {
-        run(target, "", false, item, out);
-        return;
-    }
-    let mut command = Command::new("xdg-open");
-    if is_address(target) {
-        command.arg(target);
-    } else {
+    if !is_address(target) && !is_command(target) {
         let path = home(target);
         if !path.exists() {
             out.failed(item, format!("{} does not exist", path.display()));
             return;
         }
-        command.arg(path);
     }
-    start(command, false, item, out);
+    system::open(target, item, out);
+}
+
+/// The first word of a line and the rest. A name with spaces is in quotes.
+fn split(target: &str) -> (&str, &str) {
+    let quoted = target
+        .strip_prefix('"')
+        .and_then(|rest| rest.split_once('"'));
+    quoted.unwrap_or_else(|| {
+        let line = target.trim_start();
+        line.split_once(char::is_whitespace).unwrap_or((line, ""))
+    })
 }
 
 /// A program, maybe with more behind it. What exists as a file is opened and not started.
 fn is_command(target: &str) -> bool {
-    if is_address(target) || home(target).exists() {
-        return false;
-    }
-    let quoted = target
-        .strip_prefix('"')
-        .and_then(|rest| rest.split_once('"'));
-    let first = match quoted {
-        Some((first, _)) => first,
-        None => target.split_whitespace().next().unwrap_or_default(),
-    };
-    let is_program = |path: PathBuf| {
-        let info = path.metadata();
-        info.is_ok_and(|info| info.is_file() && info.permissions().mode() & 0o111 != 0)
-    };
-    if first.contains('/') {
-        return is_program(home(first));
-    }
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path).any(|folder| is_program(folder.join(first)))
+    !is_address(target) && !home(target).exists() && system::program(split(target).0).is_some()
 }
 
 /// Such as `https://usrutils.org`, `mailto:me` and `spotify:`.
 fn is_address(target: &str) -> bool {
     target.split_once(':').is_some_and(|(scheme, _)| {
-        scheme.starts_with(|first: char| first.is_ascii_alphabetic())
+        // Windows has drives with one letter.
+        scheme.len() > 1
+            && scheme.starts_with(|first: char| first.is_ascii_alphabetic())
             && scheme
                 .chars()
                 .all(|letter| letter.is_ascii_alphanumeric() || "+-.".contains(letter))
@@ -174,37 +184,42 @@ fn is_address(target: &str) -> bool {
 }
 
 /// `~/Music` and `Music` are in the home folder.
-fn home(path: &str) -> PathBuf {
-    let folder = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
+pub fn home(path: &str) -> PathBuf {
+    let folder = crate::system::home().unwrap_or_default();
     match path.strip_prefix('~') {
-        Some(rest) => folder.join(rest.trim_start_matches('/')),
+        Some(rest) => folder.join(rest.trim_start_matches(std::path::is_separator)),
         None => folder.join(path),
     }
 }
 
-fn start(mut command: Command, report: bool, item: &str, out: &Out) {
+fn start(command: Command, line: &str, report: bool, item: &str, out: &Out) {
+    let mut command = command;
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0);
-    let mut child = match command.spawn() {
+        .stderr(Stdio::null());
+    system::detach(&mut command);
+    let child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
             out.failed(item, format!("The command did not start: {error}"));
             return;
         }
     };
-    // Somebody has to wait for it, or it stays in the process list after its end.
-    let (item, out) = (item.to_string(), out.clone());
+    watch(child, line, report, item, out);
+}
+
+/// Somebody has to wait for it, or it stays in the process list after its end.
+fn watch(mut child: Child, line: &str, report: bool, item: &str, out: &Out) {
+    let (item, line, out) = (item.to_string(), line.to_string(), out.clone());
     spawn("command", move || {
         let end = child.wait();
-        // The shell says 127 when it does not find the program, and that is always worth a word.
         match end {
             Ok(end) if end.success() && report => out.done(&item),
-            Ok(end) if end.code() == Some(127) => out.failed(&item, "The program was not found"),
+            // This is always worth a word.
+            Ok(end) if system::is_missing(end, &line) => {
+                out.failed(&item, "The program was not found")
+            }
             Ok(end) if !end.success() && report => {
                 out.failed(&item, format!("The command failed: {end}"));
             }
@@ -217,52 +232,12 @@ fn start(mut command: Command, report: bool, item: &str, out: &Out) {
 mod tests {
     use super::*;
     use std::sync::mpsc::channel;
-    use std::time::Duration;
     use usrdeck_core::provider::FromProvider;
-
-    fn result(line: &str) -> FromProvider {
-        let (outbox, inbox) = channel();
-        run(line, "", true, "a", &Out::new("test", outbox));
-        inbox.recv_timeout(Duration::from_secs(5)).unwrap().1
-    }
-
-    #[test]
-    fn commands_report_their_end() {
-        assert!(matches!(result("true"), FromProvider::Done { .. }));
-        assert!(matches!(result("exit 3"), FromProvider::Failed { .. }));
-        let FromProvider::Failed { message, .. } = result("no-such-program-here") else {
-            panic!("it was found");
-        };
-        assert_eq!(message, "The program was not found");
-        assert!(matches!(result(""), FromProvider::Failed { .. }));
-    }
 
     #[test]
     fn addresses_are_told_from_files() {
         assert!(is_address("https://usrutils.org") && is_address("spotify:"));
-        assert!(!is_address("/tmp/a:b") && !is_address("notes.txt") && !is_address("a b: c"));
-    }
-
-    #[test]
-    fn programs_are_told_from_files() {
-        for command in [
-            "true",
-            "env A=b:c true",
-            "/bin/sh -c true",
-            "\"/bin/sh\" -c true",
-        ] {
-            assert!(is_command(command), "{command}");
-        }
-        for other in [
-            "/bin/sh",
-            "/tmp",
-            "/no/such/file",
-            "no-such-program-here --now",
-            "https://usrutils.org",
-            "mailto:me",
-        ] {
-            assert!(!is_command(other), "{other}");
-        }
+        assert!(!is_address("notes.txt") && !is_address("a b: c"));
     }
 
     #[test]

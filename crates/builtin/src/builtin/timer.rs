@@ -3,15 +3,14 @@
 
 //! A timer and a stopwatch. Both go on while another page is open.
 
-use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 use usrdeck_core::action::ActionInfo;
 use usrdeck_core::model::Look;
 use usrdeck_core::provider::{FromProvider, PanelChange, PanelEvent};
-use zbus::zvariant::Variant;
 
+use super::notice;
 use super::set_digits::{Digits, Grid};
 use super::set_time::{Choice, MOST, Outcome, Strip};
 use super::{Action, Context, Now};
@@ -21,7 +20,7 @@ use crate::fields;
 use crate::flip::{self, Kinds};
 use crate::pen::{ACCENT, DANGER, DIGIT, MUTED, Pen, TEXT, YELLOW, area, duration, size};
 use crate::slider;
-use crate::worker::{Out, number, spawn, switch, text};
+use crate::worker::{number, switch, text};
 
 /// Held at least this long, a key resets.
 const LONG: Duration = Duration::from_millis(600);
@@ -274,7 +273,7 @@ impl Timer {
             } else {
                 &self.name
             };
-            notify(name, "The time is over.", cx.out);
+            notice::show(name, "The time is over.", cx.out);
         }
     }
 
@@ -883,43 +882,12 @@ fn face(
     }
 }
 
-/// Through the notification service of the desktop, which also plays the sound.
-fn notify(title: &str, body: &str, out: &Out) {
-    let (title, body, out) = (title.to_string(), body.to_string(), out.clone());
-    spawn("notification", move || {
-        let sent = zbus::block_on(async {
-            let bus = zbus::Connection::session().await?;
-            let hints = HashMap::from([("sound-name", Variant::from("alarm-clock-elapsed"))]);
-            let no_actions: [&str; 0] = [];
-            bus.call_method(
-                Some("org.freedesktop.Notifications"),
-                "/org/freedesktop/Notifications",
-                Some("org.freedesktop.Notifications"),
-                "Notify",
-                &(
-                    "usrdeck",
-                    0u32,
-                    "alarm-symbolic",
-                    title,
-                    body,
-                    no_actions,
-                    hints,
-                    -1i32,
-                ),
-            )
-            .await
-        });
-        if let Err(error) = sent {
-            out.log(format!("The notification was not shown: {error}"));
-        }
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::builtin::keyboard::Keyboard;
     use crate::pen::tests::{check, save};
+    use crate::worker::Out;
     use serde_json::json;
     use std::sync::mpsc::{Receiver, channel};
     use usrdeck_core::draw::Drawing;

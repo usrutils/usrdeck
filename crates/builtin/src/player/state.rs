@@ -24,23 +24,6 @@ pub enum Repeat {
 }
 
 impl Repeat {
-    /// As MPRIS calls them.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Off => "None",
-            Self::All => "Playlist",
-            Self::One => "Track",
-        }
-    }
-
-    pub fn from_name(name: &str) -> Self {
-        match name {
-            "Playlist" => Self::All,
-            "Track" => Self::One,
-            _ => Self::Off,
-        }
-    }
-
     pub fn next(self) -> Self {
         match self {
             Self::Off => Self::All,

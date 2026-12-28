@@ -1,17 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! Listens to what the computer plays, for the equalizer. It never opens a microphone, and it
-//! changes nothing about other streams. The sound only becomes a few heights in memory, nothing
-//! of it is saved, sent or logged. Without anybody who shows it, or while nothing plays, there
-//! is no recording.
+//! A recording stream of the sound server.
 
 use std::collections::BTreeMap;
 use std::io::{BufReader, Cursor, Read};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
-use std::sync::{Arc, Mutex, Weak};
-use std::time::{Duration, Instant};
+use std::sync::Mutex;
 
 use pulseaudio::protocol::{
     self, ChannelMap, Command, CreateRecordStreamReply, Prop, Props, ProtocolError,
@@ -19,158 +15,35 @@ use pulseaudio::protocol::{
     SubscriptionEventFacility, SubscriptionMask, TagStructRead, TagStructReader,
 };
 
+use super::{Source, State, hear};
 use crate::audio::{AGAIN, LONGEST, VERSION, app_name, greet, lock, property};
-use crate::spectrum::{Bands, Spectrum};
-use crate::worker::spawn;
+use crate::spectrum::Spectrum;
 
-/// Quieter than this is silence.
-const SILENCE: f32 = 0.000_1;
-/// A stream that sends nothing for this long is quiet.
-const LATE: Duration = Duration::from_millis(150);
-/// Several items that draw at the same time share one calculation.
-const SHARED: Duration = Duration::from_millis(12);
+/// Ends the connection.
+pub struct Stop(UnixStream);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Source {
-    /// Everything that goes to the default output.
-    Output,
-    /// Only one app, by its name or the name of its program.
-    App(String),
+impl Stop {
+    pub fn end(self) {
+        let _ = self.0.shutdown(Shutdown::Both);
+    }
 }
 
-type Wake = Box<dyn Fn() + Send>;
-
-struct State {
-    socket: Option<UnixStream>,
-    stopped: bool,
-    spectrum: Spectrum,
-    /// When the bars were calculated.
-    stepped: Instant,
-    /// When something was heard.
-    heard: Option<Instant>,
-    /// Nobody draws, until something is heard.
-    rests: bool,
-    wakes: Vec<(u64, Wake)>,
-    last: u64,
-}
-
-struct Handle(Arc<Mutex<State>>);
-
-impl Drop for Handle {
-    fn drop(&mut self) {
-        let mut state = lock(&self.0);
-        state.stopped = true;
-        if let Some(socket) = state.socket.take() {
-            let _ = socket.shutdown(Shutdown::Both);
+/// Until nobody listens any more.
+pub fn run(source: &Source, state: &Mutex<State>) {
+    loop {
+        let path = pulseaudio::socket_path_from_env();
+        if let Some(socket) = path.and_then(|path| UnixStream::connect(path).ok()) {
+            // The end of the connection is no news, the next one comes soon.
+            let _ = listen(socket, source, state);
         }
-    }
-}
-
-/// Everybody who listens to the same source shares one recording. It ends with the last `Ear`.
-pub struct Ear {
-    handle: Arc<Handle>,
-    number: u64,
-}
-
-impl Drop for Ear {
-    fn drop(&mut self) {
-        let mut state = lock(&self.handle.0);
-        state.wakes.retain(|(number, _)| *number != self.number);
-    }
-}
-
-static HANDLES: Mutex<Vec<(Source, Weak<Handle>)>> = Mutex::new(Vec::new());
-
-/// `wake` is called when it gets loud after `bands` returned None.
-pub fn start(source: &Source, wake: impl Fn() + Send + 'static) -> Ear {
-    let open = || UnixStream::connect(pulseaudio::socket_path_from_env()?).ok();
-    let mut handles = lock(&HANDLES);
-    handles.retain(|(_, handle)| handle.strong_count() > 0);
-    let known = handles.iter().find(|(known, _)| known == source);
-    let handle = known.and_then(|(_, handle)| handle.upgrade());
-    let handle = handle.unwrap_or_else(|| {
-        let handle = Arc::new(start_with(source.clone(), open));
-        handles.push((source.clone(), Arc::downgrade(&handle)));
-        handle
-    });
-    Ear::new(handle, wake)
-}
-
-fn start_with(source: Source, open: impl Fn() -> Option<UnixStream> + Send + 'static) -> Handle {
-    let state = Arc::new(Mutex::new(State {
-        socket: None,
-        stopped: false,
-        spectrum: Spectrum::new(48_000),
-        stepped: Instant::now(),
-        heard: None,
-        rests: true,
-        wakes: Vec::new(),
-        last: 0,
-    }));
-    let handle = Handle(state.clone());
-    spawn("ear", move || {
-        loop {
-            if let Some(socket) = open() {
-                // The end of the connection is no news, the next one comes soon.
-                let _ = listen(socket, &source, &state);
-            }
-            if lock(&state).stopped {
-                return;
-            }
-            lock(&state).socket = None;
-            std::thread::sleep(AGAIN);
-            if lock(&state).stopped {
-                return;
-            }
+        if lock(state).stopped {
+            return;
         }
-    });
-    handle
-}
-
-impl Ear {
-    fn new(handle: Arc<Handle>, wake: impl Fn() + Send + 'static) -> Self {
-        let mut state = lock(&handle.0);
-        state.last += 1;
-        let number = state.last;
-        state.wakes.push((number, Box::new(wake)));
-        // The others draw already, and this one starts by itself.
-        drop(state);
-        Self { handle, number }
-    }
-
-    /// The heights of the bars, from 0 to 1. None when it is quiet and all are down.
-    pub fn bands(&self, now: Instant) -> Option<Bands> {
-        let mut state = lock(&self.handle.0);
-        let passed = now.saturating_duration_since(state.stepped);
-        if passed >= SHARED {
-            let heard = state.heard;
-            let is_loud = heard.is_some_and(|heard| now.saturating_duration_since(heard) < LATE);
-            state.spectrum.step(passed, is_loud);
-            state.stepped = now;
-            state.rests = !is_loud && state.spectrum.bands.iter().all(|band| *band <= 0.0);
+        lock(state).stop = None;
+        std::thread::sleep(AGAIN);
+        if lock(state).stopped {
+            return;
         }
-        (!state.rests).then_some(state.spectrum.bands)
-    }
-}
-
-fn hear(state: &Mutex<State>, data: &[u8]) {
-    let samples = data
-        .as_chunks()
-        .0
-        .iter()
-        .map(|four| f32::from_le_bytes(*four));
-    let mut state = lock(state);
-    state.spectrum.push(samples.clone());
-    if !samples.into_iter().any(|sample| sample.abs() > SILENCE) {
-        return;
-    }
-    let now = Instant::now();
-    state.heard = Some(now);
-    if state.rests {
-        state.rests = false;
-        // Not the whole time of the silence.
-        state.stepped = now;
-        state.wakes.iter().for_each(|(_, wake)| wake());
     }
 }
 
@@ -300,7 +173,7 @@ fn listen(
         if state.stopped {
             return Ok(());
         }
-        state.socket = Some(socket.try_clone()?);
+        state.stop = Some(Stop(socket.try_clone()?));
     }
     let mut send = |number: u32, command: &Command| {
         protocol::write_command_message(&mut socket, number, command, VERSION)
@@ -332,7 +205,8 @@ fn listen(
         reader.read_exact(&mut body)?;
         if head.channel != u32::MAX {
             if matches!(recording, Recording::Runs(_, channel) if channel == head.channel) {
-                hear(state, &body);
+                let samples = body.as_chunks().0.iter();
+                hear(state, samples.map(|four| f32::from_le_bytes(*four)));
             }
             continue;
         }
@@ -419,7 +293,6 @@ fn listen(
 mod tests {
     use super::*;
     use std::ffi::{CStr, CString};
-    use std::sync::mpsc::channel;
 
     fn stream(index: u32, app: &CStr, corked: bool, group: bool) -> SinkInputInfo {
         let mut props = Props::new();
@@ -494,67 +367,5 @@ mod tests {
         ] {
             assert_eq!(property(&params.props, key).as_deref(), Some("true"));
         }
-    }
-
-    #[test]
-    fn sound_wakes_those_who_show_it() {
-        let handle = Arc::new(start_with(Source::Output, || None));
-        let (sender, inbox) = channel();
-        let ear = Ear::new(handle.clone(), move || {
-            let _ = sender.send(());
-        });
-        assert_eq!(ear.bands(Instant::now()), None);
-        let loud: Vec<u8> = (0..4096)
-            .flat_map(|at: i32| ((at as f32 * 0.1).sin() * 0.5).to_le_bytes())
-            .collect();
-        hear(&handle.0, &[0; 400]);
-        assert!(inbox.try_recv().is_err());
-        hear(&handle.0, &loud);
-        hear(&handle.0, &loud);
-        assert_eq!(inbox.try_iter().count(), 1);
-        let now = Instant::now();
-        let bands = ear.bands(now + Duration::from_millis(40)).unwrap();
-        assert!(bands.iter().any(|band| *band > 0.5));
-        // Without more sound they fall, and then it rests until the next sound.
-        let mut frames = 1;
-        while ear
-            .bands(now + Duration::from_millis(40 * frames))
-            .is_some()
-        {
-            frames += 1;
-            assert!(frames < 40);
-        }
-        hear(&handle.0, &loud);
-        assert_eq!(inbox.try_iter().count(), 1);
-        drop(ear);
-        assert!(lock(&handle.0).wakes.is_empty());
-    }
-
-    /// With real sound: `USRDECK_EAR=pw-play cargo test hears_an_app -- --ignored --nocapture`
-    #[test]
-    #[ignore = "needs a program that plays something"]
-    fn hears_an_app() {
-        let app = std::env::var("USRDECK_EAR").unwrap_or_default();
-        let source = if app.is_empty() {
-            Source::Output
-        } else {
-            Source::App(app)
-        };
-        let ear = start(&source, || {});
-        let mut most = 0.0;
-        let mut loud = 0;
-        for _ in 0..75 {
-            std::thread::sleep(Duration::from_millis(40));
-            if let Some(bands) = ear.bands(Instant::now()) {
-                loud += 1;
-                most = bands.iter().copied().fold(most, f32::max);
-                if loud == 20 {
-                    println!("{:.1?}", bands);
-                }
-            }
-        }
-        println!("{loud} of 75 pictures with sound, highest {most:.2}");
-        drop(ear);
-        std::thread::sleep(Duration::from_millis(300));
     }
 }

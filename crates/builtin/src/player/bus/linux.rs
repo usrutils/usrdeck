@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! Talks to the players over MPRIS on the session bus. Players tell what changes, so there is
-//! one thread that waits, and only while something is shown.
+//! MPRIS on the session bus.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -13,8 +12,8 @@ use zbus::names::BusName;
 use zbus::zvariant::{OwnedVariant, Variant};
 use zbus::{Connection, MatchRule, Message, MessageStream, ObjectPath};
 
-use super::state::{Repeat, Status};
-use crate::worker::{Number, spawn};
+use super::{Change, News, Order, Track};
+use crate::player::state::{Repeat, Status};
 
 const PREFIX: &str = "org.mpris.MediaPlayer2.";
 const PATH: &str = "/org/mpris/MediaPlayer2";
@@ -23,95 +22,13 @@ const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 /// A player that hangs must not hold up the others for long.
 const PATIENCE: Duration = Duration::from_secs(2);
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Order {
-    PlayPause,
-    Play,
-    Pause,
-    Next,
-    Previous,
-    Shuffle(bool),
-    Repeat(Repeat),
-    Volume(f64),
-    /// In microseconds. The track has to be the one that plays.
-    Seek {
-        track: String,
-        to: i64,
-        /// The same as a way from where it plays now, for players that know only that.
-        by: i64,
-    },
-    /// Tell the position again.
-    Position,
-}
-
-/// What a player said. Fields that it did not name are None.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Change {
-    pub status: Option<Status>,
-    pub shuffle: Option<bool>,
-    pub repeat: Option<Repeat>,
-    pub volume: Option<f64>,
-    pub rate: Option<f64>,
-    pub can_seek: Option<bool>,
-    pub track: Option<Track>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Track {
-    pub id: String,
-    pub title: String,
-    pub artist: String,
-    pub album: String,
-    /// In microseconds, 0 if it is unknown.
-    pub length: i64,
-    pub art: String,
-}
-
-/// Players are named by the end of their bus name, such as `spotify`.
-#[derive(Clone, Debug, PartialEq)]
-pub enum News {
-    Changed(String, Change),
-    Position(String, i64),
-    Gone(String),
-    /// All players that were there in the beginning have been told.
-    Ready,
-    /// The bus is gone, and all players with it.
-    Lost,
-}
-
-/// The connection ends when this is dropped.
-pub struct Bus {
-    /// Every news comes with it.
-    pub number: Number,
-    orders: async_channel::Sender<(String, Order)>,
-}
-
-impl Bus {
-    pub fn connect(tell: impl Fn(Number, News) -> bool + Send + 'static) -> Self {
-        let (orders, inbox) = async_channel::unbounded();
-        let number = Number::next();
-        spawn("players", move || {
-            let tell = |news| tell(number, news);
-            // The end of the bus is the only error that matters here.
-            let _ = zbus::block_on(talk(inbox, &tell));
-            tell(News::Lost);
-        });
-        Self { number, orders }
-    }
-
-    #[cfg(test)]
-    pub fn fake() -> (Self, async_channel::Receiver<(String, Order)>) {
-        let (orders, inbox) = async_channel::unbounded();
-        let number = Number::next();
-        (Self { number, orders }, inbox)
-    }
-
-    pub fn order(&self, player: &str, order: Order) {
-        let _ = self.orders.try_send((player.into(), order));
-    }
-}
-
 type Properties = HashMap<String, OwnedVariant>;
+
+/// Until the bus is gone or nobody listens.
+pub fn run(orders: async_channel::Receiver<(String, Order)>, tell: &impl Fn(News) -> bool) {
+    // The end of the bus is the only error that matters here.
+    let _ = zbus::block_on(talk(orders, tell));
+}
 
 async fn talk(
     orders: async_channel::Receiver<(String, Order)>,
@@ -283,6 +200,23 @@ async fn tell_position(bus: &Connection, player: &str, tell: &impl Fn(News) -> b
     }
 }
 
+/// As MPRIS calls them.
+fn repeat_name(repeat: Repeat) -> &'static str {
+    match repeat {
+        Repeat::Off => "None",
+        Repeat::All => "Playlist",
+        Repeat::One => "Track",
+    }
+}
+
+fn repeat_from(name: &str) -> Repeat {
+    match name {
+        "Playlist" => Repeat::All,
+        "Track" => Repeat::One,
+        _ => Repeat::Off,
+    }
+}
+
 /// Without waiting for an answer, except for `seek`. What it did comes back as a change.
 async fn obey(bus: &Connection, player: &str, order: Order) -> zbus::Result<()> {
     let set = |name: &'static str, value: Variant<'static>| {
@@ -295,7 +229,7 @@ async fn obey(bus: &Connection, player: &str, order: Order) -> zbus::Result<()> 
         Order::Next => message(player, PLAYER, "Next", &()),
         Order::Previous => message(player, PLAYER, "Previous", &()),
         Order::Shuffle(on) => set("Shuffle", on.into()),
-        Order::Repeat(repeat) => set("LoopStatus", repeat.name().into()),
+        Order::Repeat(repeat) => set("LoopStatus", repeat_name(repeat).into()),
         Order::Volume(volume) => set("Volume", volume.into()),
         Order::Seek { track, to, by } => {
             seek(bus, player, &track, (to, by)).await;
@@ -411,7 +345,7 @@ fn change(values: Properties) -> Change {
             Some(Variant::Bool(on)) => Some(*on),
             _ => None,
         },
-        repeat: text("LoopStatus").map(|name| Repeat::from_name(&name)),
+        repeat: text("LoopStatus").map(|name| repeat_from(&name)),
         volume: real("Volume"),
         rate: real("Rate"),
         can_seek: match get("CanSeek") {
@@ -425,7 +359,6 @@ fn change(values: Properties) -> Change {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc::channel;
 
     #[test]
     fn metadata_of_every_kind() {
@@ -472,16 +405,5 @@ mod tests {
         );
         assert_eq!(player_name("org.mpris.MediaPlayer2.playerctld"), None);
         assert_eq!(player_name("org.kde.plasmashell"), None);
-    }
-
-    /// Only reads.
-    #[test]
-    #[ignore = "needs a session bus with a player"]
-    fn the_players_of_this_computer() {
-        let (news, inbox) = channel();
-        let _bus = Bus::connect(move |_, one| news.send(one).is_ok());
-        while let Ok(one) = inbox.recv_timeout(Duration::from_secs(1)) {
-            println!("{one:?}");
-        }
     }
 }

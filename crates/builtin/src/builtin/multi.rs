@@ -127,7 +127,7 @@ fn take(step: &Step, item: &str, out: &Out, keyboard: &Keyboard) -> Result<(), S
         "hotkey" => keyboard.press(item, with),
         "text" => keyboard.text(item, &step.with),
         "media" => keyboard.media(item, with),
-        "run" => run::run(with, "", false, item, out),
+        "run" => run::run(with, &run::Way::default(), item, out),
         "open" => run::open(with, item, out),
         "page" => out.command(match with {
             "" | "next" => Command::NextPage,

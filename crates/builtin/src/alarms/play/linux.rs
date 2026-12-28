@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! Gives samples to the sound server, which asks for more when it has played some. PipeWire and
-//! PulseAudio understand the same messages.
+//! The sound server asks for more when it has played some. PipeWire and PulseAudio understand the
+//! same messages.
 
 use std::io::{BufRead, BufReader, Cursor, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -14,8 +14,9 @@ use pulseaudio::protocol::{
     ProtocolError, SampleFormat, SampleSpec, TagStructRead, TagStructReader,
 };
 
-use super::decode::Samples;
-use super::{Flags, Plan};
+use super::{FAREWELL, Reader, STOPS};
+use crate::alarms::decode::Samples;
+use crate::alarms::{Flags, Plan};
 use crate::audio::{LONGEST, VERSION, greet};
 
 /// A server that takes longer for an answer hangs.
@@ -25,88 +26,9 @@ const LOOK: Duration = Duration::from_millis(50);
 /// The server has this much of the sound at a time. Less stops sooner, more survives a busy
 /// computer.
 const AHEAD: Duration = Duration::from_millis(100);
-/// Without these, starting and stopping would click.
-const RISE: Duration = Duration::from_millis(3);
-const FALL: Duration = Duration::from_millis(20);
-/// After the last sample, the server may need this long to play what it has.
-const FAREWELL: Duration = Duration::from_secs(2);
-/// The same for a sound that somebody has stopped.
-const STOPS: Duration = Duration::from_millis(400);
-
 const AWAY: &str = "There is no sound server, so no sound can be played";
 const CREATE: u32 = 10;
 const DRAIN: u32 = 11;
-
-/// Where it is in the sound.
-struct Reader<'a> {
-    samples: &'a Samples,
-    plan: &'a Plan,
-    /// Frames that were read.
-    passed: u64,
-    /// The first frame that is not played any more, once it is known.
-    end: u64,
-    /// The first frame that gets quieter.
-    falls: u64,
-}
-
-impl<'a> Reader<'a> {
-    fn new(samples: &'a Samples, plan: &'a Plan) -> Self {
-        let mut new = Self {
-            samples,
-            plan,
-            passed: 0,
-            end: u64::MAX,
-            falls: u64::MAX,
-        };
-        let longest = new.frames(plan.longest);
-        new.end = match plan.loops {
-            true => longest,
-            false => longest.min(new.length()),
-        };
-        if new.end == longest {
-            new.falls = longest.saturating_sub(new.frames(FALL));
-        }
-        new
-    }
-
-    fn length(&self) -> u64 {
-        (self.samples.list.len() / usize::from(self.samples.channels)) as u64
-    }
-
-    fn frames(&self, time: Duration) -> u64 {
-        (time.as_secs_f64() * f64::from(self.samples.rate)) as u64
-    }
-
-    /// Fades out from here.
-    fn stop(&mut self) {
-        self.falls = self.falls.min(self.passed);
-        self.end = self.end.min(self.falls + self.frames(FALL));
-    }
-
-    fn is_over(&self) -> bool {
-        self.passed >= self.end
-    }
-
-    /// The next frames as bytes. Fewer than asked for at the end.
-    fn next(&mut self, most: u64) -> Vec<u8> {
-        let channels = usize::from(self.samples.channels);
-        let count = most.min(self.end.saturating_sub(self.passed));
-        let (rise, fall) = (self.frames(RISE).max(1), self.frames(FALL).max(1));
-        let mut bytes = Vec::with_capacity(count as usize * channels * 2);
-        for frame in self.passed..self.passed + count {
-            let start = (frame as f32 / rise as f32).min(1.0);
-            let past = frame.saturating_sub(self.falls) as f32 / fall as f32;
-            let gain = self.plan.gain * start * (1.0 - past).max(0.0);
-            let place = (frame % self.length()) as usize * channels;
-            for sample in &self.samples.list[place..place + channels] {
-                let sample = (f32::from(*sample) * gain).round() as i16;
-                bytes.extend(sample.to_le_bytes());
-            }
-        }
-        self.passed += count;
-        bytes
-    }
-}
 
 /// Until the sound is over or stopped.
 pub fn play(samples: &Samples, plan: &Plan, flags: &Flags) -> Result<(), String> {
@@ -241,5 +163,5 @@ fn play_on(
 }
 
 #[cfg(test)]
-#[path = "play_tests.rs"]
+#[path = "linux_tests.rs"]
 mod tests;

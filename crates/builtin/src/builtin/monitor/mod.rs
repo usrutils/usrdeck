@@ -3,8 +3,14 @@
 
 //! Processor, memory, temperature, graphics card and network. It reads only what it shows.
 
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod system;
+#[cfg(target_os = "windows")]
+#[path = "windows.rs"]
+mod system;
+
 use std::collections::{HashMap, VecDeque};
-use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
@@ -20,6 +26,8 @@ use crate::dress::{self, Level, Progress, Shows};
 use crate::fields;
 use crate::pen::{ACCENT, DANGER, MUTED, Pen, TEXT, TRACK, YELLOW, area, size};
 use crate::worker::{number, switch, text};
+pub use system::HAS_HEAT;
+use system::Sensor;
 
 const HISTORY: usize = 40;
 /// Less traffic than this is not worth a full chart, in bytes for each second.
@@ -53,6 +61,12 @@ const ALL: [What; 10] = [
 ];
 /// In the picture with several rows.
 const ROWS: [What; 3] = [What::Cpu, What::Memory, What::Heat];
+
+/// What this system can tell.
+fn known() -> impl Iterator<Item = What> {
+    ALL.into_iter()
+        .filter(|what| HAS_HEAT || *what != What::Heat)
+}
 
 impl What {
     fn id(self) -> &'static str {
@@ -122,8 +136,11 @@ impl What {
 }
 
 pub fn info() -> ActionInfo {
-    let mut what: Vec<(&str, &str)> = ALL.iter().map(|one| (one.id(), one.label())).collect();
-    what.push(("all", "Processor, memory and temperature"));
+    let mut what: Vec<(&str, &str)> = known().map(|one| (one.id(), one.label())).collect();
+    what.push(match HAS_HEAT {
+        true => ("all", "Processor, memory and temperature"),
+        false => ("all", "Processor and memory"),
+    });
     what.push(("turns", "Several in turn"));
     let mut settings = vec![
         fields::choice("what", "Show", &what),
@@ -132,7 +149,7 @@ pub fn info() -> ActionInfo {
         fields::switch("unit", "Show unit", true),
     ];
     settings.extend(dress::progress_fields());
-    for one in ALL {
+    for one in known() {
         let is_on = matches!(one, What::Cpu | What::Memory);
         let field = fields::switch(&format!("turn-{}", one.id()), one.label(), is_on);
         settings.push(fields::note(field, "For several in turn"));
@@ -177,7 +194,7 @@ pub struct Monitor {
     due: Option<Duration>,
     times: Option<Times>,
     traffic: Option<Traffic>,
-    sensor: Option<PathBuf>,
+    sensor: Option<Sensor>,
     gpu: Option<Gpu>,
     /// The last readings of what is shown. Without a value the computer does not tell it.
     history: HashMap<What, VecDeque<f32>>,
@@ -255,30 +272,25 @@ impl Monitor {
     }
 
     fn read(&mut self, now: Duration) {
-        let file = |path: &str| std::fs::read_to_string(path).unwrap_or_default();
         let has = |what| self.what.contains(&what);
         let mut found = HashMap::new();
         if has(What::Cpu)
-            && let Some(times) = cpu_times(&file("/proc/stat"))
+            && let Some(times) = system::times()
         {
             let load = self.times.and_then(|before| load(before, times));
             found.extend(load.map(|load| (What::Cpu, load)));
             self.times = Some(times);
         }
-        if has(What::Memory) || has(What::Used) {
-            let info = file("/proc/meminfo");
-            if let Some((used, all)) = memory(&info) {
-                self.memory = all;
-                found.insert(What::Memory, used / all);
-                found.insert(What::Used, used);
-            }
+        if (has(What::Memory) || has(What::Used))
+            && let Some((used, all)) = system::memory()
+        {
+            self.memory = all;
+            found.insert(What::Memory, used / all);
+            found.insert(What::Used, used);
         }
         if has(What::Heat) {
-            let read = |sensor: &PathBuf| -> Option<f32> {
-                std::fs::read_to_string(sensor).ok()?.trim().parse().ok()
-            };
-            let heat = self.sensor.as_ref().and_then(read);
-            found.extend(heat.map(|heat| (What::Heat, heat / 1000.0)));
+            let heat = self.sensor.as_ref().and_then(Sensor::read);
+            found.extend(heat.map(|heat| (What::Heat, heat)));
         }
         if let Some(gpu) = &self.gpu {
             let reading = gpu.read();
@@ -291,13 +303,7 @@ impl Monitor {
             }
         }
         if has(What::Download) || has(What::Upload) {
-            let (down, up) = traffic(&file("/proc/net/dev"), |name| {
-                // Bridges and tunnels would count the same bytes again.
-                Path::new("/sys/class/net")
-                    .join(name)
-                    .join("device")
-                    .exists()
-            });
+            let (down, up) = system::traffic();
             if let Some((old_down, old_up, at)) = self.traffic {
                 let seconds = now.saturating_sub(at).as_secs_f32().max(0.1);
                 let rate = |new: u64, old| new.saturating_sub(old) as f32 / seconds;
@@ -401,45 +407,9 @@ fn color(part: f32) -> &'static str {
     }
 }
 
-fn cpu_times(stat: &str) -> Option<Times> {
-    let line = stat.lines().next()?.strip_prefix("cpu ")?;
-    // The last two are in the first ones already.
-    let numbers = line.split_whitespace().take(8);
-    let numbers: Vec<u64> = numbers.filter_map(|number| number.parse().ok()).collect();
-    let all: u64 = numbers.iter().sum();
-    let idle = numbers.get(3)? + numbers.get(4)?;
-    Some((all - idle, all))
-}
-
 fn load(before: Times, now: Times) -> Option<f32> {
     let all = now.1.checked_sub(before.1).filter(|all| *all > 0)?;
     Some((now.0.saturating_sub(before.0) as f32 / all as f32).min(1.0))
-}
-
-/// Used and all memory in bytes.
-fn memory(info: &str) -> Option<(f32, f32)> {
-    let get = |name: &str| {
-        let mut lines = info.lines();
-        let line = lines.find_map(|line| line.strip_prefix(name))?;
-        line.split_whitespace().next()?.parse::<f32>().ok()
-    };
-    let all = get("MemTotal:").filter(|all| *all > 0.0)?;
-    Some(((all - get("MemAvailable:")?) * 1024.0, all * 1024.0))
-}
-
-/// Received and sent bytes of all devices together.
-fn traffic(table: &str, counts: impl Fn(&str) -> bool) -> (u64, u64) {
-    let devices = table.lines().filter_map(|line| {
-        let (name, numbers) = line.split_once(':')?;
-        if !counts(name.trim()) {
-            return None;
-        }
-        let mut numbers = numbers.split_whitespace();
-        let down: u64 = numbers.next()?.parse().ok()?;
-        let up: u64 = numbers.nth(7)?.parse().ok()?;
-        Some((down, up))
-    });
-    devices.fold((0, 0), |all, one| (all.0 + one.0, all.1 + one.1))
 }
 
 /// All values for others, see `services`.
@@ -453,7 +423,7 @@ impl Readings {
     pub fn new() -> Self {
         let mut monitor = Monitor::new();
         monitor.what = ALL.into();
-        monitor.sensor = find_sensor(Path::new("/sys/class/hwmon"));
+        monitor.sensor = Sensor::find();
         monitor.gpu = Gpu::find();
         Self {
             monitor,
@@ -497,34 +467,17 @@ impl Readings {
     }
 }
 
-/// The sensor of the processor among all of the computer.
-fn find_sensor(folder: &Path) -> Option<PathBuf> {
-    let chips = std::fs::read_dir(folder).ok()?.flatten();
-    let mut found: Vec<(usize, PathBuf)> = chips
-        .filter_map(|chip| {
-            let chip = chip.path();
-            let name = std::fs::read_to_string(chip.join("name")).ok()?;
-            let known = ["k10temp", "zenpower", "coretemp", "cpu_thermal", "acpitz"];
-            let place = known.iter().position(|known| *known == name.trim())?;
-            let sensor = chip.join("temp1_input");
-            sensor.exists().then_some((place, sensor))
-        })
-        .collect();
-    found.sort();
-    found.into_iter().next().map(|(_, sensor)| sensor)
-}
-
 impl Action for Monitor {
     fn settings(&mut self, settings: &Value) {
         let what = text(settings, "what", "cpu");
         let chosen: Vec<What> = match what {
-            "all" => ROWS.into(),
+            "all" => known().filter(|one| ROWS.contains(one)).collect(),
             "turns" => {
                 let is_on = |what: &What| {
                     let key = format!("turn-{}", what.id());
                     switch(settings, &key, matches!(what, What::Cpu | What::Memory))
                 };
-                ALL.into_iter().filter(is_on).collect()
+                known().filter(is_on).collect()
             }
             what => ALL.into_iter().filter(|one| one.id() == what).collect(),
         };
@@ -545,7 +498,7 @@ impl Action for Monitor {
         let every = number(settings, "every", 2.0).clamp(1.0, 60.0);
         self.every = Duration::from_secs_f64(every);
         self.sensor = if has(&What::Heat) {
-            find_sensor(Path::new("/sys/class/hwmon"))
+            Sensor::find()
         } else {
             None
         };
@@ -818,20 +771,9 @@ mod tests {
     use usrdeck_core::model::Look;
 
     #[test]
-    fn the_files_of_the_kernel() {
-        let first = cpu_times("cpu  100 0 100 700 100 0 0 0 0 0\ncpu0 1 1 1").unwrap();
-        let second = cpu_times("cpu  175 0 125 800 100 0 0 0 0 0\n").unwrap();
-        assert_eq!(first, (200, 1000));
-        assert_eq!(load(first, second), Some(0.5));
-        assert_eq!(load(first, first), None);
-        assert_eq!(cpu_times("nothing"), None);
-        let info = "MemTotal:       1000 kB\nMemFree: 1 kB\nMemAvailable:    250 kB\n";
-        assert_eq!(memory(info), Some((768_000.0, 1_024_000.0)));
-        assert_eq!(memory(""), None);
-        let table = "Inter-|   Receive  |  Transmit\n face |bytes packets|bytes\n\
-            lo: 5 1 0 0 0 0 0 0 5 1 0 0 0 0 0 0\n\
-            eth0: 100 1 0 0 0 0 0 0 30 1 0 0 0 0 0 0\n wlan0: 7 1 0 0 0 0 0 0 2 1\n";
-        assert_eq!(traffic(table, |name| name != "lo"), (107, 32));
+    fn load_is_a_difference() {
+        assert_eq!(load((200, 1000), (300, 1200)), Some(0.5));
+        assert_eq!(load((200, 1000), (200, 1000)), None);
     }
 
     #[test]

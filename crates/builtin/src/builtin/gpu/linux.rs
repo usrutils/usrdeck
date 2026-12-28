@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! Use, memory and temperature of the graphics card. AMD tells it in files of the kernel, NVIDIA
-//! only through its library NVML, which comes with the driver. Others do not tell it.
+//! AMD tells about its cards in files of the kernel, NVIDIA only through its library NVML, which
+//! comes with the driver. Others do not tell it.
 
 use std::ffi::{CString, c_char, c_int, c_uint, c_ulonglong, c_void};
 use std::fs;
@@ -12,18 +12,9 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use libloading::Library;
 
-const CARDS: &str = "/sys/class/drm";
+use super::Reading;
 
-/// What the card does not tell is missing.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Reading {
-    /// From 0 to 1.
-    pub load: Option<f32>,
-    /// Used and all memory in bytes.
-    pub memory: Option<(f32, f32)>,
-    /// In degrees Celsius.
-    pub heat: Option<f32>,
-}
+const CARDS: &str = "/sys/class/drm";
 
 pub struct Gpu {
     /// Of the kernel, such as `/sys/class/drm/card1/device`.

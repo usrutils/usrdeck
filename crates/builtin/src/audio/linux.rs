@@ -1,16 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! Volumes of the computer and its apps, over the PulseAudio socket that PipeWire also offers.
-//! The server tells about changes, so nothing is asked in between.
+//! The PulseAudio socket, which PipeWire also offers. The server tells about changes, so nothing is
+//! asked in between.
 
 use std::collections::BTreeMap;
 use std::ffi::CStr;
 use std::io::{BufReader, Cursor, Read};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
 
 use pulseaudio::protocol::{
     self, AuthParams, ChannelVolume, Command, Prop, Props, ProtocolError, ServerInfo,
@@ -19,59 +18,23 @@ use pulseaudio::protocol::{
     TagStructRead, TagStructReader, Volume,
 };
 
+use super::{AGAIN, Device, Kind, Sound, Volumed, lock};
 use crate::worker::{Number, spawn};
 
+/// The server can make it louder than it was meant.
+pub const MOST: u32 = 150;
 pub const VERSION: u16 = protocol::MAX_VERSION;
-pub const AGAIN: Duration = Duration::from_secs(5);
 /// Longer messages are not real.
 pub const LONGEST: u32 = 16 * 1024 * 1024;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Output,
-    Input,
-    App,
-}
 
 /// The number of a device or stream and the volumes of its channels.
 pub type Part = (u32, ChannelVolume);
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Volumed {
-    pub kind: Kind,
-    pub name: String,
-    /// An app may play several streams. They change together.
-    pub parts: Vec<Part>,
-    pub muted: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Sound {
-    /// The default devices.
-    pub output: Option<Volumed>,
-    pub input: Option<Volumed>,
-    /// By name, those that play first.
-    pub apps: Vec<Volumed>,
-    pub outputs: Vec<Device>,
-    /// Without the copies of outputs.
-    pub inputs: Vec<Device>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Device {
-    /// Stays the same after a restart.
-    pub id: String,
-    pub is_default: bool,
-    pub what: Volumed,
-}
-
-impl Volumed {
-    /// Of the loudest channel, 1 is 100 %.
-    pub fn volume(&self) -> f32 {
-        let volumes = self.parts.iter().flat_map(|(_, volume)| volume.channels());
-        let loudest = volumes.map(Volume::as_u32).max().unwrap_or(0);
-        loudest as f32 / Volume::NORM.as_u32() as f32
-    }
+/// Of the loudest channel, 1 is 100 %.
+pub fn loudest(parts: &[Part]) -> f32 {
+    let volumes = parts.iter().flat_map(|(_, volume)| volume.channels());
+    let loudest = volumes.map(Volume::as_u32).max().unwrap_or(0);
+    loudest as f32 / Volume::NORM.as_u32() as f32
 }
 
 /// The same balance between the channels at another volume.
@@ -102,6 +65,12 @@ pub struct Link {
     /// Every report comes with it.
     pub number: Number,
     shared: Arc<Mutex<Shared>>,
+}
+
+/// A device at 100 %.
+#[cfg(test)]
+pub fn full(number: u32) -> Part {
+    (number, ChannelVolume::norm(2))
 }
 
 impl Drop for Link {
@@ -168,10 +137,6 @@ impl Link {
             }
         }))
     }
-}
-
-pub fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// `report` gets None while there is no server, and returns false when nobody listens.
@@ -444,6 +409,7 @@ mod tests {
     use super::*;
     use std::ffi::CString;
     use std::sync::mpsc::channel;
+    use std::time::Duration;
 
     fn volume(channels: &[f32]) -> ChannelVolume {
         let mut volume = ChannelVolume::empty();

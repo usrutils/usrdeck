@@ -15,6 +15,7 @@ pub mod fields;
 mod flip;
 mod known;
 mod listen;
+#[cfg(target_os = "linux")]
 mod openxlr;
 pub mod pen;
 mod player;
@@ -23,6 +24,7 @@ pub mod signal;
 pub mod slider;
 mod spectrum;
 pub mod standby;
+mod system;
 mod when;
 mod widths;
 pub mod worker;
@@ -44,20 +46,21 @@ pub struct Bundled {
     pub start: fn(Outbox) -> Box<dyn Provider>,
 }
 
-pub const BUNDLED: [Bundled; 2] = [
-    Bundled {
-        id: player::NAME,
-        name: "Spotify",
-        apis: player::APIS,
-        start: player::start,
-    },
-    Bundled {
-        id: openxlr::NAME,
-        name: "OpenXLR",
-        apis: openxlr::APIS,
-        start: openxlr::start,
-    },
-];
+pub const SPOTIFY: Bundled = Bundled {
+    id: player::NAME,
+    name: "Spotify",
+    apis: player::APIS,
+    start: player::start,
+};
+
+/// It needs the sound system of Linux, so there is no version for Windows.
+#[cfg(target_os = "linux")]
+pub const OPENXLR: Bundled = Bundled {
+    id: openxlr::NAME,
+    name: "OpenXLR",
+    apis: openxlr::APIS,
+    start: openxlr::start,
+};
 
 /// The actions that are always there.
 pub fn start_system(outbox: Outbox) -> Box<dyn Provider> {
@@ -76,6 +79,12 @@ mod tests {
     use std::sync::mpsc::{RecvTimeoutError, channel};
     use std::time::Duration;
     use usrdeck_core::provider::FromProvider;
+
+    const BUNDLED: &[Bundled] = &[
+        SPOTIFY,
+        #[cfg(target_os = "linux")]
+        OPENXLR,
+    ];
 
     /// All providers of this crate.
     fn start(outbox: Outbox) -> Vec<Box<dyn Provider>> {
