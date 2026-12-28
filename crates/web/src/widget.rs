@@ -209,6 +209,8 @@ impl Widgets {
             ToProvider::DialUp { item, dial } => {
                 self.event(&item, "dialup", &json!({"dial": dial}));
             }
+            // The action for pages does not ask for it.
+            ToProvider::PressedTwice { .. } => {}
             ToProvider::Tap { item, x, y, long } => {
                 self.event(&item, "tap", &json!({"x": x, "y": y, "long": long}));
             }

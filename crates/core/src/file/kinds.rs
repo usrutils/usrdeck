@@ -14,7 +14,8 @@ use crate::{model, stats};
 /// Of the list of pictures, which is in SQLite and has it as `user_version`.
 pub const PICTURES: u32 = 1;
 
-pub const PROFILE: Kind = Kind::new(model::FORMAT, &[same, same, same, same]).with_own_format();
+pub const PROFILE: Kind =
+    Kind::new(model::FORMAT, &[same, same, same, same, same]).with_own_format();
 /// `.usrdeckprofile`, a profile to pass on.
 pub const EXPORT: Kind = Kind::new(1, &[same]);
 /// One year.
@@ -98,7 +99,7 @@ mod tests {
     #[test]
     fn profiles() {
         let profile: model::Profile = old(&PROFILE, "profile-0.json");
-        assert_eq!((profile.format, profile.name.as_str()), (4, "Games"));
+        assert_eq!((profile.format, profile.name.as_str()), (5, "Games"));
         assert_eq!(profile, old(&PROFILE, "profile-1.json"));
         let linked: model::Profile = old(&PROFILE, "profile-2.json");
         assert_eq!(linked.pages[0].keys[&0].links, [model::Link::Dial(2)]);
@@ -111,6 +112,9 @@ mod tests {
         assert_eq!(held.next().unwrap().id, "d2");
         let newest: model::Profile = old(&PROFILE, "profile-4.json");
         assert_eq!(newest.pages[0].keys[&0].look.effect, Some(Effect::Sparks));
+        let newest: model::Profile = old(&PROFILE, "profile-5.json");
+        let mut twice = newest.pages[0].keys[&0].extras_for(model::Gesture::PressTwice);
+        assert_eq!(twice.next().unwrap().id, "k2");
         let text = PROFILE.to_text(&profile).unwrap();
         assert_eq!(text.matches("\"format\"").count(), 1);
         assert_eq!(PROFILE.parse(text.as_bytes()), Ok(profile));

@@ -257,6 +257,7 @@ pub fn actions(manifest: &Manifest, folder: &Path, id: &str) -> Vec<ActionInfo> 
             menu: None,
             ignores_press: false,
             turns_pressed: false,
+            presses_twice: None,
             settings_page: action
                 .page(manifest, folder)
                 .map(|path| path.to_string_lossy().into_owned()),

@@ -35,8 +35,9 @@ pub fn extra(cli: &Cli, session: &mut Session, command: &ExtraCommand) -> Result
             let found = session.locate_whole(place, at)?;
             let when = Gesture::from(*gesture);
             match (&found.spot, when) {
+                (Spot::Key(_), Gesture::PressTwice) => {}
                 (Spot::Key(_), _) => {
-                    return Err("a key has only its own action, for pressing it".into());
+                    return Err("a key has its own action, and others only for press-twice".into());
                 }
                 (Spot::Dial(_), Gesture::Tap | Gesture::Swipe) => {
                     return Err("only widgets on the strip have taps and swipes".into());

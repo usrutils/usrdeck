@@ -621,8 +621,8 @@ impl Plugin {
                     self.full_event("touchTap", &item, more);
                 }
             }
-            // The format has no swipes.
-            ToProvider::Swipe { .. } => {}
+            // The format has no swipes and no double presses.
+            ToProvider::Swipe { .. } | ToProvider::PressedTwice { .. } => {}
             ToProvider::Page { item, message } => {
                 self.item_event("sendToPlugin", &item, Some(message));
             }

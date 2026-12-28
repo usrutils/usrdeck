@@ -1029,6 +1029,8 @@ impl CodePart {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Gesture {
     Press,
+    /// Two presses of the key or the dial, or two taps
+    PressTwice,
     Turn,
     /// Turning while the dial is held down
     TurnPressed,
@@ -1040,6 +1042,7 @@ impl From<Gesture> for model::Gesture {
     fn from(gesture: Gesture) -> Self {
         match gesture {
             Gesture::Press => Self::Press,
+            Gesture::PressTwice => Self::PressTwice,
             Gesture::Turn => Self::Turn,
             Gesture::TurnPressed => Self::TurnPressed,
             Gesture::Tap => Self::Tap,

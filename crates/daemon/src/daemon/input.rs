@@ -46,10 +46,20 @@ impl Daemon {
         if self.standby_input(input, connection) {
             return;
         }
+        if self.release_waits(input) {
+            return self.begin_effect(input, Instant::now());
+        }
         if self.flash_input(input, connection) || self.panel_input(input, connection) {
             return;
         }
         self.begin_effect(input, Instant::now());
+        if !self.press_waits(input, connection) {
+            self.use_input(input, connection);
+        }
+    }
+
+    /// On the open page.
+    pub(super) fn use_input(&mut self, input: Input, connection: Option<u64>) {
         match input {
             Input::KeyDown { key } => {
                 if self.desk.keys.contains_key(&key) {
@@ -237,7 +247,7 @@ impl Daemon {
 
     /// Who gets a gesture on an item: its extras for that, or the item itself. The second value
     /// tells whether these are extras.
-    fn goals(&self, id: &str, gesture: Gesture) -> (Vec<String>, bool) {
+    pub(super) fn goals(&self, id: &str, gesture: Gesture) -> (Vec<String>, bool) {
         let item = self.desk.now.find(id);
         let extras = item.into_iter().flat_map(|item| item.extras_for(gesture));
         let extras: Vec<_> = extras.map(|extra| extra.id.clone()).collect();
@@ -286,11 +296,15 @@ impl Daemon {
             return self.send_all(items, |item| ToProvider::Tap { item, x, y, long });
         }
         let dial = self.position(item);
+        self.press_and_release(items, dial);
+    }
+
+    pub(super) fn press_and_release(&mut self, items: Vec<String>, dial: u8) {
         self.send_all(items.clone(), |item| ToProvider::DialDown { item, dial });
         self.send_all(items, |item| ToProvider::DialUp { item, dial });
     }
 
-    fn send_all(&mut self, items: Vec<String>, message: impl Fn(String) -> ToProvider) {
+    pub(super) fn send_all(&mut self, items: Vec<String>, message: impl Fn(String) -> ToProvider) {
         for item in items {
             self.send(&item.clone(), message(item));
         }
@@ -381,6 +395,7 @@ impl Daemon {
 
     /// Lets go of keys and dials, so that no action believes it is held forever.
     pub(super) fn release(&mut self, which: impl Fn(&Held) -> bool) {
+        self.forget_waiting(&which);
         let keys: Vec<u8> = keys_of(&self.desk.keys, &which);
         for key in keys {
             if let Some(held) = self.desk.keys.remove(&key) {

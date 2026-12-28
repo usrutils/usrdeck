@@ -79,7 +79,7 @@ An item is an action on a key, a dial or the touch strip. Its place is written l
 | `item link PLACE DIAL_OR_KEY` | Let a free dial control what is on a key, such as `item link key3 dial2`, or a free key press a widget, such as `item link strip0 key5` |
 | `item unlink PLACE` | |
 | `item remove PLACE...` | |
-| `item extra add PLACE GESTURE ACTION [NAME=VALUE]...` | An action of your own for `press`, `turn`, `turn-pressed` (turning while the dial is held down), `tap` or `swipe` on a dial or widget |
+| `item extra add PLACE GESTURE ACTION [NAME=VALUE]...` | An action of your own for `press`, `press-twice`, `turn`, `turn-pressed` (turning while the dial is held down), `tap` or `swipe` on a dial or widget. A key has `press-twice` |
 | `item extra move ID POSITION`, `item extra remove ID` | |
 | `item menu set PLACE SIDE ACTION [NAME=VALUE]...` | The `left` or `right` button that comes up when you hold a finger on a widget |
 | `item menu suggested PLACE` | The buttons that the action suggests |

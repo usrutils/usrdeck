@@ -1,0 +1,31 @@
+{
+  "format": 5,
+  "app": "1.0.0",
+  "id": "games",
+  "name": "Games",
+  "pages": [
+    {
+      "id": "one",
+      "name": "One",
+      "keys": {
+        "0": {
+          "id": "k1",
+          "action": "builtin/clock",
+          "settings": {},
+          "look": {},
+          "extras": [
+            {
+              "when": "press-twice",
+              "id": "k2",
+              "action": "builtin/next-page",
+              "settings": {},
+              "look": {}
+            }
+          ]
+        }
+      },
+      "dials": {},
+      "strip": []
+    }
+  ]
+}

@@ -116,6 +116,14 @@ pub fn of(page: &Page, deck: &DeckInfo) -> Vec<Slot> {
             })
     });
     let mut extras: Vec<_> = extras.collect();
+    let keys = page.keys.range(..deck.keys());
+    let twice = keys.flat_map(|(_, item)| item.extras_for(Gesture::PressTwice));
+    extras.extend(twice.map(|item| Slot {
+        spot: Spot::Extra(0),
+        width: 0,
+        height: 0,
+        item: item.clone(),
+    }));
     // An item on a key has them only for a dial that it is linked to.
     for dial in (0..deck.dials).filter(|dial| page.dial(*dial).is_none()) {
         let mut linked = page.linked(Link::Dial(dial));

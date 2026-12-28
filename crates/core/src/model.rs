@@ -14,7 +14,7 @@ use crate::effect::Effect;
 use crate::show::{Show, Slide};
 
 /// The format of the profile files. Goes up when old files need a conversion.
-pub const FORMAT: u32 = 4;
+pub const FORMAT: u32 = 5;
 
 /// What a deck has. Sizes are in pixels.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,12 +158,16 @@ impl Menu {
     }
 }
 
-/// What somebody does with a dial or a widget.
+/// What somebody does with a dial or a widget. A key has only `PressTwice`, unless a dial is linked
+/// to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Gesture {
     /// The dial is pressed.
     Press,
+    /// The key or the dial is pressed twice, or two short taps are on the widget. Only where
+    /// something wants this, a single one waits for a while, see `ActionInfo::presses_twice`.
+    PressTwice,
     /// The dial is turned.
     Turn,
     /// The dial is turned while it is held down. Without actions for this, see
@@ -221,6 +225,12 @@ impl DeckInfo {
         self.columns
             .saturating_mul(self.rows)
             .saturating_add(self.touch_keys)
+    }
+
+    /// Whether an item can take the whole strip for itself. The one of the Neo only shows
+    /// something.
+    pub fn can_have_panel(&self) -> bool {
+        self.strip.is_some() && self.dials > 0
     }
 }
 

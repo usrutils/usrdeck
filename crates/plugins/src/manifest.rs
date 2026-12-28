@@ -10,7 +10,7 @@ use std::path::Path;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
-use usrdeck_core::action::{ActionInfo, Field, Place};
+use usrdeck_core::action::{ActionInfo, Field, Place, PressesTwice};
 use usrdeck_core::api::Api;
 use usrdeck_core::block::ConditionInfo;
 use usrdeck_core::grant::Permission;
@@ -92,6 +92,8 @@ struct ActionFile {
     ignores_press: bool,
     #[serde(default)]
     turns_pressed: bool,
+    #[serde(default)]
+    presses_twice: Option<PressesTwice>,
     #[serde(default)]
     fields: Vec<Field>,
 }
@@ -192,6 +194,7 @@ pub fn plugin(folder: &Path, id: &str) -> Result<Plugin, String> {
             menu: None,
             ignores_press: action.ignores_press,
             turns_pressed: action.turns_pressed,
+            presses_twice: action.presses_twice,
         });
     }
     let mut conditions = Vec::new();
@@ -339,6 +342,7 @@ pub fn widget(folder: &Path, id: &str) -> Result<Plugin, String> {
         menu: None,
         ignores_press: file.ignores_press,
         turns_pressed: false,
+        presses_twice: None,
     };
     let start = json!({
         "mode": "widget",

@@ -170,6 +170,7 @@ impl Daemon {
         }
         // Nobody waits for the release of what is down.
         self.release(|_| true);
+        self.desk.waiting.clear();
         let standby = self.standby_of(&self.settings);
         let number = self.desk.number;
         let is_profile = standby.shows == StandbyShows::Profile;

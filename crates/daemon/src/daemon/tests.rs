@@ -15,6 +15,7 @@ mod panel;
 mod signal;
 mod standby;
 mod times;
+mod twice;
 
 use std::fs;
 use std::sync::mpsc::{Sender, channel, sync_channel};

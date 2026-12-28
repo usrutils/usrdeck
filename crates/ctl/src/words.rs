@@ -341,6 +341,7 @@ pub fn item(heading: &str, item: &Item, widget: Option<&Widget>, actions: &[Acti
     about(item, actions, &mut lines);
     let gesture = |when: Gesture| match when {
         Gesture::Press => "Press",
+        Gesture::PressTwice => "Double press",
         Gesture::Turn => "Turn",
         Gesture::TurnPressed => "Press and turn",
         Gesture::Tap => "Tap",

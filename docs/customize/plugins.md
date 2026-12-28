@@ -118,6 +118,7 @@ The folder name without `.usrdeck` is the id of the plugin. It can have letters,
 | `width` | Pixels on the touch strip when somebody adds it. The default is 200 |
 | `ignores_press` | `true` when it only shows something and a press of its key does nothing. A widget can then be linked to that key. The default is `false` |
 | `turns_pressed` | `true` when a turn does something else while the dial is held down. It then gets those turns even if the user has set other actions for turning. The default is `false` |
+| `presses_twice` | `{}` when it does something else for a double press. It then gets `pressed-twice`, and a single press comes a quarter of a second later. With `{ setting = "key" }` this is off while that setting is `false` or `"off"`, and with `needs_panel = true` it is only on for decks that can show a [large control](#large-controls) |
 | `fields` | Its settings |
 
 ## Settings
@@ -189,6 +190,7 @@ Every message has a `type` and an `item`. An item is one action on one key, dial
 | `key-down`, `key-up` | | |
 | `dial-turn` | `dial`, `steps`, `pressed` | Clockwise is positive |
 | `dial-down`, `dial-up` | `dial` | |
+| `pressed-twice` | | Two presses or two short taps right after each other. Neither of them comes on its own. Only with `presses_twice` |
 | `tap` | `x`, `y`, `long` | A place inside the widget |
 | `swipe` | `from`, `to` | Two places, each as `[x, y]` |
 | `panel` | `event` | See [Large controls](#large-controls) |

@@ -20,6 +20,7 @@ const OF_DIAL: [Gesture; 3] = [Gesture::Press, Gesture::Turn, Gesture::TurnPress
 fn name_of_gesture(gesture: Gesture) -> &'static str {
     match gesture {
         Gesture::Press => "Press",
+        Gesture::PressTwice => "Double press",
         Gesture::Turn => "Turn",
         Gesture::TurnPressed => "Press and turn",
         Gesture::Tap => "Tap",

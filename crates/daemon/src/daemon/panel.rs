@@ -145,7 +145,10 @@ impl Daemon {
         let now = Instant::now();
         let last = self.desk.pressed.as_mut().filter(|(id, _)| id == item);
         match message {
-            ToProvider::KeyDown { .. } | ToProvider::DialDown { .. } | ToProvider::Tap { .. } => {
+            ToProvider::KeyDown { .. }
+            | ToProvider::DialDown { .. }
+            | ToProvider::PressedTwice { .. }
+            | ToProvider::Tap { .. } => {
                 self.desk.pressed = Some((item.to_owned(), now));
                 if let Some(panel) = self.desk.panel.as_mut().filter(|panel| panel.item == item) {
                     panel.touched(now);
@@ -211,8 +214,7 @@ impl Daemon {
 
     fn try_to_open(&mut self, id: &str) -> Result<(), String> {
         let deck = self.layout_deck();
-        // The one of the Neo only shows something.
-        let strip = deck.strip.filter(|_| deck.dials > 0);
+        let strip = deck.strip.filter(|_| deck.can_have_panel());
         let size = strip.ok_or("this deck has no touch strip")?;
         if !self.was_pressed(id) {
             return Err("only a press of the item can open its panel".into());

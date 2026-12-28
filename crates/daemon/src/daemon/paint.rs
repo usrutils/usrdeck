@@ -45,6 +45,7 @@ impl Daemon {
         due.extend(self.due_for_overlay());
         due.extend(self.due_for_blocks());
         due.extend(self.due_for_standby());
+        due.extend(self.desk.waiting.values().map(|first| first.until));
         if self.can_paint() || self.is_moving(Instant::now()) {
             due.push(self.desk.next_paint);
         }
@@ -117,6 +118,7 @@ impl Daemon {
         if self.is_asleep() {
             return;
         }
+        self.use_waiting(|_, first| first.until <= now);
         for shown in self.desk.shown.values_mut() {
             if shown.mark.is_some_and(|(_, end)| end <= now) {
                 shown.mark = None;

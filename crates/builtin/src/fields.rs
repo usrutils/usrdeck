@@ -32,6 +32,7 @@ pub fn action(
         menu: None,
         ignores_press: false,
         turns_pressed: false,
+        presses_twice: None,
     }
 }
 

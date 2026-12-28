@@ -147,6 +147,7 @@ impl Editor {
             menu: None,
             ignores_press: false,
             turns_pressed: false,
+            presses_twice: None,
         });
         self.condition_infos = infos.collect();
         self.conditions = all;

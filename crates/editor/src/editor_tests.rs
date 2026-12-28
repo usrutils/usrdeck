@@ -39,6 +39,7 @@ pub fn actions() -> Vec<ActionInfo> {
         menu: None,
         ignores_press: false,
         turns_pressed: false,
+        presses_twice: None,
     };
     let all = [Place::Key, Place::Dial, Place::Strip];
     let choice = |name: &str| Choice {

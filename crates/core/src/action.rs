@@ -6,6 +6,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::model::DeckInfo;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Place {
@@ -49,6 +51,33 @@ pub struct ActionInfo {
     /// the release: after a turn, it was no press.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub turns_pressed: bool,
+    /// It does something else when somebody presses twice, and gets `ToProvider::PressedTwice`. A
+    /// single press comes a little later then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presses_twice: Option<PressesTwice>,
+}
+
+/// When an action wants double presses. Where it does not, a single press comes at once.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PressesTwice {
+    /// The key of a setting that turns this off with `false` or `"off"`. Without a value it is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub setting: Option<String>,
+    /// Only on decks where a panel can open, see `provider::PanelChange`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub needs_panel: bool,
+}
+
+impl ActionInfo {
+    /// Whether an item with these settings does something with a double press on this deck.
+    pub fn takes_two(&self, settings: &Value, deck: &DeckInfo) -> bool {
+        self.presses_twice.as_ref().is_some_and(|twice| {
+            let value = twice.setting.as_ref().and_then(|key| settings.get(key));
+            let is_off = value.is_some_and(|value| *value == false || *value == "off");
+            !is_off && (!twice.needs_panel || deck.can_have_panel())
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -217,6 +246,29 @@ mod tests {
         field.help = Some("https://example.org".into());
         let text = serde_json::to_string(&field).unwrap();
         assert_eq!(serde_json::from_str::<Field>(&text).unwrap(), field);
+    }
+
+    #[test]
+    fn double_presses_can_be_off() {
+        let text = r#"{"id":"a/b","name":"","category":"","icon":"","places":["key"],
+            "presses_twice":{"setting":"large","needs_panel":true}}"#;
+        let mut info: ActionInfo = serde_json::from_str(text).unwrap();
+        let mut deck: DeckInfo = serde_json::from_value(serde_json::json!({
+            "id": "", "name": "", "columns": 4, "rows": 2, "key_size": 120, "dials": 4,
+            "strip": [800, 100], "simulated": true
+        }))
+        .unwrap();
+        let settings = |large: Value| serde_json::json!({ "large": large });
+        assert!(info.takes_two(&Value::Null, &deck));
+        assert!(info.takes_two(&settings("time".into()), &deck));
+        assert!(!info.takes_two(&settings("off".into()), &deck));
+        assert!(!info.takes_two(&settings(false.into()), &deck));
+        deck.strip = None;
+        assert!(!info.takes_two(&Value::Null, &deck));
+        info.presses_twice = Some(PressesTwice::default());
+        assert!(info.takes_two(&settings("off".into()), &deck));
+        info.presses_twice = None;
+        assert!(!info.takes_two(&Value::Null, &deck));
     }
 
     #[test]

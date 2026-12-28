@@ -47,7 +47,13 @@ With a dial, a key has **Own actions** for its turns and presses.
 
 ## Own actions { #own-actions }
 
-A dial, a widget and a key with a dial can have other actions for each thing that you do with them: press, turn, press and turn, tap and swipe. **Press and turn** means that you hold the dial down while you turn it. Without an action of its own, it counts as a turn, or does what the action itself has for it. If there is one, actions for **Press** wait until you release the dial, and do not run after a turn.
+A dial, a widget and a key with a dial can have other actions for each thing that you do with them: press, double press, turn, press and turn, tap and swipe. **Press and turn** means that you hold the dial down while you turn it. Without an action of its own, it counts as a turn, or does what the action itself has for it. If there is one, actions for **Press** wait until you release the dial, and do not run after a turn.
+
+### Double press { #double-press }
+
+A **Double press** is two presses of a key or a dial within a quarter of a second, or two short taps on a widget. Every key can have an action for it, also without a dial.
+
+Where a double press does something, a single one waits for a quarter of a second, because a second one may follow. So it runs a little later there. Everywhere else, nothing waits. If you hold a key or a dial down, that is no double press, and the action begins after a quarter of a second.
 
 ## Touch
 

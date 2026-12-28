@@ -167,6 +167,7 @@ fn a_key_that_only_shows_something_is_free() {
         menu: None,
         ignores_press,
         turns_pressed: false,
+        presses_twice: None,
     };
     let actions = vec![
         action("fake/key", false),
@@ -322,6 +323,7 @@ fn an_action_can_keep_the_turns_of_a_pressed_dial() {
         menu: None,
         ignores_press: false,
         turns_pressed,
+        presses_twice: None,
     };
     let actions = vec![action(&song, true), action("fake/extra", false)];
     let message = FromProvider::Actions { actions };

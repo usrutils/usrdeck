@@ -54,6 +54,8 @@ pub(super) struct Desk {
     pub(super) next_paint: Instant,
     pub(super) keys: BTreeMap<u8, Held>,
     pub(super) dials: BTreeMap<u8, Held>,
+    /// Presses that may become double ones.
+    pub(super) waiting: BTreeMap<Control, Waiting>,
 }
 
 impl Desk {
@@ -87,6 +89,7 @@ impl Desk {
             next_paint: Instant::now(),
             keys: BTreeMap::new(),
             dials: BTreeMap::new(),
+            waiting: BTreeMap::new(),
         }
     }
 }
@@ -121,6 +124,7 @@ pub(super) fn named(desk: usize, mut message: ToProvider) -> ToProvider {
         | ToProvider::DialTurn { item, .. }
         | ToProvider::DialDown { item, .. }
         | ToProvider::DialUp { item, .. }
+        | ToProvider::PressedTwice { item }
         | ToProvider::Tap { item, .. }
         | ToProvider::Swipe { item, .. }
         | ToProvider::Page { item, .. }
@@ -350,6 +354,7 @@ impl Daemon {
     /// Lets everything go that is on the current deck.
     pub(super) fn empty(&mut self) {
         self.release(|_| true);
+        self.desk.waiting.clear();
         self.desk.panel = None;
         for shown in std::mem::take(&mut self.desk.shown).into_values() {
             self.hide(&shown);

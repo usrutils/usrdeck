@@ -32,6 +32,7 @@ mod standby;
 mod tell;
 #[cfg(test)]
 mod tests;
+mod twice;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -68,6 +69,7 @@ use self::menu::OpenMenu;
 use self::paint::{blank, line, size};
 use self::shows::Shows;
 use self::signal::TimeOfDay;
+use self::twice::{Control, Waiting};
 use crate::busy::Busy;
 use crate::drawings;
 use crate::grants::Grants;

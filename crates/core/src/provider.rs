@@ -67,6 +67,12 @@ pub enum ToProvider {
         item: String,
         dial: u8,
     },
+    /// The second press of the key or the dial, or the second tap, came right after the first one.
+    /// Neither of them comes on its own, and neither does a release. Only for actions with
+    /// `ActionInfo::presses_twice`.
+    PressedTwice {
+        item: String,
+    },
     /// The place is inside the widget.
     Tap {
         item: String,
