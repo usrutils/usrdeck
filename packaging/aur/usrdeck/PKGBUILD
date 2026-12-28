@@ -37,6 +37,7 @@ makedepends=(
 	fontconfig
 	freetype2
 	git
+	python
 	webkitgtk-6.0
 )
 # Function names are left in, so that crash messages can be read. The C code in some crates does not

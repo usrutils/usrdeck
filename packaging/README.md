@@ -25,7 +25,13 @@
 
 `tools/install-linux.sh --package` knows where every file belongs. The archive, the packages and the AUR use it, so a new file has to be added only there, in `install.sh` and in `flake.nix`. On Windows there are only the programs and the licenses, see `archive.sh`.
 
-`usrdeck-web.exe` contains the loader of WebView2 by Microsoft, so `windows/WebView2Loader.txt` and its license come with it. That is only true when it is built with MSVC. A build with the GNU tools needs `WebView2Loader.dll` next to it.
+`usrdeck-web.exe` contains the loader of WebView2 by Microsoft, so its license is in `third-party-licenses.txt`. That is only true when it is built with MSVC. A build with the GNU tools needs `WebView2Loader.dll` next to it.
+
+## Licenses of others
+
+Every package has `third-party-licenses.txt`, with the names and licenses of the libraries, icons and fonts in the programs. `tools/license-notices` writes it from what cargo has downloaded, without a network. It needs Python 3.11 or newer.
+
+It fails when a library has a license that nobody has looked at, a text of the GPL or LGPL, or no text at all. Then look at the library in its repository, and write what you found into `tools/license-notices.toml`. The Check workflow runs it for all systems, so that does not first happen in a release.
 
 ## What it needs
 

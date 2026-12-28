@@ -154,7 +154,7 @@ precedence = "override"
 SPDX-FileCopyrightText = "Zed Industries, Inc."
 SPDX-License-Identifier = "Apache-2.0"
 
-# The notice for the part of WebView2 in usrdeck-web.exe.
+# For tools/license-notices, and says what in usrdeck-web.exe comes from Microsoft.
 [[annotations]]
 path = "packaging/windows/WebView2Loader.txt"
 precedence = "override"

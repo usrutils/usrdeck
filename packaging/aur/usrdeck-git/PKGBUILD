@@ -36,6 +36,7 @@ makedepends=(
 	fontconfig
 	freetype2
 	git
+	python
 	webkitgtk-6.0
 )
 provides=("usrdeck=$pkgver")

@@ -41,6 +41,7 @@
           nativeBuildInputs = with pkgs; [
             installShellFiles
             pkg-config
+            python3
             wrapGAppsHook4
           ];
           buildInputs = with pkgs; [
@@ -64,6 +65,8 @@
             install -Dm644 -t $out/lib/systemd/user packaging/linux/usrdeckd.service
             substituteInPlace $out/lib/systemd/user/usrdeckd.service \
               --replace-fail /usr/bin/usrdeckd $out/bin/usrdeckd
+            mkdir -p $out/share/doc/usrdeck
+            python3 tools/license-notices $out/share/doc/usrdeck/third-party-licenses.txt
             for shell in bash fish zsh; do
               $out/bin/usrdeckctl completions $shell > usrdeckctl.$shell
             done

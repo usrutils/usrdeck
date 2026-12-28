@@ -20,6 +20,8 @@ usrdeck is free software under the [European Union Public Licence 1.2](https://e
 
 [REUSE.toml](https://github.com/usrutils/usrdeck/blob/main/REUSE.toml) names the license and the authors of every file that does not say it itself.
 
+The programs also contain libraries of others, most of them under the MIT license or Apache-2.0. Every package has the file `third-party-licenses.txt` with their names, licenses and addresses. **Settings > About > Parts from others** opens it.
+
 A plugin or widget comes from its author, under the license that its author chose. usrdeck brings no plugins of other apps and has no store for them.
 
 ## Data from others

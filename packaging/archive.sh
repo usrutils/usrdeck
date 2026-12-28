@@ -45,7 +45,7 @@ linux)
 windows)
     # usrdeckd looks for usrdeck-web in its own folder.
     cp "$build/usrdeck.exe" "$build/usrdeckd.exe" "$build/usrdeckctl.exe" "$build/usrdeck-web.exe" "$dir/"
-    cp "$root/packaging/windows/WebView2Loader.txt" "$dir/"
+    python "$root/tools/license-notices" "$dir/third-party-licenses.txt"
     (cd "$work" && 7z a -tzip -bd "$name.zip" "$name" >/dev/null)
     mv "$work/$name.zip" "$out/"
     number=$("$root/tools/release-version" --number)

@@ -16,6 +16,7 @@
 #   ~/.local/share/bash-completion/completions/usrdeckctl
 #   ~/.local/share/fish/vendor_completions.d/usrdeckctl.fish
 #   ~/.local/share/zsh/site-functions/_usrdeckctl
+#   ~/.local/share/doc/usrdeck/third-party-licenses.txt
 #   ~/.local/lib/udev/rules.d/70-usrdeck.rules
 #   ~/.local/share/usrutils/usrdeck/backups, a copy of your settings before an update
 # And only if you say yes, with sudo:
@@ -177,6 +178,7 @@ esac
 bin=$HOME/.local/bin
 apps=$HOME/.local/share/applications
 icons=$HOME/.local/share/icons/hicolor
+doc=$HOME/.local/share/doc/usrdeck
 units=$HOME/.local/share/systemd/user
 rules=$HOME/.local/lib/udev/rules.d
 bash_completions=$HOME/.local/share/bash-completion/completions
@@ -256,7 +258,8 @@ if [ "$uninstall" = yes ]; then
 	removed=no
 	for path in "$bin/usrdeck" "$bin/usrdeckd" "$bin/usrdeckctl" "$bin/usrdeck-web" "$apps/$ID.desktop" \
 		"$icons/scalable/apps/$ID.svg" "$units/usrdeckd.service" "$rules/$RULE" \
-		"$bash_completions/usrdeckctl" "$fish_completions/usrdeckctl.fish" "$zsh_completions/_usrdeckctl"; do
+		"$bash_completions/usrdeckctl" "$fish_completions/usrdeckctl.fish" "$zsh_completions/_usrdeckctl" \
+		"$doc/third-party-licenses.txt"; do
 		if [ -e "$path" ] || [ -L "$path" ]; then
 			rm -f -- "$path"
 			ok "Removed $(short "$path")"
@@ -478,6 +481,8 @@ sed "s|^Exec=usrdeck|Exec=$bin/usrdeck|" "$new/share/applications/$ID.desktop" >
 sed "s|^ExecStart=[^ ]*usrdeckd|ExecStart=$bin/usrdeckd|" "$new/lib/systemd/user/usrdeckd.service" \
 	>"$units/usrdeckd.service"
 update_menus
+mkdir -p -- "$doc"
+cp -- "$new/share/doc/usrdeck/third-party-licenses.txt" "$doc/third-party-licenses.txt"
 ok "Installed usrdeck, usrdeckd, usrdeckctl and usrdeck-web in $(short "$bin")"
 ok "Added usrdeck to your app menu"
 

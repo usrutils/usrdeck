@@ -46,6 +46,10 @@ install -D -m 644 -- "$root/assets/logo/usrdeck-icon-dark.svg" \
     "$prefix/share/icons/hicolor/scalable/apps/$id.svg"
 install -D -m 644 -- "$root/packaging/linux/usrdeckd.service" "$units/usrdeckd.service"
 install -D -m 644 -- "$root/packaging/linux/70-usrdeck.rules" "$prefix/lib/udev/rules.d/70-usrdeck.rules"
+if [[ $package == yes ]]; then
+    install -d -- "$prefix/share/doc/usrdeck"
+    "$root/tools/license-notices" "$prefix/share/doc/usrdeck/third-party-licenses.txt"
+fi
 complete() {
     mkdir -p -- "$(dirname -- "$2")"
     "$build/usrdeckctl" completions "$1" >"$2"

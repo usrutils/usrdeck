@@ -10,6 +10,7 @@ pkgbase = usrdeck
 	makedepends = fontconfig
 	makedepends = freetype2
 	makedepends = git
+	makedepends = python
 	makedepends = webkitgtk-6.0
 	depends = glibc
 	depends = hicolor-icon-theme
