@@ -17,7 +17,7 @@ pub(super) struct Goal {
     branch: Option<(String, Option<usize>)>,
 }
 
-fn store() -> Store {
+pub(super) fn store() -> Store {
     if cfg!(test) {
         let name = format!("usrdeck-pictures-{}", std::process::id());
         let folder = std::env::temp_dir().join(name);
@@ -69,7 +69,7 @@ impl Editor {
     }
 
     /// Asks for one file and keeps it.
-    fn ask_for_picture(
+    pub(super) fn ask_for_picture(
         &mut self,
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, String, &mut Context<Self>) + 'static,

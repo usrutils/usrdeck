@@ -2086,6 +2086,74 @@ fn a_profile_for_standby_is_made_and_chosen(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_view_of_a_closed_deck_is_set_up(cx: &mut TestAppContext) {
+    use usrdeck_core::closed::{Closed, ClosedShows};
+    let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(2400.)));
+    test.tell(News::Settings(DaemonSettings::default()));
+    open_page(&mut test, "Deck");
+    test.calls();
+    let last = |test: &mut Test<'_>| saved(test).pop().expect("saved");
+    let shows = |name: &str| format!("When usrdeck is closed {name}");
+    let brightness = "Brightness when closed 15";
+    assert!(!test.is_drawn(brightness) && !test.is_drawn("closed of deck"));
+    test.click(&shows("Black"));
+    assert_eq!(last(&mut test).closed.shows, ClosedShows::Black);
+    assert!(!test.is_drawn(brightness));
+    test.click(&shows("Last view"));
+    test.click(brightness);
+    assert_eq!(last(&mut test).closed.brightness, Some(15));
+    test.click("reset Brightness when closed");
+    assert_eq!(last(&mut test).closed.brightness, None);
+
+    test.click(&shows("Own picture"));
+    assert!(!test.is_drawn("closed preview"));
+    let file = test.file.with_file_name("closed.png");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    image::RgbaImage::from_pixel(300, 100, image::Rgba([9, 80, 200, 255]))
+        .save(&file)
+        .unwrap();
+    test.click("button Choose…");
+    // The deck gets settings of its own before the file is chosen. The picture goes there.
+    test.click("closed of deck");
+    test.calls();
+    test.cx.simulate_path_prompt_response(|_| Some(vec![file]));
+    test.cx.run_until_parked();
+    let settings = last(&mut test);
+    let own = settings.decks.values().next().unwrap().closed.clone();
+    let own = own.unwrap();
+    assert!(own.picture.is_some());
+    assert_eq!(settings.closed.picture, None);
+    // Every key and the strip has its part.
+    let parts = test
+        .editor
+        .read_with(test.cx, |this, _| this.closed_parts());
+    let parts = parts.unwrap().unwrap();
+    assert_eq!(parts.len(), 9);
+    assert!(parts[8].width > parts[0].width * 5);
+    assert!(test.is_drawn("part 8"));
+
+    test.click("closed of deck");
+    assert!(last(&mut test).decks.is_empty());
+    test.click(&format!("reset {}", shows("").trim()));
+    assert_eq!(last(&mut test).closed, Closed::default());
+
+    // A picture that is gone.
+    let gone = Closed {
+        shows: ClosedShows::Picture,
+        picture: Some(format!("image:{}", "0".repeat(32))),
+        brightness: None,
+    };
+    test.tell(News::Settings(DaemonSettings {
+        closed: gone,
+        ..DaemonSettings::default()
+    }));
+    assert!(!test.is_drawn("closed preview"));
+    test.click("reset closed picture");
+    assert_eq!(last(&mut test).closed.picture, None);
+}
+
+#[gpui::test]
 fn a_deck_in_standby_can_be_woken(cx: &mut TestAppContext) {
     let mut test = open(cx);
     test.tell(News::Settings(DaemonSettings::default()));

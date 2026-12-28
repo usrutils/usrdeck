@@ -47,6 +47,7 @@ use crate::theme;
 mod actions_list;
 mod ask;
 mod blocks;
+mod closed;
 mod code;
 mod code_window;
 mod deck;
@@ -238,6 +239,7 @@ pub struct Editor {
     accent: Entity<Input>,
     accent_seen: String,
     numbers: standby::Numbers,
+    closed_preview: closed::Preview,
     samples: effects::Samples,
     autostart: Option<bool>,
     brightness: Option<u8>,
@@ -414,6 +416,7 @@ impl Editor {
             accent,
             accent_seen: accent_text,
             numbers: standby::Numbers::new(cx),
+            closed_preview: Default::default(),
             samples: effects::Samples::default(),
             autostart: None,
             brightness: None,

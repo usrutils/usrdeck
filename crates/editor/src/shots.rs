@@ -607,6 +607,53 @@ fn standby_shots() {
     }
 }
 
+/// What the deck shows while usrdeck is closed.
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn closed_shots() {
+    use usrdeck_core::closed::{Closed, ClosedShows};
+    let file = std::env::temp_dir().join("usrdeck-shots-closed.png");
+    image::RgbaImage::from_fn(900, 600, |x, y| {
+        let is_round = (x as f32 - 450.).hypot(y as f32 - 300.) < 220.;
+        image::Rgba(match is_round {
+            true => [240, 170, 40, 255],
+            false => [30, (y / 6) as u8 + 40, 150, 255],
+        })
+    })
+    .save(&file)
+    .unwrap();
+    for (theme, width) in [("dark", 1180.), ("light", 1180.), ("light", 760.)] {
+        let mut shots = Shots::new(theme, width, 2400.);
+        shots.act(|this, _, cx| this.open_settings(Category::Deck, cx));
+        for (name, shows) in [
+            ("logo", ClosedShows::Logo),
+            ("last", ClosedShows::Last),
+            ("no-picture", ClosedShows::Picture),
+            ("picture", ClosedShows::Picture),
+        ] {
+            shots.act(|this, _, cx| {
+                let closed = Closed {
+                    shows,
+                    ..Closed::default()
+                };
+                this.change_daemon(|settings| settings.closed = closed, cx);
+                if name == "picture" {
+                    this.keep_files(std::slice::from_ref(&file), cx, |this, names, cx| {
+                        let name = names.into_iter().next();
+                        this.change_daemon(|settings| settings.closed.picture = name, cx);
+                    });
+                }
+            });
+            shots.settle(40);
+            shots.take(&format!("closed-{name}"));
+        }
+        shots.act(|this, _, cx| {
+            this.change_daemon(|settings| settings.closed = Closed::default(), cx);
+        });
+        shots.settle(10);
+    }
+}
+
 /// Several widgets for one place of the strip, a key, and a place with conditions.
 #[test]
 #[ignore = "needs a simulated deck, see above"]
