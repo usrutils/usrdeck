@@ -73,3 +73,6 @@ pub fn window_button(button: Stateful<Div>, area: WindowControlArea) -> Stateful
 
 /// The compositor draws nothing that could be dark or light.
 pub fn match_theme(_window: &Window, _is_dark: bool) {}
+
+/// Whoever started it reads the terminal, or the log of the session.
+pub fn show_problem(_text: &str) {}

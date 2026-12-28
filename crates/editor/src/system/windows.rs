@@ -13,8 +13,10 @@ use gpui::{
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
-use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
-use windows::core::BOOL;
+use windows::Win32::UI::WindowsAndMessaging::{
+    ASFW_ANY, AllowSetForegroundWindow, MB_ICONERROR, MB_OK, MessageBoxW,
+};
+use windows::core::{BOOL, HSTRING, w};
 
 use crate::widgets::press_stays;
 
@@ -68,6 +70,19 @@ pub fn group_on_title_bar(group: Stateful<Div>) -> Stateful<Div> {
 /// Windows does what the button is for. On the one in the middle it also shows the layouts.
 pub fn window_button(button: Stateful<Div>, area: WindowControlArea) -> Stateful<Div> {
     button.occlude().window_control_area(area)
+}
+
+/// Nobody would see it otherwise, since there is no terminal.
+pub fn show_problem(text: &str) {
+    // SAFETY: the texts live longer than the call, which waits until the box is closed.
+    unsafe {
+        MessageBoxW(
+            None,
+            &HSTRING::from(text),
+            w!("usrdeck"),
+            MB_OK | MB_ICONERROR,
+        )
+    };
 }
 
 thread_local! {

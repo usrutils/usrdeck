@@ -37,7 +37,9 @@ pub fn open(first: Option<First>, cx: &mut App) {
         let window = match window.await {
             Ok(window) => window,
             Err(error) => {
-                eprintln!("usrdeck: cannot open a window: {error:#}");
+                let text = format!("usrdeck cannot open a window: {error:#}");
+                eprintln!("{text}");
+                crate::system::show_problem(&text);
                 return cx.update(|cx| cx.quit());
             }
         };
