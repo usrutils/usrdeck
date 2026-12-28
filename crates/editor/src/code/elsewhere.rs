@@ -16,10 +16,14 @@ pub const MOST_BYTES: usize = 512 * 1024;
 /// A name and its text.
 type Texts = Vec<(String, String)>;
 
+/// When it was written and its size. The clock for files on Windows is slow, so two changes right
+/// after each other can have the same time.
+type Seen = (SystemTime, u64);
+
 pub struct Files {
     folder: PathBuf,
     /// With what was read last.
-    files: Vec<(String, Option<SystemTime>)>,
+    files: Vec<(String, Option<Seen>)>,
 }
 
 impl Files {
@@ -42,11 +46,10 @@ impl Files {
         for (name, seen) in &mut self.files {
             let path = self.folder.join(&*name);
             let now = changed(&path);
-            if now.is_none() || now == *seen {
+            let Some((_, size)) = now.filter(|_| now != *seen) else {
                 continue;
-            }
+            };
             *seen = now;
-            let size = fs::metadata(&path).map_or(0, |data| data.len());
             if size > MOST_BYTES as u64 {
                 return Err(format!("{name} is too large"));
             }
@@ -65,8 +68,9 @@ impl Files {
     }
 }
 
-fn changed(path: &Path) -> Option<SystemTime> {
-    fs::metadata(path).ok()?.modified().ok()
+fn changed(path: &Path) -> Option<Seen> {
+    let data = fs::metadata(path).ok()?;
+    Some((data.modified().ok()?, data.len()))
 }
 
 #[cfg(test)]
@@ -93,6 +97,12 @@ mod tests {
         write("b", b"3", 1);
         assert_eq!(files.read(), Ok(vec![("b".into(), "3".into())]));
         assert_eq!(files.read(), Ok(Vec::new()));
+        // The same time, but another size.
+        let time = fs::metadata(folder.join("b")).unwrap().modified().unwrap();
+        fs::write(folder.join("b"), "34").unwrap();
+        let file = fs::File::options().write(true).open(folder.join("b"));
+        file.unwrap().set_modified(time).unwrap();
+        assert_eq!(files.read(), Ok(vec![("b".into(), "34".into())]));
         write("a", &[0xff], 2);
         assert!(files.read().is_err());
         fs::remove_file(folder.join("a")).unwrap();
