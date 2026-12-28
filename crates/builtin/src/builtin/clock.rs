@@ -449,9 +449,10 @@ impl Clock {
             };
         }
         if has_seconds {
-            // They are a column of their own, also where a line below would make the rest larger.
-            let room = if half.is_empty() { COLUMN } else { SMALL };
-            let (rows, size) = rows(&text, (room, 0.0), at, 92.0);
+            // Hours, minutes and seconds are three rows, also where one line would be larger.
+            let room = if half.is_empty() { 0.0 } else { SMALL };
+            let text = text.replace(':', "\n");
+            let (rows, size) = rows(&text, (room, SECONDS * ROW), at, 92.0);
             return Stack {
                 rows,
                 size,
@@ -482,15 +483,16 @@ impl Clock {
         let has_seconds = self.seconds && self.time_format.is_none();
         let longest = rows.iter().map(|row| row.chars().count()).max();
         let width = longest.unwrap_or(1) as f32 * DIGIT * large;
-        let has_small = has_seconds || !half.is_empty();
-        let has_column = has_seconds && half.is_empty();
-        let whole = match has_small && !is_below {
-            true if has_column => width + COLUMN * large,
+        let whole = match !half.is_empty() && !is_below {
             true => width + SMALL * large,
             false => width,
         };
         let height = large * ROW;
-        let under = if is_below { 0.36 * large } else { 0.0 };
+        let under = match (is_below, has_seconds) {
+            (true, _) => 0.36 * large,
+            (false, true) => SECONDS * height,
+            (false, false) => 0.0,
+        };
         let x = at.x + (at.width - whole) / 2.0;
         let top = at.y + (at.height - under - height * rows.len() as f32) / 2.0;
         let last = rows.len() - 1;
@@ -511,32 +513,20 @@ impl Clock {
             pen.text(line, half, size(letters).digits().center().color(MUTED));
             return;
         }
-        if has_column {
-            let letters = large * COLUMN_LETTERS;
-            let x = x + width + COLUMN_GAP * large;
-            let line = area(x, at.y, 2.0 * DIGIT * letters + 1.0, at.height);
-            let text = format!("{:02}", time.second());
-            pen.marked(line, &text, "Ss", size(letters).digits().color(MUTED));
-            return;
+        if has_seconds {
+            let line = area(x, top + height * (last + 1) as f32, width + 1.0, under);
+            let style = size(large * SECONDS).digits().center().color(MUTED);
+            pen.marked(line, &format!("{:02}", time.second()), "Ss", style);
         }
-        let letters = large * 0.4;
-        let away = (large - letters) * 0.365;
-        let mut small = |middle: f32, text: String| {
-            let x = x + width + 0.08 * large;
+        if !half.is_empty() {
+            let letters = large * 0.4;
             let line = area(
-                x,
-                middle - letters / 2.0,
+                x + width + 0.08 * large,
+                top + height / 2.0 - (large - letters) * 0.365 - letters / 2.0,
                 2.0 * DIGIT * letters + 1.0,
                 letters,
             );
-            pen.marked(line, &text, "Ss", size(letters).digits().color(MUTED));
-        };
-        if !half.is_empty() {
-            small(top + height / 2.0 - away, half);
-        }
-        if has_seconds {
-            let middle = top + (last as f32 + 0.5) * height + away;
-            small(middle, format!("{:02}", time.second()));
+            pen.text(line, half, size(letters).digits().color(MUTED));
         }
     }
 
@@ -733,10 +723,8 @@ struct Stack {
 
 /// Room for two small digits behind the large ones, for a text size of 1.
 const SMALL: f32 = 2.0 * DIGIT * 0.4 + 0.08;
-/// The seconds beside hours and minutes, and the space before them, for a text size of 1.
-const COLUMN_LETTERS: f32 = 0.6;
-const COLUMN_GAP: f32 = 0.12;
-const COLUMN: f32 = 2.0 * DIGIT * COLUMN_LETTERS + COLUMN_GAP;
+/// The row of the seconds below hours and minutes, for a text size of 1.
+const SECONDS: f32 = 0.7;
 /// From one line of digits to the next.
 const ROW: f32 = 0.86;
 
@@ -1132,7 +1120,7 @@ mod tests {
     }
 
     #[test]
-    fn seconds_are_a_column_beside_the_time() {
+    fn seconds_are_a_row_below_the_time() {
         let mut clock = Clock::new();
         let mut settings = json!({"style": "calendar", "zone": "UTC", "hours": "24"});
         let find = |clock: &mut Clock, text: &str| {
@@ -1157,10 +1145,9 @@ mod tests {
         let [hours, minutes, seconds] =
             ["22", "58", "47"].map(|text| find(&mut clock, text).unwrap());
         assert!(hours.y < minutes.y);
-        assert!(seconds.x >= hours.x + hours.width - 1.0);
-        let middle = |area: Area| area.y + area.height / 2.0;
-        let between = f32::midpoint(middle(hours), middle(minutes));
-        assert!((middle(seconds) - between).abs() < 1.0);
+        assert!(seconds.y >= minutes.y + minutes.height - 1.0);
+        let middle = |area: Area| area.x + area.width / 2.0;
+        assert!((middle(seconds) - middle(minutes)).abs() < 1.0);
     }
 
     #[test]
