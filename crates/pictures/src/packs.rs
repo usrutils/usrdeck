@@ -834,11 +834,19 @@ mod tests {
         place.write("My Games/notes.txt", "x");
         place.write("My Games/broken.svg", "hello");
         place.write("secret.svg", SVG);
-        std::os::unix::fs::symlink("../secret.svg", place.path("My Games/link.svg")).unwrap();
-        std::os::unix::fs::symlink("sword.svg", place.path("My Games/blade.svg")).unwrap();
+        // Windows lets only administrators make links.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink("../secret.svg", place.path("My Games/link.svg")).unwrap();
+            symlink("sword.svg", place.path("My Games/blade.svg")).unwrap();
+        }
+        #[cfg(windows)]
+        place.write("My Games/blade.svg", SVG);
         let added = place.add(&place.path("My Games")).unwrap();
         assert_eq!(added.pack.styles, [("my-games".into(), String::new())]);
-        assert_eq!(added.notes.len(), 2, "{:?}", added.notes);
+        let notes = if cfg!(unix) { 2 } else { 1 };
+        assert_eq!(added.notes.len(), notes, "{:?}", added.notes);
         let names = ["blade.svg", "more-sword.svg", "shield.PNG", "sword.svg"];
         assert_eq!(place.names("my-games"), names);
         assert_eq!(added.pack.icons, 4);
@@ -861,7 +869,10 @@ mod tests {
         place.write("icons/hand/c.svg", SVG);
         assert_eq!(own_in(&icons).len(), 2);
         fs::create_dir_all(place.path("linked")).unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink(place.path("linked"), icons.join("link")).unwrap();
+        #[cfg(windows)]
+        place.write("icons/link/c.svg", SVG);
         for family in ["set", "hand", "link"] {
             remove_from(&icons, family).unwrap();
         }
