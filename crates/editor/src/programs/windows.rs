@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::{fs, thread};
 
 use image::{ImageFormat, RgbaImage};
-use windows::Win32::Foundation::{PROPERTYKEY, SIZE};
+use windows::Win32::Foundation::{E_FAIL, PROPERTYKEY, SIZE};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
     GetObjectW, HBITMAP, ReleaseDC,
@@ -22,10 +22,10 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::{
     BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellItem2,
-    IShellItemImageFactory, KF_FLAG_DEFAULT, SHGetKnownFolderItem, SIGDN_NORMALDISPLAY,
-    SIGDN_PARENTRELATIVEPARSING, SIIGBF_ICONONLY,
+    IShellItemImageFactory, KF_FLAG_DEFAULT, SHCreateItemFromParsingName, SHGetKnownFolderItem,
+    SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, SIIGBF_ICONONLY,
 };
-use windows::core::{Interface, PWSTR, Result};
+use windows::core::{HSTRING, Interface, PWSTR, Result};
 
 use super::Program;
 
@@ -38,23 +38,44 @@ const TEXTS: [&str; 9] = [
 
 /// By name. It asks the shell for every program, so not on the thread of the window.
 pub fn list() -> Vec<Program> {
-    // The shell wants a thread that is set up for it, and those of gpui belong to others.
-    let list = thread::spawn(|| {
-        // SAFETY: the other call is on the same thread, and nothing from the shell is left then.
+    let icons = usrdeck_core::paths::state().join("program-icons");
+    // SAFETY: COM runs there.
+    let programs = ask_shell(move || unsafe { programs(&icons) });
+    programs.unwrap_or_else(|error| {
+        eprintln!("usrdeck: cannot read the list of programs: {error}");
+        Vec::new()
+    })
+}
+
+/// Whether nobody could tell the program from its command.
+pub fn is_unreadable(command: &str) -> bool {
+    place_of(command).is_some()
+}
+
+/// How the Start menu calls it. Asks the shell too.
+pub fn name_of(command: &str) -> Option<String> {
+    let place = HSTRING::from(place_of(command)?);
+    // SAFETY: COM runs there, and the text lives longer than the call.
+    let name = ask_shell(move || unsafe {
+        let item: IShellItem = SHCreateItemFromParsingName(&place, None)?;
+        item.GetDisplayName(SIGDN_NORMALDISPLAY)
+            .map(|text| take_text(text))
+    });
+    name.ok()
+}
+
+/// The shell wants a thread that is set up for it, and those of gpui belong to others.
+fn ask_shell<T: Send + 'static>(ask: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    let answer = thread::spawn(|| {
+        // SAFETY: both calls are on the same thread, and nothing from the shell is left then.
         unsafe {
-            if let Err(error) = CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok() {
-                eprintln!("usrdeck: cannot ask Windows for the programs: {error}");
-                return Vec::new();
-            }
-            let programs = programs(&usrdeck_core::paths::state().join("program-icons"));
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+            let answer = ask();
             CoUninitialize();
-            programs.unwrap_or_else(|error| {
-                eprintln!("usrdeck: cannot read the list of programs: {error}");
-                Vec::new()
-            })
+            answer
         }
     });
-    list.join().unwrap_or_default()
+    answer.join().unwrap_or_else(|_| Err(E_FAIL.into()))
 }
 
 /// # Safety
@@ -135,6 +156,18 @@ fn is_program(target: &str) -> bool {
     !is_address && !removes && !TEXTS.contains(&extension(&target).as_str())
 }
 
+const APPS: &str = r"shell:AppsFolder\";
+
+/// The place in the Start menu that a command from here starts.
+fn place_of(command: &str) -> Option<&str> {
+    let place = command.trim().strip_prefix("explorer.exe ")?.trim();
+    let place = place.trim_matches('"');
+    place
+        .strip_prefix(APPS)
+        .filter(|id| !id.is_empty())
+        .map(|_| place)
+}
+
 /// The program itself where there is one, because people can read and change that. Everything else
 /// starts from the same folder as in the Start menu.
 fn command(id: &str, target: &str, arguments: &str, exists: bool) -> String {
@@ -142,7 +175,7 @@ fn command(id: &str, target: &str, arguments: &str, exists: bool) -> String {
         let command = format!("\"{target}\" {arguments}");
         return command.trim_end().into();
     }
-    let place = format!(r"shell:AppsFolder\{id}");
+    let place = format!("{APPS}{id}");
     if place.contains(char::is_whitespace) {
         format!("explorer.exe \"{place}\"")
     } else {
@@ -288,6 +321,22 @@ mod tests {
         assert_eq!(command("My paint", paint, "", false), gone);
         let console = r"explorer.exe shell:AppsFolder\services";
         assert_eq!(command("services", r"C:\a.msc", "", true), console);
+    }
+
+    #[test]
+    fn finds_the_place_in_a_command() {
+        for id in ["Calculator_8wek!App", "My paint"] {
+            let line = command(id, "", "", false);
+            assert_eq!(place_of(&line), Some(format!("{APPS}{id}").as_str()));
+        }
+        for line in [
+            "",
+            "explorer.exe",
+            r"explorer.exe C:\",
+            r#""C:\a.exe" shell:AppsFolder\a"#,
+        ] {
+            assert_eq!(place_of(line), None, "{line}");
+        }
     }
 
     #[test]

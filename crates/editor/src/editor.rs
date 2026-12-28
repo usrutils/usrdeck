@@ -147,6 +147,8 @@ pub struct Editor {
     fonts: Vec<String>,
     /// For tests and pictures. None: the ones of this computer.
     programs: Option<Vec<Program>>,
+    /// Of commands that do not say it. None: asked for, or unknown.
+    program_names: HashMap<String, Option<String>>,
     /// The one that was chosen last. Its name makes room for the next one.
     last_program: Option<Program>,
     decks: Vec<DeckStatus>,
@@ -344,6 +346,7 @@ impl Editor {
             daemon: None,
             fonts: Vec::new(),
             programs: None,
+            program_names: HashMap::new(),
             last_program: None,
             decks: Vec::new(),
             details: None,

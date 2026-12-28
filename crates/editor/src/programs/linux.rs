@@ -10,6 +10,15 @@ use std::path::{Path, PathBuf};
 
 use super::Program;
 
+/// Whether nobody could tell the program from its command.
+pub fn is_unreadable(_command: &str) -> bool {
+    false
+}
+
+pub fn name_of(_command: &str) -> Option<String> {
+    None
+}
+
 /// By name. Reads some hundred files, so not on the thread of the window.
 pub fn list() -> Vec<Program> {
     let var = |name: &str| std::env::var(name).unwrap_or_default();

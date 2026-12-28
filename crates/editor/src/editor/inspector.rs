@@ -11,6 +11,7 @@ use super::plugins::PLUGIN;
 use super::*;
 use crate::color_picker::Picked;
 use crate::icon::Icon;
+use crate::programs::{is_unreadable, name_of};
 use crate::theme::{MONO, Theme};
 use crate::widgets::{
     button, chevron, heading, keyboard, reset_slot, segment, segments, switch, tip,
@@ -416,6 +417,7 @@ impl Editor {
     /// Makes new fields for another item, and shows changes from elsewhere, such as undo.
     pub(super) fn refresh_fields(&mut self, cx: &mut Context<Self>) {
         self.test_items = self.open_tests();
+        self.ask_program_names(cx);
         let mut keys = Vec::new();
         for test in &self.test_items {
             let info = self.info(&test.action).into_iter();
@@ -991,6 +993,49 @@ impl Editor {
             .ok();
         })
         .detach();
+    }
+
+    /// Under the label, for a command that nobody can read.
+    fn program_name(&self, field: &Field, item: &Item) -> Option<&String> {
+        if !matches!(field.kind, FieldKind::Program { .. }) {
+            return None;
+        }
+        let command = item.settings.get(&field.key)?.as_str()?;
+        self.program_names.get(command)?.as_ref()
+    }
+
+    fn ask_program_names(&mut self, cx: &mut Context<Self>) {
+        let own = self.only_item().into_iter().flat_map(Item::with_extras);
+        let mut wanted = Vec::new();
+        for item in own.chain(&self.test_items) {
+            let fields = self.info(&item.action).into_iter();
+            let fields = fields.flat_map(|info| &info.fields);
+            let commands = fields
+                .filter(|field| matches!(field.kind, FieldKind::Program { .. }))
+                .filter_map(|field| item.settings.get(&field.key)?.as_str());
+            wanted.extend(
+                commands
+                    .filter(|line| is_unreadable(line))
+                    .map(String::from),
+            );
+        }
+        for command in wanted {
+            if self.program_names.contains_key(&command) {
+                continue;
+            }
+            self.program_names.insert(command.clone(), None);
+            let line = command.clone();
+            let name = cx.background_spawn(async move { name_of(&line) });
+            cx.spawn(async move |this, cx| {
+                let name = name.await;
+                this.update(cx, |this, cx| {
+                    this.program_names.insert(command, name);
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
     }
 
     /// The command, and the name if there is none or it is the one of the program before.
@@ -1597,7 +1642,8 @@ impl Editor {
                 let reset = self.reset_slot(Key::Setting(key.clone()), theme, cx);
                 let play = self.play_button(item, &key, &value, theme, cx);
                 let control = self.control(key, field, value, theme, window, cx);
-                let row = row(field.label.clone(), field.note.clone(), theme);
+                let note = self.program_name(field, item).unwrap_or(&field.note);
+                let row = row(field.label.clone(), note.clone(), theme);
                 let row = row.child(control).children(play).child(reset);
                 div().child(row).children(help)
             })

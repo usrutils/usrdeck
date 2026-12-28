@@ -11,9 +11,9 @@ mod windows;
 use std::path::PathBuf;
 
 #[cfg(target_os = "linux")]
-pub use linux::list;
+pub use linux::{is_unreadable, list, name_of};
 #[cfg(target_os = "windows")]
-pub use windows::list;
+pub use windows::{is_unreadable, list, name_of};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Program {
