@@ -6,6 +6,7 @@
 pub mod action;
 pub mod api;
 pub mod block;
+pub mod closed;
 pub mod crash;
 pub mod deck;
 pub mod draw;

@@ -10,6 +10,7 @@ mod blocks;
 mod bundled;
 #[cfg(test)]
 mod bundled_tests;
+mod closed;
 mod code;
 #[cfg(test)]
 mod code_tests;
@@ -404,14 +405,16 @@ impl Daemon {
     fn stop(mut self, events: Receiver<Event>) {
         // Nobody may wait for room in the channel from here on.
         drop(events);
+        // No more decks from here on, and the rest can take a while.
+        self.finder = None;
+        self.leave_decks();
         self.on_all(Self::empty);
         self.save();
         self.stats.write();
         if let Some(tray) = &self.tray {
             tray.show(None);
         }
-        // Each deck goes back to what it shows without a program.
-        self.finder = None;
+        // They have what they show without a program.
         self.desk.screen = None;
         self.others.clear();
         let until = Instant::now() + STOP;

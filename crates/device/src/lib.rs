@@ -23,7 +23,7 @@ use usrdeck_core::ipc::Input;
 use usrdeck_core::model::DeckInfo;
 
 pub use decks::{Decks, Event};
-pub use screen::Screen;
+pub use screen::{End, Screen};
 pub use simulated::{Sent, Simulated};
 pub use usb::Usb;
 

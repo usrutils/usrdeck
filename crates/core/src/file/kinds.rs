@@ -84,6 +84,7 @@ fn several_decks(content: Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::closed::Closed;
     use crate::effect::Effect;
     use crate::ipc::Settings;
     use crate::signal::TimeSignal;
@@ -150,6 +151,7 @@ mod tests {
         assert!(newest.standby.on && newest.standby.minutes == 5);
         assert_eq!(newest.decks["A1"].standby.as_ref().unwrap().brightness, 5);
         assert!(!settings.standby.on);
+        assert_eq!(settings.closed, Closed::default());
         let text = SETTINGS.to_text(&settings).unwrap();
         assert_eq!(SETTINGS.parse(text.as_bytes()), Ok(settings));
     }

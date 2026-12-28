@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 use crate::action::ActionInfo;
 use crate::api::Api;
 use crate::block::{BlockState, ConditionInfo};
+use crate::closed::Closed;
 use crate::deck::{DeckSettings, DeckStatus};
 use crate::effect::Effect;
 use crate::grant::{CodeState, Permission, SubjectKind};
@@ -255,6 +256,8 @@ pub struct Settings {
     /// `#rrggbb`. None: the accent color of the item.
     pub effect_color: Option<String>,
     pub standby: Standby,
+    /// What decks show while no program uses them.
+    pub closed: Closed,
     /// By serial number, only of decks that have settings of their own.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub decks: BTreeMap<String, DeckSettings>,
@@ -283,6 +286,7 @@ impl Default for Settings {
             dial_effect: Effect::default(),
             effect_color: None,
             standby: Standby::default(),
+            closed: Closed::default(),
             decks: BTreeMap::new(),
         }
     }

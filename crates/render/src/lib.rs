@@ -12,6 +12,7 @@ mod icons;
 mod look;
 mod morph;
 mod picture;
+mod spread;
 mod svg;
 mod text;
 
@@ -26,6 +27,7 @@ pub use icons::{PackInfo, icon_names, icon_packs, icon_svg, reload_icon_packs};
 pub use look::apply_look;
 pub use morph::{Morph, Scene, ease};
 use picture::Pictures;
+pub use spread::{part_of, spread};
 pub use text::families as font_families;
 use text::{Style, Writer};
 

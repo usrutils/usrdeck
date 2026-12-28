@@ -7,12 +7,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use image::RgbaImage;
 use usrdeck_core::file::kinds::PROFILE;
 use usrdeck_core::model::Profile;
 use usrdeck_core::paths;
 
 use crate::index::{Found, Index};
-use crate::prepare::prepare;
+use crate::prepare::{decode, prepare};
 use crate::{find_names, read_file};
 
 /// Of an original.
@@ -103,6 +104,12 @@ impl Store {
         path.is_file().then_some(path)
     }
 
+    /// The pixels behind a name.
+    pub fn open(&self, name: &str) -> Result<RgbaImage, String> {
+        let path = self.path(name).ok_or("the picture is not there any more")?;
+        Ok(decode(&read_file(&path, LARGEST)?)?.into_rgba8())
+    }
+
     /// All pictures, the newest ones first.
     pub fn all(&self) -> Result<Vec<Picture>, String> {
         if !self.folder.is_dir() {
@@ -122,7 +129,7 @@ impl Store {
             .map_err(|error| error.to_string())
     }
 
-    /// Pictures that no profile has, without those of the last hour. `open` are profiles that may
+    /// Pictures that no profile and no setting has, without those of the last hour. `open` are profiles that may
     /// not be saved yet, or that somebody can still bring back.
     ///
     /// Fails when a profile cannot be read, because it may have some of them.
@@ -335,6 +342,7 @@ mod tests {
         assert_eq!(all.len(), 1);
         assert_eq!((&all[0].name, all[0].original.as_str()), (&name, "Cat.png"));
         assert_eq!((all[0].width, all[0].height), (20, 10));
+        assert_eq!(store.open(&name).unwrap().dimensions(), (20, 10));
         let path = store.path(&name).unwrap();
         assert_eq!(all[0].size, path.metadata().unwrap().len());
         // Damage is repaired by adding it again.

@@ -13,7 +13,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Instant, SystemTime};
 
-use image::{RgbaImage, imageops};
+use image::{Rgba, RgbaImage, imageops};
 use usrdeck_core::deck::{Facts, Traffic};
 use usrdeck_core::model::DeckInfo;
 
@@ -40,6 +40,18 @@ struct Wanted {
     has_begun: bool,
     is_lost: bool,
     stop: bool,
+    end: End,
+}
+
+/// What stays on a deck when the program lets it go.
+#[derive(Clone, Default)]
+pub enum End {
+    /// The logo of the deck.
+    #[default]
+    Logo,
+    /// The brightness and a picture for each key, and for the strip under None. Parts without one
+    /// get black.
+    Pictures(u8, BTreeMap<Option<u8>, Arc<RgbaImage>>),
 }
 
 /// Between the program, the thread that sends and the one that reads.
@@ -157,6 +169,15 @@ impl Screen {
         });
     }
 
+    /// The deck gets this and nothing more. That goes on after the return, and dropping the screen
+    /// waits for it.
+    pub fn end(&self, end: End) {
+        self.shared.change(|wanted| {
+            wanted.end = end;
+            wanted.stop = true;
+        });
+    }
+
     /// Whether the deck did not get everything yet. An animation waits for it before its next
     /// picture, so that a slow deck shows fewer pictures and not late ones.
     pub fn is_busy(&self) -> bool {
@@ -166,7 +187,7 @@ impl Screen {
 }
 
 impl Drop for Screen {
-    /// Resets the deck and lets it go.
+    /// Lets the deck go. Without `end`, it shows its logo.
     fn drop(&mut self) {
         self.shared.change(|wanted| wanted.stop = true);
         if let Some(thread) = self.thread.take() {
@@ -201,9 +222,10 @@ impl Worker {
                 wanted = result.unwrap_or_else(PoisonError::into_inner);
                 if wanted.stop {
                     let is_lost = wanted.is_lost;
+                    let end = std::mem::take(&mut wanted.end);
                     drop(wanted);
-                    if !is_lost {
-                        let _ = deck.reset();
+                    if !is_lost && let Err(error) = self.leave(deck.as_mut(), &mut shown, end) {
+                        eprintln!("usrdeck: cannot leave the {}: {error}", deck.info().name);
                     }
                     return Closed::Left;
                 }
@@ -219,6 +241,29 @@ impl Worker {
                 return Closed::Lost(Some(error));
             }
         }
+    }
+
+    fn leave(&self, deck: &mut dyn Deck, shown: &mut Shown, end: End) -> Result<(), String> {
+        let End::Pictures(brightness, mut pictures) = end else {
+            return deck.reset();
+        };
+        let info = deck.info().clone();
+        let mut take = |part, (width, height)| {
+            pictures.remove(&part).unwrap_or_else(|| {
+                let black = Rgba([0, 0, 0, 255]);
+                Arc::new(RgbaImage::from_pixel(width, height, black))
+            })
+        };
+        let size = (info.key_size, info.key_size);
+        {
+            let mut wanted = self.0.wanted();
+            wanted.keys = (0..info.keys())
+                .map(|key| (key, take(Some(key), size)))
+                .collect();
+            wanted.strip = info.strip.map(|size| take(None, size));
+            wanted.brightness = Some(brightness);
+        }
+        self.send(deck, shown)
     }
 
     /// One round.
@@ -312,8 +357,6 @@ mod tests {
     use std::sync::mpsc::{Receiver, channel};
     use std::time::Duration;
 
-    use image::Rgba;
-
     use super::*;
     use crate::{Decks, Sent, Simulated};
 
@@ -404,6 +447,50 @@ mod tests {
         assert_eq!(traffic.pictures, counts.iter().sum::<usize>() as u64);
         assert_eq!(traffic.pictures + traffic.dropped, 800);
         assert!(traffic.average_ms >= 1.);
+    }
+
+    #[test]
+    fn the_end_is_on_every_part_and_nothing_comes_after_it() {
+        for deck in Simulated::several("plus,plus-xl,neo,mini,xl,mk2").unwrap() {
+            let info = deck.deck_info();
+            let (decks, events) = start(&deck);
+            let screen = screen(&events);
+            screen.set_brightness(70);
+            screen.set_key(1, picture(info.key_size, info.key_size, 9));
+            let keys = (0..info.keys()).filter(|key| *key != 2).map(Some);
+            let mut pictures: BTreeMap<_, _> = keys
+                .map(|key| (key, picture(info.key_size, info.key_size, 5)))
+                .collect();
+            if let Some((width, height)) = info.strip {
+                pictures.insert(None, picture(width, height, 6));
+            }
+            screen.end(End::Pictures(30, pictures));
+            screen.set_key(1, picture(info.key_size, info.key_size, 1));
+            screen.set_brightness(80);
+            drop(decks);
+            drop(screen);
+            for key in 0..info.keys() {
+                let expected = if key == 2 { 0 } else { 5 };
+                assert_eq!(deck.key(key).unwrap().get_pixel(9, 9)[0], expected, "{key}");
+            }
+            let strip = deck.strip();
+            assert!(strip.pixels().all(|pixel| pixel[0] == 6), "{}", info.name);
+            assert_eq!(deck.brightness(), 30);
+            assert!(!deck.take_sent().contains(&Sent::Reset));
+        }
+    }
+
+    #[test]
+    fn a_deck_that_is_gone_ends_without_waiting() {
+        let deck = Simulated::default();
+        let (_decks, events) = start(&deck);
+        let screen = screen(&events);
+        deck.fail();
+        screen.end(End::Pictures(0, BTreeMap::new()));
+        let start = Instant::now();
+        drop(screen);
+        assert!(start.elapsed() < PATIENCE);
+        assert!(deck.key(0).is_none());
     }
 
     #[test]

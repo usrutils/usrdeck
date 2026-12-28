@@ -7,6 +7,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::closed::Closed;
 use crate::model::DeckInfo;
 use crate::standby::Standby;
 
@@ -36,6 +37,9 @@ pub struct DeckSettings {
     /// All of it takes the place of `Settings::standby`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub standby: Option<Standby>,
+    /// All of it takes the place of `Settings::closed`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub closed: Option<Closed>,
 }
 
 /// Everything that usrdeck knows about a deck. The serial number and the paths are for the user
