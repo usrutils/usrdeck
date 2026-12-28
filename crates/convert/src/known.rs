@@ -399,7 +399,10 @@ mod tests {
         let id = "9478e015-4a88-4b07-8d44-f57ab28ea25d";
         for (action, settings) in [
             ("open", json!({"target": "https://example.org/a?b=c"})),
-            ("open", json!({"target": "/srv/music"})),
+            (
+                "open",
+                json!({"target": if cfg!(windows) { r"C:\music" } else { "/srv/music" }}),
+            ),
             ("text", json!({"text": "Hello ", "enter": true})),
             ("hotkey", json!({"keys": "ctrl+shift+alt+super+m"})),
             ("hotkey", json!({"keys": "f13"})),
@@ -423,7 +426,8 @@ mod tests {
         let run = |settings| from_opendeck(OPENDECK_RUN, &settings);
         assert!(run(json!({"down": "a", "up": "b", "show": false})).is_none());
         assert!(run(json!({"down": "a", "show": true})).is_none());
-        assert!(from_elgato(ELGATO_OPEN, &json!({"path": "C:\\a.exe"})).is_none());
+        let foreign = if cfg!(windows) { "/srv/a" } else { r"C:\a.exe" };
+        assert!(from_elgato(ELGATO_OPEN, &json!({"path": foreign})).is_none());
         let request = json!({"path": "https://example.org", "openInBrowser": false});
         assert!(from_elgato(ELGATO_WEBSITE, &request).is_none());
         assert!(from_elgato(ELGATO_HOTKEY, &json!({"Hotkeys": []})).is_none());

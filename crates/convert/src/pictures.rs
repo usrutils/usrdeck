@@ -109,7 +109,7 @@ pub fn load(icon: &str, store: &Store) -> Option<Result<Vec<u8>, String>> {
             None => return Some(Err("its file is missing".into())),
         }
     } else {
-        Some(Path::new(icon).to_path_buf()).filter(|path| path.is_absolute())?
+        usrdeck_core::paths::is_path(icon).then(|| Path::new(icon).to_path_buf())?
     };
     Some(super::read_file(&path, LARGEST).and_then(|bytes| {
         let known = kind(&bytes).is_some();
