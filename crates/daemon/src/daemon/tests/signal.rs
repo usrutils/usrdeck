@@ -184,8 +184,9 @@ fn it_is_left_out_or_goes_when_it_would_disturb() {
 fn without_a_strip_it_is_on_the_key_at_the_top_right() {
     let mut still = hourly("mk2,plus");
     let red = |still: &Still, key| {
-        let picture = still.decks[0].key(key).unwrap();
-        picture.get_pixel(30, 30)[0]
+        // There is no picture before the first one is drawn.
+        let picture = still.decks[0].key(key);
+        picture.map_or(0, |picture| picture.get_pixel(30, 30)[0])
     };
     let strip = |still: &Still| still.decks[1].strip().get_pixel(400, 50)[0];
     still.until(0, |still| red(still, 4) == 255 && strip(still) == 255);
