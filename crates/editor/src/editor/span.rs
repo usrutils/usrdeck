@@ -41,6 +41,9 @@ pub(super) struct Held {
     size: KeySize,
 }
 
+/// A deck with more columns has a wide map of its keys.
+const WIDE: u8 = 5;
+
 fn number(key: u8) -> u32 {
     u32::from(key) + 1
 }
@@ -320,18 +323,21 @@ impl Editor {
             keyboard(whole, theme)
         });
         let state = div().pl(px(4.)).text_color(theme.muted).child(words(size));
-        Some(
-            row("Keys", "One picture over all of them", theme)
-                .child(map)
-                .child(state)
-                .children(whole)
-                .child(reset_slot(
-                    "reset keys",
-                    (!item.size.is_one()).then(|| "One key".into()),
-                    theme,
-                    cx.listener(|this, _, _, cx| this.set_span(KeySize::default(), cx)),
-                )),
-        )
+        let reset = reset_slot(
+            "reset keys",
+            (!item.size.is_one()).then(|| "One key".into()),
+            theme,
+            cx.listener(|this, _, _, cx| this.set_span(KeySize::default(), cx)),
+        );
+        let beside = div().flex().items_center().gap(px(8.));
+        let beside = beside.child(state).children(whole).child(reset);
+        let row = row("Keys", "One picture over all of them", theme);
+        // Beside a wide map there is no room for it.
+        Some(if shape.columns > WIDE {
+            row.child(div().flex().flex_col().gap(px(4.)).child(map).child(beside))
+        } else {
+            row.child(map).child(beside)
+        })
     }
 
     fn span_cell(

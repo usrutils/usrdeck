@@ -263,6 +263,14 @@ impl Test<'_> {
         self.cx.run_until_parked();
     }
 
+    /// A picture from the deck.
+    pub(super) fn show_picture(&mut self, part: Part, picture: RgbaImage) {
+        self.editor.update(self.cx, |this, cx| {
+            this.hear_pictures(vec![(part, picture)], cx);
+        });
+        self.cx.run_until_parked();
+    }
+
     /// As if the thread of the connection was gone.
     pub(super) fn end_news(&mut self) {
         self.news.close();
@@ -905,11 +913,11 @@ fn pages_and_profiles(cx: &mut TestAppContext) {
 fn pictures_stay_with_their_item(cx: &mut TestAppContext) {
     let mut test = open(cx);
     let picture = |shade: u8| RgbaImage::from_pixel(120, 120, image::Rgba([shade, 0, 0, 255]));
-    test.tell(News::Picture(Part::Key(0), picture(9)));
-    test.tell(News::Picture(
+    test.show_picture(Part::Key(0), picture(9));
+    test.show_picture(
         Part::Strip,
         RgbaImage::from_fn(800, 100, |x, _| image::Rgba([(x / 200) as u8, 0, 0, 255])),
-    ));
+    );
     // Red is last for GPUI.
     let red = |test: &mut Test, id: &str| {
         let id = id.to_string();
@@ -922,7 +930,7 @@ fn pictures_stay_with_their_item(cx: &mut TestAppContext) {
     assert_eq!(red(&mut test, "w"), Some((200, 1)));
     test.drag_to("key 0", "key 3", NONE);
     // The deck still has the old page, so a new picture for key 0 belongs to the moved item.
-    test.tell(News::Picture(Part::Key(0), picture(10)));
+    test.show_picture(Part::Key(0), picture(10));
     assert_eq!(red(&mut test, "a"), Some((120, 10)));
 }
 
@@ -931,7 +939,7 @@ fn a_panel_borrows_empty_keys_too(cx: &mut TestAppContext) {
     let mut test = open(cx);
     test.tell(News::Panel(Some("a".into())));
     let arrow = RgbaImage::from_pixel(120, 120, image::Rgba([9, 0, 0, 255]));
-    test.tell(News::Picture(Part::Key(7), arrow));
+    test.show_picture(Part::Key(7), arrow);
     assert!(test.is_drawn("picture on key 7"));
     test.tell(News::Panel(None));
     assert!(!test.is_drawn("picture on key 7"));
@@ -2198,7 +2206,7 @@ fn the_view_of_a_closed_deck_is_set_up(cx: &mut TestAppContext) {
     assert_eq!(test.calls(), [Call::ShowClosed { closed }]);
     // The page as it is now.
     let key = image::RgbaImage::from_pixel(120, 120, image::Rgba([9, 0, 0, 255]));
-    test.tell(News::Picture(Part::Key(0), key));
+    test.show_picture(Part::Key(0), key);
     assert!(!test.is_drawn(brightness));
     test.click(&shows("Last view"));
     assert!(test.is_drawn("part 0"));

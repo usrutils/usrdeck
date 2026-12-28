@@ -78,7 +78,7 @@ fn every_covered_key_is_the_item(cx: &mut TestAppContext) {
     test.click("key 4");
     test.click("span to key 6");
     let picture = RgbaImage::from_pixel(120, 120, image::Rgba([9, 0, 0, 255]));
-    test.tell(News::Picture(Part::Key(5), picture));
+    test.show_picture(Part::Key(5), picture);
     assert!(test.is_drawn("picture on key 5"));
     test.click("key 0");
     test.click("key 5");

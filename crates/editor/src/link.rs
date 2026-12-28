@@ -8,7 +8,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use std::{env, io, thread};
 
@@ -39,6 +39,40 @@ const RETRY: Duration = Duration::from_millis(400);
 const PATIENCE: Duration = Duration::from_secs(4);
 /// A daemon that ends at once is not started over and over.
 const START_AGAIN: Duration = Duration::from_secs(30);
+
+/// Pictures that arrived one after the other. A window that is slow gets only the newest one of
+/// each part, so they never pile up.
+#[derive(Default)]
+pub struct Pictures(Mutex<Option<Vec<(Part, String)>>>);
+
+impl Pictures {
+    fn list(&self) -> MutexGuard<'_, Option<Vec<(Part, String)>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// False when the window has taken the others already.
+    fn add(&self, part: Part, png: &mut String) -> bool {
+        let mut list = self.list();
+        let Some(list) = list.as_mut() else {
+            return false;
+        };
+        let png = std::mem::take(png);
+        match list.iter_mut().find(|(other, _)| *other == part) {
+            Some((_, old)) => *old = png,
+            None => list.push((part, png)),
+        }
+        true
+    }
+
+    /// Takes a few milliseconds, so not in the thread of the window.
+    pub fn take(&self) -> Vec<(Part, RgbaImage)> {
+        let list = self.list().take().unwrap_or_default();
+        let pictures = list.into_iter();
+        pictures
+            .filter_map(|(part, png)| Some((part, decode(&png)?)))
+            .collect()
+    }
+}
 
 pub enum News {
     Connected,
@@ -77,7 +111,7 @@ pub enum News {
     /// The daemon has this version now.
     Profile(Box<Profile>),
     ProfileDeleted(String),
-    Picture(Part, RgbaImage),
+    Pictures(Arc<Pictures>),
     Input(Input),
     /// The item whose panel lies over the whole strip.
     Panel(Option<String>),
@@ -377,14 +411,29 @@ fn talk(
 }
 
 fn read(stream: Stream, asked: &Mutex<HashMap<u64, Asked>>, news: &async_channel::Sender<News>) {
+    // Only until something else arrives, because a picture belongs to the page that is open then.
+    let mut pictures: Option<Arc<Pictures>> = None;
     for line in BufReader::new(stream).lines() {
         let Ok(line) = line else { return };
         if line.trim().is_empty() {
             continue;
         }
         let item = match serde_json::from_str(&line) {
-            Ok(Message::Event(event)) => from_event(event),
+            Ok(Message::Event(Event::Picture { part, mut png })) => {
+                if let Some(open) = &pictures
+                    && open.add(part, &mut png)
+                {
+                    continue;
+                }
+                let new = Pictures(Mutex::new(Some(vec![(part, png)])));
+                Some(News::Pictures(Arc::clone(pictures.insert(new.into()))))
+            }
+            Ok(Message::Event(event)) => {
+                pictures = None;
+                from_event(event)
+            }
             Ok(Message::Reply { id, result }) => {
+                pictures = None;
                 let mut waiting = asked.lock().unwrap_or_else(PoisonError::into_inner);
                 let about = waiting.remove(&id).unwrap_or(Asked::Other);
                 drop(waiting);
@@ -409,7 +458,8 @@ fn from_event(event: Event) -> Option<News> {
         Event::Profile(profile) => News::Profile(Box::new(profile)),
         Event::ProfileDeleted { id } => News::ProfileDeleted(id),
         Event::Actions(actions) => News::Actions(actions),
-        Event::Picture { part, png } => News::Picture(part, decode(&png)?),
+        // They have their own way.
+        Event::Picture { .. } => return None,
         Event::Plugins(plugins) => News::Plugins(plugins),
         Event::Code(code) => News::Code(code),
         Event::Console(line) => News::Console(line),
@@ -589,15 +639,41 @@ mod tests {
                     .unwrap();
                 bytes.into_inner()
             });
-            let event = Message::Event(Event::Picture {
-                part: Part::Strip,
-                png,
-            });
-            writeln!(stream, "{}", serde_json::to_string(&event).unwrap()).unwrap();
-            let News::Picture(Part::Strip, picture) = next(&news) else {
-                panic!("not the picture");
+            let mut show = |part, png: &str| {
+                let png = png.to_owned();
+                let event = Message::Event(Event::Picture { part, png });
+                writeln!(stream, "{}", serde_json::to_string(&event).unwrap()).unwrap();
             };
-            assert_eq!(picture.dimensions(), (3, 2));
+            // Nobody looks for a while, so only the newest ones are left.
+            for _ in 0..100 {
+                show(Part::Strip, "old");
+                show(Part::Key(1), &png);
+            }
+            show(Part::Strip, &png);
+            let event = Message::Event(Event::Panel { item: None });
+            writeln!(stream, "{}", serde_json::to_string(&event).unwrap()).unwrap();
+            let mut show = |part, png: &str| {
+                let png = png.to_owned();
+                let event = Message::Event(Event::Picture { part, png });
+                writeln!(stream, "{}", serde_json::to_string(&event).unwrap()).unwrap();
+            };
+            show(Part::Key(2), &png);
+            let of = || match next(&news) {
+                News::Pictures(pictures) => pictures,
+                _ => panic!("no pictures"),
+            };
+            let first = of();
+            assert!(matches!(next(&news), News::Panel(None)));
+            let second = of();
+            let first = first.take();
+            let sizes: Vec<_> = first.iter().map(|(p, i)| (*p, i.dimensions())).collect();
+            assert_eq!(sizes, [(Part::Strip, (3, 2)), (Part::Key(1), (3, 2))]);
+            assert_eq!(second.take()[0].0, Part::Key(2), "after the panel");
+            show(Part::Key(3), &png);
+            let News::Pictures(third) = next(&news) else {
+                panic!("no pictures");
+            };
+            assert_eq!(third.take()[0].0, Part::Key(3), "the others are taken");
             stream.shutdown().unwrap();
         }
         std::fs::remove_dir_all(dir).unwrap();

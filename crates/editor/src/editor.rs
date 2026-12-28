@@ -315,7 +315,26 @@ impl Editor {
         // Not with the window. GPUI takes the last one that drew something of the editor, which can
         // be the window for code. Once that is closed, this would end and never hear the deck again.
         let listen = cx.spawn(async move |this, cx| {
+            // The deck can have many more pictures in a second, and each one means that the whole
+            // window is drawn again.
+            let mut next = Instant::now();
             while let Ok(item) = news.recv().await {
+                if let News::Pictures(pictures) = item {
+                    let pause = next.saturating_duration_since(Instant::now());
+                    if !pause.is_zero() {
+                        cx.background_executor().timer(pause).await;
+                    }
+                    next = Instant::now() + PICTURES;
+                    let work = async move { pictures.take() };
+                    let pictures = cx.background_executor().spawn(work).await;
+                    let hear = |this: &mut Self, cx: &mut Context<Self>| {
+                        this.hear_pictures(pictures, cx);
+                    };
+                    if this.update(cx, hear).is_err() {
+                        return;
+                    }
+                    continue;
+                }
                 if this.update(cx, |this, cx| this.hear(item, cx)).is_err() {
                     return;
                 }
@@ -570,20 +589,7 @@ impl Editor {
                 self.document.daemon_deleted(&id);
                 self.changed(cx);
             }
-            News::Picture(Part::Strip, picture) => {
-                self.strip_picture = Some(picture);
-                self.cut_strip(cx);
-            }
-            News::Picture(Part::Key(key), picture) => {
-                let Some(page) = self.page_on_deck() else {
-                    return;
-                };
-                let id = match page.keys.get(&key) {
-                    Some(item) => item.id.clone(),
-                    None => empty_key(&page, key),
-                };
-                self.keep_picture(id, picture, cx);
-            }
+            News::Pictures(pictures) => return self.hear_pictures(pictures.take(), cx),
             News::Input(press) => self.pressed_on_deck(press, cx),
             News::ActionFailed { item, message } => {
                 let name = self.document.page().and_then(|page| {
@@ -612,6 +618,31 @@ impl Editor {
             }
         }
         cx.notify();
+    }
+
+    fn hear_pictures(&mut self, pictures: Vec<(Part, RgbaImage)>, cx: &mut Context<Self>) {
+        let mut is_new = false;
+        for (part, picture) in pictures {
+            is_new |= match part {
+                Part::Strip => {
+                    self.strip_picture = Some(picture);
+                    self.cut_strip(cx)
+                }
+                Part::Key(key) => {
+                    let Some(page) = self.page_on_deck() else {
+                        continue;
+                    };
+                    let id = match page.keys.get(&key) {
+                        Some(item) => item.id.clone(),
+                        None => empty_key(&page, key),
+                    };
+                    self.keep_picture(id, picture, cx)
+                }
+            };
+        }
+        if is_new {
+            cx.notify();
+        }
     }
 
     fn hear_status(&mut self, status: Status, cx: &mut Context<Self>) {
@@ -648,10 +679,11 @@ impl Editor {
         self.document.saved_page(profile, page)
     }
 
-    /// The parts of the strip picture that belong to the widgets.
-    fn cut_strip(&mut self, cx: &mut Context<Self>) {
+    /// The parts of the strip picture that belong to the widgets. Whether one looks new.
+    fn cut_strip(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut is_new = false;
         let Some(picture) = self.strip_picture.take() else {
-            return;
+            return is_new;
         };
         // What a panel covers keeps its last picture.
         let page = self.page_on_deck().filter(|_| self.panel.is_none());
@@ -665,17 +697,19 @@ impl Editor {
             let x = x.min(picture.width());
             let width = width.min(picture.width() - x);
             let part = image::imageops::crop_imm(&picture, x, 0, width, picture.height());
-            self.keep_picture(id, part.to_image(), cx);
+            is_new |= self.keep_picture(id, part.to_image(), cx);
         }
         if let Some((_, page)) = &self.on_deck {
-            self.keep_picture(whole_strip(page), picture.clone(), cx);
+            is_new |= self.keep_picture(whole_strip(page), picture.clone(), cx);
         }
         self.strip_picture = Some(picture);
+        is_new
     }
 
-    fn keep_picture(&mut self, id: String, mut pixels: RgbaImage, cx: &mut Context<Self>) {
+    /// Whether it is another one than before.
+    fn keep_picture(&mut self, id: String, mut pixels: RgbaImage, cx: &mut Context<Self>) -> bool {
         if pixels.width() == 0 || pixels.height() == 0 {
-            return;
+            return false;
         }
         // GPUI wants blue first.
         for pixel in pixels.pixels_mut() {
@@ -686,12 +720,13 @@ impl Editor {
             .get(&id)
             .is_some_and(|old| old.pixels == pixels)
         {
-            return;
+            return false;
         }
         let image = Arc::new(RenderImage::new(vec![Frame::new(pixels.clone())]));
         if let Some(old) = self.pictures.insert(id, Picture { image, pixels }) {
             drop_picture(old, cx);
         }
+        true
     }
 
     fn pressed_on_deck(&mut self, press: Press, cx: &mut Context<Self>) {
@@ -1658,6 +1693,9 @@ impl Editor {
         self.shape.strip
     }
 }
+
+/// From one look at the pictures of the deck to the next.
+const PICTURES: Duration = Duration::from_millis(50);
 
 /// How far Alt and an arrow key move a widget.
 const NUDGE: i64 = 10;
