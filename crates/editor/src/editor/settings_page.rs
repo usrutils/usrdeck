@@ -139,7 +139,7 @@ pub(super) fn choice_row<T: Clone + std::marker::Copy + PartialEq + 'static, con
 }
 
 /// `usual` is the place of the default in `options`.
-fn choice_row_of<T: Clone + std::marker::Copy + PartialEq + 'static, const N: usize>(
+pub(super) fn choice_row_of<T: Clone + std::marker::Copy + PartialEq + 'static, const N: usize>(
     title: &'static str,
     (note, usual): (&'static str, usize),
     options: [(&'static str, T); N],
@@ -269,6 +269,9 @@ impl Editor {
         self.refresh_fields(cx);
         if category == Category::Appearance {
             self.count_unused(cx);
+        }
+        if category == Category::Deck {
+            self.ask_for_notice_apps();
         }
         let every = match category {
             Category::Details => Duration::from_secs(1),
@@ -730,6 +733,7 @@ impl Editor {
             parts.push(self.picture_rates(daemon, narrow, theme, cx));
             parts.push(self.effects(daemon, narrow, theme, cx));
             parts.push(self.time_signal(daemon, narrow, theme, cx));
+            parts.extend(self.notice_settings(narrow, theme, cx));
             parts.extend(self.standby_settings(narrow, theme, cx));
             parts.extend(self.closed_settings(narrow, theme, cx));
             parts.push(self.fonts(daemon, theme, cx));

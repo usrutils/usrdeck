@@ -63,6 +63,7 @@ pub enum News {
     Settings(Settings),
     Statistics(Box<Statistics>),
     Fonts(Vec<String>),
+    NoticeApps(Vec<String>),
     Decks(Vec<DeckStatus>),
     /// None: there is no deck.
     Details(Option<Box<DeckDetails>>),
@@ -108,6 +109,7 @@ enum Asked {
     Settings,
     Statistics,
     Fonts,
+    NoticeApps,
     Code,
     Details,
     Sound,
@@ -300,6 +302,7 @@ fn talk(
             Call::Plugins | Call::ReloadPlugins => Asked::Plugins,
             Call::Settings => Asked::Settings,
             Call::Fonts => Asked::Fonts,
+            Call::NoticeApps => Asked::NoticeApps,
             Call::Code => Asked::Code,
             Call::DeckDetails => Asked::Details,
             Call::Statistics { .. } => Asked::Statistics,
@@ -419,6 +422,7 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
                 asked,
                 Asked::Settings
                     | Asked::Fonts
+                    | Asked::NoticeApps
                     | Asked::Code
                     | Asked::Details
                     | Asked::Conditions
@@ -451,6 +455,7 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
         Asked::Plugins => parsed(value, News::Plugins),
         Asked::Settings => parsed(value, News::Settings),
         Asked::Fonts => parsed(value, News::Fonts),
+        Asked::NoticeApps => parsed(value, News::NoticeApps),
         Asked::Code => parsed(value, News::Code),
         Asked::Details => parsed(value, News::Details),
         Asked::Statistics => parsed(value, |all| News::Statistics(Box::new(all))),

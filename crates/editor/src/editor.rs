@@ -62,6 +62,7 @@ mod inspector;
 mod links;
 mod look_up;
 mod menus;
+mod notices;
 mod pictures;
 mod plugins;
 mod programs;
@@ -159,6 +160,8 @@ pub struct Editor {
     /// The settings of the daemon. None: not known.
     daemon: Option<DaemonSettings>,
     /// The families that are installed.
+    /// The apps that sent a notification since the daemon started.
+    notice_apps: Vec<String>,
     fonts: Vec<String>,
     programs: programs::Programs,
     /// Of commands that do not say it. None: asked for, or unknown.
@@ -370,6 +373,7 @@ impl Editor {
             unused: unused::Unused::default(),
             daemon: None,
             fonts: Vec::new(),
+            notice_apps: Vec::new(),
             programs: Default::default(),
             program_names: HashMap::new(),
             last_program: None,
@@ -515,6 +519,7 @@ impl Editor {
             News::Console(line) => return self.hear_line(line, cx),
             News::Settings(settings) => self.hear_settings(settings, cx),
             News::Fonts(fonts) => self.fonts = fonts,
+            News::NoticeApps(apps) => self.notice_apps = apps,
             News::Decks(decks) => self.decks = decks,
             News::Details(details) => self.details = details,
             News::Statistics(all) => self.statistics = Some(all),

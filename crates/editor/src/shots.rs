@@ -612,6 +612,30 @@ fn standby_shots() {
     }
 }
 
+/// Notifications on the deck.
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn notice_shots() {
+    for (theme, width) in [("dark", 1180.), ("light", 1180.), ("light", 760.)] {
+        let mut shots = Shots::new(theme, width, 2600.);
+        shots.act(|this, _, cx| this.open_settings(Category::Deck, cx));
+        shots.act(|this, _, cx| {
+            let turn_on = |settings: &mut DaemonSettings| {
+                settings.notices.on = true;
+                settings.notices.without = vec!["Files".into()];
+            };
+            this.change_daemon(turn_on, cx);
+            this.notice_apps = ["Chat", "Mail", "Calendar"].map(String::from).into();
+        });
+        shots.settle(20);
+        shots.take("notices");
+        shots.act(|this, _, cx| {
+            this.change_daemon(|settings| settings.notices = Default::default(), cx);
+        });
+        shots.settle(10);
+    }
+}
+
 /// What the deck shows while usrdeck is closed.
 #[test]
 #[ignore = "needs a simulated deck, see above"]

@@ -1479,7 +1479,7 @@ fn saved(test: &mut Test<'_>) -> Vec<DaemonSettings> {
 #[gpui::test]
 fn settings_of_the_daemon_go_there_and_back(cx: &mut TestAppContext) {
     let mut test = open(cx);
-    test.cx.simulate_resize(size(px(1180.), px(1500.)));
+    test.cx.simulate_resize(size(px(1180.), px(1800.)));
     open_page(&mut test, "Deck");
     assert!(!test.is_drawn("rate 10"));
     let default = DaemonSettings::default();
@@ -2213,6 +2213,30 @@ fn the_view_of_a_closed_deck_is_set_up(cx: &mut TestAppContext) {
     blocked.layout = blocked.deck.take();
     test.tell(News::Status(blocked));
     assert!(test.is_drawn("closed preview") && !test.is_drawn("button Show on the deck"));
+}
+
+#[cfg(not(windows))]
+#[gpui::test]
+fn notifications_have_to_be_turned_on(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(2600.)));
+    test.tell(News::Settings(DaemonSettings::default()));
+    open_page(&mut test, "Deck");
+    assert!(!test.is_drawn("Seconds on the deck 8"));
+    test.click("Notifications on the deck");
+    assert!(saved(&mut test).pop().unwrap().notices.on);
+    // The page asks for the apps when it opens.
+    test.tell(News::NoticeApps(vec!["Mail".into(), "Chat".into()]));
+    test.click("Seconds on the deck 8");
+    test.click("leave out Chat");
+    let notices = saved(&mut test).pop().unwrap().notices;
+    let chat = ["Chat".to_owned()];
+    assert_eq!((notices.seconds, &notices.without[..]), (8, &chat[..]));
+    test.click("leave out Chat");
+    let settings = saved(&mut test).pop().unwrap();
+    assert!(settings.notices.without.is_empty());
+    test.click("button Show an example");
+    assert_eq!(test.calls(), [Call::ShowNotice]);
 }
 
 #[gpui::test]
