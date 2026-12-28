@@ -128,6 +128,9 @@ fn read_color(text: &str) -> Option<Option<String>> {
     if text.is_empty() {
         return Some(None);
     }
+    if text.eq_ignore_ascii_case("accent") {
+        return Some(Some("accent".into()));
+    }
     let text = format!("#{}", text.trim_start_matches('#').to_lowercase());
     theme::color(&text).map(|_| Some(text))
 }
@@ -1974,7 +1977,10 @@ impl Editor {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let color = theme::color(&self.text_of(&key));
+        let color = match self.text_of(&key).as_str() {
+            "accent" => Some(theme.accent),
+            text => theme::color(text),
+        };
         let name = key.name();
         let swatch = div()
             .id(SharedString::from(format!("swatch {name}")))

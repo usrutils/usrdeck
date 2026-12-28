@@ -27,7 +27,7 @@ const NOW: f32 = 8.;
 /// Room for "Otherwise if".
 const WORD: f32 = 88.;
 
-type Choose = Rc<dyn Fn(&mut Editor, &str, &mut Context<Editor>)>;
+pub(super) type Choose = Rc<dyn Fn(&mut Editor, &str, &mut Context<Editor>)>;
 
 /// The block that has all of these places.
 pub(super) fn block_of<'a>(page: &'a Page, spots: &[Spot]) -> Option<&'a Block> {
@@ -48,7 +48,7 @@ pub(super) fn block_of<'a>(page: &'a Page, spots: &[Spot]) -> Option<&'a Block> 
         .then_some(first)
 }
 
-fn new_test(kind: &str) -> Condition {
+pub(super) fn new_test(kind: &str) -> Condition {
     Condition::Test(Test {
         id: spot::new_id(),
         kind: kind.into(),
@@ -568,7 +568,7 @@ impl Editor {
     // Menus
 
     /// All kinds of conditions, by category.
-    fn entries_of(
+    pub(super) fn entries_of(
         conditions: &[ConditionInfo],
         this: &Entity<Self>,
         choose: &Choose,

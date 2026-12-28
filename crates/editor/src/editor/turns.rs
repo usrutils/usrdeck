@@ -107,6 +107,9 @@ impl Editor {
         };
         let page = self.document.page()?;
         let show = self.chosen_show();
+        if show.is_some_and(crate::toggle::is_toggle) {
+            return None;
+        }
         let problem = if show.is_some() {
             None
         } else {

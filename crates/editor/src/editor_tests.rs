@@ -2560,6 +2560,84 @@ fn only_a_place_of_its_own_takes_another_widget(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_toggle_has_two_pictures_and_one_action(cx: &mut TestAppContext) {
+    use usrdeck_core::show::Runs;
+    let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(1700.)));
+    let before = test.page();
+    test.choose("key 0", "Make a toggle");
+    let show = test.show();
+    assert_eq!((show.keys.clone(), show.runs), (vec![0], Runs::Short));
+    assert!(test.is_drawn("toggle bar") && !test.is_drawn("slide bar"));
+    assert!(!test.is_drawn("turns"));
+    test.click("state On");
+    test.click("field title");
+    test.cx.simulate_input("On");
+    test.drag_to("action builtin/volume", "key 0", NONE);
+    let titles = |show: &usrdeck_core::show::Show| {
+        let titles = show
+            .slides
+            .iter()
+            .map(|slide| slide.keys[&0].look.title.clone());
+        titles.collect::<Vec<_>>()
+    };
+    let show = test.show();
+    let actions = show
+        .slides
+        .iter()
+        .map(|slide| slide.keys[&0].action.as_str());
+    assert_eq!(actions.collect::<Vec<_>>(), ["builtin/volume"; 2]);
+    // What the deck adds to show that it is on does not get into the profile.
+    assert!(
+        show.slides
+            .iter()
+            .all(|slide| slide.keys[&0].look.color.is_none())
+    );
+    assert_eq!(titles(&show)[0], before.keys[&0].look.title);
+
+    test.click("toggle One for each");
+    test.drag_to("action builtin/clock", "key 0", NONE);
+    let show = test.show();
+    assert_eq!(show.slides[0].keys[&0].action, "builtin/volume");
+    assert_eq!(show.slides[1].keys[&0].action, "builtin/clock");
+    test.click("toggle The same for both");
+    assert_eq!(test.show().slides[0].keys[&0].action, "builtin/clock");
+    test.click("toggle Holds the action");
+    assert_eq!(test.show().runs, Runs::Held);
+
+    // A condition decides, with the same two looks.
+    test.editor.update(test.cx, |this, cx| {
+        this.let_condition_decide("when/page", cx)
+    });
+    test.cx.run_until_parked();
+    let page = test.page();
+    assert!(page.shows.is_empty() && page.blocks.len() == 1);
+    test.keys("ctrl-z");
+    assert_eq!(test.show().runs, Runs::Held);
+    test.click("key 0");
+    test.keys("delete");
+    assert!(test.page().shows.is_empty());
+}
+
+#[gpui::test]
+fn a_toggle_on_an_empty_place_is_one_step(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(1500.)));
+    let before = test.page();
+    let empty = (0..8).find(|key| !before.keys.contains_key(key)).unwrap();
+    test.drag_to("action toggle", &format!("key {empty}"), NONE);
+    let show = test.show();
+    assert_eq!(show.keys, [empty]);
+    assert!(
+        show.slides
+            .iter()
+            .all(|slide| slide.keys[&empty].action.is_empty())
+    );
+    test.keys("ctrl-z");
+    assert_eq!(test.page(), before);
+}
+
+#[gpui::test]
 fn morph_takes_longer(cx: &mut TestAppContext) {
     use usrdeck_core::show::ChangeKind;
     let mut test = open(cx);

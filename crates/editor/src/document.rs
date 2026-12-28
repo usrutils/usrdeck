@@ -8,7 +8,7 @@
 
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -20,6 +20,7 @@ use usrdeck_core::show::{Show, Stretch};
 use crate::folders;
 use crate::shown::{self, Open};
 use crate::spot::{Shape, copy_of, new_id};
+use crate::toggle;
 use crate::whole::{self, Step};
 
 const STEPS_KEPT: usize = 200;
@@ -48,6 +49,8 @@ pub struct Document {
     open: Open,
     /// Those that the deck shows.
     deck_open: Open,
+    /// Toggles that get two actions, although both are still the same.
+    apart: HashSet<String>,
     /// The open page with its slides and pinned items. Made when somebody looks.
     view: OnceCell<Option<Page>>,
     deck_view: RefCell<Option<Rc<Page>>>,
@@ -376,6 +379,18 @@ impl Document {
         self.raw_page()?.show(id).or(pinned)
     }
 
+    pub fn is_apart(&self, toggle: &str) -> bool {
+        self.apart.contains(toggle)
+    }
+
+    pub fn set_apart(&mut self, toggle: &str, is_apart: bool) {
+        if is_apart {
+            self.apart.insert(toggle.into());
+        } else {
+            self.apart.remove(toggle);
+        }
+    }
+
     pub fn change_show(&mut self, field: Option<&str>, id: &str, change: impl FnOnce(&mut Show)) {
         let open = self.now.page.clone();
         self.change_profile(field, |profile| {
@@ -476,9 +491,19 @@ impl Document {
         }
         let open = self.open.clone();
         let page = self.now.page.clone();
+        let apart = self.apart.clone();
         self.change_profile(field, |profile| {
-            if after != before {
-                shown::unfold(profile, &page, &before, after, &open);
+            if after == before {
+                return;
+            }
+            let shows_of = |page: &Page| page.shows.clone();
+            let old: Vec<Show> = profile
+                .all_pages_mut()
+                .flat_map(|page| shows_of(page))
+                .collect();
+            shown::unfold(profile, &page, &before, after, &open);
+            for page in profile.all_pages_mut() {
+                toggle::follow(&old, &mut page.shows, &open, &apart);
             }
         });
         self.open_new_branches();

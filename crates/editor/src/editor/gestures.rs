@@ -133,6 +133,7 @@ impl Editor {
         let actions = self.actions.iter();
         let goals = actions
             .filter(|info| info.places.contains(&place))
+            .filter(|info| !toggles::is_toggle_action(info))
             .map(|info| Goal::Action {
                 icon: self.icons.get(&info.icon),
                 info: Rc::new(info.clone()),

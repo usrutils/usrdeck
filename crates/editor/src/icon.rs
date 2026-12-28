@@ -83,6 +83,7 @@ icons! {
     ChartBar = "chart-bar",
     HardDrives = "hard-drives",
     Slideshow = "slideshow",
+    ToggleRight = "toggle-right",
     ArrowsSplit = "arrows-split",
     DotsThree = "dots-three",
     PushPin = "push-pin",

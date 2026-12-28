@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use usrdeck_core::block::{Block, Branch, MOST_BRANCHES};
 use usrdeck_core::model::{Item, Page, Profile, Widget};
-use usrdeck_core::show::{Show, Slide, Stretch};
+use usrdeck_core::show::{Runs, Show, Slide, Stretch};
 
 use crate::spot::new_id;
 
@@ -38,12 +38,13 @@ impl Open {
 
 /// Its slideshows and blocks have their spaces, but no slides and branches.
 pub fn fold(profile: &Profile, page: &Page, open: &Open) -> Page {
-    let all = page.with_pinned(&profile.pinned);
+    let mut all = page.with_pinned(&profile.pinned);
     let blocks = all.blocks.iter().map(|block| Block {
         branches: Vec::new(),
         ..block.clone()
     });
-    let slide = |show: &Show| match all.block(&show.id) {
+    let whole = all.blocks.clone();
+    let slide = |show: &Show| match whole.iter().find(|block| block.id == show.id) {
         Some(block) => block.slide(open.branch(block)),
         None => open.slide(&show.id),
     };
@@ -51,8 +52,13 @@ pub fn fold(profile: &Profile, page: &Page, open: &Open) -> Page {
         slides: Vec::new(),
         ..show.clone()
     });
+    let shows = shows.collect();
+    // The deck gives "on" a color of its own, which must not get into the profile from here.
+    for show in &mut all.shows {
+        show.runs = Runs::No;
+    }
     Page {
-        shows: shows.collect(),
+        shows,
         blocks: blocks.collect(),
         ..all
             .with_blocks(&Page::default(), |block| open.branch(block))

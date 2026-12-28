@@ -69,6 +69,7 @@ mod settings_page;
 mod slideshow;
 mod standby;
 mod statistics;
+mod toggles;
 mod turns;
 mod unused;
 mod view;
@@ -491,7 +492,7 @@ impl Editor {
                 self.changed(cx);
             }
             News::Actions(mut actions) => {
-                actions.push(only_a_look());
+                actions.extend([only_a_look(), toggles::toggle_action()]);
                 self.icons
                     .want(actions.iter().map(|action| &*action.icon), cx);
                 self.actions = Rc::new(actions);
@@ -964,6 +965,9 @@ impl Editor {
                 Place::Strip => "the touch strip",
             };
             return self.tell_problem(format!("{} does not fit on {place}.", action.name), cx);
+        }
+        if toggles::is_toggle_action(action) {
+            return self.add_toggle(spot, cx);
         }
         let item = if spot.place() == Place::Strip && spot != Spot::Background {
             hold_menu::new_widget(action)

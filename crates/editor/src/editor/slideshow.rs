@@ -15,6 +15,7 @@ use super::*;
 use crate::icon::Icon;
 use crate::menu::Item as Entry;
 use crate::theme::Theme;
+use crate::toggle;
 use crate::widgets::{button, heading, keyboard, mono, reset_slot, segment, segments, switch, tip};
 
 /// Seconds for a new slideshow.
@@ -215,6 +216,7 @@ impl Editor {
                 strip: stretch,
                 every,
                 changes_on,
+                runs: Default::default(),
                 change: Turn::default(),
                 slides: vec![slide, second],
             });
@@ -347,7 +349,7 @@ impl Editor {
     }
 
     /// What is on the open slide stays on the page.
-    fn end_show(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn end_show(&mut self, cx: &mut Context<Self>) {
         let Some(show) = self.chosen_show() else {
             return;
         };
@@ -445,6 +447,9 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let show = self.chosen_show()?;
+        if toggle::is_toggle(show) {
+            return Some(self.toggle_bar(show, theme, cx));
+        }
         let (open, count) = (self.slide_of(show), show.slides.len());
         // It does nothing when the slides change only by hand.
         let own_time = |index: usize| show.slide(index)?.stay.filter(|_| show.every.is_some());

@@ -659,6 +659,47 @@ fn closed_shots() {
     }
 }
 
+/// A toggle on a key and one on the strip.
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn toggle_shots() {
+    for (theme, width) in [("dark", 1180.), ("light", 1180.), ("light", 760.)] {
+        let mut shots = Shots::new(theme, width, 1400.);
+        shots.act(|this, _, cx| {
+            let volume = this.info("builtin/volume").cloned().unwrap();
+            this.add(&volume, Some(Spot::Gap(100)), cx);
+            this.make_toggle(cx);
+            let key = this.info("builtin/key").or(this.info("builtin/open"));
+            let key = key.cloned().unwrap();
+            this.add(&key, Some(Spot::Key(0)), cx);
+            this.make_toggle(cx);
+            this.go_to_slide(1, cx);
+        });
+        shots.settle(20);
+        shots.take("toggle-new");
+        shots.act(|this, _, cx| {
+            this.change_item(
+                "look",
+                |item| {
+                    item.look.title = Some("Muted".into());
+                    item.look.icon = Some("ph-bold:microphone-slash".into());
+                    item.look.color = Some("#ff5050".into());
+                },
+                cx,
+            );
+        });
+        shots.settle(30);
+        shots.take("toggle-look");
+        shots.act(|this, window, cx| {
+            while this.document.undo() {}
+            this.close_popups(window, cx);
+            this.changed(cx);
+            this.save_now(cx);
+        });
+        shots.settle(10);
+    }
+}
+
 /// Several widgets for one place of the strip, a key, and a place with conditions.
 #[test]
 #[ignore = "needs a simulated deck, see above"]

@@ -133,6 +133,15 @@ impl Editor {
                 .icon(Icon::Slideshow),
             );
         }
+        if self.can_toggle() {
+            items.push(
+                Entry::action(
+                    "Make a toggle",
+                    with(this, |this, _, cx| this.make_toggle(cx)),
+                )
+                .icon(Icon::ToggleRight),
+            );
+        }
         items.extend(self.block_entries(this));
         let ids: Vec<String> = self
             .selected
