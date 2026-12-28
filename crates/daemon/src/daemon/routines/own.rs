@@ -184,10 +184,7 @@ impl Daemon {
             let next = next_time(routine, &clock).filter(|_| routine.on);
             let desk = self.desk_for(routine, None);
             let mut problem = own.and_then(|own| own.problem.clone());
-            let is_script = matches!(routine.does, Does::Script { .. });
-            if is_script && !self.routines.has_scripts {
-                problem = Some(NO_SCRIPTS.into());
-            } else if self.is_forbidden(routine) {
+            if self.is_forbidden(routine) {
                 problem = Some("its script is not allowed yet".into());
             } else if let Some(error) = desk.as_ref().err().filter(|_| routine.on) {
                 problem = problem.or(Some(error.clone()));

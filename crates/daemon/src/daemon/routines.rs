@@ -24,10 +24,6 @@ use self::news::Seen;
 use super::*;
 use crate::services::Order;
 
-/// The helper cannot run scripts of routines yet. To let them run, remove this, `NO_SCRIPTS` and
-/// what uses `Routines::has_scripts`. The tests play the helper themselves.
-const HAS_SCRIPTS: bool = cfg!(test);
-const NO_SCRIPTS: &str = "Scripts do not work in this version yet";
 /// The provider that runs JavaScript.
 pub(super) const WEB: &str = "web";
 const RUN: Duration = Duration::from_secs(LONGEST_RUN);
@@ -55,7 +51,6 @@ pub(super) struct Routines {
     ready_at: Option<Instant>,
     is_ready: bool,
     next: u64,
-    pub(super) has_scripts: bool,
 }
 
 /// What the daemon remembers about a routine.
@@ -140,7 +135,6 @@ impl Routines {
             path,
             list,
             own,
-            has_scripts: HAS_SCRIPTS,
             ..Self::default()
         }
     }
@@ -352,9 +346,6 @@ impl Daemon {
     ) -> Result<(), String> {
         let routine = self.routines.get(id).ok_or("this routine is gone")?.clone();
         routine.check()?;
-        if !self.routines.has_scripts && matches!(routine.does, Does::Script { .. }) {
-            return Err(NO_SCRIPTS.into());
-        }
         if self.is_forbidden(&routine) {
             return Err(format!("the script of {} is not allowed yet", routine.name));
         }
@@ -434,9 +425,6 @@ impl Daemon {
         granted: Option<Vec<Permission>>,
         mut event: Value,
     ) {
-        if !self.routines.has_scripts {
-            return self.end_run(&routine.id, Some(NO_SCRIPTS), false);
-        }
         let Some(permissions) = granted else {
             return self.end_run(&routine.id, Some("the script is not allowed yet"), false);
         };

@@ -78,7 +78,7 @@ The functions are in `usrdeck.deck`, which also has `brightness(value)` and `sta
 
 The script is the inside of an `async` function, so `await` and `return` work anywhere in it. `usrdeck.event` says why it runs: `when`, `trigger`, `deck` and `data`. All but `deck` are `null` when you start the routine yourself. `data` is what came with the event, and `null` if the script may not know it.
 
-This one is for a condition such as "Discord is in a call". It turns key 1 red, dims the deck, and is done:
+This one is for a condition such as "Discord is in a call". It turns the first key red, dims the deck, and is done:
 
 ```js
 const { when } = usrdeck.event;
