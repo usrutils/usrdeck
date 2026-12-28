@@ -19,6 +19,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use usrdeck_core::action::{ActionInfo, Found};
 use usrdeck_core::block::{BlockState, ConditionInfo};
+use usrdeck_core::catalog::{Browser, Catalog, Installed, Progress, Question, Update};
 use usrdeck_core::deck::{DeckDetails, DeckStatus};
 use usrdeck_core::grant::CodeState;
 use usrdeck_core::ipc::{
@@ -87,6 +88,16 @@ pub enum News {
     },
     /// The answer to `Link::look_up` with this number, or what went wrong.
     Found(u64, Result<Found, String>),
+    /// Whether there is a plugin browser, and from where.
+    Browser(Browser),
+    Catalog(Result<Box<Catalog>, String>),
+    /// The picture of an entry. None: there is none after all.
+    Preview(String, Option<RgbaImage>),
+    Updates(Vec<Update>),
+    /// The answer to a `Call::PrepareInstall` with this number.
+    Question(u64, Result<Box<Question>, String>),
+    Installing(Progress),
+    Installed(u64, Result<Box<Installed>, String>),
     /// The daemon said no to something.
     Refused(String),
 }
@@ -116,6 +127,12 @@ enum Asked {
     Save(Box<Profile>),
     Delete(String),
     LookUp(u64),
+    Browser,
+    Catalog,
+    Preview(String),
+    Updates,
+    Question(u64),
+    Installed(u64),
     Other,
 }
 
@@ -171,7 +188,7 @@ impl Link {
         self.tasks.send(Task::Quiet(Box::new(call))).ok();
     }
 
-    /// The answer comes as `News::Found`, unless the connection ends before.
+    /// The answer has the same number, such as `News::Found`, unless the connection ends before.
     pub fn look_up(&self, number: u64, call: Call) {
         self.tasks.send(Task::LookUp(number, Box::new(call))).ok();
     }
@@ -291,6 +308,13 @@ fn talk(
         id += 1;
         let about = match &call {
             Call::LookUp { .. } => number.map_or(Asked::Other, Asked::LookUp),
+            Call::PrepareInstall { .. } => Asked::Question(number.unwrap_or_default()),
+            Call::ConfirmInstall { .. } => Asked::Installed(number.unwrap_or_default()),
+            Call::CancelInstall { .. } => Asked::Hold,
+            Call::Browser => Asked::Browser,
+            Call::PluginCatalog { .. } => Asked::Catalog,
+            Call::PluginPreview { id } => Asked::Preview(id.clone()),
+            Call::PluginUpdates { .. } => Asked::Updates,
             Call::Status => Asked::Status,
             Call::Profiles => Asked::Profiles,
             Call::Actions => Asked::Actions,
@@ -326,6 +350,7 @@ fn talk(
         Call::Routines,
         Call::RoutineStates,
         Call::Topics,
+        Call::Browser,
         Call::Profiles,
         Call::Plugins,
         Call::Settings,
@@ -392,11 +417,11 @@ fn from_event(event: Event) -> Option<News> {
         Event::Panel { item } => News::Panel(item),
         Event::Conditions(conditions) => News::Conditions(conditions),
         Event::Block(block) => News::Block(block),
+        Event::Browser(browser) => News::Browser(browser),
+        Event::Installing(progress) => News::Installing(progress),
         Event::Failed { item, message } => News::ActionFailed { item, message },
         Event::Routines(routines) => News::Routines(routines),
         Event::Routine(state) => News::RoutineStates(vec![state]),
-        // The window has no page for them yet.
-        Event::Browser(_) | Event::Installing(_) => return None,
     })
 }
 
@@ -416,6 +441,22 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
         };
         return Some(News::Found(number, found));
     }
+    fn answer<T: DeserializeOwned>(result: Outcome) -> Result<T, String> {
+        match result {
+            Outcome::Ok(value) => serde_json::from_value(value).map_err(|error| error.to_string()),
+            Outcome::Error(problem) => Err(problem),
+        }
+    }
+    let asked = match asked {
+        Asked::Catalog => return Some(News::Catalog(answer(result))),
+        Asked::Question(number) => return Some(News::Question(number, answer(result))),
+        Asked::Installed(number) => return Some(News::Installed(number, answer(result))),
+        Asked::Preview(id) => {
+            let png = answer::<String>(result).ok();
+            return Some(News::Preview(id, png.and_then(|png| decode(&png))));
+        }
+        asked => asked,
+    };
     let value = match result {
         Outcome::Ok(value) => value,
         // An older daemon does not know these calls. What they are for stays away then.
@@ -431,6 +472,8 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
                     | Asked::Routines
                     | Asked::RoutineStates
                     | Asked::Topics
+                    | Asked::Browser
+                    | Asked::Updates
                     | Asked::Hold
             ) =>
         {
@@ -451,6 +494,8 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
         Asked::Conditions => parsed(value, News::Conditions),
         Asked::Routines => parsed(value, News::Routines),
         Asked::RoutineStates => parsed(value, News::RoutineStates),
+        Asked::Browser => parsed(value, News::Browser),
+        Asked::Updates => parsed(value, News::Updates),
         Asked::Topics => parsed(value, News::Topics),
         // A reload may answer with nothing.
         Asked::Plugins if value.is_null() => None,
@@ -464,7 +509,13 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
         Asked::Save(profile) => Some(News::Profile(profile)),
         Asked::Delete(id) => Some(News::ProfileDeleted(id)),
         Asked::Sound | Asked::QuietSound => Some(News::SoundOver(None)),
-        Asked::Hold | Asked::LookUp(_) | Asked::Other => None,
+        Asked::Hold
+        | Asked::LookUp(_)
+        | Asked::Catalog
+        | Asked::Preview(_)
+        | Asked::Question(_)
+        | Asked::Installed(_)
+        | Asked::Other => None,
     }
 }
 
@@ -513,8 +564,8 @@ mod tests {
                 || -> Request { serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap() };
             assert!(matches!(next(&news), News::Connected), "round {round}");
             assert_eq!(request().call, Call::Status);
-            let rest: Vec<_> = (0..11).map(|_| request().call).collect();
-            assert_eq!(rest[10], Call::Subscribe);
+            let rest: Vec<_> = (0..12).map(|_| request().call).collect();
+            assert_eq!(rest[11], Call::Subscribe);
 
             link.send(Call::Command(Command::NextPage));
             let id = request().id;

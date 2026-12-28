@@ -567,7 +567,10 @@ impl Editor {
     fn news_of_routine(&self, id: &str) -> Option<(String, bool)> {
         let state = self.routines.state(id)?;
         if let Some(problem) = &state.problem {
-            return Some((problem.clone(), true));
+            // From the daemon, in the middle of a sentence.
+            let mut letters = problem.chars();
+            let first = letters.next().into_iter().flat_map(char::to_uppercase);
+            return Some((first.chain(letters.clone()).collect(), true));
         }
         if state.is_running {
             return Some(("It runs now".into(), false));

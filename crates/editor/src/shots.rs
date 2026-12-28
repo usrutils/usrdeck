@@ -795,6 +795,45 @@ fn routine_shots() {
     }
 }
 
+/// The list with plugins of others, and the question before an installation.
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn browser_shots() {
+    use super::tests::browser::{browser, catalog, question};
+    use usrdeck_core::catalog::Replaced;
+    for (theme, width) in [("dark", 1180.), ("light", 1180.), ("light", 760.)] {
+        let mut shots = Shots::new(theme, width, 1000.);
+        shots.act(|this, _, cx| {
+            this.hear(News::Browser(browser(true)), cx);
+            this.open_settings(Category::Plugins, cx);
+        });
+        shots.take("browser-row");
+        shots.act(|this, _, cx| {
+            this.shelf.is_open = true;
+            this.hear(News::Catalog(Ok(Box::new(catalog()))), cx);
+            let picture = image::RgbaImage::from_pixel(400, 90, image::Rgba([40, 90, 160, 255]));
+            this.hear(News::Preview("lamps".into(), Some(picture)), cx);
+        });
+        shots.take("browser-list");
+        shots.act(|this, _, cx| this.show_entry_for_tests("lamps", cx));
+        shots.take("browser-entry");
+        let mut update = question();
+        update.author = "Bob Example".into();
+        update.hosts[0].is_new = true;
+        update.replaces = Some(Replaced {
+            version: "1.1".into(),
+            author: "Ada Example".into(),
+            license: Some("MIT".into()),
+        });
+        for (name, question) in [("new", question()), ("update", update)] {
+            shots.act(|this, _, cx| {
+                this.show_question_for_tests(question.clone(), cx);
+            });
+            shots.take(&format!("install-{name}"));
+        }
+    }
+}
+
 /// What is in a file with a slideshow, before it goes out and before it comes in.
 #[test]
 #[ignore = "needs a simulated deck, see above"]
@@ -1007,11 +1046,6 @@ fn plugin_shots() {
             this.select(vec![Spot::Key(0)], cx);
         });
         shots.take("question");
-        if let Some(file) = std::env::var_os("USRDECK_SHOTS_PLUGIN") {
-            let package = usrdeck_plugins::package::unpack(file.as_ref()).unwrap();
-            shots.act(|this, _, cx| this.ask_to_install(package, cx));
-            shots.take("install");
-        }
     }
 }
 

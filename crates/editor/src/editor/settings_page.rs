@@ -250,6 +250,9 @@ fn read_accent(text: &str) -> Option<Option<String>> {
 
 impl Editor {
     pub(super) fn toggle_settings(&mut self, cx: &mut Context<Self>) {
+        if self.install.is_some() {
+            return;
+        }
         if self.settings_open.is_some() {
             self.settings_open = None;
             self.asks = None;
@@ -263,7 +266,7 @@ impl Editor {
         self.settings_open = Some(category);
         self.deletes_statistics = false;
         self.removes_plugin = None;
-        self.new_plugin = None;
+        self.shelf.is_open = false;
         self.routines.open = None;
         self.look_at_autostart(cx);
         self.refresh_fields(cx);

@@ -47,6 +47,7 @@ use crate::theme;
 mod actions_list;
 mod ask;
 mod blocks;
+mod browser;
 mod closed;
 mod code;
 mod code_window;
@@ -59,6 +60,7 @@ mod grants;
 mod hearing;
 mod hold_menu;
 mod inspector;
+mod install;
 mod links;
 mod look_up;
 mod menus;
@@ -83,7 +85,6 @@ pub(crate) use inspector::{value_text, web_link};
 
 use drag::Hint;
 use inspector::Fields;
-use plugins::NewPlugin;
 use settings_page::Category;
 
 /// Changes are saved after this long without another one.
@@ -104,6 +105,8 @@ struct Notice {
     is_problem: bool,
     /// A file that was written, for a button that shows it in its folder.
     file: Option<PathBuf>,
+    /// Something was installed that can go on the deck.
+    adds: Option<install::Adds>,
 }
 
 /// What the deck shows for an item.
@@ -153,8 +156,9 @@ pub struct Editor {
     sending_options: Option<Task<()>>,
     /// The plugin that the user is asked about.
     removes_plugin: Option<String>,
-    /// A plugin file that is being unpacked, or waits for a yes.
-    new_plugin: Option<NewPlugin>,
+    /// What there is to install, and the question before it.
+    shelf: browser::Shelf,
+    install: Option<install::Install>,
     /// Pictures that nothing uses.
     unused: unused::Unused,
     /// The settings of the daemon. None: not known.
@@ -369,7 +373,8 @@ impl Editor {
             option_changes: BTreeMap::new(),
             sending_options: None,
             removes_plugin: None,
-            new_plugin: None,
+            shelf: browser::Shelf::new(cx),
+            install: None,
             unused: unused::Unused::default(),
             daemon: None,
             fonts: Vec::new(),
@@ -478,6 +483,8 @@ impl Editor {
                 self.held = None;
                 self.looks_at.clear();
                 self.block_states.clear();
+                self.shelf.disconnected();
+                self.lose_install("The connection to usrdeckd was lost.", cx);
                 self.routines.disconnected();
                 self.document.forget_sent_routines();
                 self.look_ups_connected(cx);
@@ -486,6 +493,8 @@ impl Editor {
             News::Found(number, result) => self.hear_found(number, result, cx),
             News::Offline(reason) => {
                 self.block_states.clear();
+                self.shelf.disconnected();
+                self.lose_install("The connection to usrdeckd was lost.", cx);
                 self.routines.disconnected();
                 self.connection = Connection::Offline(reason);
                 self.hearing = None;
@@ -530,6 +539,13 @@ impl Editor {
             News::Conditions(all) => self.hear_conditions(all, cx),
             News::Routines(all) => self.hear_routines(all, cx),
             News::RoutineStates(states) => self.routines.hear(states),
+            News::Browser(browser) => self.hear_browser(browser, cx),
+            News::Catalog(result) => self.hear_catalog(result, cx),
+            News::Preview(id, picture) => self.hear_preview(&id, picture, cx),
+            News::Updates(updates) => self.shelf.updates = updates,
+            News::Question(number, result) => self.hear_question(number, result, cx),
+            News::Installing(progress) => self.hear_progress(progress),
+            News::Installed(number, result) => self.hear_installed(number, result, cx),
             News::Topics(topics) => self.routines.topics = topics,
             News::Block(state) => self.hear_block(state, cx),
             News::Slide { show, index } => self.hear_slide(&show, index as usize, cx),
@@ -793,6 +809,7 @@ impl Editor {
             text: text.into(),
             is_problem,
             file: None,
+            adds: None,
         });
         self.end_notice_after(NOTICE_SHOWN, cx);
         cx.notify();
@@ -1188,6 +1205,8 @@ impl Editor {
     fn select_none(&mut self, _: &SelectNone, window: &mut Window, cx: &mut Context<Self>) {
         if cx.stop_active_drag(window) {
             self.hint = None;
+        } else if self.install.is_some() {
+            self.cancel_install(cx);
         } else if self.renaming.is_some() {
             self.end_rename(false, window, cx);
         } else if self.resizing.take().is_some()

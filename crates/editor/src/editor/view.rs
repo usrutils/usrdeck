@@ -77,6 +77,7 @@ impl Render for Editor {
             self.hint = None;
         }
         self.tell_crashes(theme, window);
+        self.keep_focus_on_question(window, cx);
         let shadow = if rounding(window) > px(0.) { 26. } else { 0. };
         let size = window.viewport_size();
         let width = f32::from(size.width) - shadow - actions_list::WIDTH - MARGIN;
@@ -139,7 +140,8 @@ impl Render for Editor {
             .children(self.icon_picker.clone())
             .children(self.color_picker.clone())
             .children(self.quick.clone())
-            .children(self.finder.clone());
+            .children(self.finder.clone())
+            .children(self.install_modal(theme, window, cx));
         frame(content, theme, window)
     }
 }
@@ -763,6 +765,13 @@ impl Editor {
                     .flex_none()
                     .on_click(move |_, _, cx| cx.reveal_path(&file))
             }))
+            .children(notice.adds.clone().map(|adds| {
+                keyboard(button("Add to the deck", theme), theme)
+                    .flex_none()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.add_installed(&adds, window, cx);
+                    }))
+            }))
             .child(
                 tool("close notice", Icon::X, theme)
                     .bg(theme.raised)
@@ -794,6 +803,9 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         use crate::quick::{Goal, Quick};
+        if self.install.is_some() {
+            return;
+        }
         self.close_popups(window, cx);
         let mut goals: Vec<Goal> = Vec::new();
         for profile in self.document.profiles() {
