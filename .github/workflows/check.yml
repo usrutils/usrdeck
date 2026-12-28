@@ -88,13 +88,13 @@ jobs:
       - name: Test
         if: ${{ !cancelled() }}
         run: cargo test --locked --workspace --no-fail-fast
-      # Opens a window. The WebView2 Runtime is a part of this system.
-      - name: Settings page of a plugin
+      # Opens windows. The WebView2 Runtime is a part of this system.
+      - name: Pages in HTML
         if: ${{ !cancelled() }}
-        timeout-minutes: 10
+        timeout-minutes: 20
         env:
           USRDECK_WEB: ${{ github.workspace }}\target\debug\usrdeck-web.exe
-        run: cargo test --locked -p usrdeck-plugins --test settings_window -- --ignored
+        run: cargo test --locked -p usrdeck-plugins --no-fail-fast -- --ignored
 
   files:
     name: Scripts and licenses
