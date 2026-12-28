@@ -68,6 +68,7 @@ mod settings_page;
 mod slideshow;
 mod standby;
 mod statistics;
+mod turns;
 mod unused;
 mod view;
 
@@ -1572,7 +1573,7 @@ fn only_a_look() -> ActionInfo {
         id: String::new(),
         name: "Picture or text".into(),
         category: "Look".into(),
-        note: "Only shows its icon, title and colors".into(),
+        note: "Shows its icon, title and colors, and a press does nothing".into(),
         icon: "ph-bold:text-aa".into(),
         places: vec![Place::Key, Place::Strip],
         width: 200,

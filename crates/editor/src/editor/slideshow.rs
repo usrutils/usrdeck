@@ -6,6 +6,7 @@
 
 use gpui::{Animation, AnimationExt, AnyElement, ClickEvent, Div, PathPromptOptions, div};
 use usrdeck_core::draw::{Area, Drawing, Shape as Figure};
+use usrdeck_core::model::{Gesture, Widget};
 use usrdeck_core::show::{Change as Turn, ChangeKind, Show, Slide, Stretch};
 use usrdeck_render::{Morph, Scene};
 
@@ -14,7 +15,7 @@ use super::*;
 use crate::icon::Icon;
 use crate::menu::Item as Entry;
 use crate::theme::Theme;
-use crate::widgets::{button, heading, keyboard, mono, reset_slot, segment, segments, tip};
+use crate::widgets::{button, heading, keyboard, mono, reset_slot, segment, segments, switch, tip};
 
 /// Seconds for a new slideshow.
 const EVERY: u32 = 10;
@@ -107,6 +108,10 @@ pub(super) fn spaces(
     (keys, stretch)
 }
 
+fn is_in(stretch: Option<Stretch>, widget: &Widget) -> bool {
+    stretch.is_some_and(|part| widget.x < part.range().end && part.x < widget.x + widget.width)
+}
+
 impl Editor {
     /// The slideshow that is selected, with its slides.
     pub(super) fn chosen_show(&self) -> Option<&Show> {
@@ -139,19 +144,19 @@ impl Editor {
         }
     }
 
-    pub(super) fn make_show(&mut self, cx: &mut Context<Self>) {
-        let Some(page) = self.document.page() else {
-            return;
-        };
-        let (keys, stretch) = spaces(page, self.shape.strip, &self.selected);
+    /// Why these places cannot become a slideshow.
+    pub(super) fn why_no_show(
+        &self,
+        page: &Page,
+        keys: &[u8],
+        stretch: Option<Stretch>,
+    ) -> Option<&'static str> {
         if keys.is_empty() && stretch.is_none() {
-            let text = "Select keys or a part of the touch strip for the slideshow first.";
-            return self.tell_problem(text, cx);
+            return Some("Select keys or a part of the touch strip for the slideshow first.");
         }
-        let is_in = |widget: &usrdeck_core::model::Widget| {
-            stretch
-                .is_some_and(|part| widget.x < part.range().end && part.x < widget.x + widget.width)
-        };
+        if self.has_block() {
+            return Some("A slideshow cannot have conditions. Remove them first.");
+        }
         let overlaps = page.shows.iter().any(|show| {
             let strip = show.strip.zip(stretch);
             keys.iter().any(|key| show.keys.contains(key))
@@ -159,20 +164,39 @@ impl Editor {
                     one.x < other.range().end && other.x < one.range().end
                 })
         });
-        if self.has_block() {
-            let text = "A slideshow cannot have conditions. Remove them first.";
-            return self.tell_problem(text, cx);
-        }
         if overlaps {
-            return self.tell_problem("One of these places has a slideshow already.", cx);
+            return Some("One of these places has a slideshow already.");
         }
-        let widgets = page.strip.iter().filter(|widget| is_in(widget));
+        let widgets = page.strip.iter().filter(|widget| is_in(stretch, widget));
         let mut items = widgets
             .map(|widget| &widget.item)
             .chain(keys.iter().filter_map(|key| page.keys.get(key)));
-        if items.any(|item| self.document.is_pinned(&item.id)) {
-            let text = "One of these items is on all pages. Unpin it first.";
-            return self.tell_problem(text, cx);
+        items
+            .any(|item| self.document.is_pinned(&item.id))
+            .then_some("One of these items is on all pages. Unpin it first.")
+    }
+
+    pub(super) fn make_show(&mut self, cx: &mut Context<Self>) {
+        if self.make_show_with(Some(EVERY), Vec::new(), Slide::default(), cx) {
+            self.show_open = true;
+        }
+    }
+
+    /// What is on the selected places becomes the first slide.
+    pub(super) fn make_show_with(
+        &mut self,
+        every: Option<u32>,
+        changes_on: Vec<Gesture>,
+        second: Slide,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(page) = self.document.page() else {
+            return false;
+        };
+        let (keys, stretch) = spaces(page, self.shape.strip, &self.selected);
+        if let Some(problem) = self.why_no_show(page, &keys, stretch) {
+            self.tell_problem(problem, cx);
+            return false;
         }
         self.document.change_raw_page(|page| {
             let taken = keys
@@ -182,19 +206,21 @@ impl Editor {
                 keys: taken.collect(),
                 ..Slide::default()
             };
-            (slide.strip, page.strip) = page.strip.drain(..).partition(is_in);
+            let widgets = page.strip.drain(..);
+            (slide.strip, page.strip) = widgets.partition(|widget| is_in(stretch, widget));
             page.shows.push(Show {
                 id: spot::new_id(),
                 name: format!("Slideshow {}", page.shows.len() + 1),
                 keys,
                 strip: stretch,
-                every: Some(EVERY),
+                every,
+                changes_on,
                 change: Turn::default(),
-                slides: vec![slide, Slide::default()],
+                slides: vec![slide, second],
             });
         });
-        self.show_open = true;
         self.changed(cx);
+        true
     }
 
     pub(super) fn change_show(
@@ -210,7 +236,7 @@ impl Editor {
     }
 
     /// Opens a slide here and on the deck.
-    fn go_to_slide(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn go_to_slide(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(show) = self.chosen_show() else {
             return;
         };
@@ -269,7 +295,7 @@ impl Editor {
     }
 
     /// Behind the open one.
-    fn add_slides(&mut self, slides: Vec<Slide>, cx: &mut Context<Self>) {
+    pub(super) fn add_slides(&mut self, slides: Vec<Slide>, cx: &mut Context<Self>) {
         let Some(show) = self.chosen_show() else {
             return;
         };
@@ -588,6 +614,8 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Div {
         let every = show.every;
+        let changer = self.info("builtin/slideshow");
+        let changer = changer.map_or("Change widget or slide", |info| &info.name);
         let when = segments("when", theme)
             .child(
                 segment("By itself", every.is_some(), theme).on_click(cx.listener(
@@ -601,7 +629,7 @@ impl Editor {
                 )),
             )
             .child(
-                segment("Only by button", every.is_none(), theme).on_click(cx.listener(
+                segment("Only by hand", every.is_none(), theme).on_click(cx.listener(
                     |this, _, _, cx| {
                         this.document.end_field();
                         this.change_show("when", |show| show.every = None, cx);
@@ -616,12 +644,35 @@ impl Editor {
                 cx,
             ))
         });
-        let hint = every.is_none().then(|| {
+        let hint = (every.is_none() && show.changes_on.is_empty()).then(|| {
             div()
                 .text_size(px(12.))
                 .text_color(theme.muted)
-                .child("Put the action Change slideshow on a key or a dial.")
+                .child(format!(
+                    "Turn on one of these, or put the action {changer} on a key or a dial."
+                ))
         });
+        let mut on = vec![(Gesture::Press, "press", "Change on press")];
+        if show.strip.is_some() {
+            on.push((Gesture::Tap, "tap", "Change on tap"));
+        }
+        let on = on.into_iter().map(|(gesture, name, title)| {
+            let is_on = show.changes_on.contains(&gesture);
+            let control = switch(format!("change on {name}"), is_on, theme);
+            row(title, "In place of what the item does", theme).child(
+                keyboard(control, theme).on_click(cx.listener(move |this, _, _, cx| {
+                    let set = |show: &mut Show| {
+                        show.changes_on.retain(|other| *other != gesture);
+                        if !is_on {
+                            show.changes_on.push(gesture);
+                        }
+                    };
+                    this.document.end_field();
+                    this.change_show("changes on", set, cx);
+                })),
+            )
+        });
+        let on: Vec<_> = on.collect();
         let picture = show.slide(open).and_then(|slide| slide.picture.clone());
         let text = if picture.is_some() {
             "Another picture…"
@@ -640,11 +691,13 @@ impl Editor {
             .flex_col()
             .gap(px(8.))
             .child(
-                row("Name", "For the action Change slideshow", theme)
+                row("Name", format!("For the action {changer}"), theme)
                     .child(self.text_box(&Key::ShowName, theme, window, cx).w(px(240.))),
             )
-            .child(row("Next slide", "", theme).child(when).children(hint))
+            .child(row("Next slide", "", theme).child(when))
             .children(seconds)
+            .children(on)
+            .children(hint)
             .child(self.change_rows(show.change, theme, cx))
             .child(
                 row("Picture", "Behind the items of this slide", theme)

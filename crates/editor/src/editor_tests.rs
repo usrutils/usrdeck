@@ -1802,7 +1802,7 @@ fn a_slideshow_has_settings(cx: &mut TestAppContext) {
         (change.kind, change.ms),
         (usrdeck_core::show::ChangeKind::SlideUp, 800)
     );
-    test.click("choice Only by button");
+    test.click("choice Only by hand");
     assert_eq!(test.show().every, None);
     test.click("choice By itself");
     assert_eq!(test.show().every, Some(10));
@@ -2368,15 +2368,97 @@ fn a_slide_stays_for_its_own_time(cx: &mut TestAppContext) {
     assert_eq!(stays(&mut test), [None, Some(12), Some(12)]);
 
     // Nothing to wait for when somebody changes the slides by hand. The times stay saved.
-    test.click("choice Only by button");
+    test.click("choice Only by hand");
     assert!(!test.is_drawn("field stay"));
     assert_eq!(stays(&mut test), [None, Some(12), Some(12)]);
+}
+
+#[gpui::test]
+fn a_press_changes_to_another_widget(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(1500.)));
+    test.click("widget 200");
+    let (press, tap) = (Gesture::Press, Gesture::Tap);
+    test.drag_to("action builtin/volume", "gesture Press", NONE);
+    let before = test.page();
+    let old = before.strip[0].clone();
+    // Without a choice, nothing happens.
+    test.click("button Add another widget here…");
+    test.keys("escape");
+    assert_eq!(test.page(), before);
+    test.click("button Add another widget here…");
+    test.cx.simulate_input("clock");
+    test.keys("enter");
+    let show = test.show();
+    assert_eq!((show.every, show.changes_on), (None, vec![press, tap]));
+    assert_eq!(show.keys, [0; 0]);
+    let new = &show.slides[1].strip[0];
+    assert_eq!(new.item.action, "builtin/clock");
+    assert_eq!((new.x, new.width), (old.x, old.width));
+    // The second one is open, here and on the deck.
+    assert_eq!(test.page().strip[0].item.id, new.item.id);
+    let calls = test.calls().into_iter();
+    let is_second = |call: &Call| matches!(call, Call::Command(Command::Slide { index: 1, .. }));
+    assert_eq!(calls.filter(is_second).count(), 1);
+    // More of them, in the same slideshow.
+    test.click("button Add another widget here…");
+    test.cx.simulate_input("clock");
+    test.keys("enter");
+    assert_eq!(test.show().slides.len(), 3);
+
+    // Without the tap, an own action for a press can go there.
+    test.click("slide 1");
+    assert!(!test.is_drawn("button Use its press for a tap"));
+    test.click("slideshow settings");
+    test.click("change on tap");
+    assert_eq!(test.show().changes_on, [press]);
+    test.click("button Use its press for a tap");
+    assert_eq!(test.show().slides[0].strip[0].item.extras[0].when, tap);
+    test.click("change on press");
+    assert!(test.show().changes_on.is_empty());
+    test.keys("ctrl-z ctrl-z ctrl-z ctrl-z ctrl-z");
+    assert!(test.page().shows.is_empty());
+    assert_eq!(test.page().strip, before.strip);
+}
+
+#[gpui::test]
+fn only_a_place_of_its_own_takes_another_widget(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(1500.)));
+    test.click("key 0");
+    test.click("button Add another widget here…");
+    test.cx.simulate_input("vol");
+    test.keys("enter");
+    let show = test.show();
+    assert_eq!(
+        (show.keys, show.changes_on),
+        (vec![0], vec![Gesture::Press])
+    );
+    test.click("slideshow settings");
+    assert!(test.is_drawn("change on press"));
+    assert!(!test.is_drawn("change on tap"));
+    test.keys("ctrl-z");
+    // One slideshow for two keys.
+    test.click("key 0");
+    test.click_with("key 1", Modifiers::control());
+    test.choose("key 1", "Make a slideshow");
+    test.click("key 0");
+    assert!(!test.is_drawn("button Add another widget here…"));
+    test.keys("ctrl-z");
+    // Conditions.
+    test.click("key 0");
+    test.editor
+        .update(test.cx, |this, cx| this.make_block("when/page", true, cx));
+    test.cx.run_until_parked();
+    assert!(test.is_drawn("turns"));
+    assert!(!test.is_drawn("button Add another widget here…"));
 }
 
 #[gpui::test]
 fn morph_takes_longer(cx: &mut TestAppContext) {
     use usrdeck_core::show::ChangeKind;
     let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(1500.)));
     test.choose("key 0", "Make a slideshow");
     let choose = |test: &mut Test<'_>, name: &str| {
         test.click("change");

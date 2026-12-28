@@ -60,7 +60,13 @@ impl Goal {
 /// Names that start with the search come first, then words that do, then all others.
 fn rank(goal: &Goal, query: &str) -> Option<usize> {
     let (name, more) = goal.text();
-    let (name, all) = (name.to_lowercase(), format!("{name} {more}").to_lowercase());
+    // What an action does counts as well, but it is not shown.
+    let note = match goal {
+        Goal::Action { info, .. } => &info.note,
+        _ => "",
+    };
+    let all = format!("{name} {more} {note}").to_lowercase();
+    let name = name.to_lowercase();
     if !query.split_whitespace().all(|word| all.contains(word)) {
         return None;
     }

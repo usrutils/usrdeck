@@ -607,6 +607,50 @@ fn standby_shots() {
     }
 }
 
+/// Several widgets for one place of the strip, a key, and a place with conditions.
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn turn_shots() {
+    for (theme, width) in [("dark", 1180.), ("light", 1180.), ("light", 760.)] {
+        let mut shots = Shots::new(theme, width, 1400.);
+        let another = |shots: &mut Shots, id: &str| {
+            shots.act(|this, _, cx| {
+                let info = this.info(id).cloned().unwrap();
+                this.add_another(&info, cx);
+            });
+            shots.settle(20);
+        };
+        shots.act(|this, _, cx| {
+            let volume = this.info("builtin/volume").cloned().unwrap();
+            this.add(&volume, Some(Spot::Gap(100)), cx);
+        });
+        shots.settle(20);
+        shots.take("turns-one");
+        another(&mut shots, "builtin/volume");
+        shots.act(|this, _, cx| {
+            this.show_open = true;
+            cx.notify();
+        });
+        shots.take("turns-two");
+        shots.act(|this, _, cx| {
+            this.show_open = false;
+            let clock = this.info("builtin/clock").cloned().unwrap();
+            this.add(&clock, Some(Spot::Key(0)), cx);
+            this.select(vec![Spot::Key(0)], cx);
+            this.make_block("when/page", true, cx);
+        });
+        shots.settle(20);
+        shots.take("turns-conditions");
+        shots.act(|this, window, cx| {
+            while this.document.undo() {}
+            this.close_popups(window, cx);
+            this.changed(cx);
+            this.save_now(cx);
+        });
+        shots.settle(10);
+    }
+}
+
 /// The list of plugins with options, a question and permissions. `USRDECK_SHOTS_PLUGIN` can name a
 /// plugin file to install.
 #[test]

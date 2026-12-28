@@ -1301,6 +1301,7 @@ impl Editor {
             .children(self.control_line(theme, cx))
             .children(self.item_grants(item, theme, cx))
             .child(columns)
+            .children(self.turns(item, theme, cx))
             .children(self.gestures(item, theme, window, cx))
             .children(self.hold_menu(item, theme, window, cx))
             .child(self.advanced(two, theme, window, cx))
