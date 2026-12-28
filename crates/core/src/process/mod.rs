@@ -49,6 +49,11 @@ pub fn this_program() -> PathBuf {
     system::this_program()
 }
 
+/// The name in lists of processes, up to 15 letters. Windows always shows the one of the file.
+pub fn rename(name: &str) {
+    system::rename(name);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

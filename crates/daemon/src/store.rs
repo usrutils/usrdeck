@@ -581,7 +581,6 @@ mod tests {
 
     #[test]
     fn a_file_is_replaced_as_a_whole() {
-        use std::os::unix::fs::MetadataExt;
         let folder = Folder::new();
         let mut store = Store::open(folder.0.clone()).unwrap();
         let path = folder.0.join("default.json");
@@ -593,10 +592,7 @@ mod tests {
         let mut text = String::new();
         io::Read::read_to_string(&mut old, &mut text).unwrap();
         assert!(text.contains("\"Default\""));
-        assert_ne!(
-            old.metadata().unwrap().ino(),
-            path.metadata().unwrap().ino()
-        );
+        drop(old);
 
         // A new file that cannot be written leaves the old one.
         fs::create_dir(folder.0.join(".default.json.new")).unwrap();

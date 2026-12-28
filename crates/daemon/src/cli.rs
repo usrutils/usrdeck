@@ -7,7 +7,10 @@ use std::ffi::OsString;
 
 use crate::role;
 
-pub const HELP: &str = "\
+macro_rules! help {
+    ($end:literal) => {
+        concat!(
+            "\
 The usrdeck daemon. It shows the profiles on a stream controller and runs their actions.
 
 Usage: usrdeckd [OPTIONS]
@@ -19,8 +22,19 @@ Options:
   -h, --help               Show this help
   -V, --version            Show the version
 
-It runs until SIGTERM, Ctrl+C or usrdeckctl quit. Messages go to standard error.
-USRDECK_HOME puts all files and the socket into one folder, for example for tests.";
+",
+            $end,
+            "\nUSRDECK_HOME puts all files and the socket into one folder, for example for tests."
+        )
+    };
+}
+
+#[cfg(target_os = "linux")]
+pub const HELP: &str =
+    help!("It runs until SIGTERM, Ctrl+C or usrdeckctl quit. Messages go to standard error.");
+#[cfg(windows)]
+pub const HELP: &str =
+    help!("It runs without a window until usrdeckctl quit or the end of the session.");
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {

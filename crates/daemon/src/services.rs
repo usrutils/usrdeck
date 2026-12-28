@@ -4,16 +4,24 @@
 //! What the daemon does for pages beside the deck: values of the computer, the player, volumes,
 //! notifications and programs. Who may ask is decided in `daemon::api`.
 
-use std::collections::HashMap;
-use std::os::unix::process::CommandExt;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(windows)]
+mod windows;
+
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::thread;
 
 use serde_json::Value;
 use usrdeck_builtin::services as values;
+use usrdeck_core::process;
 pub use values::{Answer, Ask, PlayerDo, Topic as Source};
-use zbus::{Connection, Variant};
+
+#[cfg(target_os = "linux")]
+pub use linux::notify;
+#[cfg(windows)]
+pub use windows::notify;
 
 pub enum Order {
     Ask(Ask),
@@ -70,7 +78,7 @@ impl Services for System {
             Order::Ask(ask) => return self.values.ask(id, ask),
             Order::Notify { title, text } => Box::new(move || notify(&title, &text)),
             Order::Run { program, arguments } => Box::new(move || run(&program, &arguments)),
-            Order::Open(address) => Box::new(move || run("xdg-open", &[address])),
+            Order::Open(address) => Box::new(move || open(&address)),
         };
         let answer = self.answer.clone();
         let work = move || answer(Answer::Reply { id, result: work() });
@@ -104,45 +112,20 @@ pub fn address(text: &str) -> Result<String, String> {
 
 /// Starts a program that goes on without usrdeck.
 pub fn run(program: &str, arguments: &[String]) -> Result<Value, String> {
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
+        .stderr(Stdio::null());
+    process::start_detached(command)
         .map_err(|error| format!("{program} did not start: {error}"))?;
-    // Somebody has to wait for it, or it stays in the process list after its end.
-    let waiting = thread::Builder::new().name("program".into());
-    let _ = waiting.spawn(move || child.wait());
     Ok(Value::Null)
 }
 
-pub fn notify(title: &str, text: &str) -> Result<Value, String> {
-    let show = async {
-        let connection = Connection::session().await?;
-        let hints: HashMap<&str, Variant<'_>> = HashMap::new();
-        let actions: [&str; 0] = [];
-        let text = escape(text);
-        let content = (
-            "usrdeck", 0u32, "usrdeck", title, text, actions, hints, -1i32,
-        );
-        let name = "org.freedesktop.Notifications";
-        let path = "/org/freedesktop/Notifications";
-        let method = connection.call_method(Some(name), path, Some(name), "Notify", &content);
-        method.await?;
-        zbus::Result::Ok(())
-    };
-    futures_lite::future::block_on(show)
-        .map_err(|error| format!("cannot show a notification: {error}"))?;
+fn open(address: &str) -> Result<Value, String> {
+    process::open(address).map_err(|error| format!("cannot open {address}: {error}"))?;
     Ok(Value::Null)
-}
-
-/// The text of a notification can have links and pictures. Pages do not get that.
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
 }
 
 #[cfg(test)]
@@ -175,13 +158,8 @@ mod tests {
     }
 
     #[test]
-    fn notifications_have_no_markup() {
-        assert_eq!(escape("a <b>&"), "a &lt;b&gt;&amp;");
-    }
-
-    #[test]
     fn a_missing_program_is_an_error() {
         assert!(run("/no/such/program", &[]).is_err());
-        assert!(run("true", &[]).is_ok());
+        assert!(run(if cfg!(windows) { "hostname" } else { "true" }, &[]).is_ok());
     }
 }

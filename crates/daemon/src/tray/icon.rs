@@ -30,7 +30,7 @@ pub fn all() -> Vec<Pixmap> {
     SIZES.map(draw).into()
 }
 
-fn draw(size: usize) -> Pixmap {
+pub fn draw(size: usize) -> Pixmap {
     let unit = size / MARK.len();
     let margin = (size - unit * MARK.len()) / 2;
     let place = |pixel: usize| pixel.checked_sub(margin).map(|inside| inside / unit);

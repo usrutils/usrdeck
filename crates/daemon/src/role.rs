@@ -11,13 +11,14 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::Duration;
 
-use signal_hook::consts::{SIGINT, SIGTERM};
 use usrdeck_builtin::Bundled;
 use usrdeck_core::api::Api;
-use usrdeck_core::paths;
 use usrdeck_core::provider::{FromProvider, ToProvider};
 use usrdeck_core::version::version;
+use usrdeck_core::{paths, process as programs};
 use usrdeck_plugins::Own;
+
+use crate::stop;
 
 pub const OPTION: &str = "--plugin";
 /// The host waits a bit longer for the end.
@@ -84,8 +85,7 @@ pub fn owns() -> Vec<Own> {
         description: description.into(),
         icon: icon.into(),
         apis: own.apis.iter().map(describe).collect(),
-        // Of the process that reads it. It is this program, also after its file was replaced.
-        program: "/proc/self/exe".into(),
+        program: programs::this_program(),
         arguments: vec![OPTION.into(), own.id.into()],
         // The key for play starts Spotify when it does not run.
         starts_programs: own.id == "spotify",
@@ -116,12 +116,13 @@ pub fn run(id: &str) -> Result<(), String> {
     let role = role.ok_or_else(|| format!("no plugin called {id} comes with usrdeck"))?;
     let process: &str = process(id).leak();
     usrdeck_core::crash::catch(process, env!("CARGO_PKG_VERSION"));
-    // It works without.
-    let _ = std::fs::write("/proc/self/comm", process);
+    programs::rename(process);
 
     let (heard, inbox) = channel();
     read(heard.clone())?;
-    watch_signals(heard)?;
+    stop::watch_plugin(move || {
+        let _ = heard.send(Heard::End);
+    })?;
     let (outbox, mail) = channel();
     let writer = spawn("writer", move || write(&mail))?;
     let mut provider = (role.own.start)(outbox);
@@ -163,18 +164,6 @@ fn read(heard: Sender<Heard>) -> Result<(), String> {
             }
         }
         let _ = heard.send(Heard::End);
-    })
-    .map(drop)
-}
-
-/// The end of usrdeckd arrives as a signal too.
-fn watch_signals(heard: Sender<Heard>) -> Result<(), String> {
-    let signals = signal_hook::iterator::Signals::new([SIGTERM, SIGINT]);
-    let mut signals = signals.map_err(|error| format!("cannot watch for signals: {error}"))?;
-    spawn("signals", move || {
-        for _ in signals.forever() {
-            let _ = heard.send(Heard::End);
-        }
     })
     .map(drop)
 }

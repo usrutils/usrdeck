@@ -8,6 +8,7 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, GENERIC_READ, GENERIC_WRITE,
@@ -20,8 +21,8 @@ use windows_sys::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
 };
 use windows_sys::Win32::System::Console::{
-    ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
-    SetStdHandle,
+    ATTACH_PARENT_PROCESS, AttachConsole, FreeConsole, GetConsoleMode, GetStdHandle,
+    STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -39,7 +40,9 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-use crate::windows::{check, narrow, own, wide};
+/// A text for functions of Windows, with a zero at the end.
+pub use crate::windows::wide;
+use crate::windows::{check, narrow, own};
 
 pub fn start(mut command: Command) -> io::Result<Child> {
     let flags = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW;
@@ -91,6 +94,8 @@ pub fn open(target: &str) -> io::Result<()> {
         .unwrap_or_else(|_| Err(io::Error::other("it crashed")))
 }
 
+pub fn rename(_: &str) {}
+
 pub fn this_program() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
 }
@@ -123,6 +128,28 @@ pub fn use_console() {
                 SetStdHandle(which, screen);
             }
         }
+    }
+    IS_GUEST.store(true, Ordering::Relaxed);
+}
+
+/// Set while the console belongs to the program that started us.
+static IS_GUEST: AtomicBool = AtomicBool::new(false);
+
+/// For a program that goes on in the background: Ctrl+C in the terminal is not for it any more, and
+/// it does not print into it. Only after `use_console`, and only if that has changed something.
+pub fn leave_console() {
+    if !IS_GUEST.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    // SAFETY: only constants go in. What is printed from now on goes nowhere, or into a file.
+    unsafe {
+        for which in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            let mut mode = 0;
+            if GetConsoleMode(GetStdHandle(which), &mut mode) != 0 {
+                SetStdHandle(which, null_mut());
+            }
+        }
+        FreeConsole();
     }
 }
 

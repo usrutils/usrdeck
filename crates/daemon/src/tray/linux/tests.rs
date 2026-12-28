@@ -8,12 +8,14 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, sync_channel};
 use std::time::Duration;
 
+use usrdeck_core::ipc::Status;
 use usrdeck_core::model::DeckInfo;
 use usrdeck_core::provider::Command as Order;
 use usrdeck_device::Simulated;
 use zbus::{OwnedVariant, Variant};
 
 use super::*;
+use crate::tray::NOBODY;
 use std::collections::HashMap;
 
 const LONG: Duration = Duration::from_secs(10);

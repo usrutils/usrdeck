@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
+// Without a window for a console, which would come up at every start.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+
 mod busy;
 mod check;
 mod cli;
@@ -16,9 +19,12 @@ mod role;
 mod server;
 mod services;
 mod settings;
+#[cfg(windows)]
+mod shell;
 mod slides;
 mod state;
 mod stats;
+mod stop;
 mod store;
 #[cfg(test)]
 mod testing;
@@ -28,10 +34,8 @@ mod worker;
 use std::fs::{File, TryLockError};
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::mpsc::{SyncSender, channel, sync_channel};
-use std::thread;
+use std::sync::mpsc::{channel, sync_channel};
 
-use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use usrdeck_core::version::version;
 use usrdeck_core::{file, local, paths};
 use usrdeck_device::{Decks, Event as DeckEvent, Simulated, Usb};
@@ -42,6 +46,8 @@ use mailbox::Mailbox;
 use tray::Tray;
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    usrdeck_core::process::windows::use_console();
     let command = cli::parse(std::env::args_os().skip(1)).unwrap_or_else(|problem| {
         eprintln!("usrdeckd: {problem}. Try usrdeckd --help");
         std::process::exit(2);
@@ -103,7 +109,10 @@ fn run(simulate: Option<String>) -> Result<(), String> {
 
     // Bounded, so that programs on the socket have to wait when the daemon is busy.
     let (sender, events) = sync_channel(256);
-    watch_signals(sender.clone())?;
+    let ends = sender.clone();
+    stop::watch(move || {
+        let _ = ends.send(Event::Stop);
+    })?;
 
     let report = {
         let sender = sender.clone();
@@ -170,19 +179,4 @@ fn lock(path: &Path) -> Result<File, String> {
         Err(TryLockError::WouldBlock) => Err("usrdeckd is already running".into()),
         Err(TryLockError::Error(error)) => Err(words(error)),
     }
-}
-
-fn watch_signals(events: SyncSender<Event>) -> Result<(), String> {
-    let words = |error: std::io::Error| format!("cannot watch for signals: {error}");
-    let mut signals =
-        signal_hook::iterator::Signals::new([SIGTERM, SIGINT, SIGHUP]).map_err(words)?;
-    thread::Builder::new()
-        .name("signals".into())
-        .spawn(move || {
-            for _ in signals.forever() {
-                let _ = events.send(Event::Stop);
-            }
-        })
-        .map_err(words)?;
-    Ok(())
 }
