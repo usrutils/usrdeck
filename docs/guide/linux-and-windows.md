@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-NC-4.0
 
 # Linux and Windows
 
-usrdeck is made on Linux, and most testing was there. The version for Windows is new, and it has not been used with a real deck yet. If something is wrong, please [write an issue](https://github.com/usrutils/usrdeck/issues).
+usrdeck is made on Linux, and most testing was there. The version for Windows is new. It is tested with a Stream Deck + XL and a Stream Deck XL. If something is wrong, please [write an issue](https://github.com/usrutils/usrdeck/issues).
 
 Profiles are the same on both. You can [export](import-and-export.md) one on Linux and import it on Windows. What Windows does not have yet keeps its settings and works again on Linux.
 

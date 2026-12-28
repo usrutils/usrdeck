@@ -31,7 +31,7 @@ curl -fsSL https://github.com/usrutils/usrdeck/raw/main/packaging/install.sh | s
 
 **Or download a file** from the [newest release](https://github.com/usrutils/usrdeck/releases): `.deb` for Debian and Ubuntu, `.rpm` for Fedora, `.tar.gz` for the rest.
 
-**On Windows** 10 and 11, download the `setup.exe` from there. It is not signed, so Windows asks before it starts. This version is new and has not been used with a real deck yet. [What is different on Windows](https://deck.usrutils.org/guide/linux-and-windows/)
+**On Windows** 10 and 11, download the `setup.exe` from there. It is not signed, so Windows asks before it starts. This version is new. [What is different on Windows](https://deck.usrutils.org/guide/linux-and-windows/)
 
 On Linux, your user needs the right to open the deck. The packages take care of that, and the script asks before it does it with `sudo`. [More about installing](https://deck.usrutils.org/guide/install/)
 

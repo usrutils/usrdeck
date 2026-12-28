@@ -9,14 +9,14 @@ usrdeck finds a deck when you plug it in. Only one program can use a deck at a t
 
 ## Models
 
-usrdeck is tested on a real Stream Deck +, and on no other deck. The sizes of the others come from the documentation of the maker and from open source libraries, and are tried with decks in memory.
+usrdeck is tested on a real Stream Deck + on Linux, and on a real Stream Deck + XL and Stream Deck XL on Windows. The sizes of the others come from the documentation of the maker and from open source libraries, and are tried with decks in memory.
 
 | Model | Keys | Dials | Strip | Tested on a real one |
 |---|---|---|---|---|
-| Stream Deck + | 8 | 4 | 800 × 100 | Yes |
-| Stream Deck + XL | 36 | 6 | 1200 × 100 | No |
+| Stream Deck + | 8 | 4 | 800 × 100 | On Linux |
+| Stream Deck + XL | 36 | 6 | 1200 × 100 | On Windows |
 | Stream Deck, Stream Deck MK.2 | 15 | | | No |
-| Stream Deck XL | 32 | | | No |
+| Stream Deck XL | 32 | | | On Windows |
 | Stream Deck Mini | 6 | | | No |
 | Stream Deck Neo | 8, and 2 touch keys | | 248 × 58, not for touching | No |
 | Stream Deck Pedal | 3, without pictures | | | No |

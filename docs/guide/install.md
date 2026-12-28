@@ -7,7 +7,7 @@ SPDX-License-Identifier: CC-BY-NC-4.0
 
 usrdeck runs on Linux with Wayland or X11, and on Windows 10 and 11. All files are on the [releases page](https://github.com/usrutils/usrdeck/releases) on GitHub.
 
-The version for Windows is new, and it has not been used with a real deck yet. [Linux and Windows](linux-and-windows.md) says what is different and what is missing there.
+The version for Windows is new. It is tested with a Stream Deck + XL and a Stream Deck XL. [Linux and Windows](linux-and-windows.md) says what is different and what is missing there.
 
 Only one program can use a deck at a time. Quit other deck software first, and take it out of your autostart. usrdeck shows when another program has the deck, and takes over as soon as that one ends.
 
@@ -130,7 +130,7 @@ Run it again to update. It makes a copy of your profiles and settings too. For a
 
 Open **usrdeck** from the start menu. The window starts the daemon `usrdeckd` if it is not running yet. The daemon has an icon next to the clock and goes on when you close the window.
 
-To have the deck ready after every login, turn on **Settings > Deck > Start with Windows**.
+The deck is ready after every login, unless you turned that off in the setup. The switch is **Settings > Deck > Start with Windows**.
 
 ## Remove it
 
