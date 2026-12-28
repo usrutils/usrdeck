@@ -250,40 +250,9 @@ fn runs_stops_and_brings_back(cx: &mut TestAppContext) {
 #[gpui::test]
 #[ignore = "needs a simulated deck, see shots.rs"]
 fn routines_work_with_the_daemon(cx: &mut TestAppContext) {
-    // Without it, this could be the daemon that has the real deck.
-    assert!(std::env::var_os("USRDECK_HOME").is_some());
-    let ctl = std::env::var_os("USRDECKCTL").expect("the program is given");
-    let ask = |words: &[&str]| {
-        let output = std::process::Command::new(&ctl)
-            .args(words)
-            .output()
-            .unwrap();
-        let text = String::from_utf8_lossy(&output.stdout).into_owned();
-        format!("{text}{}", String::from_utf8_lossy(&output.stderr))
-    };
-    cx.executor().allow_parking();
-    cx.update(|cx| crate::keymap::apply(&Default::default(), cx));
-    let file = std::env::temp_dir()
-        .join(format!("usrdeck-editor-{}", spot::new_id()))
-        .join("editor.toml");
-    let link = crate::link::Link::open(usrdeck_core::paths::socket());
-    let settings = file.clone();
-    let (editor, cx) = cx.add_window_view(|window, cx| Editor::new(link, settings, window, cx));
-    cx.simulate_resize(size(px(1180.), px(1500.)));
-    let mut test = Test {
-        editor,
-        news: async_channel::unbounded().0,
-        calls: Box::new(Vec::new),
-        file,
-        cx,
-    };
-    let settle = |test: &mut Test<'_>| {
-        for _ in 0..60 {
-            std::thread::sleep(Duration::from_millis(25));
-            test.cx.run_until_parked();
-            test.cx.executor().advance_clock(Duration::from_millis(25));
-        }
-    };
+    let ask = ask_ctl;
+    let mut test = open_with_daemon(cx);
+    let settle = |test: &mut Test<'_>| test.settle();
     let news = |test: &mut Test<'_>| {
         test.editor.read_with(test.cx, |this, _| {
             let id = this.routines.open.clone().unwrap();
@@ -291,7 +260,6 @@ fn routines_work_with_the_daemon(cx: &mut TestAppContext) {
             format!("{:?} notice {notice:?}", this.routines.state(&id))
         })
     };
-    settle(&mut test);
     println!("first list: {}", ask(&["routine", "list"]));
     test.click("settings");
     test.click("settings Routines");

@@ -205,6 +205,41 @@ pub(crate) fn open(cx: &mut TestAppContext) -> Test<'_> {
     test
 }
 
+/// With a real daemon that has a simulated deck, see shots.rs.
+pub(super) fn open_with_daemon(cx: &mut TestAppContext) -> Test<'_> {
+    // Without it, this could be the daemon that has the real deck.
+    assert!(std::env::var_os("USRDECK_HOME").is_some());
+    cx.executor().allow_parking();
+    cx.update(|cx| crate::keymap::apply(&Default::default(), cx));
+    let file = std::env::temp_dir()
+        .join(format!("usrdeck-editor-{}", spot::new_id()))
+        .join("editor.toml");
+    let link = crate::link::Link::open(usrdeck_core::paths::socket());
+    let settings = file.clone();
+    let (editor, cx) = cx.add_window_view(|window, cx| Editor::new(link, settings, window, cx));
+    cx.simulate_resize(size(px(1180.), px(1500.)));
+    let mut test = Test {
+        editor,
+        news: async_channel::unbounded().0,
+        calls: Box::new(Vec::new),
+        file,
+        cx,
+    };
+    test.settle();
+    test
+}
+
+/// What the program for the command line says. `USRDECKCTL` is its path.
+pub(super) fn ask_ctl(words: &[&str]) -> String {
+    let ctl = std::env::var_os("USRDECKCTL").expect("the program is given");
+    let output = std::process::Command::new(ctl)
+        .args(words)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    format!("{text}{}", String::from_utf8_lossy(&output.stderr))
+}
+
 const NONE: Modifiers = Modifiers {
     control: false,
     alt: false,
@@ -214,6 +249,15 @@ const NONE: Modifiers = Modifiers {
 };
 
 impl Test<'_> {
+    /// The answers of a real daemon take a moment.
+    pub(super) fn settle(&mut self) {
+        for _ in 0..60 {
+            std::thread::sleep(Duration::from_millis(25));
+            self.cx.run_until_parked();
+            self.cx.executor().advance_clock(Duration::from_millis(25));
+        }
+    }
+
     pub(super) fn tell(&mut self, news: News) {
         self.news.try_send(news).ok();
         self.cx.run_until_parked();
@@ -1587,7 +1631,7 @@ fn effects_of_the_deck_and_of_an_item(cx: &mut TestAppContext) {
 #[gpui::test]
 fn fonts_of_all_decks_and_of_one(cx: &mut TestAppContext) {
     let mut test = open(cx);
-    test.cx.simulate_resize(size(px(1180.), px(1500.)));
+    test.cx.simulate_resize(size(px(1180.), px(2000.)));
     test.tell(News::Fonts(vec!["Hack".into(), "Noto Sans".into()]));
     test.tell(News::Settings(DaemonSettings::default()));
     open_page(&mut test, "Deck");
@@ -2238,6 +2282,37 @@ fn notifications_have_to_be_turned_on(cx: &mut TestAppContext) {
     assert!(settings.notices.without.is_empty());
     test.click("button Show an example");
     assert_eq!(test.calls(), [Call::ShowNotice]);
+}
+
+#[gpui::test]
+fn snow_has_to_be_turned_on(cx: &mut TestAppContext) {
+    use usrdeck_core::sky::{Amount, ChosenHalf, Half, HalfFrom, Kind, SnowWhen, Winter};
+    let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(2600.)));
+    test.tell(News::Settings(DaemonSettings::default()));
+    open_page(&mut test, "Deck");
+    assert!(!test.is_drawn("How much snow Much"));
+    test.calls();
+    test.click("Snow on the deck In winter");
+    // Another choice can mean another winter.
+    assert!(matches!(
+        test.calls().as_slice(),
+        [Call::SaveSettings(_), Call::Winter]
+    ));
+    test.tell(News::Winter(Winter {
+        half: Some(Half::North),
+        from: HalfFrom::Zone,
+        is_winter: true,
+    }));
+    test.click("How much snow Much");
+    test.click("Where you live South");
+    let snow = saved(&mut test).pop().unwrap().snow;
+    assert_eq!(
+        (snow.when, snow.amount, snow.half),
+        (SnowWhen::InWinter, Amount::Much, ChosenHalf::South)
+    );
+    test.click("button Let it snow");
+    assert_eq!(test.calls(), [Call::ShowFall { kind: Kind::Snow }]);
 }
 
 #[gpui::test]

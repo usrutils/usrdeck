@@ -72,6 +72,7 @@ mod routines;
 mod settings_page;
 mod share;
 mod slideshow;
+mod snow;
 mod span;
 mod standby;
 mod statistics;
@@ -166,6 +167,8 @@ pub struct Editor {
     /// The families that are installed.
     /// The apps that sent a notification since the daemon started.
     notice_apps: Vec<String>,
+    /// By `Settings::snow`. None: not known.
+    winter: Option<usrdeck_core::sky::Winter>,
     fonts: Vec<String>,
     programs: programs::Programs,
     /// Of commands that do not say it. None: asked for, or unknown.
@@ -379,6 +382,7 @@ impl Editor {
             daemon: None,
             fonts: Vec::new(),
             notice_apps: Vec::new(),
+            winter: None,
             programs: Default::default(),
             program_names: HashMap::new(),
             last_program: None,
@@ -529,6 +533,7 @@ impl Editor {
             News::Settings(settings) => self.hear_settings(settings, cx),
             News::Fonts(fonts) => self.fonts = fonts,
             News::NoticeApps(apps) => self.notice_apps = apps,
+            News::Winter(winter) => self.winter = Some(winter),
             News::Decks(decks) => self.decks = decks,
             News::Details(details) => self.details = details,
             News::Statistics(all) => self.statistics = Some(all),

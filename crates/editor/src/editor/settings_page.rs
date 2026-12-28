@@ -275,6 +275,7 @@ impl Editor {
         }
         if category == Category::Deck {
             self.ask_for_notice_apps();
+            self.link.send(Call::Winter);
         }
         let every = match category {
             Category::Details => Duration::from_secs(1),
@@ -352,6 +353,9 @@ impl Editor {
         change(settings);
         if *settings != before {
             self.link.send(Call::SaveSettings(settings.clone()));
+            if settings.snow != before.snow {
+                self.link.send(Call::Winter);
+            }
             cx.notify();
         }
     }
@@ -737,6 +741,7 @@ impl Editor {
             parts.push(self.effects(daemon, narrow, theme, cx));
             parts.push(self.time_signal(daemon, narrow, theme, cx));
             parts.extend(self.notice_settings(narrow, theme, cx));
+            parts.extend(self.snow_settings(narrow, theme, cx));
             parts.extend(self.standby_settings(narrow, theme, cx));
             parts.extend(self.closed_settings(narrow, theme, cx));
             parts.push(self.fonts(daemon, theme, cx));

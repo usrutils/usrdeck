@@ -337,6 +337,40 @@ impl Editor {
     }
 
     /// Like `set`, as a step of its own for undo.
+    /// Whether this other field has no value yet. Then somebody has to choose one there first.
+    pub(super) fn leads_to(
+        &mut self,
+        key: &SettingKey,
+        needed: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let needed = SettingKey {
+            extra: key.extra.clone(),
+            key: needed.into(),
+        };
+        let owner = self.owner(needed.extra.as_deref());
+        let Some((item, field)) = owner.zip(self.field_of(&needed)) else {
+            return false;
+        };
+        if !value_text(&value_of(item, field)).trim().is_empty() {
+            return false;
+        }
+        let text = format!("Choose this first: {}", field.label);
+        let is_searched = matches!(
+            field.kind,
+            FieldKind::Choice {
+                search: Some(_),
+                ..
+            }
+        );
+        self.tell_problem(text, cx);
+        if is_searched {
+            self.open_finder(&needed, None, window, cx);
+        }
+        true
+    }
+
     fn set_once(&mut self, key: &SettingKey, value: Value, cx: &mut Context<Self>) {
         self.document.end_field();
         self.set(key, value, cx);
@@ -1783,8 +1817,14 @@ impl Editor {
             FieldKind::Switch => {
                 let on = value.as_bool().unwrap_or_default();
                 let id = format!("switch {}", key.name());
+                let needs = field.needs.clone().filter(|_| !on);
                 keyboard(switch(id, on, theme), theme)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(needed) = &needs
+                            && this.leads_to(&key, needed, window, cx)
+                        {
+                            return;
+                        }
                         this.set_once(&key, json!(!on), cx);
                     }))
                     .into_any_element()

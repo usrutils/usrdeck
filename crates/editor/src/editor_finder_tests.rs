@@ -400,3 +400,79 @@ fn near_the_lower_edge_it_opens_upwards(cx: &mut TestAppContext) {
         assert!((open.top() - closed.top()).abs() <= px(1.));
     }
 }
+
+#[gpui::test]
+fn a_switch_leads_to_what_it_needs(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    let mut sky = field("sky", json!(false), FieldKind::Switch);
+    sky.needs = Some("place".into());
+    let mut plugin = weather();
+    plugin.fields.push(sky);
+    let mut all = actions();
+    all.push(plugin);
+    test.tell(News::Actions(all));
+    let mut profile = profile();
+    let own = profile.pages[0].keys.get_mut(&0).unwrap();
+    own.action = "weather/weather".into();
+    own.settings = json!({});
+    test.tell(News::Profile(Box::new(profile)));
+    test.click("key 5");
+    test.click("key 0");
+
+    test.click("switch sky");
+    assert!(test.is_drawn("notice"));
+    let state = |test: &mut Test<'_>| {
+        let page = test.page();
+        let is_open = test
+            .editor
+            .read_with(test.cx, |this, _| this.finder.is_some());
+        (page.keys[&0].settings["sky"].clone(), is_open)
+    };
+    assert_eq!(state(&mut test), (json!(null), true));
+    test.keys("escape");
+    test.editor.update(test.cx, |this, cx| {
+        this.change_item("place", |item| item.settings = json!({"place": "1,2"}), cx);
+    });
+    test.cx.run_until_parked();
+    test.click("switch sky");
+    assert_eq!(state(&mut test), (json!(true), false));
+}
+
+/// Rain and snow of the weather are set for the whole plugin.
+#[gpui::test]
+fn a_switch_of_a_plugin_leads_there_too(cx: &mut TestAppContext) {
+    let mut test = open_weather(cx, json!({}));
+    let mut sky = field("sky", json!(false), FieldKind::Switch);
+    sky.needs = Some("place".into());
+    let with = |place: &str| {
+        let values = json!({"place": place, "sky": false});
+        let mut info = plugin("weather", PluginKind::BuiltIn);
+        info.options = Some(Options {
+            fields: vec![place_field(Vec::new()), sky.clone()],
+            values: values.as_object().unwrap().clone(),
+            ..Options::default()
+        });
+        News::Plugins(vec![info])
+    };
+    test.tell(with(""));
+    test.editor.update(test.cx, |this, cx| {
+        this.open_settings(Category::Plugins, cx)
+    });
+    test.cx.run_until_parked();
+    let is_turned_on = |test: &mut Test<'_>| {
+        test.calls().iter().any(
+            |call| matches!(call, Call::SetPluginOptions { values, .. } if values["sky"] == true),
+        )
+    };
+    test.click("switch plugin weather sky");
+    assert!(!is_turned_on(&mut test) && test.is_drawn("notice"));
+    let is_open = |test: &mut Test<'_>| {
+        test.editor
+            .read_with(test.cx, |this, _| this.finder.is_some())
+    };
+    assert!(is_open(&mut test));
+    test.keys("escape");
+    test.tell(with("2 2 Berlin"));
+    test.click("switch plugin weather sky");
+    assert!(is_turned_on(&mut test) && !is_open(&mut test));
+}

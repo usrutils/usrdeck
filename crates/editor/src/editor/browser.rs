@@ -81,6 +81,15 @@ impl Shelf {
     }
 
     #[cfg(test)]
+    pub(super) fn words_for_tests(&self) -> String {
+        let ids = self.catalog.iter().flat_map(|catalog| &catalog.entries);
+        let ids: Vec<_> = ids.map(|entry| entry.id.as_str()).collect();
+        let previews = self.previews.values();
+        let previews = previews.filter(|one| matches!(one, Preview::Here(_)));
+        format!("{ids:?}, {} previews, {:?}", previews.count(), self.failed)
+    }
+
+    #[cfg(test)]
     pub(super) fn query_for_tests(&self) -> Entity<Input> {
         self.query.clone()
     }
@@ -240,10 +249,10 @@ impl Editor {
         let note = match self.shelf.other_source() {
             Some(source) => format!(
                 "Loads a list of plugins from {source} when you open it. That is not the \
-                 collection of usrutils, and the server sees your IP address"
+                 collection of usrutils, and the server sees your IP address."
             ),
             None => "Loads a list of plugins from GitHub when you open it. GitHub sees your IP \
-                     address then"
+                     address then."
                 .into(),
         };
         let toggle = keyboard(switch("plugin browser", on, theme), theme).on_click(

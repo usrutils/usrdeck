@@ -275,6 +275,8 @@ pub fn setting_label(
     note: impl Into<SharedString>,
     color: Rgba,
 ) -> Div {
+    // An empty line below the title would look like something is missing.
+    let note = Some(note.into()).filter(|note| !note.is_empty());
     div()
         .flex_1()
         .min_w_0()
@@ -283,12 +285,7 @@ pub fn setting_label(
         .gap(px(3.))
         .line_height(relative(1.35))
         .child(title.into())
-        .child(
-            div()
-                .text_size(px(12.))
-                .text_color(color)
-                .child(note.into()),
-        )
+        .children(note.map(|note| div().text_size(px(12.)).text_color(color).child(note)))
 }
 
 /// Like `setting`, but the control goes below the text when there is little room.

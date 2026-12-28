@@ -382,3 +382,52 @@ fn a_file_gets_the_same_question(cx: &mut TestAppContext) {
     test.tell(News::Offline("usrdeckd stopped.".into()));
     assert!(test.is_drawn("install problem"));
 }
+
+/// Loads the real list, and installs the folder in `USRDECK_PLUGIN` with a real daemon.
+#[gpui::test]
+#[ignore = "needs a simulated deck and the internet, see shots.rs"]
+fn a_plugin_is_installed_with_the_daemon(cx: &mut TestAppContext) {
+    let path = std::env::var_os("USRDECK_PLUGIN").expect("a plugin is given");
+    let mut test = open_with_daemon(cx);
+    test.editor.update(test.cx, |this, cx| {
+        this.open_settings(Category::Plugins, cx)
+    });
+    test.settle();
+    if !test.is_drawn("button Browse…") {
+        test.click("plugin browser");
+        test.settle();
+    }
+    test.click("button Browse…");
+    for _ in 0..8 {
+        test.settle();
+    }
+    let list = test
+        .editor
+        .read_with(test.cx, |this, _| this.shelf.words_for_tests());
+    println!("{list}");
+    assert!(test.is_drawn("entry moon") && test.is_drawn("get moon"));
+
+    test.editor.update(test.cx, |this, cx| {
+        this.install_file(std::path::Path::new(&path), cx);
+    });
+    test.settle();
+    assert!(test.is_drawn("install question") && !test.is_drawn("install problem"));
+    println!("before: {}", ask_ctl(&["plugin", "list"]));
+    test.click("install");
+    test.settle();
+    test.settle();
+    let notice = test.editor.read_with(test.cx, |this, _| {
+        let notice = this.notice.as_ref().expect("it says that it is done");
+        (notice.text.to_string(), notice.is_problem)
+    });
+    println!("{notice:?}");
+    assert!(!notice.1);
+    println!("after: {}", ask_ctl(&["plugin", "list"]));
+    test.click("button Add to the deck");
+    test.settle();
+    let found = test
+        .editor
+        .read_with(test.cx, |this, _| (this.query.clone(), this.lines().len()));
+    println!("{found:?}");
+    assert!(found.1 > 1);
+}

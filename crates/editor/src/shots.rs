@@ -612,6 +612,42 @@ fn standby_shots() {
     }
 }
 
+/// Snow on the deck.
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn snow_shots() {
+    use usrdeck_core::sky::{Snow, SnowWhen};
+
+    use super::inspector::SettingKey;
+    for (theme, width) in [("dark", 1180.), ("light", 1180.), ("light", 760.)] {
+        let mut shots = Shots::new(theme, width, 2600.);
+        shots.act(|this, _, cx| this.open_settings(Category::Deck, cx));
+        for (name, when) in [("winter", SnowWhen::InWinter), ("off", SnowWhen::Off)] {
+            shots.act(|this, _, cx| {
+                let snow = Snow {
+                    when,
+                    ..Snow::default()
+                };
+                this.change_daemon(|settings| settings.snow = snow, cx);
+            });
+            shots.settle(20);
+            shots.take(&format!("snow-{name}"));
+        }
+        // The switch of the weather that needs a place first.
+        shots.act(|this, _, cx| this.open_settings(Category::Plugins, cx));
+        shots.settle(40);
+        shots.act(|this, window, cx| {
+            let key = SettingKey {
+                extra: Some("plugin weather".into()),
+                key: "sky".into(),
+            };
+            assert!(this.leads_to(&key, "place", window, cx));
+        });
+        shots.settle(40);
+        shots.take("sky-needs-place");
+    }
+}
+
 /// Notifications on the deck.
 #[test]
 #[ignore = "needs a simulated deck, see above"]
