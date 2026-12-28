@@ -39,6 +39,14 @@ impl Editor {
         states.find(|state| state.kind == kind && state.subject == subject)
     }
 
+    /// Their ids are different from each other.
+    pub(super) fn kind_of(&self, subject: &str) -> SubjectKind {
+        match self.document.routine(subject) {
+            Some(_) => SubjectKind::Routine,
+            None => SubjectKind::Item,
+        }
+    }
+
     fn ticked(&self, state: &CodeState) -> BTreeSet<Permission> {
         let choice = self.grant_choice.as_ref();
         let choice =
@@ -78,12 +86,14 @@ impl Editor {
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let state = self.code_state(SubjectKind::Item, &item.id)?;
+        let state = self.code_state(self.kind_of(&item.id), &item.id)?;
         let granted = state.granted.as_ref();
         if granted.is_some_and(|granted| granted.len() == state.wants.len()) {
             return None;
         }
-        let text = if granted.is_none() && self.is_test(&item.id) {
+        let text = if granted.is_none() && state.kind == SubjectKind::Routine {
+            "The script does not run until you allow it."
+        } else if granted.is_none() && self.is_test(&item.id) {
             "This condition has its own code. It does not run until you allow it."
         } else if granted.is_none() {
             "This item brings its own code. It does not run until you allow it."
@@ -130,10 +140,11 @@ impl Editor {
                 )
         });
         let wants: Vec<_> = wants.collect();
-        let is_item = state.kind == SubjectKind::Item;
+        let is_item = state.kind != SubjectKind::Plugin;
         let is_new = state.granted.is_none();
         let is_changed = is_new || at_first(state) != ticked;
         let name = match (is_item, is_new) {
+            (true, true) if state.kind == SubjectKind::Routine => "Allow",
             (true, true) => "Run it",
             (false, true) => "Allow",
             _ => "Save",

@@ -129,10 +129,23 @@ impl Editor {
         cx: &mut Context<Self>,
         choose: impl Fn(&mut Self, &ActionInfo, &mut Context<Self>) + 'static,
     ) {
+        self.find_some(place, title, |_| true, window, cx, choose);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn find_some(
+        &mut self,
+        place: Place,
+        title: &'static str,
+        fits: impl Fn(&ActionInfo) -> bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        choose: impl Fn(&mut Self, &ActionInfo, &mut Context<Self>) + 'static,
+    ) {
         self.close_popups(window, cx);
         let actions = self.actions.iter();
         let goals = actions
-            .filter(|info| info.places.contains(&place))
+            .filter(|info| info.places.contains(&place) && fits(info))
             .filter(|info| !toggles::is_toggle_action(info))
             .map(|info| Goal::Action {
                 icon: self.icons.get(&info.icon),

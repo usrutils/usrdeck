@@ -3010,3 +3010,6 @@ mod ask_tests;
 mod block_tests;
 #[path = "editor_finder_tests.rs"]
 mod finder;
+
+#[path = "editor_routine_tests.rs"]
+mod routines;

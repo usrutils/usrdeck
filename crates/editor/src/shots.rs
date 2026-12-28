@@ -700,6 +700,76 @@ fn toggle_shots() {
     }
 }
 
+/// Routines, with some of everything. The daemon does not have to know them.
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn routine_shots() {
+    use serde_json::json;
+    use usrdeck_core::routine::{Routine, RoutineState, TopicInfo};
+
+    let id = |name: &str| format!("{}-{name}", spot::new_id());
+    let actions = json!([
+        {"step": "action", "id": id("a"), "action": "builtin/brightness"},
+        {"step": "wait", "time": 1500},
+        {"step": "action", "id": id("b"), "action": "builtin/open"},
+    ]);
+    let program = |test: &str| json!({"id": id(test), "kind": "when/program"});
+    let all: Vec<Routine> = serde_json::from_value(json!([
+        {"id": "work", "name": "Start of work", "on": true, "triggers": [
+            {"id": "t1", "when": "time", "at": "07:30", "days": [1, 2, 3, 4, 5]},
+            {"id": "t2", "when": "every", "minutes": 15},
+            {"id": "t3", "when": "key", "key": 2},
+            {"id": "t4", "when": "event", "topic": "player", "of": "title", "to": "Intro"},
+            {"id": "t5", "when": "becomes", "condition": program("c1")},
+        ], "only_if": {"not": program("c2")}, "does": {"do": "actions", "steps": actions}},
+        {"id": "night", "name": "Darker at night", "on": true, "triggers": [
+            {"id": "t1", "when": "time", "at": "22:00"},
+        ], "does": {"do": "script", "js": "usrdeck.deck;\n", "wants": ["deck"]}},
+        {"id": "hand", "name": "Big red screen", "does": {"do": "actions", "steps": []}},
+    ]))
+    .unwrap();
+    let states: Vec<RoutineState> = serde_json::from_value(json!([
+        {"id": "work", "is_running": false, "next": 1_798_527_600_000_i64,
+            "last": {"at": 1_798_441_200_000_i64, "trigger": "t1", "error": null}},
+        {"id": "night", "is_running": false,
+            "last": {"at": 1_798_441_200_000_i64, "trigger": "t1",
+                "error": "TypeError: usrdeck.deck.dim is not a function, line 2"}},
+    ]))
+    .unwrap();
+    let topics: Vec<TopicInfo> = serde_json::from_value(json!([
+        {"topic": "player", "name": "Music", "parts": [["title", "The title"]]},
+    ]))
+    .unwrap();
+    let code = usrdeck_core::grant::CodeState {
+        subject: "night".into(),
+        kind: usrdeck_core::grant::SubjectKind::Routine,
+        name: "Darker at night".into(),
+        profile: None,
+        hash: "1".into(),
+        wants: vec![usrdeck_core::grant::Permission::Deck],
+        granted: None,
+    };
+    for (theme, width) in [("dark", 1180.), ("light", 1180.), ("light", 760.)] {
+        let mut shots = Shots::new(theme, width, 1300.);
+        shots.act(|this, _, cx| {
+            this.hear(News::Routines(all.clone()), cx);
+            this.hear(News::RoutineStates(states.clone()), cx);
+            this.hear(News::Topics(topics.clone()), cx);
+            this.hear(News::Code(vec![code.clone()]), cx);
+            this.open_settings(Category::Routines, cx);
+        });
+        shots.take("routines");
+        for name in ["work", "night"] {
+            shots.act(|this, _, cx| {
+                this.routines.open = Some(name.into());
+                this.refresh_fields(cx);
+                cx.notify();
+            });
+            shots.take(&format!("routine-{name}"));
+        }
+    }
+}
+
 /// What is in a file with a slideshow, before it goes out and before it comes in.
 #[test]
 #[ignore = "needs a simulated deck, see above"]

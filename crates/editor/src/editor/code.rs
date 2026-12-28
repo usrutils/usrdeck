@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, VecDeque};
 use gpui::{AnyElement, WindowHandle};
 use serde_json::{Value, json};
 use usrdeck_core::action::FieldKind;
-use usrdeck_core::grant::{DATA, Permission, SubjectKind, WANTS, hash_item, is_code, wants_of};
+use usrdeck_core::grant::{DATA, Permission, WANTS, hash_item, is_code, wants_of};
 use usrdeck_core::provider::Line;
 
 use super::code_window::CodeWindow;
@@ -149,7 +149,7 @@ impl Editor {
     }
 
     fn grant_wishes(&mut self, item: &str) {
-        let Some(state) = self.code_state(SubjectKind::Item, item).cloned() else {
+        let Some(state) = self.code_state(self.kind_of(item), item).cloned() else {
             return;
         };
         let is_seen = self
@@ -166,7 +166,7 @@ impl Editor {
         let mut permissions: BTreeSet<_> = state.granted.into_iter().flatten().collect();
         permissions.extend(self.own_code.wishes.remove(item).unwrap_or_default());
         self.link.send(Call::Grant {
-            kind: SubjectKind::Item,
+            kind: self.kind_of(item),
             subject: item.into(),
             hash: state.hash,
             permissions: permissions.into_iter().collect(),
@@ -191,7 +191,7 @@ impl Editor {
             wants.sort();
         }
         let runs = self
-            .code_state(SubjectKind::Item, item)
+            .code_state(self.kind_of(item), item)
             .is_some_and(|state| state.granted.is_some());
         let wishes = self.own_code.wishes.entry(item.into()).or_default();
         if on && runs {

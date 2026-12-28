@@ -63,7 +63,7 @@ pub struct CodeWindow {
     name: SharedString,
     /// The item was deleted. Undo can bring it back.
     is_gone: bool,
-    /// Code of a condition, which has no picture.
+    /// Code of a condition or a routine, which has no picture.
     is_condition: bool,
     parts: Vec<Part>,
     /// The number of a part. The one behind the last is the page with the permissions.
@@ -238,7 +238,8 @@ impl CodeWindow {
                     ))
                 })
                 .collect();
-            let is_condition = item.action.starts_with(crate::document::TEST);
+            let is_condition = item.action.starts_with(crate::document::TEST)
+                || item.action == crate::document::SCRIPT;
             Some((editor.name_of(&item), code, is_condition))
         });
         self.is_gone = known.is_none();
@@ -549,7 +550,8 @@ impl CodeWindow {
 
     fn state(&self, cx: &App) -> Option<CodeState> {
         let editor = self.editor.upgrade()?;
-        let state = editor.read(cx).code_state(SubjectKind::Item, &self.item);
+        let editor = editor.read(cx);
+        let state = editor.code_state(editor.kind_of(&self.item), &self.item);
         state.cloned()
     }
 
@@ -764,11 +766,19 @@ impl CodeWindow {
             return Some(bar(theme).child(text));
         }
         let state = self.state(cx).filter(|state| state.granted.is_none())?;
-        let text = "This widget brings its own code. Look at it before it runs.";
-        let run = action_button("Run it", true, true, theme).on_click(cx.listener(
-            move |this, _, _, cx| {
+        let text = if state.kind == SubjectKind::Routine {
+            "The script does not run until you allow it."
+        } else {
+            "This widget brings its own code. Look at it before it runs."
+        };
+        let name = match state.kind {
+            SubjectKind::Routine => "Allow",
+            _ => "Run it",
+        };
+        let run =
+            action_button(name, true, true, theme).on_click(cx.listener(move |this, _, _, cx| {
                 let grant = Call::Grant {
-                    kind: SubjectKind::Item,
+                    kind: state.kind,
                     subject: state.subject.clone(),
                     // Only what is shown here. What it asks for is on the page of permissions.
                     hash: state.hash.clone(),
@@ -777,8 +787,7 @@ impl CodeWindow {
                 this.editor
                     .update(cx, |editor, _| editor.link.send(grant))
                     .ok();
-            },
-        ));
+            }));
         Some(
             bar(theme)
                 .flex()

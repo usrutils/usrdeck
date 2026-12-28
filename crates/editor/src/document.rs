@@ -13,8 +13,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use usrdeck_core::block::{Block, MOST_BRANCHES, Test};
+use usrdeck_core::block::{Block, Condition, MOST_BRANCHES, Test};
 use usrdeck_core::model::{FORMAT, Item, Look, Page, Profile};
+use usrdeck_core::routine::{Does, Routine, Step as RoutineStep, When};
 use usrdeck_core::show::{Show, Stretch};
 
 use crate::folders;
@@ -32,6 +33,7 @@ struct State {
     profiles: Vec<Arc<Profile>>,
     profile: String,
     page: String,
+    routines: Vec<Arc<Routine>>,
 }
 
 #[derive(Default)]
@@ -41,6 +43,10 @@ pub struct Document {
     saved: HashMap<String, Arc<Profile>>,
     /// What is on its way to the daemon, the oldest first.
     sent: HashMap<String, Vec<Arc<Profile>>>,
+    saved_routines: HashMap<String, Arc<Routine>>,
+    sent_routines: HashMap<String, Vec<Arc<Routine>>>,
+    /// Routines that were deleted here, until the daemon has no such routine any more.
+    gone_routines: HashSet<String>,
     undo: Vec<State>,
     redo: Vec<State>,
     /// The field that made the last step, and when.
@@ -171,7 +177,245 @@ pub fn item_of_test(test: &Test) -> Item {
     }
 }
 
+/// The script of a routine as an item, so its code is edited and allowed like that of one.
+pub const SCRIPT: &str = "routine script";
+
+pub fn item_of_script(routine: &Routine) -> Option<Item> {
+    Some(Item {
+        id: routine.id.clone(),
+        action: SCRIPT.into(),
+        settings: routine.does.settings()?,
+        look: Look {
+            title: Some(routine.name.clone()),
+            ..Look::default()
+        },
+        extras: Vec::new(),
+        menu: None,
+        links: Vec::new(),
+    })
+}
+
+pub fn steps_of(routine: &Routine) -> &[RoutineStep] {
+    match &routine.does {
+        Does::Actions { steps } => steps,
+        Does::Script { .. } => &[],
+    }
+}
+
+fn items_of(routine: &Routine) -> impl Iterator<Item = &Item> {
+    let items = steps_of(routine).iter().filter_map(|step| match step {
+        RoutineStep::Action { item } => Some(item),
+        RoutineStep::Wait { .. } => None,
+    });
+    items.flat_map(Item::with_extras)
+}
+
+/// A step, the script, or a test of one of the conditions.
+fn item_in<'a>(routine: &'a Routine, id: &str) -> Option<Cow<'a, Item>> {
+    if routine.id == id {
+        return item_of_script(routine).map(Cow::Owned);
+    }
+    if let Some(item) = items_of(routine).find(|item| item.id == id) {
+        return Some(Cow::Borrowed(item));
+    }
+    let test = routine.tests().find(|test| test.id == id)?;
+    Some(Cow::Owned(item_of_test(test)))
+}
+
+fn change_item_in(routine: &mut Routine, id: &str, change: impl FnOnce(&mut Item)) {
+    if routine.id == id {
+        if let Some(mut item) = item_of_script(routine) {
+            change(&mut item);
+            let js = item.settings.get("js").and_then(|js| js.as_str());
+            routine.does = Does::Script {
+                js: js.unwrap_or_default().into(),
+                wants: usrdeck_core::grant::wants_of(&item.settings),
+            };
+        }
+        return;
+    }
+    if let Does::Actions { steps } = &mut routine.does {
+        for step in steps {
+            let RoutineStep::Action { item } = step else {
+                continue;
+            };
+            if item.id == id {
+                return change(item);
+            }
+            if let Some(part) = item.parts_mut().find(|part| part.id == id) {
+                return change(part);
+            }
+        }
+    }
+    for condition in conditions_mut(routine) {
+        if let Some(test) = condition.tests_mut().into_iter().find(|test| test.id == id) {
+            let mut item = item_of_test(test);
+            change(&mut item);
+            test.settings = item.settings;
+            return;
+        }
+    }
+}
+
+fn conditions_mut(routine: &mut Routine) -> impl Iterator<Item = &mut Condition> {
+    let own = routine.triggers.iter_mut();
+    let own = own.filter_map(|trigger| match &mut trigger.when {
+        When::Becomes { condition } => Some(condition),
+        _ => None,
+    });
+    own.chain(&mut routine.only_if)
+}
+
+/// With new ids for everything inside.
+pub fn copy_of_routine(routine: &Routine) -> Routine {
+    let mut copy = routine.clone();
+    copy.id = new_id();
+    for trigger in &mut copy.triggers {
+        trigger.id = new_id();
+    }
+    for test in conditions_mut(&mut copy).flat_map(Condition::tests_mut) {
+        test.id = new_id();
+    }
+    if let Does::Actions { steps } = &mut copy.does {
+        for step in steps {
+            if let RoutineStep::Action { item } = step {
+                *item = copy_of(item);
+            }
+        }
+    }
+    copy
+}
+
+/// What the daemon has to do so that it has the same routines.
+#[derive(Debug, PartialEq)]
+pub enum RoutineChange {
+    /// `code`: its script is another one now, which needs a call of its own.
+    Save {
+        routine: Arc<Routine>,
+        code: bool,
+    },
+    Delete(String),
+}
+
 impl Document {
+    pub fn routines(&self) -> &[Arc<Routine>] {
+        &self.now.routines
+    }
+
+    pub fn routine(&self, id: &str) -> Option<&Arc<Routine>> {
+        self.now.routines.iter().find(|routine| routine.id == id)
+    }
+
+    pub fn change_routines(&mut self, change: impl FnOnce(&mut Vec<Arc<Routine>>)) {
+        self.step(None, |state| change(&mut state.routines));
+    }
+
+    pub fn change_routine(
+        &mut self,
+        field: Option<&str>,
+        id: &str,
+        change: impl FnOnce(&mut Routine),
+    ) {
+        self.step(field, |state| {
+            let mut routines = state.routines.iter_mut();
+            if let Some(routine) = routines.find(|routine| routine.id == id) {
+                change(Arc::make_mut(routine));
+            }
+        });
+    }
+
+    /// From the daemon, always all of them. What is not saved yet stays, and so does what was
+    /// typed since the last save.
+    pub fn daemon_has_routines(&mut self, theirs: Vec<Routine>) {
+        let theirs: Vec<Arc<Routine>> = theirs.into_iter().map(Arc::new).collect();
+        let is_there = |id: &str| theirs.iter().any(|routine| routine.id == id);
+        self.gone_routines.retain(|id| is_there(id));
+        for routine in &theirs {
+            if self.gone_routines.contains(&routine.id) {
+                continue;
+            }
+            let was = self
+                .saved_routines
+                .insert(routine.id.clone(), Arc::clone(routine));
+            let sent = self.sent_routines.get_mut(&routine.id);
+            let answer = sent.and_then(|sent| {
+                let at = sent.iter().position(|sent| sent == routine)?;
+                Some(sent.drain(..=at).count())
+            });
+            if answer.is_some() {
+                continue;
+            }
+            let ours = self
+                .now
+                .routines
+                .iter_mut()
+                .find(|own| own.id == routine.id);
+            match (ours, was) {
+                (Some(ours), Some(was)) if *ours == was => *ours = Arc::clone(routine),
+                (None, None) => self.now.routines.push(Arc::clone(routine)),
+                _ => {}
+            }
+        }
+        // Somebody else deleted them.
+        let saved = &self.saved_routines;
+        let sent = &self.sent_routines;
+        self.now.routines.retain(|own| {
+            let is_waiting = sent.get(&own.id).is_some_and(|sent| !sent.is_empty());
+            is_there(&own.id) || is_waiting || saved.get(&own.id) != Some(own)
+        });
+        self.saved_routines.retain(|id, _| is_there(id));
+    }
+
+    /// The daemon said no, or is another one now.
+    pub fn forget_sent_routines(&mut self) {
+        self.sent_routines.clear();
+    }
+
+    /// Everything that the daemon does not have and that is not on its way.
+    pub fn unsaved_routines(&self) -> Vec<RoutineChange> {
+        let changed = self.now.routines.iter().filter_map(|routine| {
+            let sent = self.sent_routines.get(&routine.id);
+            let last = sent.and_then(|sent| sent.last());
+            let known = last.or_else(|| self.saved_routines.get(&routine.id));
+            if known == Some(routine) {
+                return None;
+            }
+            let code = known.is_some_and(|known| {
+                let (one, other) = (known.does.settings(), routine.does.settings());
+                one.is_some() && other.is_some() && one != other
+            });
+            Some(RoutineChange::Save {
+                routine: Arc::clone(routine),
+                code,
+            })
+        });
+        let sent = self
+            .sent_routines
+            .iter()
+            .filter(|(_, sent)| !sent.is_empty());
+        let known = self.saved_routines.keys().chain(sent.map(|(id, _)| id));
+        let gone: HashSet<&String> = known
+            .filter(|id| self.routine(id).is_none() && !self.gone_routines.contains(*id))
+            .collect();
+        let gone = gone.into_iter().cloned().map(RoutineChange::Delete);
+        changed.chain(gone).collect()
+    }
+
+    pub fn sent_routine(&mut self, change: &RoutineChange) {
+        match change {
+            RoutineChange::Save { routine, .. } => {
+                self.gone_routines.remove(&routine.id);
+                let sent = self.sent_routines.entry(routine.id.clone()).or_default();
+                sent.push(Arc::clone(routine));
+            }
+            RoutineChange::Delete(id) => {
+                self.saved_routines.remove(id);
+                self.sent_routines.remove(id);
+                self.gone_routines.insert(id.clone());
+            }
+        }
+    }
+
     /// From the daemon, also after the connection came back. Unsaved changes stay.
     pub fn load(&mut self, profiles: Vec<Profile>) {
         let theirs: Vec<Arc<Profile>> = profiles.into_iter().map(Arc::new).collect();
@@ -244,8 +488,12 @@ impl Document {
         all
     }
 
-    /// Of any profile, also in extras. A test of a block looks like an item.
+    /// Of any profile, also in extras, or of a routine. A test of a block looks like an item.
     pub fn item(&self, id: &str) -> Option<Cow<'_, Item>> {
+        let mut routines = self.now.routines.iter();
+        if let Some(item) = routines.find_map(|routine| item_in(routine, id)) {
+            return Some(item);
+        }
         let mut profiles = self.now.profiles.iter();
         profiles.find_map(|profile| {
             let item = items(profile).find(|item| item.id == id).map(Cow::Borrowed);
@@ -264,6 +512,10 @@ impl Document {
         change: impl FnOnce(&mut Item),
     ) -> bool {
         self.step(field, |state| {
+            let mut routines = state.routines.iter_mut();
+            if let Some(routine) = routines.find(|routine| item_in(routine, id).is_some()) {
+                return change_item_in(Arc::make_mut(routine), id, change);
+            }
             let mut profiles = state.profiles.iter_mut();
             let has_test = |profile: &Profile| tests(profile).any(|test| test.id == id);
             let profile = profiles
@@ -421,7 +673,7 @@ impl Document {
     fn step(&mut self, field: Option<&str>, change: impl FnOnce(&mut State)) -> bool {
         let before = self.now.clone();
         change(&mut self.now);
-        if self.now.profiles == before.profiles {
+        if self.now.profiles == before.profiles && self.now.routines == before.routines {
             return false;
         }
         let now = Instant::now();
@@ -994,5 +1246,91 @@ mod tests {
         assert_eq!(document.unsaved().len(), 2);
         document.open("one", None);
         assert_eq!(name(&document), "Mine");
+    }
+
+    fn routine(id: &str, js: &str) -> Routine {
+        let does = json!({"do": "script", "js": js});
+        serde_json::from_value(json!({"id": id, "name": id, "does": does})).unwrap()
+    }
+
+    fn send(document: &mut Document) -> Vec<RoutineChange> {
+        let changes = document.unsaved_routines();
+        for change in &changes {
+            document.sent_routine(change);
+        }
+        changes
+    }
+
+    #[test]
+    fn routines_are_saved_and_undone_like_profiles() {
+        let mut document = document();
+        document.daemon_has_routines(vec![routine("r", "1")]);
+        assert_eq!(document.unsaved_routines(), []);
+
+        let code = |item: &mut Item| item.settings["js"] = "2".into();
+        document.change_item(None, "r", code);
+        let changes = send(&mut document);
+        let [RoutineChange::Save { routine: two, code }] = changes.as_slice() else {
+            panic!("{changes:?}");
+        };
+        assert!(*code);
+        assert_eq!(document.unsaved_routines(), []);
+
+        // More is typed before the answer comes, which must not take it back.
+        document.change_routine(None, "r", |routine| routine.name = "New".into());
+        document.daemon_has_routines(vec![(**two).clone()]);
+        assert_eq!(document.routine("r").unwrap().name, "New");
+        let changes = send(&mut document);
+        assert!(matches!(
+            changes.as_slice(),
+            [RoutineChange::Save { code: false, .. }]
+        ));
+        let named = (**document.routine("r").unwrap()).clone();
+        document.daemon_has_routines(vec![named.clone()]);
+
+        // Another program turns it on.
+        let on = Routine { on: true, ..named };
+        document.daemon_has_routines(vec![on.clone()]);
+        assert!(document.routine("r").unwrap().on);
+        assert_eq!(document.unsaved_routines(), []);
+
+        document.change_routines(|all| all.clear());
+        assert_eq!(send(&mut document), [RoutineChange::Delete("r".into())]);
+        // An event from before that.
+        document.daemon_has_routines(vec![on]);
+        assert_eq!(document.routines(), []);
+        document.daemon_has_routines(Vec::new());
+        assert!(document.undo());
+        let changes = send(&mut document);
+        assert!(matches!(
+            changes.as_slice(),
+            [RoutineChange::Save { code: false, .. }]
+        ));
+        document.daemon_has_routines(vec![(**document.routine("r").unwrap()).clone()]);
+
+        // Deleted by another program.
+        document.daemon_has_routines(Vec::new());
+        assert_eq!(document.routines(), []);
+        assert_eq!(document.unsaved_routines(), []);
+    }
+
+    #[test]
+    fn a_copy_of_a_routine_has_its_own_ids() {
+        let test = json!({"id": "t", "kind": "when/mute"});
+        let steps = json!([{"step": "wait", "time": 5},
+            {"step": "action", "id": "i", "action": "builtin/timer"}]);
+        let routine: Routine = serde_json::from_value(json!({
+            "id": "r", "name": "R",
+            "triggers": [{"id": "a", "when": "becomes", "condition": test}],
+            "does": {"do": "actions", "steps": steps},
+        }))
+        .unwrap();
+        let copy = copy_of_routine(&routine);
+        for id in ["r", "i", "t"] {
+            assert_eq!(item_in(&routine, id).is_some(), id != "r", "{id}");
+            assert!(item_in(&copy, id).is_none(), "{id}");
+        }
+        assert_ne!(copy.triggers[0].id, "a");
+        assert_eq!(copy.check(), Ok(()));
     }
 }

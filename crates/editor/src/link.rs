@@ -28,6 +28,7 @@ use usrdeck_core::local::Stream;
 use usrdeck_core::model::Profile;
 use usrdeck_core::process::{own_program, start_detached};
 use usrdeck_core::provider::Line;
+use usrdeck_core::routine::{Routine, RoutineState, TopicInfo};
 use usrdeck_core::stats::Statistics;
 
 const PROGRAM: &str = "usrdeckd";
@@ -49,6 +50,11 @@ pub enum News {
     Conditions(Vec<ConditionInfo>),
     /// What a block of the open page shows now.
     Block(BlockState),
+    /// Always all of them.
+    Routines(Vec<Routine>),
+    RoutineStates(Vec<RoutineState>),
+    /// What routines can listen to.
+    Topics(Vec<TopicInfo>),
     Plugins(Vec<PluginInfo>),
     Code(Vec<CodeState>),
     /// The code of an item wrote this.
@@ -91,6 +97,9 @@ enum Asked {
     Profiles,
     Actions,
     Conditions,
+    Routines,
+    RoutineStates,
+    Topics,
     /// Nobody waits for the answer.
     Hold,
     /// One of a list that somebody goes through.
@@ -284,6 +293,9 @@ fn talk(
             Call::Profiles => Asked::Profiles,
             Call::Actions => Asked::Actions,
             Call::Conditions => Asked::Conditions,
+            Call::Routines => Asked::Routines,
+            Call::RoutineStates => Asked::RoutineStates,
+            Call::Topics => Asked::Topics,
             Call::HoldBranch { .. } => Asked::Hold,
             Call::Plugins | Call::ReloadPlugins => Asked::Plugins,
             Call::Settings => Asked::Settings,
@@ -308,6 +320,9 @@ fn talk(
         Call::Status,
         Call::Actions,
         Call::Conditions,
+        Call::Routines,
+        Call::RoutineStates,
+        Call::Topics,
         Call::Profiles,
         Call::Plugins,
         Call::Settings,
@@ -375,8 +390,8 @@ fn from_event(event: Event) -> Option<News> {
         Event::Conditions(conditions) => News::Conditions(conditions),
         Event::Block(block) => News::Block(block),
         Event::Failed { item, message } => News::ActionFailed { item, message },
-        // The window has no page for them yet.
-        Event::Routines(_) | Event::Routine(_) => return None,
+        Event::Routines(routines) => News::Routines(routines),
+        Event::Routine(state) => News::RoutineStates(vec![state]),
     })
 }
 
@@ -407,6 +422,9 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
                     | Asked::Code
                     | Asked::Details
                     | Asked::Conditions
+                    | Asked::Routines
+                    | Asked::RoutineStates
+                    | Asked::Topics
                     | Asked::Hold
             ) =>
         {
@@ -425,6 +443,9 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
         Asked::Profiles => parsed(value, News::Profiles),
         Asked::Actions => parsed(value, News::Actions),
         Asked::Conditions => parsed(value, News::Conditions),
+        Asked::Routines => parsed(value, News::Routines),
+        Asked::RoutineStates => parsed(value, News::RoutineStates),
+        Asked::Topics => parsed(value, News::Topics),
         // A reload may answer with nothing.
         Asked::Plugins if value.is_null() => None,
         Asked::Plugins => parsed(value, News::Plugins),
@@ -485,8 +506,8 @@ mod tests {
                 || -> Request { serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap() };
             assert!(matches!(next(&news), News::Connected), "round {round}");
             assert_eq!(request().call, Call::Status);
-            let rest: Vec<_> = (0..8).map(|_| request().call).collect();
-            assert_eq!(rest[7], Call::Subscribe);
+            let rest: Vec<_> = (0..11).map(|_| request().call).collect();
+            assert_eq!(rest[10], Call::Subscribe);
 
             link.send(Call::Command(Command::NextPage));
             let id = request().id;

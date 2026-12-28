@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use usrdeck_core::action::{Choice, Field, FieldKind};
 
 use super::plugins::PLUGIN;
+use super::routines::RoutineKey;
 use super::*;
 use crate::color_picker::Picked;
 use crate::icon::Icon;
@@ -44,6 +45,8 @@ pub(super) enum Key {
     Every,
     /// Those of the open slide.
     Stay,
+    /// Of the open routine.
+    Routine(RoutineKey),
     Setting(SettingKey),
 }
 
@@ -81,6 +84,7 @@ impl Key {
             Self::FolderName => "folder name".into(),
             Self::Every => "every".into(),
             Self::Stay => "stay".into(),
+            Self::Routine(key) => key.name(),
             Self::Setting(key) => format!("setting {}", key.name()),
         }
     }
@@ -348,6 +352,9 @@ impl Editor {
 
     /// What the document says for a field.
     fn text_of(&self, key: &Key) -> String {
+        if let Key::Routine(key) = key {
+            return self.routine_text(key).unwrap_or_default();
+        }
         let look = |part: fn(&Look) -> &Option<String>| {
             let mut items = self.items();
             items
@@ -361,6 +368,7 @@ impl Editor {
             Key::Color => look(|look| &look.color),
             Key::IconColor => look(|look| &look.icon_color),
             Key::Background => look(|look| &look.background),
+            Key::Routine(_) => String::new(),
             Key::X => self
                 .chosen_widget()
                 .map_or_else(String::new, |w| w.x.to_string()),
@@ -403,6 +411,7 @@ impl Editor {
     fn means_the_same(&self, key: &Key, one: &str, other: &str) -> bool {
         let is_number = match key {
             Key::X | Key::Width | Key::Every | Key::Stay => true,
+            Key::Routine(key) => key.is_number(),
             Key::Accent | Key::Color | Key::IconColor | Key::Background => {
                 return read_color(one) == read_color(other);
             }
@@ -422,7 +431,12 @@ impl Editor {
 
     /// Makes new fields for another item, and shows changes from elsewhere, such as undo.
     pub(super) fn refresh_fields(&mut self, cx: &mut Context<Self>) {
-        self.test_items = self.open_tests();
+        let has_routine = self.settings_open == Some(settings_page::Category::Routines);
+        self.test_items = if has_routine {
+            self.routine_items()
+        } else {
+            self.open_tests()
+        };
         self.ask_program_names(cx);
         self.ask_names();
         let mut keys = Vec::new();
@@ -461,8 +475,19 @@ impl Editor {
                 keys.extend(text_keys(&info.fields, Some(item.id.clone())));
             }
         }
+        let routine = self.routines.open.as_ref().filter(|_| has_routine);
+        if has_routine {
+            // Those of the deck are not there now.
+            let is_here = |key: &Key| {
+                let Key::Setting(key) = key else { return false };
+                let mut items = self.test_items.iter();
+                items.any(|item| Some(&item.id) == key.extra.as_ref())
+            };
+            keys.retain(is_here);
+            keys.extend(self.routine_keys().into_iter().map(Key::Routine));
+        }
         let ids: Vec<&str> = self.items().map(|item| item.id.as_str()).collect();
-        let of = format!("{ids:?} {show:?} {keys:?}");
+        let of = format!("{ids:?} {show:?} {routine:?} {keys:?}");
         if self.fields.of != of {
             self.fields = Fields {
                 of,
@@ -510,6 +535,7 @@ impl Editor {
                 },
                 None => "".into(),
             },
+            Key::Routine(key) => key.placeholder().into(),
             _ => "".into(),
         };
         let input = cx.new(|cx| Input::new(text.clone(), placeholder, cx).tab_stop());
@@ -561,7 +587,12 @@ impl Editor {
                 show.slide(self.slide_of(show))?.stay?;
                 Some(format!("{} s", show.every?))
             }
-            Key::X | Key::Width | Key::ShowName | Key::FolderName | Key::Every => None,
+            Key::X
+            | Key::Width
+            | Key::ShowName
+            | Key::FolderName
+            | Key::Every
+            | Key::Routine(_) => None,
             Key::Setting(key) => {
                 let (item, field) = (self.owner(key.extra.as_deref())?, self.field_of(key)?);
                 // It has a button for that inside.
@@ -613,7 +644,12 @@ impl Editor {
             Key::Background => self.change_item(&name, |item| item.look.background = None, cx),
             Key::ButtonTitle(id) => self.change_button(&name, id, |look| look.title = None, cx),
             Key::Stay => self.set_stay(&name, None, cx),
-            Key::X | Key::Width | Key::ShowName | Key::FolderName | Key::Every => {}
+            Key::X
+            | Key::Width
+            | Key::ShowName
+            | Key::FolderName
+            | Key::Every
+            | Key::Routine(_) => {}
             Key::Setting(key) => self.unset(&name, key, cx),
         }
         self.document.end_field();
@@ -759,6 +795,7 @@ impl Editor {
                     self.changed(cx);
                 }
             }
+            Key::Routine(key) => return self.take_routine_text(key, text, cx),
             Key::ShowName => self.change_show(&name, |show| show.name = text.trim().into(), cx),
             Key::Stay => {
                 let stay = text.trim().parse::<u32>().ok();
@@ -830,6 +867,10 @@ impl Editor {
             Key::X => (0., f64::from(u32::MAX), 10.),
             Key::Width => (f64::from(strip::MIN_WIDTH), f64::from(u32::MAX), 10.),
             Key::Every | Key::Stay => (1., f64::from(MOST_SECONDS), 1.),
+            Key::Routine(key) => match key.range() {
+                Some(range) => range,
+                None => return,
+            },
             Key::Setting(setting) => match self.field_of(setting).map(|field| &field.kind) {
                 Some(FieldKind::Number { min, max, step }) => (*min, *max, *step),
                 _ => return,

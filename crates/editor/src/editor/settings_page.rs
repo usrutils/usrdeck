@@ -98,6 +98,7 @@ pub(super) enum Category {
     Appearance,
     Deck,
     Details,
+    Routines,
     Statistics,
     Plugins,
     Shortcuts,
@@ -199,10 +200,11 @@ fn window_facts(theme: Theme, window: &Window) -> Vec<(&'static str, String)> {
 }
 
 impl Category {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Appearance,
         Self::Deck,
         Self::Details,
+        Self::Routines,
         Self::Statistics,
         Self::Plugins,
         Self::Shortcuts,
@@ -214,6 +216,7 @@ impl Category {
             Self::Appearance => "Appearance",
             Self::Deck => "Deck",
             Self::Details => "About this deck",
+            Self::Routines => "Routines",
             Self::Statistics => "Statistics",
             Self::Plugins => "Plugins",
             Self::Shortcuts => "Shortcuts",
@@ -226,6 +229,7 @@ impl Category {
             Self::Appearance => Icon::Palette,
             Self::Deck => Icon::SquaresFour,
             Self::Details => Icon::HardDrives,
+            Self::Routines => Icon::Lightning,
             Self::Statistics => Icon::ChartBar,
             Self::Plugins => Icon::PuzzlePiece,
             Self::Shortcuts => Icon::Keyboard,
@@ -260,6 +264,7 @@ impl Editor {
         self.deletes_statistics = false;
         self.removes_plugin = None;
         self.new_plugin = None;
+        self.routines.open = None;
         self.look_at_autostart(cx);
         self.refresh_fields(cx);
         if category == Category::Appearance {
@@ -449,6 +454,7 @@ impl Editor {
             Category::Appearance => self.appearance(narrow, theme, cx),
             Category::Deck => self.deck_settings(narrow, theme, cx),
             Category::Details => self.details_page(theme, cx),
+            Category::Routines => self.routines_page(theme, window, cx),
             Category::Statistics => self.statistics_page(narrow, theme, cx),
             Category::Plugins => self.plugin_list(theme, window, cx),
             // It has its own head, which stays while the commands scroll.
@@ -501,7 +507,11 @@ impl Editor {
     }
 
     fn categories(&self, open: Category, theme: Theme, cx: &mut Context<Self>) -> Stateful<Div> {
-        let items = Category::ALL.map(|category| {
+        // An older daemon has no routines.
+        let has_routines = self.routines.is_there || open == Category::Routines;
+        let shown = Category::ALL.into_iter();
+        let shown = shown.filter(|category| *category != Category::Routines || has_routines);
+        let items = shown.map(|category| {
             let is_open = open == category;
             let color = if is_open { theme.accent } else { theme.muted };
             let item = div()
@@ -531,6 +541,7 @@ impl Editor {
                 }));
             keyboard(item, theme)
         });
+        let items: Vec<_> = items.collect();
         let back = div()
             .id("back to the deck")
             .debug_selector(|| "back to the deck".into())

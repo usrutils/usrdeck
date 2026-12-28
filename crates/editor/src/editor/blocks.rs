@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use usrdeck_core::action::Field;
 use usrdeck_core::block::{
     Block, BlockState, Branch, Condition, ConditionInfo, DEEPEST, MOST_BRANCHES, MOST_TESTS, Test,
+    TestState,
 };
 use usrdeck_core::show::{Change as Turn, Stretch};
 
@@ -28,6 +29,17 @@ const NOW: f32 = 8.;
 const WORD: f32 = 88.;
 
 pub(super) type Choose = Rc<dyn Fn(&mut Editor, &str, &mut Context<Editor>)>;
+
+/// Where a condition is.
+#[derive(Clone, Debug)]
+pub(super) enum Holder {
+    /// On the open branch of this block.
+    Branch(String),
+    /// `Routine::only_if` of this one.
+    OnlyIf(String),
+    /// A trigger of a routine.
+    Becomes(String, String),
+}
 
 /// The block that has all of these places.
 pub(super) fn block_of<'a>(page: &'a Page, spots: &[Spot]) -> Option<&'a Block> {
@@ -196,6 +208,14 @@ impl Editor {
 
     pub(super) fn is_test(&self, id: &str) -> bool {
         self.test_items.iter().any(|test| test.id == id)
+    }
+
+    fn state_of(&self, holder: &Holder, test: &str) -> Option<&TestState> {
+        let tests = match holder {
+            Holder::Branch(id) => &self.block_states.get(id)?.tests,
+            Holder::OnlyIf(id) | Holder::Becomes(id, _) => &self.routines.state(id)?.tests,
+        };
+        tests.iter().find(|state| state.id == test)
     }
 
     fn value_now(&self, block: &str, test: &str) -> Option<bool> {
@@ -543,7 +563,15 @@ impl Editor {
     }
 
     /// Changes the condition of the open branch, if the result can be saved.
-    fn change_when(&mut self, change: impl FnOnce(&mut Condition), cx: &mut Context<Self>) {
+    fn change_when(
+        &mut self,
+        holder: &Holder,
+        change: impl FnOnce(&mut Condition),
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(holder, Holder::Branch(_)) {
+            return self.change_when_of_routine(holder, change, cx);
+        }
         let Some(block) = self.chosen_block() else {
             return;
         };
@@ -648,7 +676,7 @@ impl Editor {
         self.go_to_branch(&id, Some(at), cx);
     }
 
-    fn choose_condition(
+    pub(super) fn choose_condition(
         &mut self,
         at: Point<Pixels>,
         choose: Choose,
@@ -755,7 +783,14 @@ impl Editor {
         for (index, branch) in block.branches.iter().enumerate() {
             rows.push(self.branch_row(block, Some(index), theme, cx));
             if let Some(when) = branch.when.as_ref().filter(|_| open == Some(index)) {
-                let editor = self.condition_box(&block.id, when, &[], theme, window, cx);
+                let editor = self.condition_box(
+                    &Holder::Branch(block.id.clone()),
+                    when,
+                    &[],
+                    theme,
+                    window,
+                    cx,
+                );
                 rows.push(
                     div()
                         .pl(px(NOW + 20.))
@@ -897,9 +932,9 @@ impl Editor {
     }
 
     /// One condition with its settings, or a group of them.
-    fn condition_box(
+    pub(super) fn condition_box(
         &self,
-        block: &str,
+        holder: &Holder,
         condition: &Condition,
         path: &[usize],
         theme: Theme,
@@ -909,7 +944,7 @@ impl Editor {
         let (inner, is_not) = bare(condition);
         let name: String = path.iter().map(|step| format!(" {}", step + 1)).collect();
         let is_true = segments(format!("true{name}"), theme).children([false, true].map(|not| {
-            let path = path.to_vec();
+            let (path, holder) = (path.to_vec(), holder.clone());
             let text = if not { "Not true" } else { "True" };
             segment(text, not == is_not, theme).on_click(cx.listener(move |this, _, _, cx| {
                 let change = |when: &mut Condition| {
@@ -917,15 +952,15 @@ impl Editor {
                         set_not(one, not);
                     }
                 };
-                this.change_when(change, cx);
+                this.change_when(&holder, change, cx);
             }))
         }));
         let remove = (!path.is_empty()).then(|| {
-            let path = path.to_vec();
+            let (path, holder) = (path.to_vec(), holder.clone());
             tool(format!("remove condition{name}"), Icon::X, theme)
                 .tooltip(tip("Remove this condition"))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.change_when(|when| remove_at(when, &path), cx);
+                    this.change_when(&holder, |when| remove_at(when, &path), cx);
                 }))
         });
         let line = || {
@@ -939,7 +974,7 @@ impl Editor {
         let list = match inner {
             Condition::Test(test) => {
                 return self
-                    .test_box(block, test, path, line().child(is_true), theme, window, cx)
+                    .test_box(holder, test, path, line().child(is_true), theme, window, cx)
                     .children(remove.map(|remove| div().absolute().top_0().right_0().child(remove)))
                     .relative();
             }
@@ -949,7 +984,7 @@ impl Editor {
         };
         let is_any = matches!(inner, Condition::Any { .. });
         let kinds = segments(format!("group{name}"), theme).children([false, true].map(|any| {
-            let path = path.to_vec();
+            let (path, holder) = (path.to_vec(), holder.clone());
             let text = if any { "Any of" } else { "All of" };
             segment(text, any == is_any, theme).on_click(cx.listener(move |this, _, _, cx| {
                 let change = |when: &mut Condition| {
@@ -964,15 +999,15 @@ impl Editor {
                         };
                     }
                 };
-                this.change_when(change, cx);
+                this.change_when(&holder, change, cx);
             }))
         }));
         let add = {
-            let path = path.to_vec();
+            let (path, holder) = (path.to_vec(), holder.clone());
             tool(format!("add condition{name}"), Icon::Plus, theme)
                 .tooltip(tip("Add a condition to this group"))
                 .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                    let path = path.clone();
+                    let (path, holder) = (path.clone(), holder.clone());
                     let choose: Choose = Rc::new(move |this, kind, cx| {
                         let new = new_test(kind);
                         let change = |when: &mut Condition| {
@@ -980,14 +1015,14 @@ impl Editor {
                                 list.push(new);
                             }
                         };
-                        this.change_when(change, cx);
+                        this.change_when(&holder, change, cx);
                     });
                     this.choose_condition(event.position(), choose, window, cx);
                 }))
         };
         let inside = list.iter().enumerate().map(|(step, one)| {
             let path: Vec<_> = path.iter().copied().chain([step]).collect();
-            self.condition_box(block, one, &path, theme, window, cx)
+            self.condition_box(holder, one, &path, theme, window, cx)
         });
         let inside: Vec<_> = inside.collect();
         div()
@@ -1017,7 +1052,7 @@ impl Editor {
     #[allow(clippy::too_many_arguments)]
     fn test_box(
         &self,
-        block: &str,
+        holder: &Holder,
         test: &Test,
         path: &[usize],
         is_true: Div,
@@ -1030,10 +1065,11 @@ impl Editor {
         let name = info.map_or("Unknown condition", |info| info.name.as_str());
         let steps: String = path.iter().map(|step| format!(" {}", step + 1)).collect();
         let kind = {
-            let (path, current) = (path.to_vec(), test.kind.clone());
+            let (path, holder) = (path.to_vec(), holder.clone());
+            let current = test.kind.clone();
             drop_button(format!("condition{steps}"), name.to_string(), None, theme).on_click(
                 cx.listener(move |this, event: &ClickEvent, window, cx| {
-                    let path = path.clone();
+                    let (path, holder) = (path.clone(), holder.clone());
                     let choose: Choose = Rc::new(move |this, kind, cx| {
                         let change = |when: &mut Condition| {
                             if let Some(Condition::Test(test)) = at_path(when, &path).map(bare_mut)
@@ -1042,7 +1078,7 @@ impl Editor {
                                 (test.kind, test.settings) = (kind.into(), json!({}));
                             }
                         };
-                        this.change_when(change, cx);
+                        this.change_when(&holder, change, cx);
                     });
                     let entries =
                         Self::entries_of(&this.conditions, &cx.entity(), &choose, &current);
@@ -1051,13 +1087,13 @@ impl Editor {
             )
         };
         let combine = {
-            let path = path.to_vec();
+            let (path, holder) = (path.to_vec(), holder.clone());
             button("Combine…", theme)
                 .debug_selector(|| format!("combine{steps}"))
                 .tooltip(tip("Add another condition to this one"))
                 .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     let entries = [("And", false), ("Or", true)].map(|(word, any)| {
-                        let path = path.clone();
+                        let (path, holder) = (path.clone(), holder.clone());
                         let choose: Choose = Rc::new(move |this, kind, cx| {
                             let new = new_test(kind);
                             let change = |when: &mut Condition| {
@@ -1070,7 +1106,7 @@ impl Editor {
                                     };
                                 }
                             };
-                            this.change_when(change, cx);
+                            this.change_when(&holder, change, cx);
                         });
                         let entity = cx.entity();
                         let entries = Self::entries_of(&this.conditions, &entity, &choose, "");
@@ -1079,10 +1115,7 @@ impl Editor {
                     this.show_menu(entries.into(), event.position(), window, cx);
                 }))
         };
-        let state = self.block_states.get(block).and_then(|state| {
-            let mut tests = state.tests.iter();
-            tests.find(|state| state.id == test.id)
-        });
+        let state = self.state_of(holder, &test.id);
         let state = state.map(|state| {
             let value = match state.value {
                 Some(true) => "True right now",

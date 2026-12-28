@@ -65,6 +65,7 @@ mod menus;
 mod pictures;
 mod plugins;
 mod programs;
+mod routines;
 mod settings_page;
 mod share;
 mod slideshow;
@@ -219,6 +220,7 @@ pub struct Editor {
     /// The tests of the open branch, as items.
     test_items: Vec<Item>,
     block_states: HashMap<String, usrdeck_core::block::BlockState>,
+    routines: routines::Routines,
     /// The block whose branch the deck shows because it is open here.
     held: Option<String>,
     /// Plays the preview of a change again.
@@ -403,6 +405,7 @@ impl Editor {
             condition_infos: Vec::new(),
             test_items: Vec::new(),
             block_states: HashMap::new(),
+            routines: routines::Routines::default(),
             held: None,
             replay: 0,
             copied_width: None,
@@ -470,12 +473,15 @@ impl Editor {
                 self.held = None;
                 self.looks_at.clear();
                 self.block_states.clear();
+                self.routines.disconnected();
+                self.document.forget_sent_routines();
                 self.look_ups_connected(cx);
                 self.ask_names();
             }
             News::Found(number, result) => self.hear_found(number, result, cx),
             News::Offline(reason) => {
                 self.block_states.clear();
+                self.routines.disconnected();
                 self.connection = Connection::Offline(reason);
                 self.hearing = None;
                 self.status = None;
@@ -516,6 +522,9 @@ impl Editor {
                 self.cut_strip(cx);
             }
             News::Conditions(all) => self.hear_conditions(all, cx),
+            News::Routines(all) => self.hear_routines(all, cx),
+            News::RoutineStates(states) => self.routines.hear(states),
+            News::Topics(topics) => self.routines.topics = topics,
             News::Block(state) => self.hear_block(state, cx),
             News::Slide { show, index } => self.hear_slide(&show, index as usize, cx),
             News::Profile(profile) => {
@@ -566,6 +575,7 @@ impl Editor {
             }
             News::Refused(message) => {
                 self.sent.clear();
+                self.document.forget_sent_routines();
                 self.tell_problem(message, cx);
             }
         }
@@ -688,7 +698,8 @@ impl Editor {
             if self.on_deck.is_some() && self.on_deck != place && !waits {
                 self.show_on_deck(cx);
             }
-            if !self.document.unsaved().is_empty() {
+            let has_routines = !self.document.unsaved_routines().is_empty();
+            if has_routines || !self.document.unsaved().is_empty() {
                 self.saving = Some(cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(SAVE_AFTER).await;
                     this.update(cx, |this, cx| this.save_now(cx)).ok();
@@ -717,6 +728,7 @@ impl Editor {
                 Change::Delete(id) => self.link.send(Call::DeleteProfile { id }),
             }
         }
+        self.save_routines(cx);
     }
 
     /// The deck shows the page that is open here. New pages have to be saved first.
@@ -806,6 +818,9 @@ impl Editor {
     // Items
 
     fn info(&self, action: &str) -> Option<&ActionInfo> {
+        if action == crate::document::SCRIPT {
+            return Some(&routines::SCRIPT_INFO);
+        }
         let mut plugins = self.plugin_items.iter();
         let mut actions = self.actions.iter().chain(&self.condition_infos);
         actions
@@ -814,6 +829,9 @@ impl Editor {
     }
 
     fn name_of(&self, item: &Item) -> String {
+        if item.action == crate::document::SCRIPT {
+            return item.look.title.clone().unwrap_or_default();
+        }
         let info = self.info(&item.action);
         info.map_or_else(|| item.action.clone(), |info| info.name.clone())
     }
