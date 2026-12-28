@@ -97,12 +97,15 @@ pub fn touch(size: (u32, u32), has_edit: bool, x: u32) -> Touch {
     }
 }
 
-/// Where a swipe ended. The buttons need a tap, so a swipe to an end of the bar does not press
-/// one.
+/// Where a swipe ended. It can start next to the bar, because nobody aims for the exact place. The
+/// buttons need a tap, so a swipe to an end of the bar does not press one. A finger that only moved
+/// on the button did press it.
 pub fn swipe(size: (u32, u32), has_edit: bool, from: u32, to: u32) -> Touch {
     let bar = plan(size, has_edit).bar;
-    match touch(size, has_edit, from) {
-        Touch::Value(_) => Touch::Value(((to as f32 - bar.x) / bar.width).clamp(0.0, 1.0)),
+    match (touch(size, has_edit, from), touch(size, has_edit, to)) {
+        (Touch::Value(_), _) => Touch::Value(((to as f32 - bar.x) / bar.width).clamp(0.0, 1.0)),
+        (_, Touch::Value(part)) => Touch::Value(part),
+        (start, end) if start == end => start,
         _ => Touch::Nothing,
     }
 }
@@ -262,6 +265,10 @@ mod tests {
                 assert_eq!(swiped(from, width - 1), Touch::Value(1.0));
                 assert_eq!(swiped(from, 0), Touch::Value(0.0));
                 assert_eq!(swiped(middle(plan.done), 0), Touch::Nothing);
+                let Touch::Value(part) = swiped(middle(plan.value), from) else {
+                    panic!("a swipe from the time to the bar is lost at {width}");
+                };
+                assert!((part - 0.5).abs() < 0.02);
             }
         }
     }

@@ -46,19 +46,78 @@ pub enum Outcome {
 
 /// What there is to touch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Strip {
+pub struct Strip<'a> {
     pub size: (u32, u32),
     /// The deck has keys to set each digit.
     pub has_edit: bool,
+    /// The times of the user, sorted. Empty: the usual ones.
+    pub own: &'a [u64],
+    /// Seconds for the second dial.
+    pub step: u64,
 }
 
-impl Strip {
-    fn marks(self) -> Vec<(u64, &'static str)> {
+/// What somebody typed, such as `2, 7, 25` for minutes, or `30s, 1:30, 1h, 1h30`. What is no time
+/// is left out.
+pub fn own_marks(text: &str) -> Vec<u64> {
+    let words = text.split([',', ';']).flat_map(|part| {
+        // "30 s" is one time, and "5 10" are two.
+        let part = part
+            .replace(" s", "s")
+            .replace(" m", "m")
+            .replace(" h", "h");
+        let words: Vec<String> = part.split_whitespace().map(String::from).collect();
+        words
+    });
+    let mut marks: Vec<u64> = words
+        .filter_map(|word| time(&word.to_lowercase()))
+        .collect();
+    marks.retain(|mark| (1..=MOST).contains(mark));
+    marks.sort_unstable();
+    marks.dedup();
+    marks
+}
+
+fn time(word: &str) -> Option<u64> {
+    let number = |text: &str| text.parse::<u32>().ok().map(u64::from);
+    if let Some((minutes, seconds)) = word.split_once(':') {
+        return Some(number(minutes)? * MINUTE + number(seconds)?);
+    }
+    if let Some((hours, rest)) = word.split_once('h') {
+        let rest = rest.trim_end_matches("min").trim_end_matches('m');
+        let minutes = if rest.is_empty() { 0 } else { number(rest)? };
+        return Some(number(hours)? * HOUR + minutes * MINUTE);
+    }
+    if let Some(seconds) = word.strip_suffix('s') {
+        return number(seconds);
+    }
+    let minutes = word.trim_end_matches("min").trim_end_matches('m');
+    Some(number(minutes)? * MINUTE)
+}
+
+/// Short, because many of them stand next to each other.
+fn label(seconds: u64) -> String {
+    match (seconds / HOUR, seconds % HOUR / MINUTE, seconds % MINUTE) {
+        (0, 0, seconds) => format!("{seconds} s"),
+        (0, minutes, 0) => minutes.to_string(),
+        (0, minutes, seconds) => format!("{minutes}:{seconds:02}"),
+        (hours, 0, 0) => format!("{hours} h"),
+        (hours, minutes, _) => format!("{hours}h{minutes:02}"),
+    }
+}
+
+impl Strip<'_> {
+    fn marks(self) -> Vec<(u64, String)> {
         let room = (length(self.size, self.has_edit) / FINGER) as usize;
+        if !self.own.is_empty() {
+            let own = self.own.iter().take(room.max(1));
+            return own.map(|seconds| (*seconds, label(*seconds))).collect();
+        }
         let fits = |last: &u8| MARKS.iter().filter(|(_, rank, _)| rank <= last).count() <= room;
         let last = (0..=5).rev().find(fits).unwrap_or(0);
         let marks = MARKS.iter().filter(|(_, rank, _)| *rank <= last);
-        marks.map(|(seconds, _, text)| (*seconds, *text)).collect()
+        marks
+            .map(|(seconds, _, text)| (*seconds, text.to_string()))
+            .collect()
     }
 }
 
@@ -108,15 +167,16 @@ impl Choice {
         Outcome::Done(self.seconds)
     }
 
-    /// The second dial changes single minutes, all others go from mark to mark.
+    /// The second dial changes a small step, all others go from mark to mark.
     pub fn turn(&mut self, strip: Strip, dial: u8, steps: i32) {
         let marks = strip.marks();
         let marks = marks.iter().map(|mark| mark.0);
+        let step = strip.step.max(1);
         for _ in 0..steps.unsigned_abs().min(1440) {
             let now = self.seconds;
             let next = match (dial, steps > 0) {
-                (1, true) => Some((now / MINUTE + 1) * MINUTE),
-                (1, false) => Some(((now - 1) / MINUTE * MINUTE).max(MINUTE)),
+                (1, true) => Some((now / step + 1) * step),
+                (1, false) => Some(((now - 1) / step * step).max(step)),
                 (_, true) => marks.clone().find(|mark| *mark > now),
                 (_, false) => marks.clone().rfind(|mark| *mark < now),
             };
@@ -124,16 +184,18 @@ impl Choice {
         }
     }
 
-    pub fn draw(self, pen: &mut Pen, name: &str, has_edit: bool) {
-        let strip = Strip {
-            size: (pen.width as u32, pen.height as u32),
-            has_edit,
-        };
+    /// How much of the bar is filled.
+    pub fn part(self, strip: Strip) -> f32 {
+        part(self.seconds, &strip.marks())
+    }
+
+    /// `part` can still be on its way to the one of this time.
+    pub fn draw(self, pen: &mut Pen, name: &str, strip: Strip, part: f32) {
         let marks = strip.marks();
         let places: Vec<(f32, &str)> = marks
             .iter()
             .enumerate()
-            .map(|(number, (_, text))| (place(number, marks.len()), *text))
+            .map(|(number, (_, text))| (place(number, marks.len()), text.as_str()))
             .collect();
         let slider = Slider {
             name,
@@ -143,16 +205,16 @@ impl Choice {
             } else {
                 "24:00:00"
             },
-            part: part(self.seconds, &marks),
+            part,
             marks: &places,
-            has_edit,
+            has_edit: strip.has_edit,
         };
         slider.draw(pen);
     }
 }
 
 /// There are times between two marks too, from the settings, the minutes and the digits.
-fn part(seconds: u64, marks: &[(u64, &str)]) -> f32 {
+fn part(seconds: u64, marks: &[(u64, String)]) -> f32 {
     let count = marks.len();
     let next = marks.iter().position(|(mark, _)| seconds <= *mark);
     let of = |number: usize| (marks[number].0, place(number, count));
@@ -174,10 +236,12 @@ mod tests {
     use serde_json::json;
     use usrdeck_core::model::Look;
 
-    fn strip(width: u32, has_edit: bool) -> Strip {
+    fn strip(width: u32, has_edit: bool) -> Strip<'static> {
         Strip {
             size: (width, 100),
             has_edit,
+            own: &[],
+            step: MINUTE,
         }
     }
 
@@ -238,8 +302,54 @@ mod tests {
         assert_eq!(choice.tap(strip, 780), Outcome::Done(new));
         assert_eq!(choice.swipe(strip, 450, 799), Outcome::Open);
         assert_eq!(choice.seconds, most);
+        // From a button to the bar, the finger wanted the bar.
         assert_eq!(choice.swipe(strip, 780, 450), Outcome::Open);
-        assert_eq!(choice.seconds, most);
+        assert_eq!(choice.seconds, new);
+        // A finger that moved a little on a button still pressed it.
+        assert_eq!(choice.swipe(strip, 760, 795), Outcome::Done(new));
+    }
+
+    #[test]
+    fn people_choose_their_own_times() {
+        let minutes = |text| -> Vec<f64> {
+            let marks = own_marks(text).into_iter();
+            marks.map(|seconds| seconds as f64 / 60.0).collect()
+        };
+        assert_eq!(minutes("25, 2,7 , 7"), [2.0, 7.0, 25.0]);
+        assert_eq!(minutes("2 7 25"), [2.0, 7.0, 25.0]);
+        assert_eq!(
+            minutes("30s; 1:30, 1h, 1h30, 5 min, 45 s"),
+            [0.5, 0.75, 1.5, 5.0, 60.0, 90.0]
+        );
+        assert!(minutes("").is_empty() && minutes("tea, -3, 0, 99999, h").is_empty());
+
+        let own = own_marks("30s, 7, 1h30, 24h");
+        let strip = Strip {
+            own: &own,
+            step: 30,
+            ..strip(800, true)
+        };
+        let labels: Vec<String> = strip.marks().into_iter().map(|mark| mark.1).collect();
+        assert_eq!(labels, ["30 s", "7", "1h30", "24 h"]);
+        let mut choice = Choice::new(300);
+        choice.turn(strip, 0, 1);
+        assert_eq!(choice.seconds, 420);
+        choice.turn(strip, 1, 1);
+        assert_eq!(choice.seconds, 450);
+        choice.turn(strip, 0, 9);
+        assert_eq!(choice.seconds, MOST);
+        assert!(choice.part(strip) <= 1.0);
+        let mut pen = Pen::new(800, 100);
+        choice.draw(&mut pen, "Tea", strip, choice.part(strip));
+        let drawing = pen.finish();
+        check(&drawing, 800, 100);
+        save(&drawing, "set-own", 800, 100);
+        let many: Vec<u64> = (1..=60).map(|minute| minute * 60).collect();
+        let strip = Strip {
+            own: &many,
+            ..strip
+        };
+        assert!((5..20).contains(&strip.marks().len()));
     }
 
     #[test]
@@ -257,7 +367,8 @@ mod tests {
                     let settings = json!({"progress_color": color});
                     let dress = Dress::new(&settings, &Look::default());
                     let mut pen = Pen::new(width, 100).dressed(dress);
-                    Choice::new(seconds).draw(&mut pen, name, has_edit);
+                    let (strip, choice) = (strip(width, has_edit), Choice::new(seconds));
+                    choice.draw(&mut pen, name, strip, choice.part(strip));
                     let drawing = pen.finish();
                     check(&drawing, width, 100);
                     save(&drawing, &format!("set-{seconds}-{has_edit}"), width, 100);

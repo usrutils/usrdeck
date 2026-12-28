@@ -12,13 +12,13 @@ use usrdeck_core::provider::{FromProvider, PanelChange, PanelEvent};
 
 use super::notice;
 use super::set_digits::{Digits, Grid};
-use super::set_time::{Choice, MOST, Outcome, Strip};
+use super::set_time::{self, Choice, MOST, Outcome, Strip};
 use super::{Action, Context, Now};
 use crate::alarms::{self, Alarm};
 use crate::dress::{self, Dress, Progress};
 use crate::fields;
 use crate::flip::{self, Kinds};
-use crate::pen::{ACCENT, DANGER, DIGIT, MUTED, Pen, TEXT, YELLOW, area, duration, size};
+use crate::pen::{ACCENT, DANGER, DIGIT, FRAME, MUTED, Pen, TEXT, YELLOW, area, duration, size};
 use crate::slider;
 use crate::worker::{number, switch, text};
 
@@ -28,6 +28,8 @@ const LONG: Duration = Duration::from_millis(600);
 const SUCCESS: Duration = Duration::from_secs(3);
 /// It goes away softly, and that takes this long. A very short timer calls only after it.
 const GOES: Duration = Duration::from_millis(500);
+/// The bar on the strip needs this long to a new time.
+const GLIDE: Duration = Duration::from_millis(240);
 /// The daemon ends the flashing after a minute. This is a little less.
 const FLASH: Duration = Duration::from_secs(59);
 
@@ -65,6 +67,14 @@ pub fn timer_info() -> ActionInfo {
                 ],
             ),
             "To set the time each time you start it. While the timer runs, a press always pauses it. Hold it to reset.",
+        ),
+        fields::note(
+            fields::text("marks", "Times on the touch strip", "2, 7, 25, 1h"),
+            "In minutes, or such as 30s and 1h30. Empty for the usual ones",
+        ),
+        fields::note(
+            fields::number("fine", "Small step", 60, (1, 3600, 1)),
+            "In seconds, for the second dial while you set the time",
         ),
         fields::text("name", "Name", "Tea"),
         dress::long_field(),
@@ -153,6 +163,29 @@ struct Panel {
     grid: Grid,
     /// The timer has started, and the strip shows it until then.
     ends: Option<Duration>,
+    /// Where the bar was, and since when it moves to the chosen time.
+    glide: Option<(f32, Duration)>,
+}
+
+impl Panel {
+    fn strip<'a>(&self, own: &'a [u64], step: u64) -> Strip<'a> {
+        Strip {
+            size: self.size.unwrap_or_default(),
+            has_edit: self.grid.fits(),
+            own,
+            step,
+        }
+    }
+
+    /// How much of the bar is filled now. It gets slower towards the end.
+    fn part(&self, strip: Strip, now: Duration) -> f32 {
+        let end = self.choice.part(strip);
+        let Some((start, since)) = self.glide else {
+            return end;
+        };
+        let passed = now.saturating_sub(since).as_secs_f32() / GLIDE.as_secs_f32();
+        end + (start - end) * (1.0 - passed.min(1.0)).powi(3)
+    }
 }
 
 pub struct Timer {
@@ -173,6 +206,10 @@ pub struct Timer {
     dress: Dress,
     /// For the sound.
     settings: Value,
+    /// Times on the strip, if the user wants others.
+    marks: Vec<u64>,
+    /// Seconds for the second dial while the time is set.
+    fine: u64,
     start_ring: StartRing,
     ring: Option<Box<dyn Ring>>,
     flash: bool,
@@ -196,6 +233,8 @@ impl Timer {
             is_refused: false,
             dress: Dress::default(),
             settings: Value::Null,
+            marks: Vec::new(),
+            fine: 60,
             start_ring,
             ring: None,
             flash: false,
@@ -304,6 +343,7 @@ impl Timer {
                 size: None,
                 grid: Grid::default(),
                 ends: None,
+                glide: None,
             });
             tell(cx, PanelChange::Open);
         } else {
@@ -335,7 +375,9 @@ impl Timer {
         } else if let Some(digits) = &panel.digits {
             digits.draw(&mut pen, panel.grid);
         } else {
-            panel.choice.draw(&mut pen, &self.name, panel.grid.fits());
+            let strip = panel.strip(&self.marks, self.fine);
+            let part = panel.part(strip, cx.now.boot);
+            panel.choice.draw(&mut pen, &self.name, strip, part);
         }
         let drawing = pen.finish();
         tell(cx, PanelChange::Draw { drawing });
@@ -360,6 +402,7 @@ impl Timer {
                 if let Some(panel) = &mut self.panel {
                     let stays = SUCCESS.min(self.whole.saturating_sub(GOES));
                     panel.ends = Some(cx.now.boot + stays);
+                    panel.glide = None;
                     if panel.digits.take().is_some() {
                         tell(cx, PanelChange::Keys { keys: None });
                     }
@@ -428,6 +471,8 @@ impl Action for Timer {
         }
         self.settings = settings.clone();
         self.sets = text(settings, "press", "toggle") == "set";
+        self.marks = set_time::own_marks(text(settings, "marks", ""));
+        self.fine = number(settings, "fine", 60.0).clamp(1.0, 3600.0) as u64;
         self.dress = Dress::new(settings, &Look::default());
     }
 
@@ -530,12 +575,10 @@ impl Action for Timer {
                 _ => Outcome::Open,
             }
         } else {
-            let strip = Strip {
-                size,
-                has_edit: grid.fits(),
-            };
+            let strip = panel.strip(&self.marks, self.fine);
+            let before = (panel.choice, panel.part(strip, cx.now.boot));
             let choice = &mut panel.choice;
-            match event {
+            let outcome = match event {
                 PanelEvent::Tap { x, .. } => choice.tap(strip, x),
                 PanelEvent::Swipe { from, to } => choice.swipe(strip, from.0, to.0),
                 PanelEvent::Turn { dial, steps, .. } => {
@@ -544,7 +587,11 @@ impl Action for Timer {
                 }
                 PanelEvent::Press { .. } => choice.done(),
                 _ => Outcome::Open,
+            };
+            if panel.choice != before.0 {
+                panel.glide = Some((before.1, cx.now.boot));
             }
+            outcome
         };
         self.chosen(outcome, cx);
     }
@@ -573,6 +620,16 @@ impl Action for Timer {
             && digits.repeat(panel.grid, cx.now.boot)
         {
             self.draw_panel(cx);
+        }
+        if let Some(panel) = &mut self.panel
+            && let Some((_, since)) = panel.glide
+        {
+            if cx.now.boot >= since + GLIDE {
+                panel.glide = None;
+            }
+            if panel.digits.is_none() && panel.ends.is_none() {
+                self.draw_panel(cx);
+            }
         }
         if self.press.long(cx.now) {
             self.reset();
@@ -613,7 +670,9 @@ impl Action for Timer {
         let ends = self.panel.and_then(|panel| panel.ends);
         let digits = self.panel.and_then(|panel| panel.digits);
         let repeat = digits.and_then(|digits| digits.next());
-        earliest(now, [change, self.press.next(), ends, repeat])
+        let glides = self.panel.and_then(|panel| panel.glide);
+        let glides = glides.map(|_| now.boot + FRAME);
+        earliest(now, [change, self.press.next(), ends, repeat, glides])
     }
 
     fn stays(&self) -> bool {
@@ -1215,6 +1274,33 @@ mod tests {
         assert!(matches!(stage.timer.state, State::Paused { .. }));
         assert!(stage.press(7.0).is_empty());
         assert!(matches!(stage.timer.state, State::Runs { .. }));
+    }
+
+    #[test]
+    fn the_bar_glides_to_the_new_time() {
+        let mut stage = Stage::new("set");
+        stage.open();
+        let filled = |stage: &Stage, seconds| {
+            let panel = stage.timer.panel.unwrap();
+            panel.part(panel.strip(&[], 60), at(seconds).boot)
+        };
+        let start = filled(&stage, 0.9);
+        let swipe = PanelEvent::Swipe {
+            from: (120, 50),
+            to: (500, 50),
+        };
+        assert_eq!(stage.panel(1.0, swipe), ["draw"]);
+        assert!((filled(&stage, 1.0) - start).abs() < 0.001);
+        let parts: Vec<f32> = (0..=6)
+            .map(|step| filled(&stage, 1.0 + f64::from(step) * 0.04))
+            .collect();
+        assert!(parts.is_sorted() && parts[6] > start + 0.05, "{parts:?}");
+        assert!(stage.timer.next(at(1.04), false).unwrap() <= at(1.09).wall);
+        assert_eq!(stage.tick(1.04), ["draw"]);
+        // The last picture is exactly on the mark, and then it rests.
+        assert_eq!(stage.tick(1.25), ["draw"]);
+        assert_eq!(stage.timer.panel.unwrap().glide, None);
+        assert!(stage.tick(1.3).is_empty());
     }
 
     #[test]

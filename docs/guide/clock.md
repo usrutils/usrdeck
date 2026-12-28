@@ -134,12 +134,14 @@ With **A press** set to "Set the time on the touch strip", you choose the time e
 
 | On the strip | |
 |---|---|
-| Tap the bar, or swipe on it | Choose the nearest mark, from 1 minute to 4 hours. A wider strip has more marks, up to 24 hours |
-| Turn the second dial | Change the time by a minute |
+| Tap the bar, or swipe to a place on it | Choose the nearest mark, from 1 minute to 4 hours. A wider strip has more marks, up to 24 hours |
+| Turn the second dial | Change the time by a minute, or by your **Small step** |
 | Turn another dial | Go to the next mark |
 | Tap "Edit" | Set each digit, see below |
 | Tap "Done", or press a dial | Start the timer with this time |
 | Tap the cross, or press the timer again | Close without a change |
+
+With **Times on the touch strip** you choose the marks yourself, such as `2, 7, 25, 1h`. A number alone means minutes, and `30s`, `1:30` and `1h30` work too. If there are more than fit, the shortest ones are there. The other dials go through your times as well.
 
 "Edit" shows the time in the middle of the strip, and the keys above each digit become arrows. The upper key counts up and the lower one down, and a held key repeats. The dial below a digit changes it too. All other keys are black until you are done.
 
