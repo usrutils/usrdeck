@@ -21,6 +21,9 @@ use pulseaudio::protocol::{
 use super::{AGAIN, Device, Kind, Sound, Volumed, lock};
 use crate::worker::{Number, spawn};
 
+pub const AWAY: &str = "The sound server is not running";
+/// The same as a reason in a sentence.
+pub const NONE: &str = "there is no sound server";
 /// The server can make it louder than it was meant.
 pub const MOST: u32 = 150;
 pub const VERSION: u16 = protocol::MAX_VERSION;
@@ -95,7 +98,7 @@ impl Link {
 
     fn send(&self, commands: impl Iterator<Item = Command>) -> Result<(), String> {
         let mut shared = lock(&self.shared);
-        let missing = || "The sound server is not running".to_string();
+        let missing = || AWAY.to_string();
         let socket = shared.socket.as_mut().ok_or_else(missing)?;
         for command in commands {
             protocol::write_command_message(socket, CHANGE, &command, VERSION)

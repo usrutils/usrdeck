@@ -11,7 +11,7 @@ mod system;
 #[path = "windows.rs"]
 mod system;
 
-pub use system::{Eye, clean};
+pub use system::{Eye, NOTE, clean};
 
 /// The names of the program, or none without a window in front. Err: why nobody knows.
 pub type Front = Result<Vec<String>, String>;

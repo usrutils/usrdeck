@@ -28,6 +28,10 @@ pub struct Samples {
 
 pub fn file(path: &Path) -> Result<Samples, String> {
     let name = path.display();
+    // Windows does not even open a folder.
+    if path.is_dir() {
+        return Err(format!("{name} is not a file"));
+    }
     let file = File::open(path).map_err(|error| format!("Cannot open {name}: {error}"))?;
     // A pipe or a device could hang or never end.
     if !file.metadata().is_ok_and(|about| about.is_file()) {

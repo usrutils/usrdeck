@@ -37,7 +37,6 @@ const EVERY: Duration = Duration::from_secs(2);
 /// The load is the difference between two moments, and the first answer should come soon.
 const MOMENT: Duration = Duration::from_millis(300);
 const MINUTE: Duration = Duration::from_secs(60);
-const NO_SOUND: &str = "there is no sound server";
 const NO_PLAYERS: &str = "there is no connection to the players";
 
 /// Those that this system can tell.
@@ -151,7 +150,7 @@ fn infos(players: &Known) -> Vec<ConditionInfo> {
             "Computer",
             "app-window",
             "{program} is in front",
-            "Looks only at the program of the active window, never at titles. KDE Plasma gets a small script for it while this is on an open page.",
+            window::NOTE,
             vec![fields::program("program", "Program", "firefox", false)],
         ),
         condition(
@@ -543,7 +542,7 @@ impl Watcher {
             }
             Kind::OutputMuted | Kind::InputMuted => {
                 let Some(sound) = self.sound.as_ref()? else {
-                    return unknown(NO_SOUND);
+                    return unknown(audio::NONE);
                 };
                 let device: Option<&Volumed> = match kind {
                     Kind::OutputMuted => sound.output.as_ref(),

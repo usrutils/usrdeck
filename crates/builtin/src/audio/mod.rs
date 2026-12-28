@@ -17,9 +17,9 @@ mod system;
 pub use system::full;
 #[cfg(target_os = "windows")]
 pub use system::toggle_microphone;
+pub use system::{AWAY, Link, MOST, NONE, Part, connect};
 #[cfg(target_os = "linux")]
 pub use system::{LONGEST, VERSION, app_name, greet, property};
-pub use system::{Link, MOST, Part, connect};
 
 pub const AGAIN: Duration = Duration::from_secs(5);
 

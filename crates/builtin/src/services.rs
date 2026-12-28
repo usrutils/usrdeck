@@ -414,16 +414,16 @@ impl Desk {
                     "outputs": sound.outputs.iter().map(device).collect::<Vec<_>>(),
                     "inputs": sound.inputs.iter().map(device).collect::<Vec<_>>(),
                 }))),
-                Some(None) => Some(Err(NO_SOUND.into())),
-                None => is_late.then(|| Err(NO_SOUND.into())),
+                Some(None) => Some(Err(audio::AWAY.into())),
+                None => is_late.then(|| Err(audio::AWAY.into())),
             },
             Ask::SetSound { id, level, muted } => match &self.sound {
                 Some(Some(sound)) => {
                     let link = self.link.as_ref()?;
                     Some(set_sound(link, sound, id.as_deref(), *level, *muted))
                 }
-                Some(None) => Some(Err(NO_SOUND.into())),
-                None => is_late.then(|| Err(NO_SOUND.into())),
+                Some(None) => Some(Err(audio::AWAY.into())),
+                None => is_late.then(|| Err(audio::AWAY.into())),
             },
         }
     }
@@ -476,8 +476,6 @@ impl Desk {
         });
     }
 }
-
-const NO_SOUND: &str = "The sound server is not running";
 
 /// The position runs by itself, so only a jump is a change.
 fn is_other(old: &Value, new: &Value, passed: Duration) -> bool {
@@ -734,7 +732,7 @@ mod tests {
         );
         assert_eq!(results[1], Err("There is no such device".into()));
         // The device was found, but the fake has no server.
-        assert_eq!(results[2], Err(NO_SOUND.into()));
+        assert_eq!(results[2], Err(audio::AWAY.into()));
     }
 
     #[test]

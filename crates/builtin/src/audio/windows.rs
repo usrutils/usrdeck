@@ -39,7 +39,9 @@ use crate::worker::{Number, spawn};
 pub const MOST: u32 = 100;
 /// One change often comes as several.
 const SETTLE: Duration = Duration::from_millis(15);
-const AWAY: &str = "The sound of Windows is not there";
+pub const AWAY: &str = "The sound service of Windows is not running";
+/// The same as a reason in a sentence.
+pub const NONE: &str = "the sound service of Windows is not running";
 const NOBODY: *const GUID = std::ptr::null();
 
 /// A device, or one sound of an app.

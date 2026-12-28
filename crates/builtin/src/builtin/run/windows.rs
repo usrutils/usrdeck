@@ -286,6 +286,14 @@ mod tests {
         assert!(is_command("cmd /?") && is_command("cmd.exe") && is_command("CMD.EXE /C exit"));
         let folder = std::env::var("SystemRoot").unwrap();
         assert!(is_command(&format!(r#""{folder}\system32\cmd.exe" /?"#)));
+        // As the list of programs in the editor writes them.
+        assert!(is_command(&format!(r#""{folder}\system32\cmd.exe""#)));
+        for app in [
+            r"explorer.exe shell:AppsFolder\Some.App_8wekyb3d8bbwe!App",
+            r#"explorer.exe "shell:AppsFolder\Some name""#,
+        ] {
+            assert!(is_command(app) && !is_address(app), "{app}");
+        }
         for other in [
             r"C:\no\such.exe",
             "no-such-program-here --now",

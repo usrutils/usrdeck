@@ -22,6 +22,8 @@ use super::Front;
 use crate::when::programs::{Wanted, base};
 use crate::worker::spawn;
 pub use kwin::clean;
+
+pub const NOTE: &str = "Looks only at the program of the active window, never at titles. KDE Plasma gets a small script for it while this is on an open page.";
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 /// Until it looks again whether there is a desktop that tells.

@@ -20,6 +20,7 @@ use super::Front;
 use crate::when::programs::{name_of, names_of};
 use crate::worker::spawn;
 
+pub const NOTE: &str = "Looks only at the program of the active window, never at titles.";
 /// Apps from the store have their window inside of one of this program.
 const FRAME: &str = "applicationframehost";
 /// Until such an app has put its window there, in milliseconds.
