@@ -3,7 +3,7 @@
 
 //! The title, icon and colors of the user, on top of what the action drew.
 
-use usrdeck_core::draw::{Align, Area, Drawing, GREEN, Shape};
+use usrdeck_core::draw::{ACCENT, Align, Area, Drawing, GREEN, Shape};
 use usrdeck_core::model::Look;
 
 use crate::text_width;
@@ -31,7 +31,10 @@ fn apply_most(mut drawing: Drawing, look: &Look, width: u32, height: u32) -> Dra
     if width == 0 || height == 0 {
         return drawing;
     }
-    drawing.set_accent(look.accent.as_deref().unwrap_or(GREEN));
+    let accent = look.accent.as_deref().unwrap_or(GREEN);
+    drawing.set_accent(accent);
+    let own = look.color.as_deref();
+    let own = own.map(|color| if color == ACCENT { accent } else { color });
     if let Some(background) = &look.background {
         drawing.background = Some(background.clone());
     }
@@ -46,7 +49,7 @@ fn apply_most(mut drawing: Drawing, look: &Look, width: u32, height: u32) -> Dra
             }
         }
     }
-    if let Some(color) = &look.color {
+    if let Some(color) = own {
         drawing
             .shapes
             .iter_mut()
@@ -58,7 +61,7 @@ fn apply_most(mut drawing: Drawing, look: &Look, width: u32, height: u32) -> Dra
     let title = look.title.as_deref().map(str::trim);
     let title = title.filter(|title| !title.is_empty() && !look.hide_title);
     let icon = look.icon.as_deref().filter(|icon| !icon.is_empty());
-    let color = look.color.as_deref().unwrap_or(WHITE);
+    let color = own.unwrap_or(WHITE);
     // The color of an icon can be the only sign of what is on, so another icon gets it too.
     let replaced = drawing.shapes.iter().find_map(|shape| match shape {
         Shape::Icon { color, .. } => Some(color.clone()),

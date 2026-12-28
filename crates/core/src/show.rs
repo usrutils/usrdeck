@@ -8,6 +8,7 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
+use crate::draw::ACCENT;
 use crate::model::{Gesture, Item, Page, Widget, by_number};
 
 /// These spaces belong to the slideshow. No other item of the page can be there.
@@ -26,8 +27,31 @@ pub struct Show {
     /// widget. `Tap`: a short tap on the strip. Others are ignored.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub changes_on: Vec<Gesture>,
+    /// With `changes_on`: whether that press also reaches the item that is shown.
+    #[serde(skip_serializing_if = "Runs::is_no")]
+    pub runs: Runs,
     pub change: Change,
     pub slides: Vec<Slide>,
+}
+
+/// What makes a toggle of a slideshow: a press runs the action of the open slide and goes on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Runs {
+    /// The press only changes the slide.
+    #[default]
+    No,
+    /// A short press runs the action when it ends. A long one only changes the slide, for when
+    /// the picture is wrong.
+    Short,
+    /// The action is held as long as the key, and the slide changes after that.
+    Held,
+}
+
+impl Runs {
+    pub fn is_no(&self) -> bool {
+        *self == Self::No
+    }
 }
 
 /// A part of the touch strip.
@@ -110,6 +134,38 @@ impl Show {
         self.every.map(|every| own.unwrap_or(every).max(1))
     }
 
+    /// A toggle in the places of this slide, which is what "off" looks like. "On" starts with
+    /// the same action. `new_id` is for the show and for everything on the second slide.
+    pub fn toggle(slide: Slide, new_id: impl Fn() -> String) -> Self {
+        let mut on = slide.clone();
+        for item in on.items_mut() {
+            item.id = new_id();
+            for part in item.parts_mut() {
+                part.id = new_id();
+            }
+        }
+        let starts = slide.strip.iter().map(|widget| widget.x).min();
+        let ends = slide.strip.iter().map(|widget| widget.x + widget.width);
+        let strip = starts
+            .zip(ends.max())
+            .map(|(x, end)| Stretch { x, width: end - x });
+        let mut changes_on = vec![Gesture::Press];
+        changes_on.extend(strip.map(|_| Gesture::Tap));
+        Self {
+            id: new_id(),
+            keys: slide.keys.keys().copied().collect(),
+            strip,
+            changes_on,
+            runs: Runs::Short,
+            change: Change {
+                kind: ChangeKind::None,
+                ms: 0,
+            },
+            slides: vec![slide, on],
+            ..Self::default()
+        }
+    }
+
     /// Whether this changes the slide.
     pub fn listens_to(&self, gesture: Gesture) -> bool {
         self.slides.len() > 1 && self.changes_on.contains(&gesture)
@@ -126,6 +182,9 @@ impl Show {
             let same = self.slides.iter().filter_map(|slide| slide.keys.get(key));
             share_links(item, same);
         }
+        if !self.runs.is_no() && index > 0 {
+            self.show_that_it_is_on(&mut slide);
+        }
         // With several widgets nobody knows which ones belong together.
         if let [widget] = slide.strip.as_mut_slice()
             && self.slides.iter().all(|slide| slide.strip.len() < 2)
@@ -139,6 +198,23 @@ impl Show {
             }
         }
         Some(slide)
+    }
+
+    /// Whoever has not chosen another look for "on" still has to see it.
+    fn show_that_it_is_on(&self, slide: &mut Slide) {
+        let Some(off) = self.slides.first() else {
+            return;
+        };
+        for (key, item) in &mut slide.keys {
+            if off.keys.get(key).is_some_and(|off| off.look == item.look) {
+                item.look.color = Some(ACCENT.into());
+            }
+        }
+        for (widget, off) in slide.strip.iter_mut().zip(&off.strip) {
+            if off.item.look == widget.item.look {
+                widget.item.look.color = Some(ACCENT.into());
+            }
+        }
     }
 
     fn overlaps(&self, x: u32, width: u32) -> bool {
@@ -315,6 +391,43 @@ mod tests {
         page.shows[0].slides.truncate(1);
         page.shows[0].changes_on = vec![Gesture::Press];
         assert!(!page.shows[0].listens_to(Gesture::Press));
+    }
+
+    #[test]
+    fn a_toggle_has_the_same_action_twice() {
+        let mut page = page();
+        let slide = page.shows[0].slides[0].clone();
+        let ids = std::cell::Cell::new(0);
+        let new_id = || {
+            ids.set(ids.get() + 1);
+            format!("new-{}", ids.get())
+        };
+        let mut show = Show::toggle(slide.clone(), new_id);
+        assert_eq!(show.slides[0], slide);
+        assert_eq!(show.changes_on, [Gesture::Press, Gesture::Tap]);
+        let ids: std::collections::BTreeSet<_> = show
+            .slides
+            .iter()
+            .flat_map(Slide::items)
+            .flat_map(Item::with_extras)
+            .map(|item| item.id.clone())
+            .collect();
+        assert_eq!(ids.len(), 2 * slide.items().count());
+        assert_eq!(serde_json::to_value(show.runs).unwrap(), "short");
+
+        // Without a look of its own, "on" has the accent color. Any other look stays.
+        page.shows = vec![show.clone()];
+        let color = |page: &Page, index| {
+            let page = page.with_slides(|_| index);
+            page.keys[&1].look.color.clone()
+        };
+        assert_eq!(color(&page, 0), None);
+        assert_eq!(color(&page, 1).as_deref(), Some(ACCENT));
+        for item in show.slides[1].items_mut() {
+            item.look.title = Some("On".into());
+        }
+        page.shows = vec![show];
+        assert_eq!(color(&page, 1), None);
     }
 
     #[test]

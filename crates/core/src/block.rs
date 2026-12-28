@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::action::Field;
 use crate::model::{Item, Page, Widget, by_number};
-use crate::show::{Change, Show, Slide, Stretch};
+use crate::show::{Change, Runs, Show, Slide, Stretch};
 
 /// More is not saved.
 pub const MOST_BRANCHES: usize = 8;
@@ -268,6 +268,7 @@ impl Block {
             strip: self.strip,
             every: None,
             changes_on: Vec::new(),
+            runs: Runs::No,
             change: self.change,
             slides: slides.collect(),
         }

@@ -194,7 +194,7 @@ pub struct Look {
     pub title: Option<String>,
     /// `pack:name`, such as `ph-bold:play`, or the path of a picture.
     pub icon: Option<String>,
-    /// `#rrggbb`
+    /// `#rrggbb`, or `accent`
     pub color: Option<String>,
     /// Only of icons, which have `color` without it. Those with colors of their own keep them.
     #[serde(skip_serializing_if = "Option::is_none")]
