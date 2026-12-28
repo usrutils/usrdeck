@@ -878,11 +878,14 @@ mod tests {
 
     #[test]
     fn several_take_turns() {
-        let settings = json!({
-            "what": "turns", "turn-temperature": true, "seconds": 10, "change": "slide-left",
-        });
+        let (last, icon) = match HAS_HEAT {
+            true => (What::Heat, "thermometer"),
+            false => (What::Gpu, "graphics-card"),
+        };
+        let mut settings = json!({"what": "turns", "seconds": 10, "change": "slide-left"});
+        settings[format!("turn-{}", last.id())] = json!(true);
         let mut monitor = filled(&settings);
-        assert_eq!(monitor.what, [What::Cpu, What::Memory, What::Heat]);
+        assert_eq!(monitor.what, [What::Cpu, What::Memory, last]);
         monitor.since = at(0.0).boot;
         assert_eq!(monitor.next_turn(), Some(at(10.0).boot));
         monitor.step(1, at(3.0));
@@ -898,9 +901,9 @@ mod tests {
             (pen.next, format!("{:?}", pen.finish()))
         };
         let (next, both) = picture(at(4.1));
-        assert!(next.is_some() && both.contains("memory") && both.contains("thermometer"));
+        assert!(next.is_some() && both.contains("memory") && both.contains(icon));
         let (next, one) = picture(at(4.4));
-        assert!(next.is_none() && !one.contains("memory") && one.contains("thermometer"));
+        assert!(next.is_none() && !one.contains("memory") && one.contains(icon));
 
         monitor.settings(&json!({"what": "turns", "seconds": 0}));
         assert_eq!(monitor.next_turn(), None);

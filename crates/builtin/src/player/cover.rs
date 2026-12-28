@@ -245,9 +245,11 @@ mod tests {
     fn only_https_and_files() {
         let web = "https://i.scdn.co/image/1";
         assert_eq!(source(web), Some(Source::Web(web.into())));
-        let file = Some(Source::File("/tmp/a b.png".into()));
-        assert_eq!(source("file:///tmp/a%20b.png"), file);
-        assert_eq!(source("file://localhost/tmp/a b.png"), file);
+        let root = if cfg!(windows) { "C:/" } else { "/" };
+        let file = Some(Source::File(format!("{root}tmp/a b.png").into()));
+        let address = format!("/{root}tmp/a%20b.png").replace("//", "/");
+        assert_eq!(source(&format!("file://{address}")), file);
+        assert_eq!(source(&format!("file://localhost{address}")), file);
         for bad in [
             "",
             "http://a.b/c.png",

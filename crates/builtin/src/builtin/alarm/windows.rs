@@ -186,7 +186,7 @@ mod tests {
     #[test]
     fn the_clock_of_windows_starts_earlier() {
         assert_eq!(ticks(SystemTime::UNIX_EPOCH), 116_444_736_000_000_000);
-        let later = SystemTime::UNIX_EPOCH + Duration::from_nanos(150);
+        let later = SystemTime::UNIX_EPOCH + Duration::from_nanos(200);
         assert_eq!(ticks(later), 116_444_736_000_000_002);
     }
 }
