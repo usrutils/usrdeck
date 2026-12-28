@@ -13,7 +13,7 @@ use crate::own::Own;
 
 const MAX_ID: usize = 100;
 /// Names of the providers that belong to usrdeck, besides the plugins that come with it.
-const TAKEN: [&str; 3] = ["builtin", "usrdeck", "web"];
+pub const TAKEN: [&str; 3] = ["builtin", "usrdeck", "web"];
 
 pub struct Found {
     pub id: String,
@@ -33,7 +33,7 @@ pub fn check_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn kind_of(name: &str) -> Option<(&str, PluginKind)> {
+pub fn kind_of(name: &str) -> Option<(&str, PluginKind)> {
     let kinds = [
         (".usrdeckweb", PluginKind::Web),
         (".usrdeck", PluginKind::Native),

@@ -79,6 +79,14 @@ impl daemon::Plugins for Plugins {
         self.0.reload();
     }
 
+    fn check_draft(&self, draft: &str) -> Result<(), String> {
+        self.0.check_draft(draft).map(|_| ())
+    }
+
+    fn install(&mut self, draft: &str) -> Result<(), String> {
+        self.0.install(draft)
+    }
+
     fn remove(&mut self, id: &str) -> Result<(), String> {
         self.0.remove(id)
     }

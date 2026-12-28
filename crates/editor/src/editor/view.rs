@@ -4,8 +4,8 @@
 //! The title bar with profile and pages, and how the parts of the window are arranged.
 
 use gpui::{
-    AnimationExt, AnyElement, ClickEvent, Div, FontWeight, MouseButton, MouseDownEvent, Stateful,
-    div, img,
+    AnimationExt, AnyElement, ClickEvent, Div, ExternalPaths, FontWeight, MouseButton,
+    MouseDownEvent, Stateful, div, img,
 };
 
 use super::deck::Scale;
@@ -120,6 +120,10 @@ impl Render for Editor {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.mouse_up(cx)),
             )
+            // Keys and the strip take what is for them before.
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.install_dropped(paths, cx);
+            }))
             .size_full()
             .flex()
             .flex_col()

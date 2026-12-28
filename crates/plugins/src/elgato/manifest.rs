@@ -4,6 +4,8 @@
 //! Reads `manifest.json` and finds out how to start the plugin.
 
 use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -14,6 +16,14 @@ use crate::manifest::read_file;
 use crate::plugin::{inside, installed, is_program, web_helper};
 
 const WIDTH: u32 = 200;
+
+/// Makers can have the files of a plugin encrypted, so that only one app can read them. We know
+/// it only by what the files look like, and leave it at that.
+pub const PROTECTED: &str = "The maker has protected this version, so that only Elgato's own app \
+    can run it. usrdeck cannot run it";
+
+/// How much of a file says what it is.
+const START: u64 = 64 * 1024;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
@@ -140,7 +150,30 @@ pub enum Runner {
     Page(PathBuf, PathBuf),
 }
 
+/// Whether a file that should be text is noise. A few odd characters may be in any text.
+fn is_noise(path: &Path) -> bool {
+    let start = start_of(path);
+    // UTF-16
+    if start.starts_with(&[0xff, 0xfe]) || start.starts_with(&[0xfe, 0xff]) {
+        return false;
+    }
+    let is_odd = |byte: &&u8| byte.is_ascii_control() && !byte.is_ascii_whitespace();
+    // One of nine in noise.
+    start.iter().filter(is_odd).count() * 25 > start.len()
+}
+
+fn start_of(path: &Path) -> Vec<u8> {
+    let mut start = Vec::new();
+    if let Ok(file) = File::open(path) {
+        let _ = file.take(START).read_to_end(&mut start);
+    }
+    start
+}
+
 pub fn read(folder: &Path) -> Result<Manifest, String> {
+    if is_noise(&folder.join("manifest.json")) {
+        return Err(PROTECTED.into());
+    }
     let text = read_file(&folder.join("manifest.json"))?;
     let mut manifest: Manifest = serde_json::from_str(text.trim_start_matches('\u{feff}'))
         .map_err(|error| format!("manifest.json: {error}"))?;
@@ -172,7 +205,16 @@ pub fn runner(manifest: &Manifest, folder: &Path) -> Result<Runner, String> {
     let path = inside(folder, name).filter(|path| path.is_file());
     let path = path.ok_or_else(|| format!("{name} is missing in the plugin"))?;
     let ending = path.extension().unwrap_or_default().to_ascii_lowercase();
-    match ending.to_str().unwrap_or_default() {
+    let ending = ending.to_str().unwrap_or_default();
+    let is_protected = match ending {
+        "js" | "mjs" | "cjs" | "htm" | "html" => is_noise(&path),
+        "exe" => !start_of(&path).starts_with(b"MZ"),
+        _ => false,
+    };
+    if is_protected {
+        return Err(PROTECTED.into());
+    }
+    match ending {
         "js" | "mjs" | "cjs" => {
             let node = installed("node").ok_or("The plugin needs Node.js, which is missing")?;
             Ok(Runner::Program(node, vec![path]))

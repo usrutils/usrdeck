@@ -15,6 +15,7 @@ use usrdeck_core::block::{Block, ConditionInfo, Test};
 use usrdeck_core::grant::{CodeState, Permission, SubjectKind};
 use usrdeck_core::ipc::{Call, PluginInfo, PluginKind};
 use usrdeck_core::model::Profile;
+use usrdeck_plugins::package;
 
 use crate::cli::{Cli, CodeCommand, CodePart, Pair, PluginCommand, Where};
 use crate::client::Client;
@@ -56,6 +57,13 @@ pub fn plugin(cli: &Cli, client: &mut Client, command: &PluginCommand) -> Result
             print(cli, &json(&plugins)?, &words::plugins(&plugins))
         }
         PluginCommand::Reload => done(cli, client, Call::ReloadPlugins),
+        PluginCommand::Install { path, yes } => {
+            let package = package::unpack(path)?;
+            let (text, question) = (package.warning(), package.question());
+            sure(&text, &question, *yes)?;
+            let draft = package.hand_over();
+            done(cli, client, Call::InstallPlugin { draft })
+        }
         PluginCommand::Settings { place, at } => {
             crate::items::settings_page(cli, client, place, at)
         }

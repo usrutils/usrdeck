@@ -607,7 +607,8 @@ fn standby_shots() {
     }
 }
 
-/// The list of plugins with options, a question and permissions.
+/// The list of plugins with options, a question and permissions. `USRDECK_SHOTS_PLUGIN` can name a
+/// plugin file to install.
 #[test]
 #[ignore = "needs a simulated deck, see above"]
 fn plugin_shots() {
@@ -712,6 +713,11 @@ fn plugin_shots() {
             this.select(vec![Spot::Key(0)], cx);
         });
         shots.take("question");
+        if let Some(file) = std::env::var_os("USRDECK_SHOTS_PLUGIN") {
+            let package = usrdeck_plugins::package::unpack(file.as_ref()).unwrap();
+            shots.act(|this, _, cx| this.ask_to_install(package, cx));
+            shots.take("install");
+        }
     }
 }
 

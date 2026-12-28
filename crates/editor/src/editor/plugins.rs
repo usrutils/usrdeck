@@ -3,11 +3,12 @@
 
 //! The list of plugins with their settings. Those that come with usrdeck can be removed too.
 
-use gpui::{AnyElement, Div, div, relative};
+use gpui::{AnyElement, Div, ExternalPaths, PathPromptOptions, div, relative};
 use serde_json::Value;
 use usrdeck_core::action::FieldKind;
 use usrdeck_core::grant::SubjectKind;
 use usrdeck_core::ipc::PluginKind;
+use usrdeck_plugins::package::{self, Package};
 
 use super::*;
 use crate::theme::Theme;
@@ -19,6 +20,11 @@ use crate::widgets::{
 pub(super) const PLUGIN: &str = "plugin ";
 /// Text goes to the daemon when nobody has typed for this long.
 const OPTIONS_AFTER: Duration = Duration::from_millis(800);
+
+pub(super) enum NewPlugin {
+    Unpacking,
+    Asked(Package),
+}
 
 fn plugin_item(plugin: &PluginInfo) -> Option<(Item, ActionInfo)> {
     let options = plugin.options.as_ref()?;
@@ -71,10 +77,14 @@ impl Editor {
     /// Those that come with usrdeck run only when something needs them, and can say how they are
     /// only then. They also hear that the settings of one of their items are open.
     pub(super) fn look_at_plugins(&mut self) {
+        let is_open = self.settings_open == Some(settings_page::Category::Plugins);
+        if !is_open {
+            // Nobody sees the question any more.
+            self.new_plugin = None;
+        }
         if self.connection != Connection::Online {
             return;
         }
-        let is_open = self.settings_open == Some(settings_page::Category::Plugins);
         let action = self.only_item().map(|item| item.action.as_str());
         let shown = action.and_then(|action| Some(action.split_once('/')?.0));
         let plugins = self.plugins.iter().filter(|plugin| {
@@ -134,6 +144,125 @@ impl Editor {
         }
     }
 
+    fn pick_plugin(&mut self, cx: &mut Context<Self>) {
+        let asked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Install".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = asked.await;
+            this.update(cx, |this, cx| match answer {
+                Ok(Ok(Some(paths))) => {
+                    if let Some(path) = paths.into_iter().next() {
+                        this.install_plugin(path, cx);
+                    }
+                }
+                Ok(Err(error)) => {
+                    this.tell_problem(format!("Cannot open the file dialog: {error}"), cx);
+                }
+                _ => {}
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Whether there was a plugin among the files.
+    pub(super) fn install_dropped(
+        &mut self,
+        paths: &ExternalPaths,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let mut plugins = paths
+            .paths()
+            .iter()
+            .filter(|path| package::is_package(path));
+        let Some(path) = plugins.next().cloned() else {
+            return false;
+        };
+        if plugins.next().is_some() {
+            self.tell_problem("Drop one plugin after the other.", cx);
+        } else {
+            self.install_plugin(path, cx);
+        }
+        true
+    }
+
+    /// Unpacks the file and asks. Nothing is installed before the yes.
+    pub(super) fn install_plugin(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.connection != Connection::Online {
+            return self.tell_problem("usrdeckd has to run to install a plugin.", cx);
+        }
+        if matches!(self.new_plugin, Some(NewPlugin::Unpacking)) {
+            return;
+        }
+        if self.settings_open != Some(settings_page::Category::Plugins) {
+            self.open_settings(settings_page::Category::Plugins, cx);
+        }
+        self.new_plugin = Some(NewPlugin::Unpacking);
+        cx.notify();
+        let work = cx.background_spawn(async move { package::unpack(&path) });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                // Somebody left the page. The files go with the package.
+                if this.new_plugin.is_none() {
+                    return;
+                }
+                this.new_plugin = None;
+                match result {
+                    Ok(package) => this.new_plugin = Some(NewPlugin::Asked(package)),
+                    Err(problem) => this.tell_problem(format!("{problem}."), cx),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    #[cfg(test)]
+    pub(super) fn ask_to_install(&mut self, package: Package, cx: &mut Context<Self>) {
+        self.open_settings(settings_page::Category::Plugins, cx);
+        self.new_plugin = Some(NewPlugin::Asked(package));
+        cx.notify();
+    }
+
+    fn install_question(&self, theme: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let package = match self.new_plugin.as_ref()? {
+            NewPlugin::Unpacking => {
+                let row = setting_row().text_color(theme.muted).child("Unpacking…");
+                return Some(row.into_any_element());
+            }
+            NewPlugin::Asked(package) => package,
+        };
+        let yes = button("Install", theme)
+            .debug_selector(|| "install".into())
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(NewPlugin::Asked(package)) = this.new_plugin.take() {
+                    let draft = package.hand_over();
+                    this.link.send(Call::InstallPlugin { draft });
+                }
+                cx.notify();
+            }));
+        let no = button("Cancel", theme)
+            .debug_selector(|| "do not install".into())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.new_plugin = None;
+                cx.notify();
+            }));
+        let buttons = div()
+            .flex()
+            .flex_none()
+            .gap(px(8.))
+            .child(keyboard(no, theme))
+            .child(keyboard(yes, theme));
+        let row = setting(package.question(), package.warning(), theme).child(buttons);
+        Some(row.into_any_element())
+    }
+
     pub(super) fn plugin_list(
         &self,
         theme: Theme,
@@ -159,11 +288,19 @@ impl Editor {
                 this.link.send(Call::Actions);
             }))
         });
+        let install = action_button("Install…", false, is_online, theme)
+            .tooltip(tip(
+                "A .streamDeckPlugin file. You can also drop it on this window",
+            ))
+            .when(is_online, |button| {
+                button.on_click(cx.listener(|this, _, _, cx| this.pick_plugin(cx)))
+            });
         let head = setting("Plugin folder", shown, theme).child(
             div()
                 .flex()
                 .flex_none()
                 .gap(px(8.))
+                .child(install)
                 .child(reload)
                 .child(open),
         );
@@ -186,8 +323,10 @@ impl Editor {
                     .into_any_element(),
             );
         }
+        let mut head = vec![head.into_any_element()];
+        head.extend(self.install_question(theme, cx));
         let mut page = vec![
-            settings_panel(vec![head.into_any_element()], theme).into_any_element(),
+            settings_panel(head, theme).into_any_element(),
             settings_panel(plugins, theme).into_any_element(),
         ];
         if !removed.is_empty() {
@@ -278,16 +417,17 @@ impl Editor {
                 small(problem, color)
             }));
         let is_asked = self.removes_plugin.as_ref() == Some(&plugin.id);
-        let remove = (plugin.kind == PluginKind::BuiltIn && !is_asked).then(|| {
-            let id = plugin.id.clone();
-            let remove = button("Remove…", theme)
-                .debug_selector(|| format!("remove {}", plugin.id))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.removes_plugin = Some(id.clone());
-                    cx.notify();
-                }));
-            keyboard(remove, theme)
-        });
+        let remove = (matches!(plugin.kind, PluginKind::BuiltIn | PluginKind::Elgato) && !is_asked)
+            .then(|| {
+                let id = plugin.id.clone();
+                let remove = button("Remove…", theme)
+                    .debug_selector(|| format!("remove {}", plugin.id))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.removes_plugin = Some(id.clone());
+                        cx.notify();
+                    }));
+                keyboard(remove, theme)
+            });
         let restore = plugin.changed.then(|| {
             let id = plugin.id.clone();
             let restore = button("Restore", theme)
@@ -360,8 +500,13 @@ impl Editor {
             .as_ref()
             .map(|options| options.warning.clone());
         let mut text = format!(
-            "Remove {}? Its items stay on the deck, but do nothing until you add it back.",
-            plugin.name
+            "Remove {}? Its items stay on the deck, but do nothing until you {}.",
+            plugin.name,
+            if plugin.kind == PluginKind::BuiltIn {
+                "add it back"
+            } else {
+                "install it again"
+            }
         );
         if let Some(warning) = warning.filter(|warning| !warning.is_empty()) {
             text = format!("{text} {warning}");

@@ -11,22 +11,17 @@ usrdeck is not made, approved or supported by Elgato. If a plugin does not work 
 
 ## Install one
 
-Get the plugin from its author, for example from the releases of its project. A `.streamDeckPlugin` file is a zip archive with the folder inside. Unpack it into the plugin folder:
+Get the plugin from its author, for example from the releases of its project. It is a file that ends in `.streamDeckPlugin`. Open **Settings > Plugins** and press **Install…**, or drop the file on the window of usrdeck. usrdeck shows the name, the version and the author, and asks before it installs anything. If you have an older version, the new one replaces it, and your keys keep their settings.
+
+In a terminal it is:
 
 ```sh
-unzip NAME.streamDeckPlugin -d ~/.local/share/usrutils/usrdeck/plugins
-usrdeckctl plugin reload
-usrdeckctl plugin list
+usrdeckctl plugin install NAME.streamDeckPlugin
 ```
 
-If another program on your computer has the plugin already, copy its folder instead. The name of the folder has to end in `.sdPlugin`:
+If the plugin needs something that your computer does not have, such as Node.js, the question already says it.
 
-```sh
-cp -r /path/to/NAME.sdPlugin ~/.local/share/usrutils/usrdeck/plugins
-usrdeckctl plugin reload
-```
-
-**Settings > Plugins** has a button that opens this folder, and it shows what is wrong with a plugin.
+usrdeck puts the plugin into the [plugin folder](../reference/settings.md#folders). If another program on your computer has the plugin already, you can also copy its folder there. The name of the folder has to end in `.sdPlugin`. Then press **Reload**. **Open folder** beside it opens the plugin folder. **Remove…** next to a plugin deletes it with its folder. Its keys stay, but do nothing until you install it again.
 
 The license of a plugin decides whether you may use it outside of the Stream Deck app. Some licenses do not allow it. usrdeck cannot check that for you.
 
@@ -37,12 +32,12 @@ A plugin runs with the rights of your user, like any program you start. Install 
 | Plugin | Needs |
 |---|---|
 | JavaScript for Node.js | Node.js. usrdeck uses the one of your system |
-| HTML | WebKitGTK |
-| A program for Linux | Nothing else. The manifest names it in `CodePaths` or `CodePathLin`, as for OpenDeck |
-| A program for Windows | Wine. Many of them work only partly |
+| HTML | WebKitGTK. Does not work on Windows yet |
+| A program for Linux | Linux. The manifest names it in `CodePaths` or `CodePathLin`, as for OpenDeck |
+| A program for Windows | Windows. On Linux it needs Wine, and many of them work only partly |
 | A program for macOS | Does not work |
 
-Titles, pictures, states, settings, dials and the layouts of the touch strip are supported. "Open settings…" shows the settings page of a plugin in a window of its own, which needs WebKitGTK.
+Titles, pictures, states, settings, dials and the layouts of the touch strip are supported. "Open settings…" shows the settings page of a plugin in a window of its own. On Linux it needs WebKitGTK. On Windows it needs the WebView2 Runtime from Microsoft, which is a part of Windows 11 and of most computers with Windows 10. If it is missing, usrdeck says so.
 
 A dial action becomes a widget on the [touch strip](../guide/touch-strip.md). Its layout is made for 200 × 100 pixels.
 
@@ -54,7 +49,7 @@ A dial action becomes a widget on the [touch strip](../guide/touch-strip.md). It
 
 ## Protected plugins { #protected }
 
-A protected plugin is encrypted, so that only the Stream Deck app can run it. usrdeck does not run these plugins and does not get around the protection. They do not start.
+A protected plugin is encrypted, so that only the Stream Deck app can run it. usrdeck does not run these plugins and does not get around the protection. It tells you when you install one, and does not install it. It knows them by their files, which are not readable. A file that is damaged can look the same.
 
 [Elgato's documentation](https://docs.elgato.com/streamdeck/sdk/introduction/distribution) calls this DRM. It says that Elgato's tool for making plugins turns it on by default since version 1.6. So expect that a current plugin from the Marketplace does not run here. Plugins that their authors give out themselves, for example on GitHub, are often not protected.
 

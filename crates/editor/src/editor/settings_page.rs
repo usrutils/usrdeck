@@ -232,6 +232,7 @@ impl Editor {
         self.settings_open = Some(category);
         self.deletes_statistics = false;
         self.removes_plugin = None;
+        self.new_plugin = None;
         self.look_at_autostart(cx);
         self.refresh_fields(cx);
         if category == Category::Appearance {

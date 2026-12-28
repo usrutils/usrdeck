@@ -142,7 +142,7 @@ pub enum Command {
         /// Pixels from the left where it ends
         to: u32,
     },
-    /// List and reload plugins, and remove or set up those that come with usrdeck
+    /// List, install and reload plugins, and remove or set up those that come with usrdeck
     #[command(subcommand)]
     Plugin(PluginCommand),
     /// Items with code of their own: show and change it, and allow what it may do
@@ -886,13 +886,21 @@ pub enum PluginCommand {
     List,
     /// Stop all plugins and start the ones that are installed now
     Reload,
+    /// Install a plugin from a .streamDeckPlugin file, or a newer version of it
+    Install {
+        #[arg(value_name = "FILE")]
+        path: PathBuf,
+        /// Do not ask
+        #[arg(long)]
+        yes: bool,
+    },
     /// Show a plugin with its settings, its buttons and what it may do
     Show {
         #[arg(add = complete::plugins())]
         plugin: String,
     },
-    /// Take away a plugin that comes with usrdeck, with its folder. Items of it stay, but do
-    /// nothing
+    /// Take away a plugin that comes with usrdeck or was made for another app, with its folder.
+    /// Items of it stay, but do nothing
     Remove {
         #[arg(add = complete::plugins())]
         plugin: String,

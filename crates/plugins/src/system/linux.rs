@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -122,6 +122,18 @@ pub fn program_names(name: &str) -> Vec<String> {
 pub fn is_program(path: &Path) -> bool {
     path.metadata()
         .is_ok_and(|info| info.is_file() && info.permissions().mode() & 0o111 != 0)
+}
+
+/// Many files were packed on Windows and do not say what is a program.
+pub fn keep_executable(path: &Path, mode: Option<u32>) -> io::Result<()> {
+    let mut start = [0; 4];
+    let count = File::open(path)?.read(&mut start)?;
+    let is_program = start[..count].starts_with(b"\x7fELF") || start[..count].starts_with(b"#!");
+    if is_program || mode.is_some_and(|mode| mode & 0o111 != 0) {
+        let mode = fs::metadata(path)?.permissions().mode();
+        fs::set_permissions(path, fs::Permissions::from_mode(mode | 0o111))?;
+    }
+    Ok(())
 }
 
 /// The helper for a window with a page.

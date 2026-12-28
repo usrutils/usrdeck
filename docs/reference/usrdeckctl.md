@@ -201,7 +201,8 @@ usrdeckctl settings set standby.on on
 |---|---|
 | `plugin list`, `plugin reload` | |
 | `plugin show PLUGIN` | Its settings, its buttons, what it offers and what it may do |
-| `plugin remove PLUGIN`, `plugin add PLUGIN` | Take away a plugin that comes with usrdeck, and bring it back. `add` also restores one whose files were changed |
+| `plugin install FILE` | Install a [plugin made for another app](../customize/other-plugins.md) from a `.streamDeckPlugin` file. `--yes` does not ask |
+| `plugin remove PLUGIN`, `plugin add PLUGIN` | Take away a plugin that comes with usrdeck, and bring it back. `remove` also deletes a plugin made for another app. `add` also restores one whose files were changed |
 | `plugin set PLUGIN NAME=VALUE` | Change settings of the plugin itself |
 | `plugin press PLUGIN BUTTON` | Press one of its buttons, such as `connect` |
 | `plugin allow PLUGIN [PERMISSION]`, `plugin forbid PLUGIN` | [What it may do](../customize/permissions.md). Without a permission, everything that it asks for |

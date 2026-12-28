@@ -111,6 +111,11 @@ pub fn is_program(path: &Path) -> bool {
     ending.eq_ignore_ascii_case("exe") && path.is_file()
 }
 
+/// The ending says what is a program.
+pub fn keep_executable(_: &Path, _: Option<u32>) -> io::Result<()> {
+    Ok(())
+}
+
 /// The helper for a window with a page. `USRDECK_WEB` names another one.
 pub fn page_helper() -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("USRDECK_WEB").filter(|path| !path.is_empty()) {

@@ -240,6 +240,9 @@ impl Editor {
     /// A picture from a file manager becomes the icon. Several, or one on an empty place of a
     /// slideshow, become slides. On another empty place it is shown without an action.
     pub(super) fn drop_files(&mut self, spot: Spot, paths: &ExternalPaths, cx: &mut Context<Self>) {
+        if self.install_dropped(paths, cx) {
+            return;
+        }
         let pictures = paths.paths().iter();
         let pictures = pictures.filter(|path| is_picture(path)).cloned();
         let pictures: Vec<PathBuf> = pictures.collect();

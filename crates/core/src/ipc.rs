@@ -100,14 +100,19 @@ pub enum Call {
         item: String,
         settings: Value,
     },
-    /// Takes away a plugin that comes with usrdeck and its folder, until `AddPlugin`. Items keep
-    /// what they are, and show a placeholder.
+    /// Takes away a plugin that comes with usrdeck and its folder, until `AddPlugin`, or one in the
+    /// format of Elgato for good. Items keep what they are, and show a placeholder.
     RemovePlugin {
         id: String,
     },
     /// Writes the folder again. One that somebody changed is kept with the ending `.old`.
     AddPlugin {
         id: String,
+    },
+    /// Installs a plugin that lies unpacked in the plugin folder, over an older version of it, and
+    /// starts all plugins again. `draft` is from `usrdeck_plugins::package`.
+    InstallPlugin {
+        draft: String,
     },
     /// The user looks at the settings of these plugins or of their items, so they run and say how they are. It
     /// replaces the list from before, and the end of the connection empties it.

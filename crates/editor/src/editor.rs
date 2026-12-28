@@ -75,6 +75,7 @@ pub(crate) use inspector::{value_text, web_link};
 
 use drag::Hint;
 use inspector::Fields;
+use plugins::NewPlugin;
 use settings_page::Category;
 
 /// Changes are saved after this long without another one.
@@ -144,6 +145,8 @@ pub struct Editor {
     sending_options: Option<Task<()>>,
     /// The plugin that the user is asked about.
     removes_plugin: Option<String>,
+    /// A plugin file that is being unpacked, or waits for a yes.
+    new_plugin: Option<NewPlugin>,
     /// Pictures that nothing uses.
     unused: unused::Unused,
     /// The settings of the daemon. None: not known.
@@ -353,6 +356,7 @@ impl Editor {
             option_changes: BTreeMap::new(),
             sending_options: None,
             removes_plugin: None,
+            new_plugin: None,
             unused: unused::Unused::default(),
             daemon: None,
             fonts: Vec::new(),

@@ -130,6 +130,10 @@ pub trait Plugins {
     fn set_deck(&mut self, deck: Option<DeckInfo>);
     /// Stops the plugins and starts the ones that are there now.
     fn reload(&mut self);
+    /// Whether `Call::InstallPlugin` can have this draft.
+    fn check_draft(&self, draft: &str) -> Result<(), String>;
+    /// Puts it in place, and starts all plugins again like `reload`, also after an error.
+    fn install(&mut self, draft: &str) -> Result<(), String>;
     /// Takes away a plugin that comes with usrdeck, with its folder.
     fn remove(&mut self, id: &str) -> Result<(), String>;
     /// Writes its folder again. The new provider is there afterwards.
@@ -557,7 +561,11 @@ impl Daemon {
             Call::SaveSettings(settings) => self.save_settings(settings)?,
             Call::Statistics { year } => return json(self.stats.read(year)?),
             Call::DeleteStatistics => self.stats.delete()?,
-            Call::ReloadPlugins => self.reload_plugins(),
+            Call::ReloadPlugins => self.reload_plugins(|plugins| plugins.reload()),
+            Call::InstallPlugin { draft } => {
+                self.plugins.check_draft(&draft)?;
+                self.reload_plugins(|plugins| plugins.install(&draft))?;
+            }
             Call::Code => return json(self.code()),
             Call::Grant {
                 kind,
@@ -689,7 +697,8 @@ impl Daemon {
         }
     }
 
-    fn reload_plugins(&mut self) {
+    /// `reload` leaves new plugins behind, also when it fails.
+    fn reload_plugins<T>(&mut self, reload: impl FnOnce(&mut dyn Plugins) -> T) -> T {
         // Their items go back to placeholders until the new ones are there.
         let (old, kept) = std::mem::take(&mut self.workers)
             .into_iter()
@@ -702,11 +711,12 @@ impl Daemon {
             self.api.stopped(&worker.name);
             let _: bool = worker.stop(until);
         }
-        self.plugins.reload();
+        let result = reload(&mut *self.plugins);
         self.add_plugins();
         self.tell_actions();
         self.arrange_all();
         self.tell_plugins();
+        result
     }
 }
 

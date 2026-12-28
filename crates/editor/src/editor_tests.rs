@@ -2247,6 +2247,50 @@ fn plugins_have_settings_and_can_be_removed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_plugin_file_is_installed_only_after_a_yes(cx: &mut TestAppContext) {
+    use std::io::Write;
+    let home = std::env::temp_dir().join(format!("usrdeck-install-{}", std::process::id()));
+    let (plugins, file) = (home.join("plugins"), home.join("a.streamDeckPlugin"));
+    std::fs::create_dir_all(&plugins).unwrap();
+    let mut archive = zip::ZipWriter::new(std::fs::File::create(&file).unwrap());
+    let stored =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    archive
+        .start_file("com.example.a.sdPlugin/manifest.json", stored)
+        .unwrap();
+    let manifest = br#"{"Name": "A", "Version": "1.0", "Actions": [{"UUID": "com.example.a.b"}]}"#;
+    archive.write_all(manifest).unwrap();
+    archive.finish().unwrap();
+    let count = || std::fs::read_dir(&plugins).unwrap().count();
+    let ask = |test: &mut Test<'_>| {
+        let package = usrdeck_plugins::package::unpack_into(&plugins, &file).unwrap();
+        assert_eq!(package.question(), "Install A 1.0?");
+        test.editor
+            .update(test.cx, |this, cx| this.ask_to_install(package, cx));
+        test.cx.run_until_parked();
+    };
+    let is_install = |call: &Call| matches!(call, Call::InstallPlugin { .. });
+
+    let mut test = open(cx);
+    ask(&mut test);
+    assert_eq!(count(), 1);
+    test.click("do not install");
+    assert_eq!(count(), 0);
+    // Also when somebody goes away.
+    ask(&mut test);
+    test.keys("escape");
+    assert_eq!(count(), 0);
+    assert!(!test.calls().iter().any(is_install));
+
+    ask(&mut test);
+    test.click("install");
+    assert!(test.calls().iter().any(is_install));
+    assert!(!test.is_drawn("install"));
+    assert_eq!(count(), 1);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[gpui::test]
 fn code_runs_only_after_a_yes(cx: &mut TestAppContext) {
     use usrdeck_core::grant::{CodeState, Permission, SubjectKind};
     let mut test = open(cx);

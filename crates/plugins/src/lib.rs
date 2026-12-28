@@ -13,6 +13,7 @@ mod log;
 mod manifest;
 mod native;
 mod own;
+pub mod package;
 mod plugin;
 mod program;
 mod system;
@@ -129,8 +130,21 @@ impl Host {
         })
     }
 
-    /// Takes away a plugin that comes with usrdeck, with its folder.
+    /// Takes away a plugin that comes with usrdeck or was installed from a file, with its folder.
     pub fn remove(&mut self, id: &str) -> Result<(), String> {
+        let is_installed = |plugin: &Plugin| {
+            plugin.shared.id == id && plugin.shared.info().kind == PluginKind::Elgato
+        };
+        let is_own = self.own.iter().any(|own| own.id == id);
+        if !is_own && let Some(place) = self.plugins.iter().position(is_installed) {
+            // Windows does not delete the files of a program that runs.
+            if let Some(events) = self.plugins[place].events.take() {
+                wait_for_end(&events);
+            }
+            package::remove(&paths::data().join("plugins"), id)?;
+            self.plugins.remove(place);
+            return Ok(());
+        }
         let place = self.own(id)?;
         self.folders.remove(&self.own[place])?;
         self.removed.insert(id.into());
@@ -312,6 +326,23 @@ impl Host {
     pub fn reload(&mut self) {
         self.stop();
         self.load();
+    }
+
+    /// Installs what `package::unpack` made, and reads the folder again. Take the new providers
+    /// afterwards, also after an error.
+    pub fn install(&mut self, draft: &str) -> Result<(), String> {
+        let folder = self.check_draft(draft)?;
+        self.stop();
+        let result = package::swap(&paths::data().join("plugins"), draft, &folder);
+        self.load();
+        result
+    }
+
+    /// The folder in a draft, for `install`. Nothing stops as long as it is not right.
+    pub fn check_draft(&self, draft: &str) -> Result<String, String> {
+        package::check(&paths::data().join("plugins"), draft, |id| {
+            self.own.iter().any(|own| own.id == id)
+        })
     }
 
     /// Ends all programs. Waits a second at most for those that take their time.

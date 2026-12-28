@@ -126,6 +126,14 @@ impl Plugins for Four {
     fn set_deck(&mut self, _: Option<DeckInfo>) {}
     fn reload(&mut self) {}
 
+    fn check_draft(&self, _: &str) -> Result<(), String> {
+        Err("there is no such draft".into())
+    }
+
+    fn install(&mut self, _: &str) -> Result<(), String> {
+        unreachable!("nothing passes the check")
+    }
+
     fn remove(&mut self, _: &str) -> Result<(), String> {
         self.is_removed = true;
         Ok(())
