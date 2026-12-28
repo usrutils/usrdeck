@@ -50,6 +50,7 @@ The switch happens after 0.6 seconds of holding, so you see when it is enough. I
 
 - usrdeck counts the presses. It does not know what the other program does, and a failed action switches too.
 - The state is still there after a restart.
+- In the editor, deleting the item of one state deletes the whole toggle while both do the same. Undo brings it back.
 - A widget with a [menu on hold](touch-strip.md#menu) opens that menu, and a dial or key that belongs to it can switch with a long press.
 - A toggle needs a key or a place on the touch strip. A dial controls one when it belongs to that widget or is linked to that key.
 - If something on your computer can tell whether it is on, use a [condition](conditions.md) with two branches. The picture is always right then, and a long press switches nothing.
