@@ -436,10 +436,11 @@ impl Engine {
             self.serve_waiting(now);
         }
         self.tell_pages(now);
-        let names: Vec<String> = self.players.names().map(Into::into).collect();
         let mut new = false;
-        for name in names.iter().filter(|name| *name != "spotify") {
-            new |= self.known.add(name, &label(name));
+        let players = self.players.names().zip(self.players.titles());
+        for (name, title) in players.filter(|(name, _)| *name != "spotify") {
+            let label = title.map_or_else(|| label(name), Into::into);
+            new |= self.known.add(name, &label);
         }
         if new {
             self.out.actions(infos(&self.known));
@@ -733,7 +734,7 @@ impl Engine {
         let wanted = self.items.get(id).map_or("", Item::player);
         let message = match wanted {
             "any" => "No player is running".into(),
-            wanted => format!("{} is not running", label(wanted)),
+            wanted => format!("{} is not running", label_of(&self.known, wanted)),
         };
         self.out.failed(id, message);
     }
@@ -811,7 +812,7 @@ impl Engine {
                     .chain(item.due)
                     .min();
             }
-            ("now", None) => view::away(&mut pen, &label(item.player())),
+            ("now", None) => view::away(&mut pen, &label_of(&self.known, item.player())),
             ("play", _) => {
                 let pausing = &scene.pausing;
                 let side = pen.height.min(pen.width);
@@ -845,14 +846,16 @@ impl Engine {
             ("volume", player) => {
                 let volume = player.and_then(Player::volume);
                 let value = volume.map(|volume| format!("{:.0}%", volume * 100.0));
-                let name = label(item.player());
+                let name = label_of(&self.known, item.player());
                 pen.level(&Level {
                     icon: if volume == Some(0.0) {
                         "speaker-none"
                     } else {
                         "speaker-high"
                     },
-                    name: player.map_or(&name, |player| &player.name).as_str(),
+                    name: player.map_or(&name, |player| {
+                        player.title.as_ref().unwrap_or(&player.name)
+                    }),
                     value: value.as_deref().unwrap_or("-"),
                     part: volume.unwrap_or(0.0) as f32,
                     off: volume.is_none(),
@@ -973,6 +976,11 @@ fn behind<W: Fn() + Send + 'static>(
 }
 
 /// `spotify` becomes `Spotify`.
+/// Also of a player that is not there now.
+fn label_of(known: &Known, name: &str) -> String {
+    known.label(name).map_or_else(|| label(name), Into::into)
+}
+
 fn label(name: &str) -> String {
     let mut letters = name.chars();
     match letters.next() {
@@ -1627,6 +1635,37 @@ mod tests {
         let mut stage = Stage::new("now", Place::Strip, (400, 100));
         stage.engine.hear(News::Lost, stage.now);
         assert!(contains(&stage.last_drawing(), "Not running"));
+    }
+
+    #[test]
+    fn a_player_can_have_another_name_for_people() {
+        let mut stage = Stage::new("next", Place::Key, (120, 120));
+        stage.inbox.try_iter().for_each(drop);
+        let change = Change {
+            title: Some("Music player".into()),
+            ..Change::default()
+        };
+        let news = News::Changed("maker.music".into(), change);
+        stage.engine.hear(news, stage.now);
+        // What comes later does not name it again.
+        let news = News::Changed("maker.music".into(), Change::default());
+        stage.engine.hear(news, stage.now);
+        let options = stage.engine.known.options(&[]);
+        assert_eq!(options, [("maker.music".into(), "Music player".into())]);
+
+        stage.does(ToProvider::Settings {
+            item: item(),
+            settings: json!({"player": "maker.music"}),
+        });
+        stage
+            .engine
+            .hear(News::Gone("maker.music".into()), stage.now);
+        assert!(stage.does(ToProvider::KeyDown { item: item() }).is_empty());
+        let failed = FromProvider::Failed {
+            item: item(),
+            message: "Music player is not running".into(),
+        };
+        assert!(stage.inbox.try_iter().any(|(_, message)| message == failed));
     }
 
     #[test]

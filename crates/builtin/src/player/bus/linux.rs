@@ -336,6 +336,7 @@ fn change(values: Properties) -> Change {
         _ => None,
     };
     Change {
+        title: None,
         status: text("PlaybackStatus").map(|name| match name.as_str() {
             "Playing" => Status::Plays,
             "Paused" => Status::Paused,

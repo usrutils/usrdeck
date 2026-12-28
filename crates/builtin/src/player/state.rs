@@ -74,6 +74,8 @@ impl Steps {
 pub struct Player {
     /// The end of the bus name.
     pub name: String,
+    /// See `Change::title`.
+    pub title: Option<String>,
     pub status: Status,
     pub shuffle: bool,
     pub repeat: Repeat,
@@ -94,6 +96,7 @@ impl Player {
     fn new(name: &str, now: Instant) -> Self {
         Self {
             name: name.into(),
+            title: None,
             status: Status::Stopped,
             shuffle: false,
             repeat: Repeat::Off,
@@ -197,6 +200,7 @@ impl Player {
             self.track = track;
             self.active = now;
         }
+        self.title = change.title.or(self.title.take());
         self.shuffle = change.shuffle.unwrap_or(self.shuffle);
         self.repeat = change.repeat.unwrap_or(self.repeat);
         self.volume = change.volume.or(self.volume);
@@ -314,6 +318,11 @@ impl Players {
     /// For the choices in the settings.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.list.iter().map(|player| base(&player.name))
+    }
+
+    /// With the same order as `names`.
+    pub fn titles(&self) -> impl Iterator<Item = Option<&str>> {
+        self.list.iter().map(|player| player.title.as_deref())
     }
 }
 

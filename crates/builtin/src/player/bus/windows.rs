@@ -24,7 +24,7 @@ use super::{Change, News, Order, Track};
 use crate::audio::{self, Link, Sound, Volumed};
 use crate::player::cover;
 use crate::player::state::{Repeat, Status, base};
-use crate::system::Com;
+use crate::system::{Com, app_title};
 
 /// A player that hangs must not hold up the others for long.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -35,6 +35,7 @@ const BEFORE: i64 = 116_444_736_000_000_000;
 /// A time that is older than this was never set. In microseconds.
 const OLDEST: i64 = 24 * 60 * 60 * 1_000_000;
 
+#[allow(clippy::large_enum_variant)] // Only a few exist at a time.
 enum Event {
     /// Players came or went away.
     Sessions,
@@ -100,6 +101,7 @@ struct Player {
     /// Events come with it, because names can move to another one.
     number: u64,
     name: String,
+    title: Option<String>,
     session: Session,
     tokens: [i64; 3],
     track: Track,
@@ -116,7 +118,13 @@ impl Drop for Player {
 }
 
 impl Player {
-    fn new(session: Session, name: String, number: u64, events: &Events) -> Result<Self> {
+    fn new(
+        session: Session,
+        name: String,
+        title: Option<String>,
+        number: u64,
+        events: &Events,
+    ) -> Result<Self> {
         let send = |event: fn(u64) -> Event| {
             let events = events.clone();
             move || {
@@ -138,6 +146,7 @@ impl Player {
         Ok(Self {
             number,
             name,
+            title,
             session,
             tokens,
             track: Track::default(),
@@ -179,6 +188,7 @@ impl Player {
         let about = self.session.GetPlaybackInfo()?;
         let repeat = about.AutoRepeatMode().and_then(|mode| mode.Value()).ok();
         Ok(Change {
+            title: self.title.clone(),
             status: Some(match about.PlaybackStatus()? {
                 PlaybackStatus::Playing => Status::Plays,
                 PlaybackStatus::Paused | PlaybackStatus::Changing => Status::Paused,
@@ -318,7 +328,8 @@ impl Players {
             let Ok(id) = session.SourceAppUserModelId() else {
                 continue;
             };
-            let name = short_name(&id.to_string_lossy());
+            let id = id.to_string_lossy();
+            let name = short_name(&id);
             let count = counts.entry(name.clone()).or_default();
             *count += 1;
             let name = match *count {
@@ -326,7 +337,7 @@ impl Players {
                 count => format!("{name}.instance{count}"),
             };
             self.last += 1;
-            let player = Player::new(session, name, self.last, &self.events);
+            let player = Player::new(session, name, app_title(&id), self.last, &self.events);
             self.list.extend(player);
         }
         for name in old {
@@ -488,6 +499,7 @@ mod tests {
         let app = |name: &str, program: &str| Volumed {
             kind: Kind::App,
             name: name.into(),
+            title: None,
             parts: vec![Part {
                 program: program.into(),
                 ..full(1)

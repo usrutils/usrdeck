@@ -696,6 +696,7 @@ mod tests {
             what: Volumed {
                 kind: Kind::Output,
                 name: "Speakers".into(),
+                title: None,
                 parts: vec![audio::full(3)],
                 muted: false,
             },

@@ -11,5 +11,5 @@ mod answers;
 mod answers;
 
 #[cfg(target_os = "windows")]
-pub use answers::{Com, Signal};
+pub use answers::{Com, Signal, app_id, app_title};
 pub use answers::{home, since_start, watch, zone_mark};

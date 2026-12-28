@@ -179,6 +179,7 @@ mod tests {
             keyboard: &keyboard,
             link: None,
             sound: None,
+            apps: &Default::default(),
         };
         multi.press(&cx);
         let next = || inbox.recv_timeout(Duration::from_secs(5)).unwrap().1;

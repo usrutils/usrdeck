@@ -274,6 +274,7 @@ mod tests {
         Volumed {
             kind: Kind::App,
             name: name.into(),
+            title: None,
             parts: vec![Part {
                 program: program.into(),
                 process,

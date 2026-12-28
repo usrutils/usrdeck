@@ -331,6 +331,7 @@ impl Server {
             what: Volumed {
                 kind: Kind::Output,
                 name: words(sink.description.as_ref().unwrap_or(&sink.name)),
+                title: None,
                 parts: vec![(sink.index, sink.cvolume)],
                 muted: sink.muted,
             },
@@ -341,6 +342,7 @@ impl Server {
             what: Volumed {
                 kind: Kind::Input,
                 name: words(source.description.as_ref().unwrap_or(&source.name)),
+                title: None,
                 parts: vec![(source.index, source.cvolume)],
                 muted: source.muted,
             },
@@ -376,6 +378,7 @@ impl Server {
                 apps.push(Volumed {
                     kind: Kind::App,
                     name,
+                    title: None,
                     parts: vec![part],
                     muted: stream.muted,
                 });

@@ -32,7 +32,7 @@ use windows::Win32::System::Threading::{
 use windows::core::{BOOL, GUID, HSTRING, Interface, PCWSTR, PWSTR, Ref, Result, implement};
 
 use super::{AGAIN, Device, Kind, Sound, Volumed};
-use crate::system::Com;
+use crate::system::{Com, app_id, app_title};
 use crate::worker::{Number, spawn};
 
 /// Windows has no way to make it louder than that.
@@ -284,6 +284,8 @@ struct Endpoint {
 struct App {
     id: String,
     name: String,
+    /// Of an app from the store.
+    title: Option<String>,
     program: String,
     process: u32,
     control: IAudioSessionControl2,
@@ -373,6 +375,7 @@ impl Endpoint {
             what: Volumed {
                 kind: self.kind,
                 name: self.name.clone(),
+                title: None,
                 parts: vec![part],
                 muted,
             },
@@ -394,11 +397,14 @@ impl App {
             if process == std::process::id() {
                 return None;
             }
-            let (program, name) = if control.IsSystemSoundsSession() == S_OK {
+            let is_system = control.IsSystemSoundsSession() == S_OK;
+            let (program, name) = if is_system {
                 (String::new(), "System sounds".into())
             } else {
                 names(process)?
             };
+            let app = (!is_system).then_some(process).and_then(app_id);
+            let title = app.and_then(|id| app_title(&id));
             let ear: IAudioSessionEvents = Ear {
                 messages: news.clone(),
             }
@@ -409,6 +415,7 @@ impl App {
             Some(Self {
                 id,
                 name,
+                title,
                 program,
                 process,
                 control,
@@ -431,6 +438,7 @@ impl App {
             Ok(Volumed {
                 kind: Kind::App,
                 name: self.name.clone(),
+                title: self.title.clone(),
                 parts: vec![part],
                 muted: self.volume.GetMute()?.as_bool(),
             })
@@ -707,6 +715,7 @@ mod tests {
         let app = |name: &str, is_active, muted| Volumed {
             kind: Kind::App,
             name: name.into(),
+            title: None,
             parts: vec![Part {
                 is_active,
                 ..full(1)

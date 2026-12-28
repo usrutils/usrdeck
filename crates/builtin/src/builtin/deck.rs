@@ -440,6 +440,7 @@ mod tests {
             keyboard: &keyboard,
             link: None,
             sound: None,
+            apps: &Default::default(),
         };
         action.settings(&settings);
         action.press(&cx);

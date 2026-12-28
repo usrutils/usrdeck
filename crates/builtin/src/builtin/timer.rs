@@ -947,6 +947,7 @@ mod tests {
                 keyboard: &self.keyboard,
                 link: None,
                 sound: None,
+                apps: &Default::default(),
             };
             act(&mut self.timer, &cx);
             let sent = self.inbox.try_iter().map(|(_, message)| message);
@@ -980,6 +981,7 @@ mod tests {
                 keyboard: &self.keyboard,
                 link: None,
                 sound: None,
+                apps: &Default::default(),
             };
             self.timer.draw_panel(&cx);
             let sent = self.inbox.try_iter().map(|(_, message)| message);
@@ -1064,6 +1066,7 @@ mod tests {
                 keyboard: &stage.keyboard,
                 link: None,
                 sound: None,
+                apps: &Default::default(),
             };
             act(timer, &cx);
             let sent = stage.inbox.try_iter().filter_map(|(_, one)| match one {

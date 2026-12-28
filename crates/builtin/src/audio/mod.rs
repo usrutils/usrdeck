@@ -33,7 +33,10 @@ pub enum Kind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Volumed {
     pub kind: Kind,
+    /// Settings keep the one of an app, so it has to stay the same.
     pub name: String,
+    /// What to show instead, if there is something better.
+    pub title: Option<String>,
     /// An app may play several streams. They change together.
     pub parts: Vec<Part>,
     pub muted: bool,
@@ -60,6 +63,10 @@ pub struct Device {
 }
 
 impl Volumed {
+    pub fn shown_name(&self) -> &str {
+        self.title.as_deref().unwrap_or(&self.name)
+    }
+
     /// Of the loudest channel, 1 is 100 %.
     pub fn volume(&self) -> f32 {
         system::loudest(&self.parts)

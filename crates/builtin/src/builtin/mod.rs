@@ -46,6 +46,7 @@ use keyboard::Keyboard;
 const NAME: &str = "builtin";
 
 /// The events of this provider besides those of the daemon.
+#[allow(clippy::large_enum_variant)] // Only a few exist at a time.
 pub enum Own {
     /// The alarm went off, or somebody changed the clock.
     Tick,
@@ -80,6 +81,8 @@ struct Context<'a> {
     keyboard: &'a Keyboard,
     link: Option<&'a Link>,
     sound: Option<&'a Sound>,
+    /// That played something before.
+    apps: &'a Known,
 }
 
 /// One item on the deck.
@@ -117,7 +120,7 @@ trait Action {
     fn needs_keyboard(&self) -> bool {
         false
     }
-    fn sound(&mut self, _sound: Option<&Sound>) {}
+    fn sound(&mut self, _cx: &Context) {}
     /// For the bars of an equalizer.
     fn listens_to(&self) -> Option<Source> {
         None
@@ -304,7 +307,7 @@ impl Engine {
                 self.shown.insert(item.clone(), shown);
                 self.out.forget(&item);
                 self.supply();
-                self.with(&item, |action, cx| action.sound(cx.sound));
+                self.with(&item, |action, cx| action.sound(cx));
                 self.draw(&item);
             }
             ToProvider::Hide { item } => {
@@ -323,7 +326,7 @@ impl Engine {
                 if let Some(found) = found.or_else(|| self.resting.get_mut(&item)) {
                     found.dress(&settings, Now::get());
                 }
-                self.with(&item, |action, cx| action.sound(cx.sound));
+                self.with(&item, |action, cx| action.sound(cx));
                 self.supply();
                 self.draw(&item);
             }
@@ -383,6 +386,7 @@ impl Engine {
             keyboard: &self.keyboard,
             link: self.link.as_ref(),
             sound: self.sound.as_ref(),
+            apps: &self.apps,
         };
         act(found.action.as_mut(), &cx);
         found.due = found.action.next(cx.now, false);
@@ -435,7 +439,7 @@ impl Engine {
         if let Some(sound) = &sound {
             let mut news = false;
             for app in &sound.apps {
-                news |= self.apps.add(&app.name, &app.name);
+                news |= self.apps.add(&app.name, app.shown_name());
             }
             if news {
                 self.out.actions(infos(&self.apps));
@@ -445,7 +449,7 @@ impl Engine {
         let items: Vec<String> = self.shown.keys().cloned().collect();
         for item in items {
             if self.shown[&item].action.needs_sound() {
-                self.act(&item, |action, cx| action.sound(cx.sound));
+                self.act(&item, |action, cx| action.sound(cx));
             }
         }
     }

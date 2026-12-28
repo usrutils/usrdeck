@@ -42,6 +42,13 @@ impl Known {
         true
     }
 
+    /// The label of a value.
+    pub fn label(&self, value: &str) -> Option<&str> {
+        let mut list = self.list.iter();
+        let (_, label) = list.find(|(known, _)| known == value)?;
+        Some(label)
+    }
+
     /// For lists that are always complete, as OpenXLR has them. True when something changed.
     #[cfg(target_os = "linux")]
     pub fn replace(&mut self, list: Vec<(String, String)>) -> bool {
@@ -83,6 +90,7 @@ mod tests {
         assert!(!known.add("b", "Beta"));
         assert!(!known.add("", ""));
         assert!(known.add("b", "Better"));
+        assert_eq!((known.label("b"), known.label("c")), (Some("Better"), None));
         let labels: Vec<&str> = known.list.iter().map(|(_, label)| label.as_str()).collect();
         assert_eq!(labels, ["alpha", "Better"]);
     }

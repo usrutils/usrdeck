@@ -6,19 +6,17 @@
 
 use std::collections::HashMap;
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS};
-use windows::Win32::Storage::Packaging::Appx::{GetApplicationUserModelId, GetPackageFullName};
+use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ,
 };
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
-use windows::core::{HSTRING, Interface, PWSTR};
+use windows::core::{HSTRING, Interface};
 
-use crate::system::Com;
+use crate::system::{Com, app_id};
 
 /// Entries of the Start menu for apps from the store.
 const STORE: &str = r"shell:appsfolder\";
@@ -148,34 +146,8 @@ pub fn name_of(number: u32) -> Option<String> {
 /// All names that somebody could mean by a process.
 pub fn names_of(number: u32, name: String) -> Vec<String> {
     let mut names = vec![name];
-    names.extend(app_of(number));
+    names.extend(app_id(number).map(|id| id.to_lowercase()));
     names
-}
-
-/// The name of an app from the store, such as `microsoft.paint_8wekyb3d8bbwe!app`.
-fn app_of(number: u32) -> Option<String> {
-    let mut name = [0u16; 512];
-    let mut size = name.len() as u32;
-    // SAFETY: only questions, and the process is closed again.
-    let found = unsafe {
-        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, number).ok()?;
-        // Most programs are not from the store, and this question is the cheaper one.
-        let mut length = 0;
-        let found = match GetPackageFullName(process, &mut length, None) {
-            ERROR_INSUFFICIENT_BUFFER => {
-                let place = Some(PWSTR(name.as_mut_ptr()));
-                GetApplicationUserModelId(process, &mut size, place)
-            }
-            other => other,
-        };
-        let _ = CloseHandle(process);
-        found
-    };
-    if found != ERROR_SUCCESS {
-        return None;
-    }
-    let end = name.iter().position(|unit| *unit == 0)?;
-    Some(String::from_utf16_lossy(&name[..end]).to_lowercase())
 }
 
 impl Programs {

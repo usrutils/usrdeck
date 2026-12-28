@@ -9,7 +9,7 @@ use serde_json::Value;
 use usrdeck_core::action::{ActionInfo, Field};
 
 use super::{Action, Context, Now};
-use crate::audio::{MOST, Sound, Volumed};
+use crate::audio::{MOST, Volumed};
 use crate::dress::{self, Level};
 use crate::fields;
 use crate::known::Known;
@@ -83,6 +83,8 @@ enum What {
 
 pub struct Volume {
     what: What,
+    /// How people call the app of the settings.
+    app: String,
     press: String,
     step: f32,
     most: f32,
@@ -96,6 +98,7 @@ impl Volume {
     fn new(what: What) -> Self {
         Self {
             what,
+            app: String::new(),
             press: "mute".into(),
             step: 0.05,
             most: 1.0,
@@ -132,7 +135,7 @@ impl Volume {
         match &self.what {
             _ if !self.connected => "The sound server is not running".into(),
             What::App(name) if name.is_empty() => "No app plays anything".into(),
-            What::App(name) => format!("{name} plays nothing"),
+            What::App(_) => format!("{} plays nothing", self.app),
             _ => "There is no such device".into(),
         }
     }
@@ -189,9 +192,13 @@ impl Action for Volume {
         }
     }
 
-    fn sound(&mut self, sound: Option<&Sound>) {
-        self.connected = sound.is_some();
-        self.now = sound.and_then(|sound| match &self.what {
+    fn sound(&mut self, cx: &Context) {
+        self.connected = cx.sound.is_some();
+        self.app = match &self.what {
+            What::App(name) => cx.apps.label(name).unwrap_or(name).into(),
+            _ => String::new(),
+        };
+        self.now = cx.sound.and_then(|sound| match &self.what {
             What::Output => sound.output.clone(),
             What::Input => sound.input.clone(),
             What::App(name) if name.is_empty() => sound.apps.first().cloned(),
@@ -213,11 +220,7 @@ impl Action for Volume {
             _ if volume < 0.5 => "speaker-low",
             _ => "speaker-high",
         };
-        let app = match &self.what {
-            What::App(name) => name.as_str(),
-            _ => "",
-        };
-        let name = self.now.as_ref().map_or(app, |now| now.name.as_str());
+        let name = self.now.as_ref().map_or(&*self.app, Volumed::shown_name);
         let value = match self.now {
             Some(_) => format!("{:.0}%", volume * 100.0),
             None => "-".into(),
@@ -247,6 +250,7 @@ impl Action for Volume {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio::{Kind, Sound};
 
     #[test]
     fn steps_land_on_round_numbers() {
@@ -259,5 +263,48 @@ mod tests {
         assert_eq!(percent(0.02, -4), 0.0);
         assert_eq!(percent(1.2, 1), 120.0);
         assert_eq!(percent(1.2, -1), 115.0);
+    }
+
+    #[test]
+    fn an_app_keeps_its_name_in_the_settings_and_shows_a_better_one() {
+        let (outbox, _inbox) = std::sync::mpsc::channel();
+        let out = crate::worker::Out::new("test", outbox);
+        let keyboard = super::super::Keyboard::start(out.clone());
+        let sound = Sound {
+            apps: vec![Volumed {
+                kind: Kind::App,
+                name: "Maker.Player".into(),
+                title: Some("Music player".into()),
+                parts: vec![crate::audio::full(1)],
+                muted: false,
+            }],
+            ..Sound::default()
+        };
+        let mut apps = Known::default();
+        apps.add("Maker.Player", "Music player");
+        let cx = |sound| Context {
+            item: "a",
+            now: Now::get(),
+            out: &out,
+            keyboard: &keyboard,
+            link: None,
+            sound,
+            apps: &apps,
+        };
+        let drawing = |volume: &mut Volume| {
+            let mut pen = Pen::new(200, 100);
+            volume.draw(&mut pen, Now::get());
+            format!("{:?}", pen.finish())
+        };
+        let mut volume = Volume::app();
+        volume.settings(&serde_json::json!({ "app": "Maker.Player" }));
+        volume.sound(&cx(Some(&sound)));
+        let drawn = drawing(&mut volume);
+        assert!(drawn.contains("Music player") && drawn.contains("100%"));
+        // Not only while it plays.
+        volume.sound(&cx(Some(&Sound::default())));
+        let drawn = drawing(&mut volume);
+        assert!(drawn.contains("Music player") && !drawn.contains("100%"));
+        assert_eq!(volume.missing(), "Music player plays nothing");
     }
 }

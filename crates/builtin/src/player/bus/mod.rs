@@ -38,6 +38,8 @@ pub enum Order {
 /// What a player said. Fields that it did not name are None.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Change {
+    /// How people call the player, where the system knows it.
+    pub title: Option<String>,
     pub status: Option<Status>,
     pub shuffle: Option<bool>,
     pub repeat: Option<Repeat>,

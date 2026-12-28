@@ -1,20 +1,32 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
+use std::collections::BTreeMap;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::thread;
 use std::time::Duration;
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, HANDLE, WAIT_OBJECT_0,
+};
 use windows::Win32::Storage::FileSystem::{
     FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FindCloseChangeNotification,
     FindFirstChangeNotificationW, FindNextChangeNotification,
 };
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
-use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForSingleObject};
+use windows::Win32::Storage::Packaging::Appx::{GetApplicationUserModelId, GetPackageFullName};
+use windows::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+};
+use windows::Win32::System::Threading::{
+    CreateEventW, INFINITE, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, SetEvent,
+    WaitForSingleObject,
+};
 use windows::Win32::System::Time::{DYNAMIC_TIME_ZONE_INFORMATION, GetDynamicTimeZoneInformation};
 use windows::Win32::System::WindowsProgramming::QueryInterruptTimePrecise;
-use windows::core::HSTRING;
+use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY};
+use windows::core::{HSTRING, PWSTR};
 
 use crate::worker::spawn;
 
@@ -72,6 +84,76 @@ impl Drop for Signal {
     }
 }
 
+/// The id of an app from the store, such as `Microsoft.Paint_8wekyb3d8bbwe!App`, by the number of
+/// its process.
+pub fn app_id(process: u32) -> Option<String> {
+    let mut id = [0u16; 512];
+    let mut size = id.len() as u32;
+    // SAFETY: only questions, and the process is closed again.
+    let found = unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process).ok()?;
+        // Most programs are not from the store, and this question is the cheaper one.
+        let mut length = 0;
+        let found = match GetPackageFullName(process, &mut length, None) {
+            ERROR_INSUFFICIENT_BUFFER => {
+                let place = Some(PWSTR(id.as_mut_ptr()));
+                GetApplicationUserModelId(process, &mut size, place)
+            }
+            other => other,
+        };
+        let _ = CloseHandle(process);
+        found
+    };
+    if found != ERROR_SUCCESS {
+        return None;
+    }
+    let end = id.iter().position(|unit| *unit == 0)?;
+    Some(String::from_utf16_lossy(&id[..end]))
+}
+
+/// How the Start menu calls the app with this id, in the language of the user. The shell is asked
+/// only once for each.
+pub fn app_title(id: &str) -> Option<String> {
+    static KNOWN: Mutex<BTreeMap<String, Option<String>>> = Mutex::new(BTreeMap::new());
+    let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(title) = known.get(id) {
+        return title.clone();
+    }
+    // Ids are made up by programs, and there is no need to keep all of them.
+    if known.len() >= 200 {
+        known.clear();
+    }
+    let title = ask_shell(id);
+    known.insert(id.into(), title.clone());
+    title
+}
+
+/// The shell wants a thread that is set up for it, and here most of them are not.
+fn ask_shell(id: &str) -> Option<String> {
+    // Anything else would be a place in a folder.
+    if id.is_empty() || id.contains(['\\', '/']) {
+        return None;
+    }
+    let place = HSTRING::from(format!(r"shell:AppsFolder\{id}"));
+    let ask = move || {
+        // SAFETY: both calls are on the same thread, and nothing from the shell is left then.
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
+            let item = SHCreateItemFromParsingName::<_, _, IShellItem>(&place, None);
+            let title = item.and_then(|item| item.GetDisplayName(SIGDN_NORMALDISPLAY));
+            let title = title.map(|text| {
+                let copy = text.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(text.0.cast()));
+                copy
+            });
+            CoUninitialize();
+            title.ok()
+        }
+    };
+    let title = thread::spawn(ask).join().ok()??;
+    Some(title).filter(|title| !title.trim().is_empty())
+}
+
 pub fn home() -> Option<PathBuf> {
     std::env::home_dir()
 }
@@ -127,6 +209,34 @@ mod tests {
         std::thread::sleep(Duration::from_millis(30));
         let passed = since_start() - start;
         assert!((25..500).contains(&passed.as_millis()), "{passed:?}");
+    }
+
+    #[test]
+    fn only_apps_have_a_title() {
+        assert_eq!(app_id(std::process::id()), None);
+        assert_eq!(app_id(0), None);
+        for _ in 0..2 {
+            assert_eq!(app_title("No.Such_app!App"), None);
+        }
+        assert_eq!(app_title(r"..\..\x"), None);
+        assert_eq!(app_title(""), None);
+    }
+
+    /// Only reads. Prints the names of what runs, for somebody to look at.
+    #[test]
+    #[ignore = "needs apps from the store"]
+    fn titles_of_this_computer() {
+        for process in (4..50_000).step_by(4) {
+            if let Some(id) = app_id(process) {
+                println!("{id}: {:?}", app_title(&id));
+            }
+        }
+        for id in [
+            "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic",
+            "MSEdge",
+        ] {
+            println!("{id}: {:?}", app_title(id));
+        }
     }
 
     #[test]
