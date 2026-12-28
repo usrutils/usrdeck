@@ -90,7 +90,11 @@ impl Still {
     }
 
     fn clock(&mut self, time: &str) {
-        let clock = format!("{time}+02[Europe/Berlin]").parse().unwrap();
+        // As the clocks here show it, wherever the tests run.
+        let time: jiff::civil::DateTime = time.parse().unwrap();
+        let clock = time
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
+            .unwrap();
         self.daemon.routine_times(&clock, Instant::now());
     }
 }
