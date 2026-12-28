@@ -2520,3 +2520,5 @@ fn an_exported_profile_can_be_shown_in_its_folder(cx: &mut TestAppContext) {
 mod ask_tests;
 #[path = "editor_block_tests.rs"]
 mod block_tests;
+#[path = "editor_finder_tests.rs"]
+mod finder;

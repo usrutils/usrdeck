@@ -6,7 +6,7 @@
 
 use gpui::{AnyElement, ClickEvent, Div, Stateful, div};
 use serde_json::{Value, json};
-use usrdeck_core::action::{Field, FieldKind};
+use usrdeck_core::action::Field;
 use usrdeck_core::block::{
     Block, BlockState, Branch, Condition, ConditionInfo, DEEPEST, MOST_BRANCHES, MOST_TESTS, Test,
 };
@@ -231,7 +231,10 @@ impl Editor {
         }
         for field in &info.fields {
             let value = test.settings.get(&field.key).unwrap_or(&field.default);
-            text = text.replace(&format!("{{{}}}", field.key), &words_of_value(field, value));
+            text = text.replace(
+                &format!("{{{}}}", field.key),
+                &self.words_of_value(&test.kind, field, value),
+            );
         }
         text
     }
@@ -1164,19 +1167,15 @@ impl Editor {
     }
 }
 
-fn words_of_value(field: &Field, value: &Value) -> String {
-    let text = match &field.kind {
-        FieldKind::Choice { options, .. } => {
-            let mut options = options.iter();
-            let option = options.find(|option| option.value == *value);
-            option.map_or_else(|| value_text(value), |option| option.label.clone())
+impl Editor {
+    fn words_of_value(&self, kind: &str, field: &Field, value: &Value) -> String {
+        let name = self.name_of_value(kind, field, value);
+        let text = name.map_or_else(|| value_text(value), |name| name.label);
+        if text.trim().is_empty() {
+            "…".into()
+        } else {
+            text
         }
-        _ => value_text(value),
-    };
-    if text.trim().is_empty() {
-        "…".into()
-    } else {
-        text
     }
 }
 

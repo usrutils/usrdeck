@@ -923,3 +923,134 @@ fn block_shots() {
         shots.settle(20);
     }
 }
+
+/// The box of a setting that a plugin searches for. `USRDECK_SHOTS_PLACES` is a file that tells
+/// a stand-in for the server what to do: `ok`, `slow` or `broken`.
+#[test]
+#[ignore = "needs a simulated deck and a server for places, see above"]
+fn place_box_shots() {
+    use serde_json::json;
+    let file = std::env::var_os("USRDECK_SHOTS_PLACES").expect("a file is given");
+    let server = |mode: &str| std::fs::write(&file, mode).unwrap();
+    let key = |extra: Option<&str>| inspector::SettingKey {
+        extra: extra.map(str::to_string),
+        key: "place".into(),
+    };
+    for (theme, width, height, what) in [
+        ("dark", 1180., 900., ""),
+        ("light", 1180., 900., ""),
+        ("dark", 760., 640., "-narrow"),
+        ("light", 760., 640., "-narrow"),
+    ] {
+        server("ok");
+        let mut shots = Shots::new(theme, width, height);
+        shots.name += &format!("{what}-place");
+        let mut old = None;
+        let set = |shots: &mut Shots, settings: serde_json::Value| {
+            shots.act(|this, window, cx| {
+                this.close_popups(window, cx);
+                let change = |page: &mut Page| {
+                    let mut item = page.keys.remove(&0).unwrap_or_else(|| {
+                        serde_json::from_value(json!({"id": "place", "action": ""})).unwrap()
+                    });
+                    item.action = "weather/weather".into();
+                    item.settings = settings;
+                    item.look = Look::default();
+                    page.keys.insert(0, item);
+                };
+                this.document.change_page(None, change);
+                this.select(vec![Spot::Key(0)], cx);
+                this.changed(cx);
+            });
+            shots.settle(40);
+        };
+        shots.act(|this, _, _| {
+            old = this.document.page().unwrap().keys.get(&0).cloned();
+        });
+        set(&mut shots, json!({}));
+        shots.take("closed-empty");
+        let open = |shots: &mut Shots, typed: &str| {
+            let typed = (!typed.is_empty()).then(|| typed.to_string());
+            shots.act(|this, window, cx| {
+                this.close_popups(window, cx);
+                this.open_finder(&key(None), typed, window, cx);
+            });
+            shots.settle(60);
+        };
+        open(&mut shots, "Ber");
+        shots.take("results");
+        open(&mut shots, "Llan");
+        shots.take("long");
+        open(&mut shots, "Xyz");
+        shots.take("nothing");
+        open(&mut shots, "52.52, 13.41");
+        shots.take("coordinates");
+        server("broken");
+        open(&mut shots, "Berlin");
+        shots.take("offline");
+        server("slow");
+        shots.act(|this, window, cx| {
+            this.close_popups(window, cx);
+            this.open_finder(&key(None), Some("Berlin".into()), window, cx);
+        });
+        shots.settle(20);
+        shots.take("searching");
+        server("ok");
+        open(&mut shots, "Ber");
+        server("slow");
+        shots.act(|this, window, cx| {
+            let finder = this.finder.clone().unwrap();
+            finder.update(cx, |finder, cx| finder.type_text("Berl", window, cx));
+        });
+        shots.settle(20);
+        shots.take("searching-again");
+        server("ok");
+        set(&mut shots, json!({"search": "Berlin"}));
+        shots.take("closed-old-text");
+        open(&mut shots, "");
+        shots.take("old-text");
+        set(
+            &mut shots,
+            json!({"place": "52.52 13.41 Berlin, Land Berlin, Germany"}),
+        );
+        shots.take("closed");
+        open(&mut shots, "");
+        shots.take("used");
+        let plugin_place = |shots: &mut Shots, place: &str| {
+            let values = json!({ "place": place }).as_object().unwrap().clone();
+            let id = "weather".to_string();
+            shots.act(|this, _, _| this.link.send(Call::SetPluginOptions { id, values }));
+            shots.settle(20);
+        };
+        plugin_place(&mut shots, "59.91 10.75 Oslo, Norway");
+        set(&mut shots, json!({}));
+        shots.take("closed-as-plugin");
+        plugin_place(&mut shots, "");
+        shots.act(|this, window, cx| {
+            this.close_popups(window, cx);
+            this.open_settings(Category::Plugins, cx);
+        });
+        shots.settle(60);
+        shots.act(|this, _, cx| {
+            this.plugin_items
+                .retain(|(item, _)| item.id == "plugin weather");
+            this.plugins.retain(|plugin| plugin.id == "weather");
+            cx.notify();
+        });
+        shots.act(|this, window, cx| {
+            this.open_finder(&key(Some("plugin weather")), Some("Ber".into()), window, cx);
+        });
+        shots.settle(60);
+        shots.take("plugin");
+        shots.act(|this, window, cx| {
+            this.close_popups(window, cx);
+            this.settings_open = None;
+            this.document.change_page(None, |page| {
+                page.keys.remove(&0);
+                page.keys.extend(old.map(|item| (0, item)));
+            });
+            this.save_now(cx);
+        });
+        shots.settle(20);
+    }
+}

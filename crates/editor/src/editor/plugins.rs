@@ -64,6 +64,7 @@ impl Editor {
                 }
             }
         }
+        self.want_search_icons(cx);
         self.refresh_fields(cx);
     }
 

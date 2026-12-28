@@ -17,7 +17,7 @@ use base64::prelude::BASE64_STANDARD;
 use image::{ImageFormat, ImageReader, RgbaImage};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use usrdeck_core::action::ActionInfo;
+use usrdeck_core::action::{ActionInfo, Found};
 use usrdeck_core::block::{BlockState, ConditionInfo};
 use usrdeck_core::deck::{DeckDetails, DeckStatus};
 use usrdeck_core::grant::CodeState;
@@ -78,6 +78,8 @@ pub enum News {
         item: String,
         message: String,
     },
+    /// The answer to `Link::look_up` with this number, or what went wrong.
+    Found(u64, Result<Found, String>),
     /// The daemon said no to something.
     Refused(String),
 }
@@ -102,6 +104,7 @@ enum Asked {
     Sound,
     Save(Box<Profile>),
     Delete(String),
+    LookUp(u64),
     Other,
 }
 
@@ -109,6 +112,7 @@ enum Task {
     Call(Box<Call>),
     /// Nobody needs to hear that it did not work.
     Quiet(Box<Call>),
+    LookUp(u64, Box<Call>),
     /// The reader of this connection is at the end.
     Lost(u64),
     TryNow,
@@ -138,7 +142,7 @@ impl Link {
         let (tasks, todo) = channel();
         let calls = move || {
             let calls = todo.try_iter().filter_map(|task| match task {
-                Task::Call(call) | Task::Quiet(call) => Some(*call),
+                Task::Call(call) | Task::Quiet(call) | Task::LookUp(_, call) => Some(*call),
                 _ => None,
             });
             calls.collect()
@@ -154,6 +158,11 @@ impl Link {
     /// Like `send`, but a problem is not told.
     pub fn send_quietly(&self, call: Call) {
         self.tasks.send(Task::Quiet(Box::new(call))).ok();
+    }
+
+    /// The answer comes as `News::Found`, unless the connection ends before.
+    pub fn look_up(&self, number: u64, call: Call) {
+        self.tasks.send(Task::LookUp(number, Box::new(call))).ok();
     }
 
     pub fn try_now(&self) {
@@ -267,9 +276,10 @@ fn talk(
 
     let mut stream = stream;
     let mut id = 0;
-    let mut send = |call: Call, is_quiet: bool| {
+    let mut send = |call: Call, is_quiet: bool, number: Option<u64>| {
         id += 1;
         let about = match &call {
+            Call::LookUp { .. } => number.map_or(Asked::Other, Asked::LookUp),
             Call::Status => Asked::Status,
             Call::Profiles => Asked::Profiles,
             Call::Actions => Asked::Actions,
@@ -305,12 +315,13 @@ fn talk(
         Call::Code,
         Call::Subscribe,
     ] {
-        send(call, false)?;
+        send(call, false, None)?;
     }
     while let Ok(task) = todo.recv() {
         match task {
-            Task::Call(call) => send(*call, false)?,
-            Task::Quiet(call) => send(*call, true)?,
+            Task::Call(call) => send(*call, false, None)?,
+            Task::Quiet(call) => send(*call, true, None)?,
+            Task::LookUp(number, call) => send(*call, false, Some(number))?,
             Task::Lost(which) if which == number => break,
             Task::Lost(_) | Task::TryNow => {}
         }
@@ -376,6 +387,13 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
             ))),
         }
     }
+    if let Asked::LookUp(number) = asked {
+        let found = match result {
+            Outcome::Ok(value) => serde_json::from_value(value).map_err(|error| error.to_string()),
+            Outcome::Error(problem) => Err(problem),
+        };
+        return Some(News::Found(number, found));
+    }
     let value = match result {
         Outcome::Ok(value) => value,
         // An older daemon does not know these calls. What they are for stays away then.
@@ -416,7 +434,7 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
         Asked::Save(profile) => Some(News::Profile(profile)),
         Asked::Delete(id) => Some(News::ProfileDeleted(id)),
         Asked::Sound | Asked::QuietSound => Some(News::SoundOver(None)),
-        Asked::Hold | Asked::Other => None,
+        Asked::Hold | Asked::LookUp(_) | Asked::Other => None,
     }
 }
 

@@ -90,6 +90,7 @@ icons! {
     CaretLeft = "caret-left",
     Play = "play",
     Stop = "stop",
+    CircleNotch = "circle-notch",
 }
 
 impl Icon {

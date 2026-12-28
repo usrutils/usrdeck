@@ -28,6 +28,7 @@ use usrdeck_core::stats::Statistics;
 
 use crate::color_picker::ColorPicker;
 use crate::document::{Change, Document};
+use crate::finder::Finder;
 use crate::icon_picker::IconPicker;
 use crate::input::{Input, InputEvent};
 use crate::keymap::{self, first_key, with_key};
@@ -58,6 +59,7 @@ mod hearing;
 mod hold_menu;
 mod inspector;
 mod links;
+mod look_up;
 mod menus;
 mod pictures;
 mod plugins;
@@ -69,6 +71,7 @@ mod unused;
 mod view;
 
 pub use code_window::CodeWindow;
+pub(crate) use inspector::{value_text, web_link};
 
 use drag::Hint;
 use inspector::Fields;
@@ -241,6 +244,9 @@ pub struct Editor {
     icon_picker: Option<Entity<IconPicker>>,
     color_picker: Option<Entity<ColorPicker>>,
     quick: Option<Entity<Quick>>,
+    /// The open box of a setting that a plugin searches for.
+    finder: Option<Entity<Finder>>,
+    look_ups: look_up::LookUps,
     renaming: Option<Rename>,
     popup: Vec<Subscription>,
     notice: Option<Notice>,
@@ -412,6 +418,8 @@ impl Editor {
             icon_picker: None,
             color_picker: None,
             quick: None,
+            finder: None,
+            look_ups: look_up::LookUps::default(),
             renaming: None,
             popup: Vec::new(),
             notice: None,
@@ -449,13 +457,17 @@ impl Editor {
                 self.held = None;
                 self.looks_at.clear();
                 self.block_states.clear();
+                self.look_ups_connected(cx);
+                self.ask_names();
             }
+            News::Found(number, result) => self.hear_found(number, result, cx),
             News::Offline(reason) => {
                 self.block_states.clear();
                 self.connection = Connection::Offline(reason);
                 self.hearing = None;
                 self.status = None;
                 (self.trying, self.sounds) = (None, 0);
+                self.look_ups_connected(cx);
             }
             News::Status(status) => self.hear_status(status, cx),
             News::Profiles(profiles) => {
@@ -475,6 +487,7 @@ impl Editor {
                 self.icons
                     .want(actions.iter().map(|action| &*action.icon), cx);
                 self.actions = Rc::new(actions);
+                self.want_search_icons(cx);
                 self.refresh_fields(cx);
             }
             News::Plugins(plugins) => self.hear_plugins(plugins, cx),
@@ -921,7 +934,8 @@ impl Editor {
         self.closes_popup = self.menu.is_some()
             || self.icon_picker.is_some()
             || self.color_picker.is_some()
-            || self.quick.is_some();
+            || self.quick.is_some()
+            || self.finder.is_some();
     }
 
     fn cursor(&self) -> Spot {
@@ -1144,6 +1158,7 @@ impl Editor {
             || self.icon_picker.is_some()
             || self.color_picker.is_some()
             || self.quick.is_some()
+            || self.finder.is_some()
             || self.renaming.is_some();
         self.end_rename(true, window, cx);
         self.drop_popups();
@@ -1160,6 +1175,7 @@ impl Editor {
         self.icon_picker = None;
         self.color_picker = None;
         self.quick = None;
+        self.finder = None;
         self.popup.clear();
     }
 

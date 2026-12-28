@@ -134,7 +134,8 @@ impl Render for Editor {
             .children(self.menu.clone())
             .children(self.icon_picker.clone())
             .children(self.color_picker.clone())
-            .children(self.quick.clone());
+            .children(self.quick.clone())
+            .children(self.finder.clone());
         frame(content, theme, window)
     }
 }

@@ -10,6 +10,7 @@ mod code;
 mod color_picker;
 mod document;
 mod editor;
+mod finder;
 mod folders;
 mod frame;
 mod icon;

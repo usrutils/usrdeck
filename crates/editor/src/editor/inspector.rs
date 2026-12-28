@@ -56,7 +56,7 @@ pub(super) struct SettingKey {
 
 impl SettingKey {
     /// For the names of controls. Several extras can have the same action.
-    fn name(&self) -> String {
+    pub(super) fn name(&self) -> String {
         match &self.extra {
             Some(extra) => format!("{extra} {}", self.key),
             None => self.key.clone(),
@@ -178,12 +178,12 @@ fn shortcut_text(shortcut: &str) -> String {
     shortcut.split('+').map(part).collect::<Vec<_>>().join("+")
 }
 
-fn value_of(item: &Item, field: &Field) -> Value {
+pub(super) fn value_of(item: &Item, field: &Field) -> Value {
     let value = item.settings.get(&field.key);
     value.unwrap_or(&field.default).clone()
 }
 
-pub(super) fn value_text(value: &Value) -> String {
+pub(crate) fn value_text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
         Value::Number(number) => number.as_f64().map(number_text).unwrap_or_default(),
@@ -192,7 +192,7 @@ pub(super) fn value_text(value: &Value) -> String {
     }
 }
 
-fn set_setting(item: &mut Item, key: &str, value: Value) {
+pub(super) fn set_setting(item: &mut Item, key: &str, value: Value) {
     if !item.settings.is_object() {
         item.settings = json!({});
     }
@@ -275,7 +275,7 @@ impl Editor {
     }
 
     /// The item that has the setting.
-    fn owner(&self, extra: Option<&str>) -> Option<&Item> {
+    pub(super) fn owner(&self, extra: Option<&str>) -> Option<&Item> {
         let mut tests = self.test_items.iter();
         if let Some(test) = tests.find(|test| Some(test.id.as_str()) == extra) {
             return Some(test);
@@ -291,7 +291,7 @@ impl Editor {
         }
     }
 
-    fn field_of(&self, key: &SettingKey) -> Option<&Field> {
+    pub(super) fn field_of(&self, key: &SettingKey) -> Option<&Field> {
         let info = self.info(&self.owner(key.extra.as_deref())?.action)?;
         info.fields.iter().find(|field| field.key == key.key)
     }
@@ -308,7 +308,7 @@ impl Editor {
     }
 
     /// `id` can also be that of a test in the open branch.
-    fn change_owner(
+    pub(super) fn change_owner(
         &mut self,
         field: &str,
         id: &str,
@@ -418,6 +418,7 @@ impl Editor {
     pub(super) fn refresh_fields(&mut self, cx: &mut Context<Self>) {
         self.test_items = self.open_tests();
         self.ask_program_names(cx);
+        self.ask_names();
         let mut keys = Vec::new();
         for test in &self.test_items {
             let info = self.info(&test.action).into_iter();
@@ -556,6 +557,16 @@ impl Editor {
             Key::X | Key::Width | Key::ShowName | Key::FolderName | Key::Every => None,
             Key::Setting(key) => {
                 let (item, field) = (self.owner(key.extra.as_deref())?, self.field_of(key)?);
+                // It has a button for that inside.
+                if matches!(
+                    field.kind,
+                    FieldKind::Choice {
+                        search: Some(_),
+                        ..
+                    }
+                ) {
+                    return None;
+                }
                 let value = item.settings.get(&field.key)?;
                 let is_empty = |value: &Value| value.is_null() || value == "";
                 if *value == field.default || is_empty(value) && is_empty(&field.default) {
@@ -1625,7 +1636,16 @@ impl Editor {
                 } else {
                     "Learn more"
                 };
-                let help = field.help.clone().filter(|address| is_web(address));
+                // The box of a search shows it when it is open.
+                let is_search = matches!(
+                    field.kind,
+                    FieldKind::Choice {
+                        search: Some(_),
+                        ..
+                    }
+                );
+                let help = field.help.clone();
+                let help = help.filter(|address| !is_search && is_web(address));
                 let help = help.map(|address| {
                     // Below the control, not below the name.
                     let on_card = extra.is_some_and(|id| id.starts_with(PLUGIN));
@@ -1638,7 +1658,9 @@ impl Editor {
                 let control = self.control(key, field, value, theme, window, cx);
                 let note = self.program_name(field, item).unwrap_or(&field.note);
                 let row = row(field.label.clone(), note.clone(), theme);
-                let row = row.child(control).children(play).child(reset);
+                // The box of a search has a button for that inside.
+                let reset = (!is_search).then_some(reset);
+                let row = row.child(control).children(play).children(reset);
                 div().child(row).children(help)
             })
             .collect();
@@ -1753,6 +1775,10 @@ impl Editor {
                     }))
                     .into_any_element()
             }
+            FieldKind::Choice {
+                search: Some(search),
+                ..
+            } => self.search_box(key, field, search, theme, cx),
             FieldKind::Choice { options, .. } => self.choice(key, options, &value, theme, cx),
             FieldKind::Color => self
                 .color_box(text_key, theme, window, cx)
@@ -2105,9 +2131,9 @@ pub(super) fn drop_button(
 }
 
 /// Opens in the browser.
-pub(super) fn web_link(
+pub(crate) fn web_link(
     id: impl Into<SharedString>,
-    text: &'static str,
+    text: impl Into<SharedString>,
     address: String,
     theme: Theme,
 ) -> Stateful<Div> {
@@ -2127,7 +2153,7 @@ pub(super) fn web_link(
         .text_color(theme.muted)
         .cursor_pointer()
         .hover(|link| link.text_color(theme.text))
-        .child(text)
+        .child(text.into())
         .child(Icon::ArrowSquareOut.draw(13., theme.muted))
         .tooltip(tip(address.clone()))
         .on_click(move |_, _, cx| cx.open_url(&address));
@@ -2135,7 +2161,7 @@ pub(super) fn web_link(
 }
 
 /// Plugins name the address, so nothing else is opened.
-fn is_web(address: &str) -> bool {
+pub(super) fn is_web(address: &str) -> bool {
     address.starts_with("https://") || address.starts_with("http://")
 }
 
