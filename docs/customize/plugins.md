@@ -105,6 +105,7 @@ The repository has a [larger example](https://github.com/usrutils/usrdeck/tree/m
 | `actions` | See below. A plugin can also send them later with `actions` |
 | `wants` | [Permissions](permissions.md#permissions) for calls, such as `["deck", "sound"]`. The user is asked for them |
 | `api` | What it [offers](#offer-an-api) to pages and other plugins |
+| `soundboard` | `true` when it [offers a soundboard](#offer-a-soundboard) |
 
 The folder name without `.usrdeck` is the id of the plugin. It can have letters, digits, `-`, `_` and `.`.
 
@@ -356,6 +357,59 @@ for line in sys.stdin:
 A function has one value and one answer, both any JSON. It has 10 seconds. Names have letters, digits, `-`, `_` and `.`, and cannot be `on` or `off`. Check what you get, because every page with the permission can send anything.
 
 The repository has [this plugin](https://github.com/usrutils/usrdeck/tree/main/examples/plugins/dice.usrdeck) and [a page that uses it](https://github.com/usrutils/usrdeck/tree/main/examples/plugins/dice-roll.usrdeckweb). [Plugins made for other apps](other-plugins.md) cannot offer an API, because their format has no place for it.
+
+## Offer a soundboard
+
+With `soundboard = true` in `plugin.toml`, the plugin can be chosen in **Play a sound**, **Stop all sounds** and **Volume of the soundboard**, and `usrdeckctl soundboard create --from` makes keys for its sounds. It gets these questions as `ask` and sends `answer`:
+
+| Name | `with` | Answer |
+|---|---|---|
+| `sounds` | | A list of sounds, see below |
+| `play_sound` | `{"id": "horn", "volume": 0.8}` | `null`, or an error that the key shows. `volume` goes from 0 to 1 |
+| `release_sound` | `{"id": "horn"}` | `null`. The key was let go. For sounds that play only while it is held |
+| `stop_sound` | `{"id": "horn"}` | `null` |
+| `stop_sounds` | | `null` |
+| `sound_volume` | `null`, or a number from 0 to 1 | The volume of all sounds together. With a number, set it first. Without such a volume, answer with an error |
+
+A sound has these keys:
+
+| Key | |
+|---|---|
+| `id` | Stays the same after a restart, because profiles keep it |
+| `name` | |
+| `group` | A folder or category. Optional |
+| `picture` | `pack:name`, a full path or a `data:` address. Optional |
+| `seconds` | The length. With it, the key can show the progress. Optional |
+| `is_ready` | `false` when it cannot be played now. Optional |
+| `is_playing` | Optional |
+
+Send two events with `emit`:
+
+- `sounds_changed`, without a value, when there are other sounds or names.
+- `sound_state` with `{"id": "horn", "is_playing": true, "part": 0.25}` when a sound starts and when it ends. `part` says how much of it is over and is optional. If you send it in between, five times a second is enough: with `seconds`, usrdeck moves the progress on by itself.
+
+```python
+SOUNDS = [{"id": "horn", "name": "Air horn", "group": "Jokes", "seconds": 1.5}]
+
+for line in sys.stdin:
+    message = json.loads(line)
+    if message["type"] != "ask":
+        continue
+    result = {"ok": None}
+    if message["name"] == "sounds":
+        result = {"ok": SOUNDS}
+    elif message["name"] == "play_sound":
+        play(message["with"]["id"], message["with"]["volume"])
+        state = {"id": message["with"]["id"], "is_playing": True}
+        send({"type": "emit", "name": "sound_state", "with": state})
+    elif message["name"] == "sound_volume":
+        result = {"error": "This soundboard has no volume"}
+    send({"type": "answer", "id": message["id"], "result": result})
+```
+
+The settings that only usrdeck knows, such as the fades, are hidden for the sounds of a plugin.
+
+HTML widgets cannot offer a soundboard, because only native plugins offer an API. [Plugins made for other apps](other-plugins.md) cannot either: their format has no place for it, and they keep their own actions.
 
 ## Drawings
 

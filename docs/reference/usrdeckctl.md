@@ -49,7 +49,9 @@ usrdeckctl --deck AB12C3D45678 page next
 | `page duplicate PAGE` | |
 | `page move PAGE [POSITION]` | Without a position it goes to the end. `--in PAGE` moves it into a folder, `--out` out of all |
 | `page delete PAGE` | The last one stays |
-| `export PROFILE FILE` | Write a profile. `--format` takes `usrdeck`, `opendeck`, `mandodeck` or `elgato` |
+| `export PROFILE FILE` | Write a profile. `--format` takes `usrdeck`, `opendeck`, `mandodeck` or `elgato`. `--with-sounds` puts the sound files of a [soundboard](../guide/soundboard.md) into it |
+| `soundboard create FOLDER...` | [Make keys from many sounds](../guide/soundboard.md), as a new profile, pages, a folder or on free keys. `--dry-run` only says what it would do |
+| `soundboard list`, `soundboard add NAME FILE...`, `soundboard change NAME` | See your soundboards, add sounds, or change the look, order and pages of all their keys |
 | `import PATH` | Add the profiles of a file or folder |
 
 Commands that make something print its id.

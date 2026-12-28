@@ -35,6 +35,7 @@ nav = [
     { "Clock" = "guide/clock.md" },
     { "Volume and system monitor" = "guide/levels.md" },
     { "Visualizer" = "guide/visualizer.md" },
+    { "Soundboard" = "guide/soundboard.md" },
     { "Spotify" = "guide/spotify.md" },
     { "Tidal" = "guide/tidal.md" },
     { "OpenXLR" = "guide/openxlr.md" },
