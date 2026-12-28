@@ -27,12 +27,14 @@ Profiles are the same on both. You can [export](import-and-export.md) one on Lin
 | Shortcuts, text and media keys | In all programs | Not in programs that run as administrator. Windows keeps ++ctrl+alt+delete++ and ++win+l++ for itself |
 | Name of the ++win++ key | Super | Win |
 | Run a command | With `sh` | With the Command Prompt or PowerShell, which you can choose |
+| **Show the result** of a command | Yes | Yes, but a line that starts with `explorer.exe` can look failed, because Explorer always reports an error |
 | Volume | Up to 150 % | Up to 100 % |
 | Volume of an app | | The app is in the list as soon as it plays something |
 | Music | Players with MPRIS, with their own volume | Players that Windows shows in its own media controls. The volume is the one of the app |
 | [Visualizer](visualizer.md) of a single app | Yes | From Windows 10 version 2004 on. Before that it shows all sound |
-| System monitor: temperature of the processor | Yes | No, because Windows tells it only to drivers |
+| Temperature of the processor, in the system monitor and in [conditions](conditions.md) | Yes | No, because Windows tells it only to drivers |
 | System monitor: temperature of the graphics card | Yes | If its driver tells it |
+| [Condition](conditions.md) for a program | All programs | Not for a few entries of the Start menu that do not say which file they start. Type the name of the file then |
 | [Native plugins](../customize/plugins.md) | A program or a script | A program that ends in `.exe` |
 | [Plugins for other apps](../customize/other-plugins.md) | Programs for Linux, Node.js, HTML, and programs for Windows through Wine | Programs for Windows, and Node.js if it is installed |
 | Portable version | No | [Yes](install.md#portable) |
