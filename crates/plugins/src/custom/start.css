@@ -7,3 +7,7 @@ body {
   color: white;
   font: bold min(22vw, 44px) sans-serif;
 }
+
+p {
+  margin: 0;
+}
