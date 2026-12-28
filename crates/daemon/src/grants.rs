@@ -5,14 +5,12 @@
 //! gets into a profile, a setting or an export.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use usrdeck_core::file::Problem;
 use usrdeck_core::file::kinds::GRANTS;
+use usrdeck_core::file::{self, Problem};
 use usrdeck_core::grant::{Permission, SubjectKind};
 
 /// Nobody has that many. More would only be left over from things that are gone.
@@ -116,12 +114,11 @@ impl Grants {
 }
 
 fn read(path: &Path) -> Result<Content, Problem> {
-    let info = fs::symlink_metadata(path).map_err(|error| match error.kind() {
+    let is_only_ours = file::is_only_ours(path).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => Problem::Missing,
         _ => Problem::Unreadable(error.to_string()),
     })?;
-    let is_ours = info.uid() == rustix::process::geteuid().as_raw();
-    if !info.is_file() || !is_ours || info.mode() & 0o022 != 0 {
+    if !is_only_ours {
         return Err(Problem::Unreadable("others can change it".into()));
     }
     GRANTS.load(path)
@@ -131,8 +128,7 @@ fn read(path: &Path) -> Result<Content, Problem> {
 mod tests {
     use super::*;
     use crate::testing::Folder;
-    use std::fs::Permissions;
-    use std::os::unix::fs::PermissionsExt;
+    use std::fs;
 
     const ITEM: SubjectKind = SubjectKind::Item;
 
@@ -142,8 +138,13 @@ mod tests {
         let path = folder.0.join("state/grants.json");
         let mut grants = Grants::load(path.clone());
         grants.set(ITEM, "a", "1", [Permission::System]).unwrap();
-        let mode = fs::metadata(&path).unwrap().mode() & 0o777;
-        assert_eq!(mode, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        assert!(file::is_only_ours(&path).unwrap());
 
         let mut again = Grants::load(path.clone());
         assert_eq!(again.get(ITEM, "a", "1"), Some(vec![Permission::System]));
@@ -164,9 +165,14 @@ mod tests {
         let get = || Grants::load(path.clone()).get(ITEM, "a", "1");
         assert_eq!(get(), Some(Vec::new()));
 
-        fs::set_permissions(&path, Permissions::from_mode(0o620)).unwrap();
-        assert_eq!(get(), None);
-        fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::fs::Permissions;
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, Permissions::from_mode(0o620)).unwrap();
+            assert_eq!(get(), None);
+            fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
+        }
         for text in ["", "{", &good.replace("[]", r#"["everything"]"#)] {
             fs::write(&path, text).unwrap();
             assert_eq!(get(), None, "{text}");

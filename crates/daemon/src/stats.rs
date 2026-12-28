@@ -12,13 +12,12 @@ use std::time::{Duration, Instant};
 
 use jiff::ZonedDateTime;
 use jiff::civil::Date;
-use usrdeck_core::file::Problem;
 use usrdeck_core::file::kinds::STATISTICS;
+use usrdeck_core::file::{self, Problem};
 use usrdeck_core::ipc::Input;
 use usrdeck_core::model::DeckInfo;
 use usrdeck_core::stats::{Day, FORMAT, STRIP_COLUMNS, Shape, Statistics, Year};
 
-use crate::server::private_folder;
 use crate::store::keep_aside;
 
 /// From the first change until it is written.
@@ -226,7 +225,8 @@ fn add(folder: &Path, number: i16, new: &Year, deck: Option<&Shape>) -> Result<(
     for (date, day) in &new.days {
         year.days.entry(date.clone()).or_default().add(day);
     }
-    private_folder(folder)?;
+    file::private_folder(folder)
+        .map_err(|error| format!("cannot use {}: {error}", folder.display()))?;
     let path = folder.join(format!("{number}.json"));
     STATISTICS
         .save(&path, &year)

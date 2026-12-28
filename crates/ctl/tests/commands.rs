@@ -5,7 +5,6 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
@@ -13,7 +12,9 @@ use std::thread;
 
 use serde_json::{Value, json};
 use usrdeck_core::ipc::{Call, Message, Outcome, Request, Settings};
+use usrdeck_core::local::{Listener, Stream};
 use usrdeck_core::model::Profile;
+use usrdeck_core::paths;
 
 #[derive(Default)]
 struct Store {
@@ -120,7 +121,7 @@ fn answer(store: &mut Store, call: Call) -> Value {
     Value::Null
 }
 
-fn serve(stream: UnixStream, store: &Mutex<Store>) {
+fn serve(stream: Stream, store: &Mutex<Store>) {
     let mut output = stream.try_clone().unwrap();
     for line in BufReader::new(stream).lines() {
         let Ok(line) = line else { return };
@@ -143,18 +144,18 @@ impl Daemon {
         let home = std::env::temp_dir().join(format!("usrdeckctl-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&home);
         // The program itself says where its socket is.
-        let socket = home.join("run/usrdeckd.sock");
-        fs::create_dir_all(socket.parent().unwrap()).unwrap();
+        let socket = paths::socket_in(&home);
+        fs::create_dir_all(home.join("run")).unwrap();
         let profile = json!({"format": 1, "id": "main", "name": "Main",
             "pages": [{"id": "p1", "name": "First"}, {"id": "p2", "name": "Second"}]});
         let store = Arc::new(Mutex::new(Store {
             profiles: vec![serde_json::from_value(profile).unwrap()],
             ..Store::default()
         }));
-        let listener = UnixListener::bind(&socket).unwrap();
+        let listener = Listener::bind(&socket).unwrap();
         let shared = Arc::clone(&store);
         thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
+            while let Ok(stream) = listener.accept() {
                 let store = Arc::clone(&shared);
                 thread::spawn(move || serve(stream, &store));
             }

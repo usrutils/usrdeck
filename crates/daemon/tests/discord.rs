@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: EUPL-1.2
 
 //! The Discord plugin as its own process, with a made-up Discord in a temporary folder. The real
-//! one is never reached, because the made-up one is found first.
+//! one is never reached, because the made-up one is found first. On Windows all programs share the
+//! name, so this could meet the real one there.
+
+#![cfg(target_os = "linux")]
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};

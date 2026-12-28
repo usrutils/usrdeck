@@ -8,7 +8,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -18,7 +17,9 @@ use base64::Engine;
 use serde_json::{Value, json};
 use usrdeck_core::deck::{DeckDetails, DeckStatus};
 use usrdeck_core::ipc::{Call, Event, Input, Message, Outcome, Part, Request, Settings, Status};
+use usrdeck_core::local::Stream;
 use usrdeck_core::model::{FORMAT, Item, Look, Page, Profile, Widget};
+use usrdeck_core::paths;
 use usrdeck_core::provider::Command as Order;
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -67,7 +68,7 @@ impl Daemon {
     fn connect(&self) -> Client {
         let start = Instant::now();
         loop {
-            if let Ok(stream) = UnixStream::connect(self.home.join("run/usrdeckd.sock")) {
+            if let Ok(stream) = Stream::connect(&paths::socket_in(&self.home)) {
                 stream.set_read_timeout(Some(PATIENCE)).unwrap();
                 return Client {
                     reader: BufReader::new(stream),
@@ -101,7 +102,7 @@ impl Drop for Daemon {
 }
 
 struct Client {
-    reader: BufReader<UnixStream>,
+    reader: BufReader<Stream>,
     last: u64,
     events: Vec<Event>,
 }
@@ -262,7 +263,7 @@ fn from_a_saved_profile_to_pictures() {
 
     client.call(Call::Quit);
     assert!(daemon.ends());
-    assert!(!daemon.home.join("run/usrdeckd.sock").exists());
+    assert!(!&paths::socket_in(&daemon.home).exists());
     let saved = fs::read(daemon.home.join("config/profiles/games.json")).unwrap();
     assert_eq!(
         serde_json::from_slice::<Profile>(&saved).unwrap(),

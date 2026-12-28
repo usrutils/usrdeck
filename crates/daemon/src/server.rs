@@ -5,10 +5,7 @@
 //! that writes, so a program that stops reading only holds up itself.
 
 use std::collections::VecDeque;
-use std::fs::{self, DirBuilder, Permissions};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -17,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use usrdeck_core::ipc::{Event as Told, Message, Outcome, Part, Request};
+use usrdeck_core::local::{Listener, Stream};
 
 use crate::daemon::Event;
 
@@ -26,30 +24,10 @@ const LONGEST_LINE: u64 = 64 * 1024 * 1024;
 const LONGEST_QUEUE: usize = 4096;
 const MOST_CONNECTIONS: usize = 64;
 
-/// Creates the folder of the socket. Nobody else may look into it.
-pub fn private_folder(folder: &Path) -> Result<(), String> {
-    let words = |error: io::Error| format!("cannot use {}: {error}", folder.display());
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(folder)
-        .map_err(words)?;
-    let info = fs::symlink_metadata(folder).map_err(words)?;
-    if !info.is_dir() || info.uid() != rustix::process::geteuid().as_raw() {
-        return Err(format!("{} belongs to somebody else", folder.display()));
-    }
-    fs::set_permissions(folder, Permissions::from_mode(0o700)).map_err(words)
-}
-
 /// Only call this with the lock, because it removes a socket that is already there.
 pub fn start(path: &Path, events: SyncSender<Event>) -> Result<(), String> {
     let words = |error: io::Error| format!("cannot open {}: {error}", path.display());
-    match fs::remove_file(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(words(error)),
-        _ => {}
-    }
-    let listener = UnixListener::bind(path).map_err(words)?;
-    fs::set_permissions(path, Permissions::from_mode(0o600)).map_err(words)?;
+    let listener = Listener::bind(path).map_err(words)?;
     thread::Builder::new()
         .name("socket".into())
         .spawn(move || accept(&listener, &events))
@@ -57,11 +35,11 @@ pub fn start(path: &Path, events: SyncSender<Event>) -> Result<(), String> {
     Ok(())
 }
 
-fn accept(listener: &UnixListener, events: &SyncSender<Event>) {
+fn accept(listener: &Listener, events: &SyncSender<Event>) {
     let open = Arc::new(());
     for number in 0..=u64::MAX {
         let stream = match listener.accept() {
-            Ok((stream, _)) => stream,
+            Ok(stream) => stream,
             Err(error) => {
                 // Such as too many open files. Without a break this would spin.
                 eprintln!("usrdeckd: cannot accept a connection: {error}");
@@ -78,12 +56,7 @@ fn accept(listener: &UnixListener, events: &SyncSender<Event>) {
     }
 }
 
-fn serve(
-    number: u64,
-    stream: UnixStream,
-    events: SyncSender<Event>,
-    open: Arc<()>,
-) -> io::Result<()> {
+fn serve(number: u64, stream: Stream, events: SyncSender<Event>, open: Arc<()>) -> io::Result<()> {
     let output = Output::new(stream.try_clone()?);
     let writer = output.clone();
     thread::Builder::new()
@@ -102,7 +75,7 @@ fn serve(
     Ok(())
 }
 
-fn read(number: u64, stream: UnixStream, events: &SyncSender<Event>, output: &Output) {
+fn read(number: u64, stream: Stream, events: &SyncSender<Event>, output: &Output) {
     let mut reader = BufReader::new(stream);
     let mut line = Vec::new();
     loop {
@@ -150,7 +123,7 @@ struct Queue {
 }
 
 struct Shared {
-    stream: UnixStream,
+    stream: Stream,
     queue: Mutex<Queue>,
     wake: Condvar,
 }
@@ -160,7 +133,7 @@ struct Shared {
 pub struct Output(Arc<Shared>);
 
 impl Output {
-    fn new(stream: UnixStream) -> Self {
+    fn new(stream: Stream) -> Self {
         Self(Arc::new(Shared {
             stream,
             queue: Mutex::default(),
@@ -206,7 +179,7 @@ impl Output {
     fn close(&self) {
         self.queue().is_closed = true;
         self.0.wake.notify_one();
-        let _ = self.0.stream.shutdown(std::net::Shutdown::Both);
+        let _ = self.0.stream.shutdown();
     }
 
     /// Closes the connection when all is sent, or at the latest then.

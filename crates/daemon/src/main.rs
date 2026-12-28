@@ -32,8 +32,8 @@ use std::sync::mpsc::{SyncSender, channel, sync_channel};
 use std::thread;
 
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-use usrdeck_core::paths;
 use usrdeck_core::version::version;
+use usrdeck_core::{file, local, paths};
 use usrdeck_device::{Decks, Event as DeckEvent, Simulated, Usb};
 
 use cli::Command;
@@ -95,11 +95,11 @@ fn check(simulate: Option<&str>) -> Result<(), String> {
 
 fn run(simulate: Option<String>) -> Result<(), String> {
     let socket = paths::socket();
-    if let Some(folder) = socket.parent() {
-        server::private_folder(folder)?;
-    }
+    let folder = paths::run();
+    file::private_folder(&folder)
+        .map_err(|error| format!("cannot use {}: {error}", folder.display()))?;
     // Held until the end. It is gone when the program is, also after a crash.
-    let _lock = lock(&socket.with_extension("lock"))?;
+    let _lock = lock(&folder.join("usrdeckd.lock"))?;
 
     // Bounded, so that programs on the socket have to wait when the daemon is busy.
     let (sender, events) = sync_channel(256);
@@ -153,7 +153,7 @@ fn run(simulate: Option<String>) -> Result<(), String> {
     daemon.keep_options(kept);
     server::start(&socket, sender)?;
     daemon.run(events);
-    let _ = std::fs::remove_file(socket);
+    local::remove(&socket);
     Ok(())
 }
 

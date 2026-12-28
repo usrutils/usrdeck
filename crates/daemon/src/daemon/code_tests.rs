@@ -5,7 +5,6 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::sync::mpsc::{Sender, channel, sync_channel};
 use std::thread::JoinHandle;
 
@@ -13,6 +12,8 @@ use serde_json::json;
 use usrdeck_core::api::{Api as Offer, MOST_OPEN, MOST_PER_SECOND, Topic};
 use usrdeck_core::grant::{Permission, SubjectKind, hash_item};
 use usrdeck_core::ipc::PluginKind;
+use usrdeck_core::local::Stream;
+use usrdeck_core::paths;
 use usrdeck_core::provider::Outbox;
 
 use super::*;
@@ -162,7 +163,7 @@ struct Stage {
     outbox: Outbox,
     heard: Receiver<(&'static str, ToProvider)>,
     asked: Receiver<(u64, Ask)>,
-    socket: BufReader<UnixStream>,
+    socket: BufReader<Stream>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -230,9 +231,10 @@ impl Stage {
             daemon.keep_options(file);
             daemon.run(inbox);
         });
-        let path = folder.0.join("socket");
+        let path = paths::socket_in(&folder.0);
+        fs::create_dir_all(folder.0.join("run")).unwrap();
         server::start(&path, events.clone()).unwrap();
-        let stream = UnixStream::connect(path).unwrap();
+        let stream = Stream::connect(&path).unwrap();
         stream.set_read_timeout(Some(PATIENCE)).unwrap();
         let mut stage = Self {
             folder,

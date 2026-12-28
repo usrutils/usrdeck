@@ -4,24 +4,24 @@
 //! The connection to the daemon.
 
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use serde_json::Value;
 use usrdeck_core::ipc::{Call, Event, Message, Outcome, Request};
+use usrdeck_core::local::Stream;
 use usrdeck_core::paths;
 
 use crate::Problem;
 
 pub struct Client {
-    reader: BufReader<UnixStream>,
+    reader: BufReader<Stream>,
     last: u64,
 }
 
 impl Client {
     pub fn connect() -> Result<Self, Problem> {
         let path = paths::socket();
-        let stream = UnixStream::connect(&path).map_err(|error| match error.kind() {
+        let stream = Stream::connect(&path).map_err(|error| match error.kind() {
             io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => Problem::NotRunning,
             _ => Problem::Failed(format!("cannot open {}: {error}", path.display())),
         })?;
