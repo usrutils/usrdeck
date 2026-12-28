@@ -67,8 +67,25 @@ impl From<&str> for Problem {
     }
 }
 
+/// As much as Linux gives the first thread. Windows gives it only 1 MB, which is not enough for all
+/// commands together in a build without optimization.
+const STACK: usize = 8 << 20;
+
 fn main() -> ExitCode {
     usrdeck_core::crash::catch("usrdeckctl", env!("CARGO_PKG_VERSION"));
+    let thread = thread::Builder::new().name("main".into()).stack_size(STACK);
+    match thread.spawn(start).map(thread::JoinHandle::join) {
+        Ok(Ok(code)) => code,
+        // The panic has already said why.
+        Ok(Err(_)) => ExitCode::from(101),
+        Err(error) => {
+            eprintln!("usrdeckctl: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn start() -> ExitCode {
     complete::answer();
     let cli = Cli::parse();
     let problem = match run(&cli) {
