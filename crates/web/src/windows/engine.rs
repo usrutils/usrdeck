@@ -35,8 +35,8 @@ const FILES: &str = "--allow-file-access-from-files";
 const QUIET: &str = "--dns-prefetch-disable --disable-shared-workers \
     --force-webrtc-ip-handling-policy=disable_non_proxied_udp \
     --js-flags=--max-old-space-size=512";
-/// There is nothing at port 1.
-const NOWHERE: &str = "--proxy-server=socks5://127.0.0.1:1";
+/// There is nothing at port 1. Usually no proxy is used for this computer itself.
+const NOWHERE: &str = "--proxy-server=socks5://127.0.0.1:1 --proxy-bypass-list=<-loopback>";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {

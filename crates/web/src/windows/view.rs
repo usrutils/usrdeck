@@ -298,8 +298,8 @@ impl View {
         }
     }
 
-    /// Hears an event of the DevTools protocol as long as the page lives. Only for a page that has
-    /// loaded.
+    /// Hears an event of the DevTools protocol as long as the page lives. Only for a page that is
+    /// there.
     pub fn hear(&self, event: &str, run: impl Fn(&str) + 'static) {
         let Some(parts) = self.0.parts() else {
             return;
@@ -338,7 +338,7 @@ impl Page {
         script: &str,
         hear: Hear,
     ) -> Result<()> {
-        // SAFETY: the page belongs to this thread, and the script lives longer than the call.
+        // SAFETY: the page belongs to this thread.
         unsafe {
             let view = controller.CoreWebView2()?;
             self.protect(engine, &view, hear)?;
@@ -353,26 +353,60 @@ impl Page {
                     ..COREWEBVIEW2_COLOR::default()
                 })?;
             }
-            *self.parts.borrow_mut() = Some(Parts {
-                controller,
-                view: view.clone(),
-            });
+            *self.parts.borrow_mut() = Some(Parts { controller, view });
             self.fit();
-            let weak = Rc::downgrade(self);
-            let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
-                move |result, _| {
-                    let Some(page) = weak.upgrade() else {
-                        return Ok(());
-                    };
-                    result?;
-                    page.is_ready.set(true);
-                    if page.is_wanted.get() {
-                        page.load();
-                    }
-                    Ok(())
-                },
-            ));
-            view.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(script), &handler)
+        }
+        self.stay(HSTRING::from(script));
+        Ok(())
+    }
+
+    /// Refuses other addresses for the page itself before anybody asks a server for them. The
+    /// engine tells us about them as well, but does not wait for an answer: the server would hear
+    /// the address, which can have anything in it. The page starts when this works.
+    fn stay(self: &Rc<Self>, script: HSTRING) {
+        let view = View(self.clone());
+        let weak = Rc::downgrade(self);
+        view.hear("Fetch.requestPaused", move |text| {
+            let request = serde_json::from_str::<Value>(text).unwrap_or_default();
+            if let Some(page) = weak.upgrade() {
+                let with = json!({"requestId": request["requestId"], "errorReason": "Aborted"});
+                View(page).call("Fetch.failRequest", &with, |_| {});
+            }
+        });
+        let patterns = ["http://*", "https://*"];
+        let patterns = patterns.map(|own| json!({"urlPattern": own, "resourceType": "Document"}));
+        let weak = Rc::downgrade(self);
+        view.call("Fetch.enable", &json!({"patterns": patterns}), move |_| {
+            if let Some(page) = weak.upgrade()
+                && let Err(error) = page.add(&script)
+            {
+                eprintln!("a page does not open: {error}");
+                page.end(End::Crash);
+            }
+        });
+    }
+
+    fn add(self: &Rc<Self>, script: &HSTRING) -> Result<()> {
+        let parts = self.parts().ok_or(E_POINTER)?;
+        let weak = Rc::downgrade(self);
+        let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
+            move |result, _| {
+                let Some(page) = weak.upgrade() else {
+                    return Ok(());
+                };
+                result?;
+                page.is_ready.set(true);
+                if page.is_wanted.get() {
+                    page.load();
+                }
+                Ok(())
+            },
+        ));
+        // SAFETY: the script lives longer than the call, and the handler belongs to this thread.
+        unsafe {
+            parts
+                .view
+                .AddScriptToExecuteOnDocumentCreated(script, &handler)
         }
     }
 
@@ -565,7 +599,11 @@ impl Rules {
         let Ok(address) = Url::parse(address) else {
             return refuse(403, w!("Forbidden"));
         };
-        if address.scheme() != SCHEME || address.host_str() != Some(&self.host) {
+        if address.scheme() == SCHEME && address.host_str() != Some(&self.host) {
+            // Files of another page. The engine has no other way to get them, so this fails.
+            return Ok(None);
+        }
+        if address.scheme() != SCHEME {
             return if self.allows(&address) {
                 Ok(None)
             } else {

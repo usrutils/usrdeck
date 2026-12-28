@@ -9,8 +9,7 @@ mod support;
 use std::io::Read;
 use std::net::TcpListener;
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -33,6 +32,23 @@ const load = (tag, key, address) => new Promise((done, fail) => {
 });
 const usual = usrdeck.settings;
 await attempt("own", async () => { if (!(await fetch("own.json")).ok) throw 1; });
+await attempt("picture", () => load("img", "src", "own.svg"));
+// Files of another widget, by the address that it has now.
+const { other } = usual;
+await attempt("other text", async () => { if (!(await fetch(other + "other.js")).ok) throw 1; });
+await attempt("other blind", async () => {
+    // Where all widgets have the same address, this is a file that is not there.
+    if (location.href.startsWith(other)) throw 1;
+    await fetch(other + "other.js", { mode: "no-cors" });
+});
+await attempt("other script", () => load("script", "src", other + "other.js"));
+await attempt("other module", () => import(other + "other.js"));
+await attempt("other picture", () => load("img", "src", other + "other.svg"));
+await attempt("other frame", () => new Promise((done, fail) => {
+    window.onmessage = done;
+    load("iframe", "src", other + "other.html").catch(() => {});
+    setTimeout(fail, 1000);
+}));
 await attempt("outside", async () => { if (!(await fetch("../secret")).ok) throw 1; });
 await attempt("link", async () => { if (!(await fetch("link")).ok) throw 1; });
 await attempt("file", () => fetch(usual.secret));
@@ -49,6 +65,14 @@ location.href = usual.server + "gone";
 window.open(usual.server + "opened");
 setTimeout(() => usrdeck.setSettings({ works, size: [innerWidth, innerHeight] }), 500);
 </script>"##;
+
+/// Tells its address, and also when it is in a frame.
+const OTHER: &str = r#"<!doctype html><script>
+if (parent !== window) parent.postMessage("framed", "*");
+usrdeck.setSettings({ address: location.href });
+</script>"#;
+
+const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>"#;
 
 const HIDDEN: &str = r#"<!doctype html><script>
 function connectElgatoStreamDeckSocket(port, uuid, event, info) {
@@ -120,16 +144,18 @@ fn html() {
         let file = file.unwrap();
         std::fs::copy(file.path(), plugins.join(clock).join(file.file_name())).unwrap();
     }
-    // Counts who comes to the network.
+    // Writes down who comes to the network.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let server = format!("http://{}/", listener.local_addr().unwrap());
-    let visits = Arc::new(AtomicUsize::new(0));
+    let visits: Arc<Mutex<Vec<String>>> = Arc::default();
     let counted = visits.clone();
     thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
             let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
-            if stream.read(&mut [0; 100]).is_ok_and(|count| count > 0) {
-                counted.fetch_add(1, Ordering::Relaxed);
+            let mut start = [0; 100];
+            if let Ok(count @ 1..) = stream.read(&mut start) {
+                let text = String::from_utf8_lossy(&start[..count]).into_owned();
+                counted.lock().unwrap().push(text);
             }
         }
     });
@@ -142,11 +168,22 @@ fn html() {
         write(folder.join("widget.toml"), &text);
         write(folder.join("index.html"), NOSY);
         write(folder.join("own.json"), "{}");
+        write(folder.join("own.svg"), SVG);
         // With links in it, a widget cannot ask for permissions.
         #[cfg(unix)]
         if name == "nosy" {
             std::os::unix::fs::symlink("../secret", folder.join("link")).unwrap();
         }
+    }
+    let folder = plugins.join("other.usrdeckweb");
+    write(folder.join("widget.toml"), "name = 'other'\n");
+    for (name, text) in [
+        ("index.html", OTHER),
+        ("other.html", OTHER),
+        ("other.js", ""),
+        ("other.svg", SVG),
+    ] {
+        write(folder.join(name), text);
     }
     write(plugins.join("secret"), "secret");
     let html = plugins.join("com.example.html.sdPlugin");
@@ -183,26 +220,39 @@ fn html() {
     assert_eq!(bench.settings("clock"), settings);
 
     // A widget has its own files and nothing else.
-    let about = json!({"server": server, "secret": secret});
+    bench.show("other", "other/widget", Value::Null, Place::Key);
+    let other = bench.settings("other")["address"]
+        .as_str()
+        .unwrap()
+        .replace("index.html", "");
+    let about = json!({"server": server, "secret": secret, "other": other});
     bench.show("nosy", "nosy/widget", about.clone(), Place::Key);
     let found = bench.settings("nosy");
-    assert_eq!(found, json!({"works": ["own"], "size": [120, 120]}));
-    assert_eq!(visits.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        found,
+        json!({"works": ["own", "picture"], "size": [120, 120]})
+    );
+    assert_eq!(*visits.lock().unwrap(), Vec::<String>::new());
     // Asking for a server is not enough, the user has to allow it.
     bench.show("open", "open/widget", about, Place::Key);
-    assert_eq!(bench.settings("open")["works"], json!(["own"]));
-    assert_eq!(visits.load(Ordering::Relaxed), 0);
+    assert_eq!(bench.settings("open")["works"], json!(["own", "picture"]));
+    assert_eq!(*visits.lock().unwrap(), Vec::<String>::new());
     let granted = json!({
         "type": "granted", "item": null, "hash": "1", "permissions": [format!("network:{host}")],
     });
     bench.tell("open", serde_json::from_value(granted).unwrap());
     let found = bench.settings("open");
-    assert!(!found["works"].as_array().unwrap().contains(&json!("file")));
-    assert!(
-        visits.load(Ordering::Relaxed) > 0,
-        "{found} {}",
-        bench.log("open")
-    );
+    let works = found["works"].as_array().unwrap();
+    let is_wrong = |name: &Value| {
+        let name = name.as_str().unwrap();
+        name == "file" || name.starts_with("other")
+    };
+    assert!(!works.iter().any(is_wrong), "{works:?}");
+    let visits = visits.lock().unwrap().clone();
+    assert!(!visits.is_empty(), "{found} {}", bench.log("open"));
+    // The page itself never goes away, or the address could tell something to any server.
+    let is_away = |visit: &String| visit.contains("/gone") || visit.contains("/opened");
+    assert!(!visits.iter().any(is_away), "{visits:?}");
 
     // A plugin that is a page.
     let action = "com.example.html/com.example.html.a";

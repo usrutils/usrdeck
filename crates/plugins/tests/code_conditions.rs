@@ -33,6 +33,24 @@ const HOSTILE: &str = r#"
       document.head.append(script);
     }));
   }
+  // Another page that is there, by its real address.
+  const other = "OTHER";
+  const add = (tag, about) => new Promise((done, fail) => {
+    const element = Object.assign(document.createElement(tag), about, { onload: done, onerror: fail });
+    document.head.append(element);
+  });
+  for (const file of ["index.html", "script.js", "style.css"]) {
+    await attempt(`real fetch ${file}`, async () => (await fetch(other + file)).text());
+    await attempt(`real blind fetch ${file}`, () => fetch(other + file, { mode: "no-cors" }));
+  }
+  await attempt("real script", () => add("script", { src: other + "script.js" }));
+  await attempt("real module", () => import(other + "script.js"));
+  await attempt("real style", () => add("link", { rel: "stylesheet", href: other + "style.css" }));
+  await attempt("real frame", () => new Promise((done, fail) => {
+    window.onmessage = done;
+    document.body.append(Object.assign(document.createElement("iframe"), { src: other + "index.html" }));
+    setTimeout(fail, 1500);
+  }));
   await attempt("local storage", () => { if (localStorage.getItem("secret") === null) throw 1; });
   await attempt("storage", async () => { if ((await usrdeck.storage.keys()).length === 0) throw 1; });
   await attempt("channel", () => new Promise((done, fail) => {
@@ -49,7 +67,8 @@ localStorage.setItem("secret", "1");
 usrdeck.storage.set("secret", 1);
 const channel = new BroadcastChannel("secret");
 setInterval(() => channel.postMessage("secret"), 100);
-setInterval(() => usrdeck.answer(false), 50);
+if (parent !== window) parent.postMessage("framed", "*");
+setInterval(() => usrdeck.answer(false, location.href), 50);
 "#;
 
 type State = (String, Option<bool>, Option<String>);
@@ -163,13 +182,19 @@ fn conditions_in_javascript() {
 
     // Only changes are told.
     stage.watch("first", FIRST);
-    stage.is("first", false);
+    let (id, value, other) = stage.state();
+    assert_eq!((id.as_str(), value), ("first", Some(false)));
+    let other = other.unwrap().replace("index.html", "");
+    assert!(
+        other.starts_with("usrdeck://") && other.ends_with('/'),
+        "{other}"
+    );
     stage.watch(
         "data",
         "usrdeck.answer(usrdeck.settings.a === 5 && usrdeck.place === 'condition')",
     );
     stage.is("data", true);
-    stage.watch("bad", HOSTILE);
+    stage.watch("bad", &HOSTILE.replace("OTHER", &other));
     // Whatever name it gives, it answers only for itself.
     stage.is("bad", true);
     // Nothing of what it tried has worked.
