@@ -13,7 +13,6 @@ use gpui::{
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
-use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 use windows::core::BOOL;
 
@@ -28,8 +27,7 @@ pub const START: &str = "Start with Windows";
 
 /// A program with windows has no console, not even when it is started in one.
 pub fn show_text_in_terminal() {
-    // SAFETY: there are no pointers. Without a console there is nobody to read the text.
-    unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.ok();
+    usrdeck_core::process::windows::use_console();
 }
 
 /// The user just started this program, so Windows lets it decide who comes to the front. The first
