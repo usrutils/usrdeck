@@ -5,10 +5,11 @@
 
 use serde_json::Value;
 use usrdeck_core::action::{ActionInfo, Place};
-use usrdeck_core::file::kinds::PROFILE;
+use usrdeck_core::file::kinds::{PROFILE, ROUTINES};
 use usrdeck_core::model;
 use usrdeck_core::paths;
 use usrdeck_core::provider::Command;
+use usrdeck_core::routine::{self, ACTION};
 
 use super::{Action, Context, Now};
 use crate::fields;
@@ -170,6 +171,21 @@ pub fn standby_info() -> ActionInfo {
     )
 }
 
+pub fn routine_info(routines: &[routine::Routine]) -> ActionInfo {
+    let mut options = vec![(String::new(), "None".to_string())];
+    let names = routines.iter();
+    options.extend(names.map(|one| (one.id.clone(), one.name.clone())));
+    fields::action(
+        ACTION,
+        "Run a routine",
+        CATEGORY,
+        "repeat",
+        fields::ALL,
+        "Runs a routine once, also when it is off",
+        vec![fields::choice("routine", "Routine", &options)],
+    )
+}
+
 pub fn nothing_info() -> ActionInfo {
     ActionInfo {
         // So a dial or a key next to it can be linked with it, as with a clock.
@@ -209,9 +225,17 @@ pub fn read_profiles() -> Vec<model::Profile> {
     profiles
 }
 
-/// Tells when a profile file changed. The daemon makes the folder before it starts the actions.
-pub fn watch(changed: impl Fn() -> bool + Send + 'static) {
-    system::watch(&paths::config().join("profiles"), changed);
+pub fn read_routines() -> Vec<routine::Routine> {
+    let path = paths::config().join("routines.json");
+    let all = ROUTINES.load::<routine::Routines>(&path);
+    all.map(|all| all.routines).unwrap_or_default()
+}
+
+/// Tells when a file of a profile or the routines changed. The daemon makes both folders before
+/// it starts the actions. `changed` makes what is called for one of them.
+pub fn watch<T: Fn() -> bool + Send + 'static>(changed: impl Fn() -> T) {
+    system::watch(&paths::config().join("profiles"), changed());
+    system::watch(&paths::config(), changed());
 }
 
 #[derive(Default)]
@@ -451,6 +475,34 @@ impl Action for Standby {
 
     fn draw(&mut self, pen: &mut Pen, _now: Now) {
         pen.button("moon", TEXT, "");
+    }
+}
+
+#[derive(Default)]
+pub struct Routine {
+    id: String,
+    name: String,
+}
+
+impl Action for Routine {
+    fn settings(&mut self, settings: &Value) {
+        self.id = text(settings, "routine", "").into();
+        let mut routines = read_routines().into_iter();
+        let found = routines.find(|routine| routine.id == self.id);
+        self.name = found.map(|routine| routine.name).unwrap_or_default();
+    }
+
+    fn press(&mut self, cx: &Context) {
+        if self.id.is_empty() {
+            cx.out.failed(cx.item, "No routine is chosen");
+        } else {
+            let id = self.id.clone();
+            cx.out.command(Command::Routine { id });
+        }
+    }
+
+    fn draw(&mut self, pen: &mut Pen, _now: Now) {
+        pen.button("repeat", TEXT, &self.name);
     }
 }
 

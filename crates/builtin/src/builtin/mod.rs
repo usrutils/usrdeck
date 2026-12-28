@@ -151,6 +151,7 @@ fn create(action: &str) -> Option<Box<dyn Action>> {
         "slideshow" => Box::new(deck::Slideshow::default()),
         "folder" => Box::new(deck::Folder::default()),
         "standby" => Box::new(deck::Standby),
+        "routine" => Box::new(deck::Routine::default()),
         "nothing" => Box::new(deck::Nothing),
         "folder-back" => Box::new(deck::Back),
         "volume" => Box::new(volume::Volume::device()),
@@ -181,6 +182,7 @@ fn infos(apps: &Known) -> Vec<ActionInfo> {
         deck::back_info(),
         deck::brightness_info(),
         deck::standby_info(),
+        deck::routine_info(&deck::read_routines()),
         deck::nothing_info(),
         volume::device_info(),
         volume::app_info(apps),
@@ -234,8 +236,10 @@ pub fn start(outbox: Outbox) -> Box<dyn Provider> {
         let out = Out::new(NAME, outbox);
         let alarm_events = own.clone();
         let alarm = Alarm::start(move || alarm_events.send(Event::Own(Own::Tick)).is_ok());
-        let profile_events = own.clone();
-        deck::watch(move || profile_events.send(Event::Own(Own::Profiles)).is_ok());
+        deck::watch(|| {
+            let events = own.clone();
+            move || events.send(Event::Own(Own::Profiles)).is_ok()
+        });
         let engine = Engine {
             keyboard: Keyboard::start(out.clone()),
             out,
