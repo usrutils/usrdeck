@@ -129,7 +129,7 @@ end;
   Without options it only counts. Programs with the same name in other folders are not ours. }
 function EachProcess(Name, Options: String): Integer;
 var
-  Locator, Service, Found: Variant;
+  Locator, Service, Found, Item: Variant;
   Path: String;
   Index, Id, Code: Integer;
 begin
@@ -143,7 +143,8 @@ begin
     Result := Found.Count;
     if Options <> '' then
       for Index := 0 to Result - 1 do begin
-        Id := Found.ItemIndex(Index).ProcessId;
+        Item := Found.ItemIndex(Index);
+        Id := Item.ProcessId;
         Exec(ExpandConstant('{sys}\taskkill.exe'), Options + ' ' + IntToStr(Id), '', SW_HIDE,
           ewWaitUntilTerminated, Code);
       end;
@@ -304,7 +305,8 @@ begin
   if CurUninstallStep = usPostUninstall then begin
     SetPath(False);
     { Without somebody to ask, they stay. }
-    if SuppressibleMsgBox(CustomMessage('RemoveAll'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then begin
+    if not UninstallSilent
+      and (MsgBox(CustomMessage('RemoveAll'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES) then begin
       DelTree(ExpandConstant('{userappdata}\usrutils\usrdeck'), True, True, True);
       DelTree(ExpandConstant('{localappdata}\usrutils\usrdeck'), True, True, True);
       { Only if no other program of usrutils has files there. }
