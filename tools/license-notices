@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Arne K.
+# SPDX-License-Identifier: EUPL-1.2
+#
+# Writes the licenses of everything from others that is in the programs, for the packages.
+#
+# Usage: license-notices OUT_FILE [TARGET]
+#   TARGET is what the programs are built for, such as x86_64-unknown-linux-gnu. Without it, the
+#   system of this computer.
+#
+# It works without a network, with the sources that cargo has downloaded for the build. It fails
+# when a library has a license that nobody has looked at, or no text that has to come with it.
+# tools/license-notices.toml has the exceptions.
+
+import json
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+RULE = "=" * 80
+NAMES = re.compile(r"^(licen[cs]e|copying|copyright|notice|unlicense|patents)", re.I)
+# Source files that only talk about licenses.
+CODE = {".rs", ".py", ".c", ".h", ".js", ".toml", ".json", ".sh"}
+REPOSITORY = "https://github.com/usrutils/usrdeck"
+# How the texts of the usual licenses begin, or what is only in them.
+KINDS = {
+    "GPL-2.0-only": "gnu general public license",
+    "Apache-2.0": "apache license version 2.0",
+    "MIT": "permission is hereby granted, free of charge, to any person obtaining",
+    "BSL-1.0": "boost software license",
+    "Unlicense": "this is free and unencumbered software",
+    "Zlib": "this software is provided 'as-is', without any express or implied warranty",
+    "ISC": "permission to use, copy, modify, and/or distribute this software",
+    "MPL-2.0": "mozilla public license version 2.0",
+    "CC0-1.0": "cc0 1.0 universal",
+}
+# Only in the texts of the GNU licenses.
+COPYLEFT = "verbatim copies of this license document"
+
+
+def cargo(*arguments):
+    command = ["cargo", *arguments]
+    done = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, check=False)
+    if done.returncode != 0:
+        sys.exit(f"license-notices: {' '.join(command)} failed")
+    return done.stdout.decode()
+
+
+def host():
+    lines = subprocess.run(["rustc", "-vV"], stdout=subprocess.PIPE, check=True).stdout.decode()
+    return next(line[6:] for line in lines.splitlines() if line.startswith("host: "))
+
+
+def linked(target):
+    """The names and versions of what ends up in the programs. Macros only run while building."""
+    lines = cargo(
+        "tree", "--locked", "--offline", "--workspace", "--target", target,
+        "--edges", "normal,no-proc-macro", "--prefix", "none", "--format", "{p}",
+    )
+    found = (re.match(r"(\S+) v(\S+)", line) for line in lines.splitlines())
+    return {match.groups() for match in found if match}
+
+
+def choose(expression, order):
+    """The licenses that we use, all of which have to be followed. None: there is no good one."""
+    words = re.findall(r"\(|\)|[^\s()]+", expression.replace("/", " OR "))
+    place = 0
+
+    def one():
+        nonlocal place
+        word = words[place]
+        place += 1
+        if word == "(":
+            result = either()
+            place += 1
+            return result
+        if words[place : place + 1] == ["WITH"]:
+            word += " WITH " + words[place + 1]
+            place += 2
+        return [word] if word in order else None
+
+    def both():
+        nonlocal place
+        result = one()
+        while words[place : place + 1] == ["AND"]:
+            place += 1
+            other = one()
+            result = None if result is None or other is None else result + other
+        return result
+
+    def either():
+        nonlocal place
+        results = [both()]
+        while words[place : place + 1] == ["OR"]:
+            place += 1
+            results.append(both())
+        good = [result for result in results if result is not None]
+        return min(good, key=lambda all: max(map(order.index, all)), default=None)
+
+    return either()
+
+
+def read(path):
+    return read_text(path.read_bytes().decode("utf-8", "replace"))
+
+
+def read_text(text):
+    text = text.lstrip("\ufeff")
+    lines = [line.rstrip() for line in text.replace("\r\n", "\n").replace("\f", "\n").split("\n")]
+    return "\n".join(lines).strip("\n")
+
+
+def kinds(text):
+    small = " ".join(text.lower().split())
+    return {kind for kind, words in KINDS.items() if words in small}
+
+
+def texts(folder, used, expression, change):
+    """What the crate says about licenses, without the texts of those that we do not use."""
+    files = (path for path in sorted(folder.rglob("*")) if path.is_file())
+    files = (path for path in files if NAMES.match(path.name) and path.suffix.lower() not in CODE)
+    # Links can lead to nothing after the package was made.
+    skipped = {folder / name for name in change.get("skip", [])}
+    files = [path for path in files if path not in skipped]
+    files += [folder / name for name in change.get("files", [])]
+    found = [text for text in map(read, files) if len(text) > 100]
+    others = set(re.split(r"[\s()/]+", expression)) - set(used)
+    needed = [text for text in found if kinds(text) & set(used) or not kinds(text) & others]
+    return list(dict.fromkeys(needed))
+
+
+def standard(license, holders):
+    """The text from LICENSES/ with these names."""
+    text = read(ROOT / "LICENSES" / f"{license}.txt")
+    holders = [holders] if isinstance(holders, str) else holders
+    lines = "\n".join(f"Copyright (c) {holder}" for holder in holders)
+    text, places = re.subn(r"^Copyright .*<year>.*$", lambda _: lines, text, flags=re.M)
+    if places and not holders:
+        sys.exit(f"license-notices: the {license} needs a name")
+    # The others have no place for them.
+    return text if places or not lines else f"{lines}\n\n{text}"
+
+
+def bundled(target):
+    """Icons, fonts and the like, with what REUSE.toml says about them."""
+    packs = json.loads((ROOT / "assets/icons/packs.json").read_text("utf-8"))
+    packs = {pack["id"]: pack for pack in packs}
+    for part in tomllib.loads((ROOT / "REUSE.toml").read_text("utf-8"))["annotations"]:
+        path = part["path"] if isinstance(part["path"], str) else part["path"][0]
+        holders = part["SPDX-FileCopyrightText"]
+        is_windows = path.startswith("packaging/windows/WebView2Loader")
+        if holders == "2026 Arne K." or not (path.startswith("assets/") or is_windows):
+            continue
+        if is_windows and "windows" not in target:
+            continue
+        name = path.rsplit("/", 1)[-1].split(".")[0].rstrip("-*")
+        source = "https://www.nuget.org/packages/Microsoft.Web.WebView2"
+        if name in packs:
+            name, source = f"{packs[name]['name']} (icons)", packs[name]["url"]
+        elif not is_windows:
+            source = f"{REPOSITORY}/tree/main/{path.rsplit('/', 1)[0]}"
+        yield name, part["SPDX-License-Identifier"], holders, source
+
+
+def main():
+    if len(sys.argv) not in (2, 3):
+        sys.exit("Usage: license-notices OUT_FILE [TARGET]")
+    target = sys.argv[2] if len(sys.argv) == 3 else host()
+    reviewed = tomllib.loads((ROOT / "tools/license-notices.toml").read_text("utf-8"))
+    order = reviewed["licenses"]
+    exceptions = reviewed["without-text"]
+    data = json.loads(cargo(
+        "metadata", "--locked", "--offline", "--format-version", "1", "--filter-platform", target,
+    ))
+    packages = {(one["name"], one["version"]): one for one in data["packages"]}
+    own = set(data["workspace_members"])
+    problems = []
+    # Each text once, with everything that it is for.
+    sections = {}
+
+    def add(text, name, about):
+        # The same text can have other line breaks.
+        section = sections.setdefault(" ".join(text.split()), (text, []))
+        section[1].append((name, about))
+
+    for key in sorted(linked(target)):
+        package = packages[key]
+        if package["id"] in own:
+            continue
+        name = " ".join(key)
+        exception = exceptions.get(key[0])
+        expression = package["license"] or (exception or {}).get("license", "")
+        if exception and exception["license"] != expression:
+            problems.append(f"{name} is {expression} now, and was {exception['license']}")
+            continue
+        used = choose(expression, order) if expression else None
+        if used is None:
+            problems.append(f"{name} has the license {expression or '(none)'}")
+            continue
+        change = reviewed["texts"].get(key[0], {})
+        found = texts(Path(package["manifest_path"]).parent, used, expression, change)
+        if "note" not in change and any(COPYLEFT in " ".join(text.lower().split()) for text in found):
+            problems.append(f"{name} ({expression}) has a text of the GPL or LGPL in it")
+            continue
+        if exception:
+            found += [standard(license, exception.get("holders", [])) for license in used]
+            found += [read_text(exception["also"])] if "also" in exception else []
+            for other in exception.get("also-from", []):
+                extra = exceptions.get(other, {}).get("also")
+                folders = [Path(one["manifest_path"]).parent for one in packages.values()
+                           if one["name"] == other]
+                more = [read_text(extra)] if extra else texts(folders[0], [], "", {}) if folders else []
+                if not more:
+                    problems.append(f"{name} needs the license of {other}, which is not there")
+                found += more
+        if not found:
+            problems.append(f"{name} ({expression}) has no text of its license")
+            continue
+        # The only ones without an address are those in vendor/, which we have changed.
+        source = f"with changes, {REPOSITORY}/tree/main/vendor"
+        if package["source"]:
+            source = f"https://crates.io/crates/{key[0]}/{key[1]}"
+        for text in found:
+            add(text, name, f"{change.get('note', ' and '.join(used))}, {source}")
+
+    rust = reviewed["rust"]
+    about = f"{rust['license']}, {rust['source']}"
+    add(standard(rust["license"], rust["holders"]), "Rust standard library", about)
+    for name, expression, holders, source in bundled(target):
+        used = choose(expression, order)
+        if used is None:
+            problems.append(f"{name} has the license {expression}")
+            continue
+        for license in used:
+            add(standard(license, holders), name, f"{' and '.join(used)}, {source}")
+
+    if problems:
+        print("license-notices: look at these, see tools/license-notices.toml:", file=sys.stderr)
+        for problem in problems:
+            print(f"  {problem}", file=sys.stderr)
+        sys.exit(1)
+
+    out = [
+        "usrdeck contains the work of many others. This file has their licenses and names.",
+        "",
+        "usrdeck itself is under the EUPL-1.2, see the file LICENSE. Where something can be used",
+        "under one of several licenses, the one that usrdeck uses is named here. The source of each",
+        "part is at the address behind it.",
+    ]
+    for text, users in sorted(sections.values(), key=lambda section: section[1][0][0].lower()):
+        out += ["", RULE, ""]
+        out += [f"{name} ({about})" for name, about in dict.fromkeys(users)]
+        out += ["", text]
+    with open(sys.argv[1], "w", encoding="utf-8", newline="\n") as file:
+        file.write("\n".join(out) + "\n")
+    count = len({name for _, users in sections.values() for name, _ in users})
+    print(f"license-notices: {count} parts, {len(sections)} different texts for {target}")
+
+
+main()
