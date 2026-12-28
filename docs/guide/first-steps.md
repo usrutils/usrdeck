@@ -52,7 +52,9 @@ You can drop a PNG, JPEG, WebP or SVG file from your file manager onto a key tha
 
 **Several actions** does up to eight steps, one after the other. A step can press keys, type a text, run a command, open something, press a media key, change the page, the profile or the brightness, or wait.
 
-**Nothing** ignores presses. Use it for a key or a part of the strip that only shows a picture, a title or a color, or for an empty branch of a [condition](conditions.md).
+**Picture or text** is for a key or a part of the strip that only shows a picture, a title or a color. A press does nothing.
+
+**Nothing** is for dials and for the [own actions](touch-strip.md) of an item. It switches a press, a turn or a tap off, so that the item does not react to it.
 
 **Text** is saved as plain text in the profile, so do not use it for passwords.
 

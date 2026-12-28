@@ -179,8 +179,8 @@ pub fn nothing_info() -> ActionInfo {
             "Nothing",
             CATEGORY,
             "prohibit",
-            fields::ALL,
-            "A press does nothing. For a picture, a title or a color, or to keep a place empty.",
+            &[Place::Dial],
+            "Turns off a press, a turn or a tap. A key or widget that only shows something is Picture or text.",
             vec![],
         )
     }
