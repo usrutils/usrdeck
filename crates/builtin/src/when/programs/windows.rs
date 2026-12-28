@@ -6,8 +6,8 @@
 
 use std::collections::HashMap;
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS};
-use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows::Win32::Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS};
+use windows::Win32::Storage::Packaging::Appx::{GetApplicationUserModelId, GetPackageFullName};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ,
 };
@@ -159,8 +159,15 @@ fn app_of(number: u32) -> Option<String> {
     // SAFETY: only questions, and the process is closed again.
     let found = unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, number).ok()?;
-        let place = Some(PWSTR(name.as_mut_ptr()));
-        let found = GetApplicationUserModelId(process, &mut size, place);
+        // Most programs are not from the store, and this question is the cheaper one.
+        let mut length = 0;
+        let found = match GetPackageFullName(process, &mut length, None) {
+            ERROR_INSUFFICIENT_BUFFER => {
+                let place = Some(PWSTR(name.as_mut_ptr()));
+                GetApplicationUserModelId(process, &mut size, place)
+            }
+            other => other,
+        };
         let _ = CloseHandle(process);
         found
     };
