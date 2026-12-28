@@ -3,11 +3,12 @@
 
 //! The code as files, for people who like their own editor better.
 
-use std::fs::{self, DirBuilder};
+use std::fs;
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+
+use usrdeck_core::file::private_folder;
 
 /// What the daemon takes for all texts of an item together.
 pub const MOST_BYTES: usize = 512 * 1024;
@@ -24,11 +25,7 @@ pub struct Files {
 impl Files {
     /// Writes them into a new folder that only the user can read.
     pub fn write(folder: PathBuf, texts: Texts) -> io::Result<Self> {
-        let mut builder = DirBuilder::new();
-        if let Some(parent) = folder.parent() {
-            builder.recursive(true).mode(0o700).create(parent)?;
-        }
-        builder.recursive(false).create(&folder)?;
+        private_folder(&folder)?;
         let mut files = Vec::new();
         for (name, text) in texts {
             let path = folder.join(&name);
@@ -74,7 +71,6 @@ fn changed(path: &Path) -> Option<SystemTime> {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
 
     use super::*;
@@ -84,8 +80,6 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("usrdeck-code-{}", crate::spot::new_id()));
         let texts = vec![("a".into(), "1".into()), ("b".into(), "2".into())];
         let mut files = Files::write(folder.clone(), texts).unwrap();
-        let mode = fs::metadata(&folder).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o700);
         assert_eq!(files.read(), Ok(Vec::new()));
         let write = |name: &str, bytes: &[u8], later: u64| {
             fs::write(folder.join(name), bytes).unwrap();

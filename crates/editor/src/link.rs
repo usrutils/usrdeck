@@ -5,8 +5,6 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -26,7 +24,9 @@ use usrdeck_core::grant::CodeState;
 use usrdeck_core::ipc::{
     Call, Event, Input, Message, Outcome, Part, PluginInfo, Request, Settings, Status,
 };
+use usrdeck_core::local::Stream;
 use usrdeck_core::model::Profile;
+use usrdeck_core::process::{own_program, start_detached};
 use usrdeck_core::provider::Line;
 use usrdeck_core::stats::Statistics;
 
@@ -163,27 +163,23 @@ impl Link {
 
 /// Beside this program, or in PATH.
 pub fn find_daemon() -> Option<PathBuf> {
-    let beside = env::current_exe().ok()?.with_file_name(PROGRAM);
-    if beside.is_file() {
-        return Some(beside);
+    let name = own_program(PROGRAM);
+    if Path::new(&name).is_absolute() {
+        return Some(name.into());
     }
     let paths = env::var_os("PATH")?;
     env::split_paths(&paths)
-        .map(|dir| dir.join(PROGRAM))
+        .map(|dir| dir.join(&name))
         .find(|path| path.is_file())
 }
 
 fn start_daemon(program: &Path) -> io::Result<()> {
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        // Ctrl+C in the terminal of the editor must not end it.
-        .process_group(0)
-        .spawn()?;
-    // Somebody has to wait for it, or it stays as a zombie when it ends.
-    thread::spawn(move || child.wait());
-    Ok(())
+        .stderr(Stdio::null());
+    start_detached(command)
 }
 
 fn keep_connected(
@@ -198,7 +194,7 @@ fn keep_connected(
     let mut started: Option<Instant> = None;
     let mut told = false;
     loop {
-        match UnixStream::connect(socket) {
+        match Stream::connect(socket) {
             Ok(stream) => {
                 number += 1;
                 if let Err(error) = talk(stream, number, todo, own, news) {
@@ -253,7 +249,7 @@ fn keep_connected(
 
 /// Runs until the connection ends.
 fn talk(
-    stream: UnixStream,
+    stream: Stream,
     number: u64,
     todo: &Receiver<Task>,
     own: &Sender<Task>,
@@ -319,15 +315,11 @@ fn talk(
             Task::Lost(_) | Task::TryNow => {}
         }
     }
-    stream.shutdown(std::net::Shutdown::Both).ok();
+    stream.shutdown().ok();
     Ok(())
 }
 
-fn read(
-    stream: UnixStream,
-    asked: &Mutex<HashMap<u64, Asked>>,
-    news: &async_channel::Sender<News>,
-) {
+fn read(stream: Stream, asked: &Mutex<HashMap<u64, Asked>>, news: &async_channel::Sender<News>) {
     for line in BufReader::new(stream).lines() {
         let Ok(line) = line else { return };
         if line.trim().is_empty() {
@@ -436,8 +428,7 @@ fn decode(png: &str) -> Option<RgbaImage> {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::net::UnixListener;
-
+    use usrdeck_core::local::Listener;
     use usrdeck_core::provider::Command;
 
     use super::*;
@@ -456,9 +447,9 @@ mod tests {
     #[test]
     fn talks_and_connects_again() {
         let dir = env::temp_dir().join(format!("usrdeck-link-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let socket = dir.join("test.sock");
-        let listener = UnixListener::bind(&socket).unwrap();
+        std::fs::create_dir_all(dir.join("run")).unwrap();
+        let socket = usrdeck_core::paths::socket_in(&dir);
+        let listener = Listener::bind(&socket).unwrap();
         let (tasks, todo) = channel();
         let link = Link {
             tasks: tasks.clone(),
@@ -468,7 +459,7 @@ mod tests {
         thread::spawn(move || keep_connected(&path, &todo, &tasks, &sender, None));
 
         for round in 0..2 {
-            let (mut stream, _) = listener.accept().unwrap();
+            let mut stream = listener.accept().unwrap();
             let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
             let mut request =
                 || -> Request { serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap() };
@@ -503,7 +494,7 @@ mod tests {
                 panic!("not the picture");
             };
             assert_eq!(picture.dimensions(), (3, 2));
-            stream.shutdown(std::net::Shutdown::Both).unwrap();
+            stream.shutdown().unwrap();
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
