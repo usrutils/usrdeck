@@ -180,6 +180,7 @@ fn a_preview_of_each_choice_comes_and_goes() {
     let name = store.add(&png.into_inner(), "").unwrap();
     let mut still = Still::new("plus,plus-xl,neo,mini,mk2,xl");
     still.daemon.pictures = Some(store);
+    still.until(0, |still| still.decks.iter().all(is_back));
     let count = still.decks.len();
     let before = still.daemon.settings.clone();
     for _ in 0..count {

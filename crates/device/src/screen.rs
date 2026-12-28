@@ -591,7 +591,8 @@ mod tests {
             wait(|| !screen.is_busy());
             assert_eq!(deck.take_sent(), []);
             screen.cover(None);
-            wait(|| shows(5, 9, 60));
+            wait(|| shows(5, 9, 60) && !screen.is_busy());
+            deck.take_sent();
 
             screen.cover(Some(End::Logo));
             wait(|| deck.take_sent() == [Sent::Reset]);
