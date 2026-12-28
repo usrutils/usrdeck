@@ -71,7 +71,7 @@ An item is an action on a key, a dial or the touch strip. Its place is written l
 | `item list` | What is on the page, with ids |
 | `item show PLACE` | One item with its settings, look, extra actions and menu |
 | `item add PLACE ACTION [NAME=VALUE]...` | Settings follow the action, the look goes into `--look NAME=VALUE`. `--replace` takes away what is there |
-| `item set PLACE [NAME=VALUE]...` | Change settings. `--reset NAME` puts one back to its default |
+| `item set PLACE [NAME=VALUE]...` | Change settings. `--reset NAME` puts one back to its default. For a setting with a search, such as [the place of the weather](../guide/weather.md#choose-a-place), write what to search for. If that is not clear, it changes nothing and lists what it found |
 | `item look PLACE [NAME=VALUE]...` | Change `title`, `icon`, `color`, `background`, `accent`, `font`, `effect` or `hide-title`. `--reset NAME` leaves it to the action again |
 | `item move FROM TO` | Two items change places |
 | `item copy FROM TO` | |
@@ -85,7 +85,7 @@ An item is an action on a key, a dial or the touch strip. Its place is written l
 | `item menu suggested PLACE` | The buttons that the action suggests |
 | `item menu remove PLACE [SIDE]` | One button, or the whole menu |
 | `action list [SEARCH]` | All actions. `--place` takes `key`, `dial` or `strip` |
-| `action show ACTION` | Where it fits, and its settings with the values they take. An action that looks something up, such as [the places of the weather](../guide/weather.md#choose-a-place), does it now |
+| `action show ACTION` | Where it fits, and its settings with the values they take. |
 | `plugin settings PLACE` | Open the settings page that a plugin has for an item |
 
 These commands work on the open page. `--profile` and `--page` choose another one, and `--pinned` means [what is pinned to all pages](../guide/pages-and-profiles.md).

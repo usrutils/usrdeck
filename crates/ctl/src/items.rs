@@ -12,6 +12,7 @@ use crate::cli::{Cli, ItemCommand, New, Numbers, Pair, Target, Where};
 use crate::client::Client;
 use crate::pages::print_new;
 use crate::parts;
+use crate::search::look_up_for;
 use crate::session::{
     Found, PageAt, Session, Site, board, find, items, page_of, page_position, site_name,
 };
@@ -78,9 +79,14 @@ pub fn item(cli: &Cli, client: &mut Client, command: &ItemCommand) -> Result<(),
             needs_one(settings, reset)?;
             let found = session.locate(place, at)?;
             let actions = session.actions()?;
+            let item = item_at(&session.profiles[found.profile], &found)?;
+            let info = actions.iter().find(|info| info.id == item.action);
+            let (info, settings) = match unchecked {
+                true => (info.cloned(), settings.clone()),
+                false => look_up_for(session.client, info, settings)?,
+            };
             session.change_item(&found, |item| {
-                let info = actions.iter().find(|info| info.id == item.action);
-                change_settings(item, info, settings, reset, *unchecked)
+                change_settings(item, info.as_ref(), &settings, reset, *unchecked)
             })?;
         }
         ItemCommand::Look {
@@ -238,6 +244,24 @@ fn taken(spot: &Spot) -> Problem {
     format!("there is something on {spot} already, --replace takes it away").into()
 }
 
+/// A new item, after a search for the settings that need one.
+pub fn found_item(
+    session: &mut Session,
+    info: Option<&ActionInfo>,
+    wanted: &str,
+    new: &New,
+) -> Result<Item, Problem> {
+    if new.unchecked {
+        return Ok(new_item(info, wanted, new)?);
+    }
+    let (info, settings) = look_up_for(session.client, info, &new.settings)?;
+    let new = New {
+        settings,
+        ..new.clone()
+    };
+    Ok(new_item(info.as_ref(), wanted, &new)?)
+}
+
 fn add(
     session: &mut Session,
     place: &Spot,
@@ -258,7 +282,7 @@ fn add(
     if let Some(place) = spot.kind() {
         fits(info, place)?;
     }
-    let mut item = new_item(info, wanted, new)?;
+    let mut item = found_item(session, info, wanted, new)?;
     if let Some(font) = &item.look.font {
         item.look.font = Some(font_name(session.client, font)?);
     }

@@ -48,7 +48,12 @@ fn actions() -> Value {
             {"type": "code", "language": "html", "key": "html", "label": "HTML",
              "default": "<p>example"}]},
         {"id": "test/mute", "name": "Mute", "category": "Sound", "icon": "",
-         "places": ["key", "dial"]}
+         "places": ["key", "dial"]},
+        {"id": "test/town", "name": "Town", "category": "Test", "icon": "",
+         "places": ["key"], "fields": [
+            {"type": "choice", "key": "place", "label": "Place", "default": "",
+             "options": [{"value": "9 9 Used", "label": "Used"}],
+             "search": {"placeholder": "Search", "old_text": "search"}}]}
     ])
 }
 
@@ -95,6 +100,22 @@ fn answer(store: &mut Store, call: Call) -> Value {
             return state;
         }
         Call::Fonts => return json!(["Inter"]),
+        Call::LookUp {
+            action, key, text, ..
+        } => {
+            assert_eq!((&*action, &*key), ("test/town", "place"));
+            let town =
+                |value: &str, note: &str| json!({"value": value, "label": text, "note": note});
+            return match &*text {
+                "Offline" => json!({"problem": "The server cannot be reached"}),
+                "Nowhere" => json!({"options": [], "note": "No place found. Try a larger one"}),
+                "Clear" => {
+                    json!({"options": [town("1 1", "A"), town("2 2", "B")], "is_clear": true})
+                }
+                "Twin" => json!({"options": [town("1 1 Twin", "A"), town("2 2 Twin", "B")]}),
+                _ => json!({"options": [town("3 3", "C")]}),
+            };
+        }
         Call::Conditions => {
             return json!([{"id": "when/program", "name": "Program", "category": "Computer",
                 "note": "Looks at names only.", "icon": "", "sentence": "{program} is open",
@@ -246,6 +267,39 @@ fn items_come_change_and_go() {
     daemon.run("item remove strip0 key3");
     let page = daemon.page(0);
     assert_eq!((&page["strip"], &page["keys"]), (&json!([]), &json!({})));
+}
+
+#[test]
+fn settings_can_be_searched_for() {
+    let daemon = Daemon::start("search");
+    daemon.run("item add key1 test/town place=One");
+    let settings = |daemon: &Daemon| daemon.page(0)["keys"]["0"]["settings"].clone();
+    assert_eq!(settings(&daemon), json!({"place": "3 3"}));
+    // With a text from before there was a search.
+    daemon.run("item set key1 --unchecked search=Old place=");
+    daemon.run("item set key1 place=Clear");
+    assert_eq!(settings(&daemon), json!({"place": "1 1"}));
+    let problem = daemon.fail("item set key1 place=Twin");
+    assert!(problem.contains("place=\"1 1 Twin\""), "{problem}");
+    assert!(problem.contains("2 2 Twin  Twin, B"), "{problem}");
+    assert!(
+        daemon
+            .fail("item set key1 place=Nowhere")
+            .contains("a larger one")
+    );
+    assert!(
+        daemon
+            .fail("item set key1 place=Offline")
+            .contains("reached")
+    );
+    assert_eq!(settings(&daemon), json!({"place": "1 1"}));
+    daemon.run("item set key1 place=");
+    assert_eq!(settings(&daemon), json!({"place": ""}));
+    let shown = daemon.run("action show test/town");
+    assert!(
+        shown.contains("search for, or a known value such as 9 9 Used"),
+        "{shown}"
+    );
 }
 
 #[test]
@@ -476,7 +530,7 @@ fn the_shell_gets_names() {
     assert_eq!(words("profile switch m"), ["Main"]);
     assert_eq!(
         words("item add key1 test/"),
-        ["test/count", "test/volume", "test/mute"]
+        ["test/count", "test/volume", "test/mute", "test/town"]
     );
     assert_eq!(words("item add key1 test/count mo"), ["mode="]);
     assert_eq!(

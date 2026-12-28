@@ -110,6 +110,16 @@ pub fn allowed(field: &Field) -> String {
             format!("{} to {}", number(*min), number(*max))
         }
         FieldKind::Switch => "on or off".into(),
+        FieldKind::Choice {
+            options,
+            search: Some(_),
+        } => {
+            let mut used = options.iter().map(|option| plain(&option.value));
+            match used.find(|value| !value.is_empty()) {
+                Some(value) => format!("what to search for, or a known value such as {value}"),
+                None => "what to search for".into(),
+            }
+        }
         FieldKind::Choice { options, .. } => {
             let shown = options.iter().take(MOST_OPTIONS).map(|option| {
                 let value = plain(&option.value);
@@ -149,6 +159,10 @@ pub fn value(field: &Field, text: &str) -> Result<Value, String> {
             is_inside.then(|| number(value)).ok_or_else(wrong)
         }
         FieldKind::Switch => switch(text).map(Value::Bool).ok_or_else(wrong),
+        // It is like one that nobody has chosen.
+        FieldKind::Choice {
+            search: Some(_), ..
+        } if text.trim().is_empty() => Ok("".into()),
         FieldKind::Choice { options, .. } => {
             let by_value = options.iter().find(|option| plain(&option.value) == text);
             let by_label = || {
@@ -233,6 +247,16 @@ pub fn change_settings(
             _ => serde_json::from_str(text).unwrap_or_else(|_| text.as_str().into()),
         };
         settings.insert(name.clone(), value);
+        // What was typed before there was a search is over now.
+        let field = info.and_then(|info| field(info, name).ok());
+        if let Some(FieldKind::Choice {
+            search: Some(search),
+            ..
+        }) = field.map(|field| &field.kind)
+            && let Some(old) = &search.old_text
+        {
+            settings.remove(old);
+        }
     }
     if !pairs.is_empty() || !reset.is_empty() {
         item.settings = Value::Object(settings);

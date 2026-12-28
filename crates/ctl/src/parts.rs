@@ -8,11 +8,11 @@ use usrdeck_core::action::Place;
 use usrdeck_core::model::{Extra, Gesture, Item, Menu};
 
 use crate::cli::{Cli, ExtraCommand, MenuCommand, New, Side, Where};
-use crate::items::{action, fits};
+use crate::items::{action, fits, found_item};
 use crate::pages::print_new;
 use crate::session::Session;
 use crate::spot::Spot;
-use crate::values::{new_item, suggested};
+use crate::values::suggested;
 use crate::{Problem, print};
 
 /// All of them start their action like a dial does.
@@ -20,7 +20,7 @@ fn new_part(session: &mut Session, wanted: &str, new: &New) -> Result<Item, Prob
     let actions = session.actions()?;
     let info = action(&actions, wanted, new)?;
     fits(info, Place::Dial)?;
-    Ok(new_item(info, wanted, new)?)
+    found_item(session, info, wanted, new)
 }
 
 pub fn extra(cli: &Cli, session: &mut Session, command: &ExtraCommand) -> Result<(), Problem> {

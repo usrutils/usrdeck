@@ -11,6 +11,7 @@ mod pages;
 mod parts;
 mod pictures;
 mod plugins;
+mod search;
 mod session;
 mod settings;
 mod shows;
@@ -287,11 +288,7 @@ fn action(cli: &Cli, client: &mut Client, command: &ActionCommand) -> Result<(),
             print(cli, &json(&found)?, &words::actions(found.iter()))
         }
         ActionCommand::Show { action } => {
-            let named = find(&actions, action, "action", |info| (&info.id, &info.name))?;
-            let id = named.id.clone();
-            plugins::look_at_action(client, &id)?;
-            let actions: Vec<ActionInfo> = client.get(Call::Actions)?;
-            let info = find(&actions, &id, "action", |info| (&info.id, &info.name))?;
+            let info = find(&actions, action, "action", |info| (&info.id, &info.name))?;
             print(cli, &json(info)?, &words::action(info))
         }
     }
