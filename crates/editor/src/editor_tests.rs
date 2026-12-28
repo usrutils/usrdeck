@@ -2629,6 +2629,14 @@ fn icons_of_programs_come_one_after_the_other(cx: &mut TestAppContext) {
     drop(sender);
     test.cx.run_until_parked();
     assert!(test.is_drawn("goal 0") && !test.is_drawn("quick waits"));
+
+    // The next one reads the list again, but nobody has to wait for that.
+    test.keys("escape");
+    test.editor
+        .update_in(test.cx, |editor, window, cx| editor.pick_icon(window, cx));
+    test.click("icon of program");
+    assert_eq!(senders.lock().unwrap().len(), 1);
+    assert!(test.is_drawn("goal 0") && !test.is_drawn("quick waits"));
 }
 
 #[gpui::test]

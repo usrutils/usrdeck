@@ -23,6 +23,8 @@ pub(super) struct Programs {
     list: Option<Vec<Program>>,
     /// Names or icons are still on their way.
     is_loading: bool,
+    /// All were there once. Later loads only look for changes, so nobody waits for them.
+    is_complete: bool,
     /// The search that is open, and whether it wants only programs with an icon.
     shown: Option<(WeakEntity<Quick>, bool)>,
     /// Sends the list again when it knows more.
@@ -34,6 +36,7 @@ impl Default for Programs {
         Self {
             list: None,
             is_loading: false,
+            is_complete: false,
             shown: None,
             source: Arc::new(|sender| {
                 programs::load(|list| {
@@ -50,7 +53,7 @@ impl Programs {
         let all = self.list.iter().flatten();
         let fitting = all.filter(|program| !with_icon || program.icon.is_some());
         let goals = fitting.cloned().map(Goal::Program).collect();
-        let waits = self.is_loading && (with_icon || self.list.is_none());
+        let waits = !self.is_complete && (with_icon || self.list.is_none());
         (goals, waits)
     }
 }
@@ -89,7 +92,7 @@ impl Editor {
                 }
             }
             this.update(cx, |this, cx| {
-                this.programs.is_loading = false;
+                (this.programs.is_loading, this.programs.is_complete) = (false, true);
                 this.show_programs(cx);
             })
             .ok();
