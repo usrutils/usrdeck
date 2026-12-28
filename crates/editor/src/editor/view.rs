@@ -114,10 +114,7 @@ impl Render for Editor {
                 this.rename(Renaming::Page(page), window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleSettings, _, cx| this.toggle_settings(cx)))
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.mouse_down()))
-            .capture_any_mouse_up(
-                cx.listener(|this, _, window, cx| this.mouse_released(window, cx)),
-            )
+            .child(self.mouse_watch(cx))
             .on_mouse_move(cx.listener(Self::mouse_moved))
             .on_mouse_up(
                 MouseButton::Left,
@@ -445,6 +442,26 @@ impl Editor {
                 this.profile_menu(at, window, cx);
             }));
         Some(keyboard(button, theme).into_any_element())
+    }
+
+    /// Hears of every press and release first. On Windows the controls in the title bar hide what
+    /// is behind them, so listeners of the window itself would miss those.
+    fn mouse_watch(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity();
+        let paint = move |_, _: (), window: &mut Window, _: &mut gpui::App| {
+            let pressed = this.clone();
+            window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+                if phase.capture() {
+                    pressed.update(cx, |this, _| this.mouse_down());
+                }
+            });
+            window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, window, cx| {
+                if phase.capture() {
+                    this.update(cx, |this, cx| this.mouse_released(window, cx));
+                }
+            });
+        };
+        gpui::canvas(|_, _, _| (), paint).absolute().size_0()
     }
 
     fn page_tabs(&self, theme: Theme, cx: &mut Context<Self>) -> Div {
