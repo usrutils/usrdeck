@@ -214,9 +214,59 @@ impl Notes {
     }
 }
 
+/// A pack that was read and checked, and is not among the others yet.
+pub struct Ready {
+    content: Content,
+    notes: Notes,
+}
+
+/// From the files of a pack by their paths with `/`, which are already limited in size. `title` is
+/// for one that does not say its name.
+pub fn from_memory(files: BTreeMap<String, Vec<u8>>, title: &str) -> Result<Ready, String> {
+    let is_hidden = |path: &str| path.split('/').any(|part| part.starts_with('.'));
+    let mut files = files;
+    files.retain(|path, _| {
+        let name = path.rsplit('/').next().unwrap_or_default();
+        is_wanted(name) && !is_hidden(path)
+    });
+    let mut notes = Notes::default();
+    let content = from_files(files, line(title), &mut notes)?;
+    check_all(content, notes)
+}
+
+impl Ready {
+    pub fn name(&self) -> &str {
+        &self.content.about.name
+    }
+
+    /// The id under which it will be.
+    pub fn family(&self) -> String {
+        family(&self.content.about, &bundled())
+    }
+
+    /// The pack that it takes the place of.
+    pub fn replaces(&self) -> Option<Pack> {
+        let family = self.family();
+        own().into_iter().find(|pack| pack.family == family)
+    }
+
+    /// Like `packs::add`.
+    pub fn keep(self, replace: bool) -> Result<Added, Problem> {
+        let added = save(&default_folder(), self.content, replace, self.notes)?;
+        usrdeck_render::reload_icon_packs();
+        Ok(added)
+    }
+}
+
 fn add_to(folder: &Path, source: &Path, replace: bool) -> Result<Added, Problem> {
     let mut notes = Notes::default();
-    let mut content = read(source, &mut notes)?;
+    let content = read(source, &mut notes)?;
+    let ready = check_all(content, notes)?;
+    save(folder, ready.content, replace, ready.notes)
+}
+
+/// Leaves out what is no icon.
+fn check_all(mut content: Content, mut notes: Notes) -> Result<Ready, String> {
     for style in &mut content.styles {
         style.icons.retain(|name, bytes| match check(name, bytes) {
             Ok(()) => true,
@@ -226,7 +276,9 @@ fn add_to(folder: &Path, source: &Path, replace: bool) -> Result<Added, Problem>
             }
         });
         if style.icons.len() > MOST_ICONS {
-            return Err(format!("The pack has more than {MOST_ICONS} icons in one style.").into());
+            return Err(format!(
+                "The pack has more than {MOST_ICONS} icons in one style."
+            ));
         }
     }
     content.styles.retain(|style| !style.icons.is_empty());
@@ -235,25 +287,33 @@ fn add_to(folder: &Path, source: &Path, replace: bool) -> Result<Added, Problem>
         if let Some(note) = notes.0.first() {
             error += &format!(" {note}");
         }
-        return Err(error.into());
+        return Err(error);
     }
-    save(folder, content, replace, notes)
+    Ok(Ready { content, notes })
+}
+
+/// The names of the packs that come with usrdeck.
+fn bundled() -> BTreeSet<String> {
+    let packs = usrdeck_render::icon_packs().iter();
+    let packs = packs.filter(|pack| pack.folder.is_none());
+    let names = packs.flat_map(|pack| [pack.id.to_string(), pack.family.to_string()]);
+    // Names of pictures start with this.
+    names.chain(["image".into()]).collect()
+}
+
+fn family(about: &About, bundled: &BTreeSet<String>) -> String {
+    let mut family = slug(&about.name);
+    if bundled.contains(&family) {
+        family += "-own";
+    }
+    family
 }
 
 /// Writes everything beside the packs first, so a full disk leaves no half pack.
 fn save(folder: &Path, content: Content, replace: bool, notes: Notes) -> Result<Added, Problem> {
     let own = folders(folder);
-    let bundled: BTreeSet<&str> = usrdeck_render::icon_packs()
-        .iter()
-        .filter(|pack| pack.folder.is_none())
-        .flat_map(|pack| [pack.id.as_str(), pack.family.as_str()])
-        // Names of pictures start with this.
-        .chain(["image"])
-        .collect();
-    let mut family = slug(&content.about.name);
-    if bundled.contains(family.as_str()) {
-        family += "-own";
-    }
+    let bundled = bundled();
+    let family = family(&content.about, &bundled);
     let old: Vec<PathBuf> = own
         .iter()
         .filter(|(id, path)| *id == family || about(path, id).family == family)
@@ -264,7 +324,7 @@ fn save(folder: &Path, content: Content, replace: bool, notes: Notes) -> Result<
     }
 
     let mut taken: BTreeSet<String> = own.into_iter().map(|(id, _)| id).collect();
-    taken.extend(bundled.into_iter().map(Into::into));
+    taken.extend(bundled);
     for path in &old {
         taken.remove(&*path.file_name().unwrap_or_default().to_string_lossy());
     }

@@ -28,6 +28,12 @@ pub const ENDINGS: [&str; 7] = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg
 const PREFIX: &[u8] = b"image:";
 const HASH: usize = 32;
 
+/// A picture of somebody else as PNG, with the same limits as one that the user adds. It is not kept.
+/// An SVG cannot load anything.
+pub fn preview(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    to_png(&prepare::prepare(bytes)?.bytes)
+}
+
 /// The names of all pictures in a profile, wherever they are.
 pub fn names_in(profile: &Profile) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
