@@ -63,6 +63,7 @@ mod look_up;
 mod menus;
 mod pictures;
 mod plugins;
+mod programs;
 mod settings_page;
 mod slideshow;
 mod standby;
@@ -153,8 +154,7 @@ pub struct Editor {
     daemon: Option<DaemonSettings>,
     /// The families that are installed.
     fonts: Vec<String>,
-    /// For tests and pictures. None: the ones of this computer.
-    programs: Option<Vec<Program>>,
+    programs: programs::Programs,
     /// Of commands that do not say it. None: asked for, or unknown.
     program_names: HashMap<String, Option<String>>,
     /// The one that was chosen last. Its name makes room for the next one.
@@ -360,7 +360,7 @@ impl Editor {
             unused: unused::Unused::default(),
             daemon: None,
             fonts: Vec::new(),
-            programs: None,
+            programs: Default::default(),
             program_names: HashMap::new(),
             last_program: None,
             decks: Vec::new(),

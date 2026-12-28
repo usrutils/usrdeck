@@ -2499,7 +2499,10 @@ fn programs_fill_in_their_command(cx: &mut TestAppContext) {
         icon: None,
     };
     test.editor.update(test.cx, |editor, _| {
-        editor.programs = Some(vec![program("Files", "files --new"), program("Web", "web")]);
+        let all = vec![program("Files", "files --new"), program("Web", "web")];
+        editor.programs.source = Arc::new(move |sender| {
+            sender.try_send(all.clone()).ok();
+        });
     });
     test.drag_to("action builtin/open", "key 2", NONE);
     let settings = |test: &mut Test| test.page().keys[&2].settings.clone();
@@ -2533,6 +2536,99 @@ fn programs_fill_in_their_command(cx: &mut TestAppContext) {
     test.click("icon of program");
     test.cx.run_until_parked();
     assert!(test.is_drawn("quick") && !test.is_drawn("goal 0"));
+}
+
+/// Programs that come when the test says so.
+type Slow = Arc<std::sync::Mutex<Vec<async_channel::Sender<Vec<Program>>>>>;
+
+fn slow_programs(test: &mut Test) -> Slow {
+    let senders = Slow::default();
+    let own = senders.clone();
+    test.editor.update(test.cx, |editor, _| {
+        editor.programs.source = Arc::new(move |sender| own.lock().unwrap().push(sender));
+    });
+    senders
+}
+
+fn program(name: &str, icon: bool) -> Program {
+    Program {
+        name: name.into(),
+        command: name.to_lowercase(),
+        icon: icon.then(|| PathBuf::from(format!("/none/{name}.png"))),
+    }
+}
+
+#[gpui::test]
+fn the_search_for_programs_opens_before_they_are_known(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    let mut all = actions();
+    let target = all.iter_mut().find(|info| info.id == "builtin/open");
+    let kind = FieldKind::Program {
+        files: true,
+        placeholder: String::new(),
+    };
+    target.unwrap().fields = vec![field("target", json!(""), kind)];
+    test.tell(News::Actions(all));
+    let senders = slow_programs(&mut test);
+    test.drag_to("action builtin/open", "key 2", NONE);
+    // The load after the start is the one that the search waits for.
+    test.editor
+        .update(test.cx, |editor, cx| editor.load_programs_soon(cx));
+    test.cx.executor().advance_clock(Duration::from_secs(3));
+    test.cx.run_until_parked();
+    assert_eq!(senders.lock().unwrap().len(), 1);
+
+    test.click("programs target");
+    assert!(test.is_drawn("quick waits") && !test.is_drawn("goal 0"));
+    assert_eq!(senders.lock().unwrap().len(), 1);
+    test.cx.simulate_input("we");
+    let tell = |test: &mut Test, list: &[Program]| {
+        let sender = senders.lock().unwrap()[0].clone();
+        sender.try_send(list.to_vec()).unwrap();
+        test.cx.run_until_parked();
+    };
+    let names = ["Files", "Weather", "Web"];
+    tell(&mut test, &names.map(|name| program(name, false)));
+    // Names are enough for this search.
+    assert!(!test.is_drawn("quick waits"));
+    assert!(test.is_drawn("goal 1") && !test.is_drawn("goal 2"));
+    test.keys("down");
+    // The chosen one stays when others come before it.
+    let more = ["Files", "Weather", "Weaving", "Web"];
+    tell(&mut test, &more.map(|name| program(name, true)));
+    assert!(test.is_drawn("goal 2"));
+    test.keys("enter");
+    assert_eq!(test.page().keys[&2].settings, json!({"target": "web"}));
+
+    // Now there is a list, which is read again behind the open search.
+    senders.lock().unwrap().clear();
+    test.cx.run_until_parked();
+    test.click("programs target");
+    assert!(test.is_drawn("goal 3") && !test.is_drawn("quick waits"));
+    assert_eq!(senders.lock().unwrap().len(), 1);
+    tell(&mut test, &[program("Files", true)]);
+    assert!(!test.is_drawn("goal 1"));
+}
+
+#[gpui::test]
+fn icons_of_programs_come_one_after_the_other(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    let senders = slow_programs(&mut test);
+    test.editor
+        .update_in(test.cx, |editor, window, cx| editor.pick_icon(window, cx));
+    test.click("icon of program");
+    assert!(test.is_drawn("quick waits"));
+    let sender = senders.lock().unwrap().pop().unwrap();
+    for (icons, is_drawn) in [(false, false), (true, true)] {
+        let list = vec![program("Files", icons), program("Web", false)];
+        sender.try_send(list).unwrap();
+        test.cx.run_until_parked();
+        assert_eq!(test.is_drawn("goal 0"), is_drawn);
+        assert!(test.is_drawn("quick waits") && !test.is_drawn("goal 1"));
+    }
+    drop(sender);
+    test.cx.run_until_parked();
+    assert!(test.is_drawn("goal 0") && !test.is_drawn("quick waits"));
 }
 
 #[gpui::test]

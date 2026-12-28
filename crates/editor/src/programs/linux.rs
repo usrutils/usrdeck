@@ -20,7 +20,7 @@ pub fn name_of(_command: &str) -> Option<String> {
 }
 
 /// By name. Reads some hundred files, so not on the thread of the window.
-pub fn list() -> Vec<Program> {
+pub fn load(mut tell: impl FnMut(Vec<Program>)) {
     let var = |name: &str| std::env::var(name).unwrap_or_default();
     let home = PathBuf::from(var("HOME"));
     let data = match var("XDG_DATA_HOME") {
@@ -47,7 +47,7 @@ pub fn list() -> Vec<Program> {
         theme: icon_theme(&home),
         home,
     };
-    system.programs()
+    tell(system.programs());
 }
 
 /// `de_AT.UTF-8` is `de_AT`, then `de`.

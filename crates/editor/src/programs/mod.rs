@@ -11,9 +11,9 @@ mod windows;
 use std::path::PathBuf;
 
 #[cfg(target_os = "linux")]
-pub use linux::{is_unreadable, list, name_of};
+pub use linux::{is_unreadable, load, name_of};
 #[cfg(target_os = "windows")]
-pub use windows::{is_unreadable, list, name_of};
+pub use windows::{is_unreadable, load, name_of};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Program {
@@ -30,8 +30,17 @@ mod tests {
     #[ignore = "depends on the computer"]
     fn programs_of_this_computer() {
         let start = std::time::Instant::now();
-        let programs = super::list();
-        println!("{} programs in {:?}", programs.len(), start.elapsed());
+        let mut programs = Vec::new();
+        super::load(|list| {
+            let icons = list.iter().filter(|one| one.icon.is_some()).count();
+            println!(
+                "{} programs, {icons} icons, {:?}",
+                list.len(),
+                start.elapsed()
+            );
+            programs = list;
+        });
+        println!("done in {:?}", start.elapsed());
         for program in programs {
             println!(
                 "{} | {} | {:?}",

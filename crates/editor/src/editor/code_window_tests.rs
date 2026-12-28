@@ -381,7 +381,7 @@ fn the_list_of_programs_opens_after_the_window_is_closed(cx: &mut TestAppContext
     code.click("choice Permissions");
     test.cx.update(|window, cx| {
         test.editor.update(cx, |this, cx| {
-            this.programs = Some(Vec::new());
+            this.programs.source = std::sync::Arc::new(|_| {});
             this.pick_program(false, |_, _, _| {}, window, cx);
         });
     });

@@ -456,7 +456,7 @@ impl Finder {
 }
 
 /// Turns as long as it is drawn, and stands still when animations are off.
-fn loader(theme: Theme) -> impl IntoElement {
+pub fn loader(theme: Theme) -> impl IntoElement {
     let turn = Animation::new(Duration::from_millis(900)).repeat();
     let icon = Icon::CircleNotch.draw(14., theme.accent);
     icon.with_animation("loader", turn, |icon, part| {

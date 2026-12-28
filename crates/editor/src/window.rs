@@ -43,6 +43,9 @@ pub fn open(first: Option<First>, cx: &mut App) {
                 return cx.update(|cx| cx.quit());
             }
         };
+        window
+            .update(cx, |this, _, cx| this.load_programs_soon(cx))
+            .ok();
         let Some(first) = first else { return };
         let asks = first.opened();
         while let Ok(ask) = asks.recv().await {

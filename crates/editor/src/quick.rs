@@ -11,6 +11,7 @@ use gpui::{
 };
 use usrdeck_core::action::ActionInfo;
 
+use crate::finder::loader;
 use crate::icon::Icon;
 use crate::input::{Input, InputEvent};
 use crate::motion::drop_in;
@@ -91,6 +92,10 @@ pub struct Quick {
     found: Vec<usize>,
     query: String,
     chosen: usize,
+    /// Somebody went to that row, so it stays the chosen one.
+    is_moved: bool,
+    /// More is on its way.
+    pub waits: bool,
     input: Entity<Input>,
     scroll: ScrollHandle,
     _subscriptions: [Subscription; 2],
@@ -114,7 +119,7 @@ impl Quick {
                 if text != this.query {
                     this.found = find(&this.goals, &text);
                     this.query = text;
-                    this.chosen = 0;
+                    (this.chosen, this.is_moved) = (0, false);
                     this.scroll.scroll_to_item(0);
                     cx.notify();
                 }
@@ -127,6 +132,7 @@ impl Quick {
                     InputEvent::Submit => return this.choose(this.chosen, cx),
                     InputEvent::Cancel | InputEvent::Leave => return cx.emit(None),
                 }
+                this.is_moved = true;
                 this.scroll.scroll_to_item(this.chosen);
                 cx.notify();
             }),
@@ -136,10 +142,27 @@ impl Quick {
             goals,
             query: String::new(),
             chosen: 0,
+            is_moved: false,
+            waits: false,
             input,
             scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Keeps what somebody typed and chose.
+    pub fn set_goals(&mut self, goals: Vec<Goal>, waits: bool, cx: &mut Context<Self>) {
+        let same = |one: &Goal, other: &Goal| one.text() == other.text();
+        let found = find(&goals, &self.query);
+        let old = self.found.get(self.chosen).filter(|_| self.is_moved);
+        let row = old.and_then(|old| {
+            let mut rows = found.iter();
+            rows.position(|ix| same(&goals[*ix], &self.goals[*old]))
+        });
+        self.is_moved = row.is_some();
+        self.chosen = row.unwrap_or_default();
+        (self.goals, self.found, self.waits) = (goals, found, waits);
+        cx.notify();
     }
 
     fn choose(&mut self, row: usize, cx: &mut Context<Self>) {
@@ -211,7 +234,7 @@ impl Render for Quick {
                 })
                 .on_mouse_move(cx.listener(move |this, _, _, cx| {
                     if this.chosen != row {
-                        this.chosen = row;
+                        (this.chosen, this.is_moved) = (row, true);
                         cx.notify();
                     }
                 }))
@@ -229,7 +252,7 @@ impl Render for Quick {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .children(rows)
-            .when(is_empty, |list| {
+            .when(is_empty && !self.waits, |list| {
                 list.child(
                     div()
                         .px(px(12.))
@@ -238,6 +261,22 @@ impl Render for Quick {
                         .child("Nothing has this name."),
                 )
             });
+        let note = self.waits.then(|| {
+            div()
+                .debug_selector(|| "quick waits".into())
+                .px(px(18.))
+                .py(px(14.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.))
+                .text_color(theme.muted)
+                .when(!is_empty, |note| {
+                    note.border_t_1().border_color(theme.border).py(px(8.))
+                })
+                .child(loader(theme))
+                .child("Loading programs…")
+        });
         let card = div()
             .id("quick")
             .debug_selector(|| "quick".into())
@@ -266,7 +305,8 @@ impl Render for Quick {
                     .child(self.input.clone())
                     .child(mono("Esc").text_size(px(12.)).text_color(theme.muted)),
             )
-            .child(list);
+            .when(!is_empty || !self.waits, |card| card.child(list))
+            .children(note);
         deferred(
             div()
                 .absolute()

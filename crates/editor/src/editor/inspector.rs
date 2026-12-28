@@ -946,54 +946,6 @@ impl Editor {
         self.pick_program(true, take, window, cx);
     }
 
-    /// Shows the installed programs. `with_icon`: only those that have one.
-    pub(super) fn pick_program(
-        &mut self,
-        with_icon: bool,
-        take: impl Fn(&mut Self, &Program, &mut Context<Self>) + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        use crate::quick::{Goal, Quick};
-        let (ids, programs) = (self.fields.of.clone(), self.programs.clone());
-        cx.spawn_in(window, async move |this, cx| {
-            let programs = match programs {
-                Some(programs) => programs,
-                None => cx.background_spawn(async { crate::programs::list() }).await,
-            };
-            // `update_in` would look for the window that drew the editor last, and the one for code
-            // reads it too.
-            cx.update(|window, cx| {
-                this.update(cx, |this, cx| {
-                    if this.fields.of != ids {
-                        return;
-                    }
-                    this.close_popups(window, cx);
-                    let programs = programs.into_iter();
-                    let programs = programs.filter(|program| !with_icon || program.icon.is_some());
-                    let goals = programs.map(Goal::Program).collect();
-                    let quick = cx.new(|cx| Quick::new(goals, "Programs", window, cx));
-                    this.popup = vec![cx.subscribe_in(
-                        &quick,
-                        window,
-                        move |this, _, goal: &Option<Goal>, window, cx| {
-                            this.close_popups(window, cx);
-                            if let Some(Goal::Program(program)) = goal {
-                                take(this, program, cx);
-                            }
-                            cx.notify();
-                        },
-                    )];
-                    this.quick = Some(quick);
-                    cx.notify();
-                })
-                .ok();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     /// Under the label, for a command that nobody can read.
     fn program_name(&self, field: &Field, item: &Item) -> Option<&String> {
         if !matches!(field.kind, FieldKind::Program { .. }) {

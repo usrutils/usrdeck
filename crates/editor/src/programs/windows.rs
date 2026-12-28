@@ -5,9 +5,11 @@
 //! and the apps from the Store.
 
 use std::collections::HashSet;
-use std::ffi::OsString;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant, SystemTime};
 use std::{fs, thread};
 
 use image::{ImageFormat, RgbaImage};
@@ -36,15 +38,95 @@ const TEXTS: [&str; 9] = [
     "chm", "doc", "docx", "htm", "html", "pdf", "rtf", "txt", "url",
 ];
 
-/// By name. It asks the shell for every program, so not on the thread of the window.
-pub fn list() -> Vec<Program> {
+/// Reading an icon mostly waits for the disk and the shell, so several at once.
+const DRAWERS: usize = 6;
+/// How often a list with more icons is told.
+const TELL_AGAIN: Duration = Duration::from_millis(250);
+
+/// A program, and what its icon is made from.
+struct Found {
+    program: Program,
+    id: String,
+    /// Where the icon is, once it is made.
+    file: PathBuf,
+}
+
+/// By name. It asks the shell for every program, so not on the thread of the window. The names are
+/// there soon. New icons take much longer, so they are told later.
+pub fn load(mut tell: impl FnMut(Vec<Program>)) {
     let icons = usrdeck_core::paths::state().join("program-icons");
+    if let Err(error) = fs::create_dir_all(&icons) {
+        eprintln!("usrdeck: cannot keep the icons of programs: {error}");
+    }
+    let folder = icons.clone();
     // SAFETY: COM runs there.
-    let programs = ask_shell(move || unsafe { programs(&icons) });
-    programs.unwrap_or_else(|error| {
-        eprintln!("usrdeck: cannot read the list of programs: {error}");
-        Vec::new()
-    })
+    let mut all = match ask_shell(move || unsafe { find(&folder) }) {
+        Ok(all) => all,
+        Err(error) => {
+            eprintln!("usrdeck: cannot read the list of programs: {error}");
+            return tell(Vec::new());
+        }
+    };
+    let programs = |all: &[Found]| all.iter().map(|found| found.program.clone()).collect();
+    tell(programs(&all));
+    let missing: Vec<usize> = (0..all.len())
+        .filter(|ix| all[*ix].program.icon.is_none())
+        .collect();
+    if !missing.is_empty() {
+        draw_icons(&mut all, &missing, |all| tell(programs(all)));
+    }
+    remove_others(&icons, &all);
+}
+
+/// Makes the missing icons, and tells from time to time and at the end.
+fn draw_icons(all: &mut [Found], missing: &[usize], mut tell: impl FnMut(&[Found])) {
+    let wanted: Vec<_> = missing
+        .iter()
+        .map(|ix| (*ix, all[*ix].id.clone(), all[*ix].file.clone()))
+        .collect();
+    let next = AtomicUsize::new(0);
+    let (sender, made) = mpsc::channel();
+    thread::scope(|scope| {
+        for _ in 0..DRAWERS.min(wanted.len()) {
+            let (sender, wanted, next) = (sender.clone(), &wanted, &next);
+            scope.spawn(move || {
+                let drawn = with_com(|| {
+                    while let Some((ix, id, file)) =
+                        wanted.get(next.fetch_add(1, Ordering::Relaxed))
+                    {
+                        // SAFETY: COM runs here.
+                        if unsafe { draw_icon(id, file) }.is_some() {
+                            sender.send(*ix).ok();
+                        }
+                    }
+                    Ok(())
+                });
+                if let Err(error) = drawn {
+                    eprintln!("usrdeck: cannot read the icons of programs: {error}");
+                }
+            });
+        }
+        drop(sender);
+        let mut told = Instant::now();
+        let mut is_new = false;
+        loop {
+            match made.recv_timeout(TELL_AGAIN) {
+                Ok(ix) => {
+                    all[ix].program.icon = Some(all[ix].file.clone());
+                    is_new = true;
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+            if is_new && told.elapsed() >= TELL_AGAIN {
+                tell(all);
+                (told, is_new) = (Instant::now(), false);
+            }
+        }
+        if is_new {
+            tell(all);
+        }
+    });
 }
 
 /// Whether nobody could tell the program from its command.
@@ -66,26 +148,25 @@ pub fn name_of(command: &str) -> Option<String> {
 
 /// The shell wants a thread that is set up for it, and those of gpui belong to others.
 fn ask_shell<T: Send + 'static>(ask: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
-    let answer = thread::spawn(|| {
-        // SAFETY: both calls are on the same thread, and nothing from the shell is left then.
-        unsafe {
-            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
-            let answer = ask();
-            CoUninitialize();
-            answer
-        }
-    });
+    let answer = thread::spawn(|| with_com(ask));
     answer.join().unwrap_or_else(|_| Err(E_FAIL.into()))
+}
+
+/// Nothing from the shell may be left when `ask` ends.
+fn with_com<T>(ask: impl FnOnce() -> Result<T>) -> Result<T> {
+    // SAFETY: both calls are on the same thread.
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        let answer = ask();
+        CoUninitialize();
+        answer
+    }
 }
 
 /// # Safety
 /// COM has to run on this thread.
-unsafe fn programs(icons: &Path) -> Result<Vec<Program>> {
-    let mut programs = Vec::new();
-    let mut used = HashSet::new();
-    if let Err(error) = fs::create_dir_all(icons) {
-        eprintln!("usrdeck: cannot keep the icons of programs: {error}");
-    }
+unsafe fn find(icons: &Path) -> Result<Vec<Found>> {
+    let mut found = Vec::new();
     // SAFETY: COM runs, and all pointers are to values that live longer than the call.
     unsafe {
         let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)?;
@@ -113,22 +194,27 @@ unsafe fn programs(icons: &Path) -> Result<Vec<Program>> {
             if name.is_empty() || !is_program(&target) {
                 continue;
             }
-            let icon = icon(&item, &id, &target, icons);
-            used.extend(
-                icon.as_ref()
-                    .and_then(|path| Some(path.file_name()?.into())),
-            );
-            programs.push(Program {
-                name,
-                command: command(&id, &target, &arguments, Path::new(&target).is_file()),
-                icon,
+            // Also tells whether the target is there.
+            let info = fs::metadata(&target).ok();
+            let changed = info.as_ref().and_then(|info| info.modified().ok());
+            let exists = info.is_some_and(|info| info.is_file());
+            let file = icons.join(icon_name(&id, &target, changed));
+            found.push(Found {
+                program: Program {
+                    name,
+                    command: command(&id, &target, &arguments, exists),
+                    icon: file.is_file().then(|| file.clone()),
+                },
+                id,
+                file,
             });
         }
     }
-    remove_others(icons, &used);
-    programs.sort_by_cached_key(|program| program.name.to_lowercase());
-    programs.dedup_by(|a, b| a.name == b.name && a.command == b.command);
-    Ok(programs)
+    found.sort_by_cached_key(|found| found.program.name.to_lowercase());
+    found.dedup_by(|a, b| {
+        a.program.name == b.program.name && a.program.command == b.program.command
+    });
+    Ok(found)
 }
 
 /// # Safety
@@ -183,29 +269,30 @@ fn command(id: &str, target: &str, arguments: &str, exists: bool) -> String {
     }
 }
 
-/// A file with the icon. It is made only once, until the program changes.
-///
-/// # Safety
-/// COM has to run on this thread.
-unsafe fn icon(item: &IShellItem, id: &str, target: &str, icons: &Path) -> Option<PathBuf> {
-    let changed = fs::metadata(target).and_then(|info| info.modified()).ok();
+/// Another one when the program changes, so an icon is made only once.
+fn icon_name(id: &str, target: &str, changed: Option<SystemTime>) -> String {
     let mut hash = DefaultHasher::new();
     (id, target, changed, ICON).hash(&mut hash);
-    let path = icons.join(format!("{:016x}.png", hash.finish()));
-    if path.is_file() {
-        return Some(path);
-    }
+    format!("{:016x}.png", hash.finish())
+}
+
+/// # Safety
+/// COM has to run on this thread.
+unsafe fn draw_icon(id: &str, file: &Path) -> Option<()> {
     // SAFETY: the picture belongs to the caller, who deletes it after the last use.
     let image = unsafe {
-        let shell: IShellItemImageFactory = item.cast().ok()?;
+        let place = HSTRING::from(format!("{APPS}{id}"));
+        let shell: IShellItemImageFactory = SHCreateItemFromParsingName(&place, None).ok()?;
         let size = SIZE { cx: ICON, cy: ICON };
         let bitmap = shell.GetImage(size, SIIGBF_ICONONLY).ok()?;
         let image = pixels(bitmap);
         let _ = DeleteObject(bitmap.into());
         image?
     };
-    image.save_with_format(&path, ImageFormat::Png).ok()?;
-    Some(path)
+    // Under its name only when it is whole, because the next start takes what is there.
+    let part = file.with_extension("part");
+    image.save_with_format(&part, ImageFormat::Png).ok()?;
+    fs::rename(part, file).ok()
 }
 
 /// # Safety
@@ -274,12 +361,13 @@ fn to_rgba(mut bytes: Vec<u8>) -> Vec<u8> {
 }
 
 /// Icons of programs that are gone or have changed.
-fn remove_others(icons: &Path, used: &HashSet<OsString>) {
+fn remove_others(icons: &Path, all: &[Found]) {
+    let used: HashSet<_> = all.iter().map(|found| found.file.as_path()).collect();
     let Ok(files) = fs::read_dir(icons) else {
         return;
     };
     for file in files.flatten() {
-        if !used.contains(&file.file_name()) {
+        if !used.contains(file.path().as_path()) {
             fs::remove_file(file.path()).ok();
         }
     }
