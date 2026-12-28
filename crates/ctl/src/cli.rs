@@ -12,7 +12,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum, ValueHint};
 use usrdeck_convert::Format;
 use usrdeck_core::action::Place;
 use usrdeck_core::model;
-use usrdeck_core::show::ChangeKind;
+use usrdeck_core::show::{ChangeKind, Runs};
 
 use crate::complete;
 use crate::spot::Spot;
@@ -542,6 +542,28 @@ pub enum ItemCommand {
         #[command(flatten)]
         at: Where,
     },
+    /// Make a toggle of an item, and print the id of its slideshow
+    ///
+    /// The first slide is off and the second one is on, with the same action. `--slide 2` with
+    /// the other commands changes the action or the look of on. Without a look of its own it has
+    /// the accent color.
+    Toggle {
+        /// Such as key3 or strip200
+        #[arg(add = complete::places())]
+        place: Spot,
+        /// Hold the action as long as the key, for example for a shortcut. A long press does not
+        /// switch without the action then
+        #[arg(long)]
+        held: bool,
+        #[command(flatten)]
+        at: OnPage,
+    },
+    /// Switch a toggle on the open page without running its action
+    Flip {
+        /// Such as key3 or strip200
+        #[arg(add = complete::places())]
+        place: Spot,
+    },
     /// Let a free dial control what is on a key, or a free key press a widget
     ///
     /// It works while nothing on the page has the dial or key itself. A key that only shows
@@ -671,6 +693,9 @@ pub struct ShowOptions {
     /// What goes to the next slide, such as press,tap. The items on it do not get it then
     #[arg(long, value_delimiter = ',', value_name = "GESTURES")]
     pub on: Option<Vec<ShowGesture>>,
+    /// Whether that also runs the action of the open slide, as a toggle does
+    #[arg(long, value_name = "HOW")]
+    pub run: Option<RunName>,
     /// How one slide becomes the next
     #[arg(long)]
     pub change: Option<ChangeName>,
@@ -1047,6 +1072,25 @@ impl From<Gesture> for model::Gesture {
             Gesture::TurnPressed => Self::TurnPressed,
             Gesture::Tap => Self::Tap,
             Gesture::Swipe => Self::Swipe,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum RunName {
+    /// A short press runs it, and a long one only goes to the next slide
+    Short,
+    /// It is held as long as the key
+    Held,
+    None,
+}
+
+impl From<RunName> for Runs {
+    fn from(name: RunName) -> Self {
+        match name {
+            RunName::Short => Self::Short,
+            RunName::Held => Self::Held,
+            RunName::None => Self::No,
         }
     }
 }

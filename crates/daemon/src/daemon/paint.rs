@@ -44,6 +44,7 @@ impl Daemon {
         due.extend(self.desk.flash.due());
         due.extend(self.due_for_overlay());
         due.extend(self.due_for_blocks());
+        due.extend(self.due_for_flips());
         due.extend(self.due_for_standby());
         due.extend(self.desk.waiting.values().map(|first| first.until));
         if self.can_paint() || self.is_moving(Instant::now()) {
@@ -128,6 +129,7 @@ impl Daemon {
                 shown.wait = None;
             }
         }
+        self.do_what_is_due_for_flips(now);
         self.do_what_is_due_for_shows(now);
         self.do_what_is_due_for_menu(now);
         self.do_what_is_due_for_panel(now);

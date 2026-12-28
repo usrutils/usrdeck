@@ -15,6 +15,7 @@ mod panel;
 mod signal;
 mod standby;
 mod times;
+mod toggle;
 mod twice;
 
 use std::fs;

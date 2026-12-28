@@ -66,8 +66,7 @@ impl Daemon {
                     return;
                 }
                 if let Some(show) = self.show_of_key(key) {
-                    self.desk.keys.insert(key, Held::new(vec![], connection));
-                    return self.change_by_hand(&show);
+                    return self.press_flip(key, &show, connection);
                 }
                 if let Some(widget) = self.widget_of_key(key) {
                     let dial = self.position(&widget);
@@ -90,8 +89,11 @@ impl Daemon {
                 self.send_all(items, |item| ToProvider::KeyDown { item });
             }
             Input::KeyUp { key } => {
-                if let Some(held) = self.desk.keys.remove(&key) {
+                if let Some(mut held) = self.desk.keys.remove(&key) {
                     self.send_key_up(key, &held);
+                    if let Some(flip) = held.flip.take() {
+                        self.end_flip(flip, &held, None);
+                    }
                 }
             }
             Input::DialDown { dial } => {
@@ -104,13 +106,14 @@ impl Daemon {
                         self.goals(item, Gesture::TurnPressed).1 || self.turns_pressed(item)
                     };
                     let is_late = item.as_ref().is_some_and(takes_turns);
-                    let held = Held {
-                        is_late,
-                        show: is_late.then(|| show.clone()),
-                        ..Held::new(vec![], connection)
-                    };
+                    let goals = item.map(|item| self.goals(&item, Gesture::Press).0);
+                    let held = Held::new(vec![], connection);
+                    let goals = goals.unwrap_or_default();
+                    let (held, items) = self.flip_press(&show, goals, is_late, held);
+                    let is_done = held.flip.is_none();
                     self.desk.dials.insert(dial, held);
-                    if !is_late {
+                    self.send_all(items, |item| ToProvider::DialDown { item, dial });
+                    if is_done {
                         self.change_by_hand(&show);
                     }
                     return;
@@ -129,9 +132,11 @@ impl Daemon {
                 }
             }
             Input::DialUp { dial } => {
-                if let Some(held) = self.desk.dials.remove(&dial) {
-                    if let Some(show) = held.show {
-                        return self.change_by_hand(&show);
+                if let Some(mut held) = self.desk.dials.remove(&dial) {
+                    if let Some(flip) = held.flip.take() {
+                        let items = held.items.clone();
+                        self.send_all(items, |item| ToProvider::DialUp { item, dial });
+                        return self.end_flip(flip, &held, Some(dial));
                     }
                     if held.is_late {
                         let items = held.items.clone();
@@ -143,10 +148,14 @@ impl Daemon {
             Input::DialTurn { dial, steps } => {
                 let held = self.desk.dials.get_mut(&dial);
                 let pressed = held.is_some();
-                if let Some(held) = held.filter(|held| held.is_late) {
+                if let Some(held) = held {
                     // It is no press any more.
-                    held.items.clear();
-                    held.show = None;
+                    if held.is_late {
+                        held.items.clear();
+                    }
+                    if held.is_late || held.flip.as_ref().is_some_and(|flip| flip.due().is_some()) {
+                        held.flip = None;
+                    }
                 }
                 if let Some(item) = self.dial_item(dial) {
                     let items = if pressed {
@@ -169,10 +178,10 @@ impl Daemon {
                 {
                     return;
                 }
-                // Holding the finger is still for the widget.
-                if let Some(show) = self.show_tapped(x).filter(|_| !long) {
-                    self.change_by_hand(&show);
-                } else if let Some((item, start, _)) = widget {
+                // Holding the finger is still for the widget, except on a toggle.
+                if !self.flip_tap(x, y, long)
+                    && let Some((item, start, _)) = widget
+                {
                     self.tap(&item, (x - start, y), long);
                 }
             }
@@ -186,11 +195,7 @@ impl Daemon {
                         self.press_button(Button::Right);
                     }
                 }
-                _ if from.0.abs_diff(to.0) < SWIPE && self.show_tapped(from.0).is_some() => {
-                    if let Some(show) = self.show_tapped(from.0) {
-                        self.change_by_hand(&show);
-                    }
-                }
+                _ if from.0.abs_diff(to.0) < SWIPE && self.flip_tap(from.0, from.1, false) => {}
                 Some((item, start, width)) => {
                     let (items, has_extras) = self.goals(&item, Gesture::Swipe);
                     if has_extras {
@@ -228,6 +233,34 @@ impl Daemon {
                 }
                 None => {}
             },
+        }
+    }
+
+    fn press_flip(&mut self, key: u8, show: &str, connection: Option<u64>) {
+        let own = self.desk.base.show_on_key(key);
+        let is_own = own.is_some_and(|own| own.id == show);
+        let widget = self.widget_of_key(key).filter(|_| !is_own);
+        let as_dial = widget.as_ref().map(|widget| self.position(widget));
+        let items = match widget {
+            Some(widget) => self.goals(&widget, Gesture::Press).0,
+            None => {
+                let item = self.desk.now.keys.get(&key).into_iter();
+                item.map(|item| item.id.clone()).collect()
+            }
+        };
+        let held = Held {
+            as_dial,
+            ..Held::new(vec![], connection)
+        };
+        let (held, items) = self.flip_press(show, items, false, held);
+        let is_done = held.flip.is_none();
+        self.desk.keys.insert(key, held);
+        self.send_all(items, |item| match as_dial {
+            Some(dial) => ToProvider::DialDown { item, dial },
+            None => ToProvider::KeyDown { item },
+        });
+        if is_done {
+            self.change_by_hand(show);
         }
     }
 
@@ -290,7 +323,7 @@ impl Daemon {
             .map_or(0, |shown| shown.slot.position(&deck))
     }
 
-    fn tap(&mut self, item: &str, (x, y): (u32, u32), long: bool) {
+    pub(super) fn tap(&mut self, item: &str, (x, y): (u32, u32), long: bool) {
         let (items, has_extras) = self.goals(item, Gesture::Tap);
         if !has_extras {
             return self.send_all(items, |item| ToProvider::Tap { item, x, y, long });
@@ -362,7 +395,7 @@ impl Daemon {
         Some(show.id.clone())
     }
 
-    fn show_tapped(&self, x: u32) -> Option<String> {
+    pub(super) fn show_tapped(&self, x: u32) -> Option<String> {
         let show = self.desk.base.show_at(x);
         let show = show.filter(|show| show.listens_to(Gesture::Tap))?;
         Some(show.id.clone())

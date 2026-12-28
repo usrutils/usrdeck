@@ -13,7 +13,7 @@ use usrdeck_core::deck::{DeckDetails, DeckStatus};
 use usrdeck_core::grant::{CodeState, Permission};
 use usrdeck_core::ipc::{Event, Input, PluginInfo, PluginKind, Status};
 use usrdeck_core::model::{Gesture, Item, Link, Page, Profile, Widget};
-use usrdeck_core::show::Show;
+use usrdeck_core::show::{Runs, Show};
 use usrdeck_core::stats::{Statistics, meters};
 
 use crate::cli::ChangeName;
@@ -287,6 +287,11 @@ pub fn show_line(show: &Show) -> String {
         Some(every) => format!("every {every} s"),
         None => "changes by hand".into(),
     });
+    match show.runs {
+        Runs::Short => parts.push("runs the action".into()),
+        Runs::Held => parts.push("holds the action".into()),
+        Runs::No => {}
+    }
     for gesture in &show.changes_on {
         parts.push(match gesture {
             Gesture::Press => "next one on press".into(),

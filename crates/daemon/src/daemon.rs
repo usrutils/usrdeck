@@ -32,6 +32,7 @@ mod standby;
 mod tell;
 #[cfg(test)]
 mod tests;
+mod toggle;
 mod twice;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -69,6 +70,7 @@ use self::menu::OpenMenu;
 use self::paint::{blank, line, size};
 use self::shows::Shows;
 use self::signal::TimeOfDay;
+use self::toggle::Flip;
 use self::twice::{Control, Waiting};
 use crate::busy::Busy;
 use crate::drawings;
@@ -200,8 +202,8 @@ struct Held {
     is_for_panel: bool,
     /// The items get the press only with the release, because a turn may come first.
     is_late: bool,
-    /// The release of a late press changes this slideshow, not an item.
-    show: Option<String>,
+    /// The end of the press changes a slideshow.
+    flip: Option<Flip>,
 }
 
 impl Held {
@@ -212,7 +214,7 @@ impl Held {
             as_dial: None,
             is_for_panel: false,
             is_late: false,
-            show: None,
+            flip: None,
         }
     }
 

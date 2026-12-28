@@ -360,6 +360,28 @@ fn widgets_have_extras_and_menus() {
 }
 
 #[test]
+fn a_key_becomes_a_toggle() {
+    let daemon = Daemon::start("toggle");
+    let problem = daemon.fail("item toggle key1");
+    assert!(problem.contains("nothing on"), "{problem}");
+    daemon.run("item add key1 test/count");
+    let problem = daemon.fail("item flip key1");
+    assert!(problem.contains("no toggle"), "{problem}");
+    let id = daemon.run("item toggle key1");
+    let show = &daemon.page(0)["shows"][0];
+    assert_eq!(show["runs"], "short");
+    let [off, on] = [0, 1].map(|slide| show["slides"][slide]["keys"]["0"].clone());
+    assert_eq!(off["action"], on["action"]);
+    assert_ne!(off["id"], on["id"]);
+    daemon.run("item flip key1");
+    let orders = daemon.store.lock().unwrap().orders.clone();
+    let next = json!({"call": "command", "with": {"name": "next-slide", "show": id}});
+    assert_eq!(orders, [next]);
+    daemon.run(&format!("slideshow set {id} --run held"));
+    assert_eq!(daemon.page(0)["shows"][0]["runs"], "held");
+}
+
+#[test]
 fn slideshows_take_turns() {
     let daemon = Daemon::start("shows");
     daemon.run("item add key1 test/count");

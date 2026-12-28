@@ -7,17 +7,19 @@ use serde_json::Value;
 use usrdeck_core::action::{ActionInfo, Place};
 use usrdeck_core::ipc::Call;
 use usrdeck_core::model::{Item, Link, Page, Profile, Widget};
+use usrdeck_core::provider::Command as Order;
+use usrdeck_core::show::{Runs, Show, Slide};
 
-use crate::cli::{Cli, ItemCommand, New, Numbers, Pair, Target, Where};
+use crate::cli::{Cli, ItemCommand, New, Numbers, OnPage, Pair, Target, Where};
 use crate::client::Client;
 use crate::pages::print_new;
 use crate::parts;
 use crate::search::look_up_for;
 use crate::session::{
-    Found, PageAt, Session, Site, board, find, items, page_of, page_position, site_name,
+    Found, PageAt, Session, Site, board, find, items, page_mut, page_of, page_position, site_name,
 };
 use crate::settings::font_name;
-use crate::spot::{Shape, Spot, Width, range_of, renew};
+use crate::spot::{Shape, Spot, Width, new_id, range_of, renew};
 use crate::values::{change_look, change_settings, new_item, suggested};
 use crate::{Problem, done, json, notes, print, words};
 
@@ -128,10 +130,63 @@ pub fn item(cli: &Cli, client: &mut Client, command: &ItemCommand) -> Result<(),
                 Ok(())
             })?;
         }
+        ItemCommand::Toggle { place, held, at } => return toggle(cli, session, place, *held, at),
+        ItemCommand::Flip { place } => {
+            let (profile, page) = session.page(&OnPage::default())?;
+            let profile = &session.profiles[profile];
+            let show = toggle_on(page_of(profile, page), place);
+            let show = show.or_else(|| toggle_on(&profile.pinned, place));
+            let show = show.ok_or_else(|| format!("there is no toggle on {place}"))?;
+            let show = Some(show.id.clone());
+            let next = Order::NextSlide { show };
+            return done(cli, session.client, Call::Command(next));
+        }
         ItemCommand::Extra(command) => return parts::extra(cli, session, command),
         ItemCommand::Menu(command) => return parts::menu(cli, session, command),
     }
     print(cli, &Value::Null, "")
+}
+
+fn toggle_on<'a>(page: &'a Page, place: &Spot) -> Option<&'a Show> {
+    let show = match place {
+        Spot::Key(key) => page.show_on_key(*key),
+        Spot::Strip(x) => page.show_at(*x),
+        _ => None,
+    };
+    show.filter(|show| !show.runs.is_no())
+}
+
+fn toggle(
+    cli: &Cli,
+    session: &mut Session,
+    place: &Spot,
+    held: bool,
+    at: &OnPage,
+) -> Result<(), Problem> {
+    let (profile, page) = session.page(at)?;
+    let mut profile = session.profiles[profile].clone();
+    let page = page_mut(&mut profile, page);
+    let mut slide = Slide::default();
+    match place {
+        Spot::Key(key) => slide.keys.extend(page.keys.remove_entry(key)),
+        Spot::Strip(x) => {
+            let mut widgets = page.strip.iter();
+            let there = widgets.position(|widget| (widget.x..widget.x + widget.width).contains(x));
+            slide.strip.extend(there.map(|ix| page.strip.remove(ix)));
+        }
+        _ => return Err("a toggle is on a key or the strip, such as key3 or strip200".into()),
+    }
+    if slide.items().next().is_none() {
+        return Err(format!("there is nothing on {place} to make a toggle of").into());
+    }
+    let mut show = Show::toggle(slide, new_id);
+    if held {
+        show.runs = Runs::Held;
+    }
+    let id = show.id.clone();
+    page.shows.push(show);
+    session.save(profile)?;
+    print_new(cli, &id)
 }
 
 pub fn settings_page(

@@ -35,6 +35,25 @@ The press counts for all widgets there, also for those that you add later. What 
 
 The widget that you chose is there again after a restart.
 
+## Toggle { #toggle }
+
+A toggle is off or on, and each press runs its action and switches the picture. It suits a shortcut that turns something on and off in another program, such as a microphone or a recording.
+
+| | |
+|---|---|
+| Short press, or a tap on the strip | Runs the action when you let go, and switches |
+| Long press | Only switches, and runs nothing. Use it when the picture and the other program no longer agree |
+
+"Off" and "on" have the same action at first, because most shortcuts are the same for both. Each can have its own action, icon, picture, title and colors. Without a look of its own, "on" has the accent color.
+
+The switch happens after 0.6 seconds of holding, so you see when it is enough. If a shortcut has to be held as long as the key, turn off **Long press only changes the state**. A long press then holds the action, and the toggle switches when you let go.
+
+- usrdeck counts the presses. It does not know what the other program does, and a failed action switches too.
+- The state is still there after a restart.
+- A widget with a [menu on hold](touch-strip.md#menu) opens that menu, and a dial or key that belongs to it can switch with a long press.
+- A toggle needs a key or a place on the touch strip. A dial controls one when it belongs to that widget or is linked to that key.
+- If something on your computer can tell whether it is on, use a [condition](conditions.md) with two branches. The picture is always right then, and a long press switches nothing.
+
 ## When it changes
 
 - **By itself**, after the seconds that you set. The time starts again when you change the slide by hand. It waits while the page is closed or the deck is away. A slide can have its own time, so an important one stays longer: open it and change the seconds in the bar. Its number then has the time beside it.

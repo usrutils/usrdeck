@@ -117,6 +117,9 @@ fn change(show: &mut Show, options: &ShowOptions) {
         let wanted = gestures.into_iter().filter(|(name, _)| on.contains(name));
         show.changes_on = wanted.map(|(_, gesture)| gesture).collect();
     }
+    if let Some(run) = options.run {
+        show.runs = run.into();
+    }
     if let Some(change) = options.change {
         show.change.kind = change.0;
     }

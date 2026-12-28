@@ -76,6 +76,8 @@ An item is an action on a key, a dial or the touch strip. Its place is written l
 | `item move FROM TO` | Two items change places |
 | `item copy FROM TO` | |
 | `item resize PLACE` | Change a widget with `--x`, `--width` and `--dials 1,2` |
+| `item toggle PLACE` | Make a [toggle](../guide/slideshows.md#toggle) of a key or widget, and print the id of its slideshow. `--held` holds the action as long as the key |
+| `item flip PLACE` | Switch a toggle on the open page without running its action |
 | `item link PLACE DIAL_OR_KEY` | Let a free dial control what is on a key, such as `item link key3 dial2`, or a free key press a widget, such as `item link strip0 key5` |
 | `item unlink PLACE` | |
 | `item remove PLACE...` | |
@@ -140,6 +142,14 @@ usrdeckctl item add strip400 builtin/volume --slideshow Volumes --slide 2
 usrdeckctl slideshow new Home --strip 0 800 --every 10 --change fade
 usrdeckctl item add strip0 builtin/clock --slideshow Home --slide 1
 usrdeckctl item add strip0 spotify/now --slideshow Home --slide 2
+```
+
+`--run short` also runs the action of the open slide, which makes a [toggle](../guide/slideshows.md#toggle), and `--run held` holds it as long as the key. For a shortcut with another icon while it is on:
+
+```sh
+usrdeckctl item add key3 builtin/hotkey keys=ctrl+shift+m
+toggle=$(usrdeckctl item toggle key3)
+usrdeckctl item look key3 icon=ph-bold:microphone-slash --slideshow "$toggle" --slide 2
 ```
 
 ## Conditions
