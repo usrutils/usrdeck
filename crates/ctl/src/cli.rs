@@ -485,6 +485,39 @@ pub enum ItemCommand {
         #[command(flatten)]
         at: Where,
     },
+    /// Write what is on some places to a file, to pass it on
+    ///
+    /// Of a slideshow or a place with conditions it takes all of it, and of a folder also the pages
+    /// inside. With --slideshow and --slide it is only the item on that slide.
+    Export {
+        /// Such as key3, dial2, strip200, background or an id
+        #[arg(required = true, add = complete::places())]
+        places: Vec<Spot>,
+        /// Such as clock.usrdeckitem
+        #[arg(value_hint = ValueHint::FilePath)]
+        file: PathBuf,
+        /// What it is called for others. Without this it is the name of the file
+        #[arg(long)]
+        name: Option<String>,
+        #[command(flatten)]
+        at: Where,
+    },
+    /// Put what is in a file of `item export` on a page
+    ///
+    /// Several items keep their arrangement: the first key goes on the place, or the left edge of
+    /// the widgets.
+    Import {
+        #[arg(value_hint = ValueHint::FilePath)]
+        file: PathBuf,
+        /// Such as key3, dial2 or strip200
+        #[arg(add = complete::places())]
+        place: Spot,
+        /// Take away what is there
+        #[arg(long)]
+        replace: bool,
+        #[command(flatten)]
+        at: Where,
+    },
     /// Take items off the deck
     Remove {
         /// Such as key3, dial2, strip200, background or an id

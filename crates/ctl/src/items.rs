@@ -21,7 +21,7 @@ use crate::session::{
 use crate::settings::font_name;
 use crate::spot::{Shape, Spot, Width, new_id, range_of, renew};
 use crate::values::{change_look, change_settings, new_item, suggested};
-use crate::{Problem, done, json, notes, print, words};
+use crate::{Problem, done, json, notes, print, share, words};
 
 pub fn item(cli: &Cli, client: &mut Client, command: &ItemCommand) -> Result<(), Problem> {
     let mut session = Session::open(client)?;
@@ -70,6 +70,18 @@ pub fn item(cli: &Cli, client: &mut Client, command: &ItemCommand) -> Result<(),
             target,
             at,
         } => move_item(session, from, to, target, at)?,
+        ItemCommand::Export {
+            places,
+            file,
+            name,
+            at,
+        } => return share::export(cli, session, places, file, name.as_deref(), at),
+        ItemCommand::Import {
+            file,
+            place,
+            replace,
+            at,
+        } => return share::import(cli, session, file, place, *replace, at),
         ItemCommand::Remove { places, at } => remove(session, places, at)?,
         ItemCommand::Set {
             place,

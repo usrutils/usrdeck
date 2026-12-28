@@ -270,6 +270,35 @@ fn items_come_change_and_go() {
 }
 
 #[test]
+fn items_go_into_files_and_back() {
+    let daemon = Daemon::start("share");
+    let id = daemon.run("item add key1 test/count step=5");
+    daemon.run("item add key2 web/custom html=<b>");
+    daemon.run("slideshow new Two --keys 5 --slides 2");
+    daemon.run("item add key5 test/count --slideshow Two --slide 2");
+    let file = daemon.home.join("mine.usrdeckitem");
+    let file = file.to_str().unwrap();
+    let written = daemon.run(&format!("item export key1 key2 key5 {file}"));
+    assert!(written.contains("Custom: HTML"), "{written}");
+    let text = fs::read_to_string(file).unwrap();
+    assert!(!text.contains("Main") && !text.contains("First"));
+
+    let problem = daemon.fail(&format!("item import {file} key2"));
+    assert!(problem.contains("key2 already, --replace"), "{problem}");
+    let added = daemon.run(&format!("item import {file} key3 --page Second"));
+    assert!(added.starts_with("Added key3, key4, key7"), "{added}");
+    let page = daemon.page(1);
+    assert_eq!(page["keys"]["2"]["settings"], json!({"step": 5}));
+    assert_ne!(page["keys"]["2"]["id"], id.as_str());
+    assert_eq!(page["shows"][0]["keys"], json!([6]));
+    let problem = daemon.fail(&format!("item import {file} strip0"));
+    assert!(problem.contains("touch strip"), "{problem}");
+    let problem = daemon.fail(&format!("import {file}"));
+    assert!(problem.contains("needs a place"), "{problem}");
+    daemon.fail(&format!("item export key8 {file}"));
+}
+
+#[test]
 fn settings_can_be_searched_for() {
     let daemon = Daemon::start("search");
     daemon.run("item add key1 test/town place=One");

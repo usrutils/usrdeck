@@ -14,6 +14,7 @@ mod plugins;
 mod search;
 mod session;
 mod settings;
+mod share;
 mod shows;
 mod spot;
 mod values;

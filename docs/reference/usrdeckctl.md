@@ -82,6 +82,8 @@ An item is an action on a key, a dial or the touch strip. Its place is written l
 | `item unlink PLACE` | |
 | `item remove PLACE...` | |
 | `item extra add PLACE GESTURE ACTION [NAME=VALUE]...` | An action of your own for `press`, `press-twice`, `turn`, `turn-pressed` (turning while the dial is held down), `tap` or `swipe` on a dial or widget. A key has `press-twice` |
+| `item export PLACE... FILE` | [Write items to a file](../guide/import-and-export.md#share-a-part-of-a-page), to pass them on. It lists the commands, addresses and other things inside that could be private |
+| `item import FILE PLACE` | Put them on a page. `--replace` takes away what is there |
 | `item extra move ID POSITION`, `item extra remove ID` | |
 | `item menu set PLACE SIDE ACTION [NAME=VALUE]...` | The `left` or `right` button that comes up when you hold a finger on a widget |
 | `item menu suggested PLACE` | The buttons that the action suggests |
