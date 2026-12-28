@@ -34,7 +34,7 @@ impl Spot {
     }
 }
 
-/// What the deck has, with a Stream Deck + when there is none.
+/// What the deck has, with a Stream Deck + when nobody knows of any.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shape {
     pub columns: u8,

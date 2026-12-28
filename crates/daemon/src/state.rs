@@ -9,6 +9,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use usrdeck_core::file::Problem;
 use usrdeck_core::file::kinds::STATE;
+use usrdeck_core::model::DeckInfo;
 
 /// What is open on one deck.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -35,6 +36,9 @@ impl Default for Open {
 pub struct State {
     /// The deck that was used last, by its serial number.
     pub last: String,
+    /// The same deck, for the editor while no deck is there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<DeckInfo>,
     pub decks: BTreeMap<String, Open>,
 }
 
@@ -50,6 +54,7 @@ impl State {
         for open in state.decks.values_mut() {
             open.brightness = open.brightness.min(100);
         }
+        state.layout.take_if(|deck| !is_possible(deck));
         state
     }
 
@@ -74,6 +79,18 @@ impl State {
             eprintln!("usrdeckd: cannot save {}: {error}", path.display());
         }
     }
+}
+
+/// Somebody can have changed the file, and pictures get these sizes.
+fn is_possible(deck: &DeckInfo) -> bool {
+    let is_strip_fine =
+        |(width, height)| (1..=4000).contains(&width) && (1..=1000).contains(&height);
+    (1..=16).contains(&deck.columns)
+        && (1..=12).contains(&deck.rows)
+        && (16..=512).contains(&deck.key_size)
+        && deck.dials <= 16
+        && deck.touch_keys <= 16
+        && deck.strip.is_none_or(is_strip_fine)
 }
 
 #[cfg(test)]

@@ -237,6 +237,7 @@ impl Daemon {
                     eprintln!("usrdeckd: {}", new.problem);
                 }
                 self.blocked = blocked;
+                self.lay_out_for_blocked();
                 self.on_all(|daemon| daemon.tell_status());
             }
             DeckEvent::Input(id, input) => {
@@ -271,7 +272,7 @@ impl Daemon {
             self.desk.state = self.state.take(&info.id);
             self.desk.id = info.id.clone();
         }
-        self.state.last = info.id.clone();
+        self.used_last(&info);
         self.stats.connected(&info);
         screen.set_brightness(self.desk.state.brightness);
         // The deck is empty, so it needs all of them again.
@@ -286,6 +287,36 @@ impl Daemon {
         self.tell_status();
     }
 
+    /// For the time without a deck, also after the next start.
+    fn used_last(&mut self, deck: &DeckInfo) {
+        self.state.last = deck.id.clone();
+        self.state.layout = Some(deck.clone());
+        self.layout = deck.clone();
+    }
+
+    /// The pages in the editor should fit the deck that is there, even if another program has it.
+    fn lay_out_for_blocked(&mut self) {
+        if self.desks().any(|desk| desk.deck.is_some()) {
+            return;
+        }
+        let mut decks = self
+            .blocked
+            .iter()
+            .filter_map(|blocked| blocked.deck.as_ref());
+        let own = decks.clone().find(|deck| deck.id == self.desk.id);
+        let Some(deck) = own.or_else(|| decks.next()).cloned() else {
+            return;
+        };
+        if deck == self.layout {
+            return;
+        }
+        self.release(|_| true);
+        self.layout = deck;
+        self.desk.pictures.clear();
+        self.arrange_all();
+        self.paint_all();
+    }
+
     fn deck_gone(&mut self, id: &str) {
         let desk = self.desks().find(|desk| desk.id == id);
         let Some(number) = desk.map(|desk| desk.number) else {
@@ -294,9 +325,13 @@ impl Daemon {
         self.turn_to(number);
         self.end_standby();
         self.stats.disconnected(id);
-        self.desk.deck = None;
+        let deck = self.desk.deck.take();
         self.desk.screen = None;
         if self.others.is_empty() {
+            if let Some(deck) = deck {
+                self.used_last(&deck);
+                self.state_changed();
+            }
             // The editor goes on without a deck, see `layout_deck`.
             self.release(|held| held.connection.is_none());
         } else {
@@ -330,7 +365,11 @@ impl Daemon {
     pub(super) fn arrange_all(&mut self) {
         let first = self.first();
         let (number, deck) = (first.number, first.deck.clone());
-        let deck = deck.or_else(|| self.is_watched(number).then(Simulated::info));
+        let layout = || DeckInfo {
+            simulated: true,
+            ..self.layout.clone()
+        };
+        let deck = deck.or_else(|| self.is_watched(number).then(layout));
         if self.plugin_deck != deck {
             self.plugins.set_deck(deck.clone());
             self.plugin_deck = deck;

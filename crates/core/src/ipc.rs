@@ -201,6 +201,9 @@ pub struct Status {
     pub version: String,
     /// None when no deck is connected.
     pub deck: Option<DeckInfo>,
+    /// What pages are laid out for, also without a deck, see `layout`. None in older versions.
+    #[serde(default)]
+    pub layout: Option<DeckInfo>,
     /// Why a connected deck cannot be used, such as another program that has it.
     pub problem: Option<String>,
     pub profile: String,
@@ -211,6 +214,14 @@ pub struct Status {
     /// here are the ones that come back.
     #[serde(default)]
     pub standby: bool,
+}
+
+impl Status {
+    /// The deck, or without one that can be used the one that is blocked or was used last. The id
+    /// says nothing about whether it is there.
+    pub fn layout(&self) -> Option<&DeckInfo> {
+        self.deck.as_ref().or(self.layout.as_ref())
+    }
 }
 
 /// What the daemon does for all profiles.

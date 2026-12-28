@@ -22,7 +22,7 @@ fn look_up(action: &str, key: &str) -> Call {
 
 impl Running {
     /// Somebody who reads the replies.
-    fn reader(&self, number: u64) -> BufReader<Stream> {
+    pub(super) fn reader(&self, number: u64) -> BufReader<Stream> {
         let (own, other) = Stream::pair().unwrap();
         own.set_read_timeout(Some(PATIENCE)).unwrap();
         let output = Output::start(other).unwrap();
@@ -30,7 +30,7 @@ impl Running {
         BufReader::new(own)
     }
 
-    fn ask(&self, number: u64, id: u64, call: Call) {
+    pub(super) fn ask(&self, number: u64, id: u64, call: Call) {
         let request = Request { id, call };
         self.events.send(Event::Request(number, request)).unwrap();
     }
@@ -52,7 +52,7 @@ impl Running {
 }
 
 #[track_caller]
-fn reply(reader: &mut BufReader<Stream>) -> (u64, Result<Value, String>) {
+pub(super) fn reply(reader: &mut BufReader<Stream>) -> (u64, Result<Value, String>) {
     loop {
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();

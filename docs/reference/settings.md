@@ -47,7 +47,7 @@ Stop the daemon first with `usrdeckctl quit` if you want to delete something her
 
 | File | What is in it | Format | If you delete it |
 |---|---|---|---|
-| `daemon.json` | The open profile and pages, and the brightness, of each deck | 1 | Safe. usrdeck opens the first page |
+| `daemon.json` | The open profile and pages, and the brightness, of each deck. Also what kind of deck was used last, so that the window can show its layout while no deck is connected | 1 | Safe. usrdeck opens the first page |
 | `grants.json` | What you have [allowed code of others](../customize/permissions.md) to do. Only you can read it | 1 | Safe. You are asked again |
 | `stats/*.json` | [Statistics](../guide/statistics.md) of one year each, if you turned them on | 1 | They are lost for good |
 | `web/*.json` | What widgets with a page keep for themselves | 1 | The widgets start from the beginning |

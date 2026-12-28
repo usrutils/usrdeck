@@ -268,10 +268,14 @@ pub struct Daemon {
     finder: Option<Decks>,
     /// Decks that cannot be used.
     blocked: Vec<Blocked>,
+    /// What pages are laid out for while no deck can be used: one that is blocked, or else the one
+    /// that was used last. It stays when that one is unplugged, so that nothing jumps in the
+    /// editor. Before the first deck it is a Stream Deck +.
+    layout: DeckInfo,
     busy: Busy,
     time: TimeOfDay,
-    /// What the plugins know: the first deck. Without a deck, but with the editor open, it is a
-    /// simulated one.
+    /// What the plugins know: the first deck. Without a deck, but with the editor open, it is
+    /// `layout`.
     plugin_deck: Option<DeckInfo>,
     /// For the names of pictures that are in use.
     used: Option<Sender<BTreeSet<String>>>,
@@ -296,6 +300,10 @@ impl Daemon {
         let mut state = State::load(&paths.state);
         let settings = settings::load(&paths.settings);
         let last = state.last.clone();
+        let layout = state.layout.clone().unwrap_or_else(|| DeckInfo {
+            name: "Stream Deck +".into(),
+            ..Simulated::info()
+        });
         let desk = Desk::new(0, last.clone(), state.take(&last));
         let mut daemon = Self {
             events,
@@ -325,6 +333,7 @@ impl Daemon {
             others: Vec::new(),
             finder: Some(finder),
             blocked: Vec::new(),
+            layout,
             busy: Busy::default(),
             time: TimeOfDay::default(),
             plugin_deck: None,

@@ -5,6 +5,7 @@
 
 use gpui::{AnyElement, Div, MouseButton, div};
 use usrdeck_core::deck::DeckSettings;
+use usrdeck_core::ipc::Status;
 use usrdeck_core::standby::{LONGEST, MINUTES, Standby, StandbyShows, clock_profile};
 
 use super::inspector::drop_button;
@@ -180,7 +181,7 @@ impl Editor {
     /// One with a clock, to start with. It does not open.
     fn make_standby_profile(&mut self, cx: &mut Context<Self>) {
         let status = self.status.as_ref();
-        let Some(deck) = status.and_then(|status| status.deck.as_ref()) else {
+        let Some(deck) = status.and_then(Status::layout) else {
             return;
         };
         let profile = clock_profile(spot::new_id(), spot::new_id(), spot::new_id(), deck);

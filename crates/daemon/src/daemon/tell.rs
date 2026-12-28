@@ -11,6 +11,7 @@ impl Daemon {
         Status {
             version: usrdeck_core::version::version(env!("CARGO_PKG_VERSION")),
             deck: desk.deck.clone(),
+            layout: Some(desk.deck.as_ref().unwrap_or(&self.layout).clone()),
             problem: problem.map(|blocked| blocked.problem.clone()),
             profile: desk.state.profile.clone(),
             page: self.page_id(desk),

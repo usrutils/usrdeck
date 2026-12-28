@@ -3,8 +3,12 @@
 
 //! Several decks, all models, and how many pictures they get.
 
-use usrdeck_core::deck::DeckSettings;
+use std::io::BufReader;
 
+use usrdeck_core::deck::DeckSettings;
+use usrdeck_core::local::Stream;
+
+use super::look_up::reply;
 use super::*;
 
 fn decks(models: &str) -> Vec<Simulated> {
@@ -259,4 +263,103 @@ fn the_deck_gets_as_many_pictures_as_the_user_wants() {
     };
     running.outbox.send(("fake".into(), message)).unwrap();
     running.key_becomes(0, BLUE);
+}
+
+const LAST_WAS_XL: &str = r#"{"last":"X","layout":{"id":"X","name":"Large one","columns":8,
+    "rows":4,"key_size":96,"dials":0,"strip":null,"simulated":false}}"#;
+
+impl Running {
+    /// The deck, the columns of the layout and the problem.
+    #[track_caller]
+    fn laid_out(&self, reader: &mut BufReader<Stream>) -> (Option<String>, u8, Option<String>) {
+        self.ask(1, 1, Call::Status);
+        let status: Status = serde_json::from_value(reply(reader).1.unwrap()).unwrap();
+        let columns = status.layout().unwrap().columns;
+        (status.deck.map(|deck| deck.id), columns, status.problem)
+    }
+}
+
+#[test]
+fn the_layout_is_of_the_blocked_deck() {
+    // More keys than a Stream Deck + has.
+    let page = Page {
+        strip: vec![widget("wide", 0, 1200, &[5])],
+        ..on_keys(&[(35, "last")])
+    };
+    let deck = decks("plus-xl").remove(0);
+    deck.set_problem(Some("another program has it"));
+    let running = Running::start_with(&profile(vec![page]), vec![deck.clone()], LAST_WAS_XL);
+    let mut reader = running.reader(1);
+    let problem = || Some("another program has it".to_owned());
+    wait_for(|| running.laid_out(&mut reader) == (None, 9, problem()));
+
+    // The editor gets pictures of the last key and of the whole strip.
+    running.ask(1, 2, Call::Subscribe);
+    let mut shown = [running.hear(), running.hear()].map(|message| shown(&message));
+    shown.sort();
+    assert_eq!(shown, ["last", "wide"]);
+    running.call(Call::Input(Input::DialTurn { dial: 5, steps: 1 }));
+    assert!(matches!(
+        running.hear(),
+        ToProvider::DialTurn { dial: 5, .. }
+    ));
+
+    // Nothing changes when the deck is free.
+    deck.set_problem(None);
+    let id = deck.deck_info().id;
+    let mut reader = running.reader(1);
+    wait_for(|| running.laid_out(&mut reader) == (Some(id.clone()), 9, None));
+}
+
+#[test]
+fn the_layout_stays_when_the_deck_is_gone_and_after_a_restart() {
+    let deck = decks("plus-xl").remove(0);
+    let running = Running::start_on(&two_pages(), deck.clone());
+    wait(|| is_red(&deck, 0));
+    deck.unplug();
+    let mut reader = running.reader(1);
+    wait_for(|| running.laid_out(&mut reader) == (None, 9, None));
+    let path = running.folder.0.join("state.json");
+    let state = std::cell::RefCell::new(String::new());
+    drop_and_read(running, &path, |saved| {
+        assert_eq!(saved["layout"]["columns"], 9);
+        *state.borrow_mut() = saved.to_string();
+    });
+
+    let running = Running::start_with(&two_pages(), vec![deck], &state.borrow());
+    let mut reader = running.reader(1);
+    assert_eq!(running.laid_out(&mut reader), (None, 9, None));
+}
+
+#[test]
+fn a_blocked_deck_does_not_change_the_layout_of_one_that_works() {
+    let decks = decks("plus,xl");
+    decks[1].set_problem(Some("another program has it"));
+    let running = Running::start_with(&two_pages(), decks.clone(), "{}");
+    wait(|| is_red(&decks[0], 0));
+    let mut reader = running.reader(1);
+    let own = Some("simulated".to_owned());
+    assert_eq!(running.laid_out(&mut reader), (own, 4, None));
+}
+
+#[test]
+fn the_first_start_has_the_layout_of_a_plus() {
+    let deck = decks("xl").remove(0);
+    deck.unplug();
+    let nonsense = LAST_WAS_XL.replace("96", "9999999");
+    for state in ["{}", &nonsense] {
+        let running = Running::start_with(&two_pages(), vec![deck.clone()], state);
+        let mut reader = running.reader(1);
+        assert_eq!(running.laid_out(&mut reader), (None, 4, None), "{state}");
+    }
+}
+
+/// Like `wait`, for what has to be asked for.
+#[track_caller]
+fn wait_for(mut what: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !what() {
+        assert!(start.elapsed() < PATIENCE, "it took too long");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }

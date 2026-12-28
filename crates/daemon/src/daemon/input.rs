@@ -10,9 +10,9 @@ use super::menu::Button;
 use super::*;
 
 impl Daemon {
-    /// Without a deck, the editor still gets pictures as a Stream Deck + would show them.
+    /// Without a deck, the editor still gets pictures, see `Daemon::layout`.
     pub(super) fn layout_deck(&self) -> DeckInfo {
-        self.desk.deck.clone().unwrap_or_else(Simulated::info)
+        self.desk.deck.as_ref().unwrap_or(&self.layout).clone()
     }
 
     pub(super) fn check(&self, input: Input) -> Result<(), String> {

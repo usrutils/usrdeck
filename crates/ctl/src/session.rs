@@ -189,7 +189,7 @@ impl<'a> Session<'a> {
     pub fn open(client: &'a mut Client) -> Result<Self, Problem> {
         let status: Status = client.get(Call::Status)?;
         let profiles = client.get(Call::Profiles)?;
-        let shape = Shape::of(status.deck.as_ref());
+        let shape = Shape::of(status.layout());
         Ok(Self {
             client,
             status,

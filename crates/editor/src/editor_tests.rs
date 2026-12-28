@@ -144,6 +144,7 @@ fn status(page: &str) -> Status {
             simulated: true,
             touch_keys: 0,
         }),
+        layout: None,
         problem: None,
         profile: "one".into(),
         page: page.into(),
@@ -2475,6 +2476,22 @@ fn no_dials_to_link_without_dials(cx: &mut TestAppContext) {
     test.tell(News::Status(small));
     test.click("key 0");
     assert!(!test.is_drawn("link places"));
+}
+
+#[gpui::test]
+fn the_layout_stays_without_a_deck(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    let mut gone = status("main");
+    gone.layout = gone.deck.take();
+    let layout = gone.layout.as_mut().unwrap();
+    (layout.columns, layout.rows, layout.dials) = (9, 4, 6);
+    layout.strip = Some((1200, 100));
+    test.tell(News::Status(gone.clone()));
+    assert!(test.is_drawn("key 35"));
+    // An older daemon does not say it.
+    gone.layout = None;
+    test.tell(News::Status(gone));
+    assert!(test.is_drawn("key 35"));
 }
 
 #[gpui::test]

@@ -564,7 +564,7 @@ impl Editor {
     }
 
     fn hear_status(&mut self, status: Status, cx: &mut Context<Self>) {
-        if let Some(deck) = &status.deck {
+        if let Some(deck) = status.layout() {
             self.shape = Shape::of(deck);
         }
         let place = (status.profile.clone(), status.page.clone());

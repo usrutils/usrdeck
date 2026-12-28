@@ -67,6 +67,7 @@ fn view(page: &str) -> View {
                 name: "Deck <1>".into(),
                 ..Simulated::info()
             }),
+            layout: None,
             profile: "a".into(),
             page: page.into(),
             version: String::new(),
