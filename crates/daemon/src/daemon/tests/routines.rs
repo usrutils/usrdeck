@@ -351,3 +351,38 @@ fn routines_are_saved_and_start_with_the_daemon() {
     let problem = still.state("w").problem;
     assert_eq!(problem.as_deref(), Some("the minutes go from 1 to 1440"));
 }
+
+#[test]
+fn scripts_say_that_they_do_not_work_yet() {
+    let mut still = stage("plus");
+    still.daemon.routines.has_scripts = false;
+    let mut routine = simple("r", json!({"when": "page-changed"}));
+    let does = json!({"do": "script", "js": "1"});
+    routine.does = serde_json::from_value(does).unwrap();
+    still.add(routine);
+    let sentence = "Scripts do not work in this version yet";
+    // Nobody needs to allow it first.
+    let run = Call::RunRoutine {
+        routine: "r".into(),
+    };
+    assert_eq!(still.ask(run).unwrap_err(), sentence);
+    assert_eq!(still.state("r").problem.as_deref(), Some(sentence));
+
+    let codes = still.ask(Call::Code).unwrap();
+    let grant = Call::Grant {
+        kind: usrdeck_core::grant::SubjectKind::Routine,
+        subject: "r".into(),
+        hash: codes[0]["hash"].as_str().unwrap().into(),
+        permissions: Vec::new(),
+    };
+    still.ask(grant).unwrap();
+    for ms in 0..5 {
+        still.command(Command::NextPage);
+        still.until(ms, |_| true);
+        let state = still.state("r");
+        assert!(!state.is_running);
+        assert_eq!(state.last.unwrap().error.as_deref(), Some(sentence));
+        assert_eq!(state.problem.as_deref(), Some(sentence));
+    }
+    assert!(still.daemon.routines()[0].on);
+}
