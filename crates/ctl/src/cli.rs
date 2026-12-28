@@ -75,6 +75,9 @@ pub enum Command {
     /// Switch and change the slides of a slideshow
     #[command(subcommand)]
     Slide(SlideCommand),
+    /// Make a soundboard with files or the sounds of a plugin, and change it
+    #[command(subcommand)]
+    Soundboard(SoundboardCommand),
     /// Show which places depend on conditions, and why they show what they show
     #[command(subcommand)]
     Condition(ConditionCommand),
@@ -164,6 +167,9 @@ pub enum Command {
         /// Guessed from the ending of the file when it is left out
         #[arg(long, short, value_enum)]
         format: Option<ExportFormat>,
+        /// Also put the sound files of the soundboard into it. Only for usrdeck
+        #[arg(long)]
+        with_sounds: bool,
     },
     /// Add the profiles of a file or folder: usrdeck, OpenDeck, mandoDeck or .streamDeckProfile
     Import {
@@ -203,6 +209,184 @@ Places are written like this:
 An id works too, wherever the item is. Extra actions and menu buttons have only an id.
 
 Without --profile and --page it is the page that is open.";
+
+#[derive(Debug, Subcommand)]
+pub enum SoundboardCommand {
+    /// Make one with all sounds in these files and folders
+    #[command(after_help = "\
+Without --to-page, --folder and --free it gets a profile of its own. Keys count from 1, from the top
+left. The files stay where they are, unless there is --copy.")]
+    Create(Box<CreateSoundboard>),
+    /// List the soundboards of all profiles
+    List,
+    /// Put more sounds on the next free places. Those that are there already are left out
+    Add {
+        /// Its name or id
+        soundboard: String,
+        #[command(flatten)]
+        sounds: Sounds,
+    },
+    /// Change how all of it looks, plays and turns its pages. What you have changed on a key
+    /// yourself stays
+    Change {
+        /// Its name or id
+        soundboard: String,
+        #[command(flatten)]
+        options: Box<SoundboardOptions>,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct CreateSoundboard {
+    #[command(flatten)]
+    pub sounds: Sounds,
+    /// Of the soundboard, and of its profile if it gets one. Without it that of the first folder
+    #[arg(long)]
+    pub name: Option<String>,
+    /// On new pages of a profile
+    #[arg(long, conflicts_with_all = ["folder", "free"])]
+    pub to_page: bool,
+    /// In a folder, which is opened with this key
+    #[arg(long, value_name = "KEY", conflicts_with = "free",
+          value_parser = clap::value_parser!(u8).range(1..))]
+    pub folder: Option<u8>,
+    /// On the free keys of a page
+    #[arg(long)]
+    pub free: bool,
+    /// Another profile than the open one, for --to-page, --folder and --free
+    #[arg(long, value_name = "PROFILE", add = complete::profiles())]
+    pub profile: Option<String>,
+    /// Another page than the open one, for --folder and --free
+    #[arg(long, value_name = "PAGE", add = complete::pages())]
+    pub page: Option<String>,
+    #[command(flatten)]
+    pub options: SoundboardOptions,
+    /// Only say what would be made
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct Sounds {
+    /// OGG Vorbis, MP3, FLAC and WAV files, or folders with them
+    #[arg(value_hint = ValueHint::AnyPath, required_unless_present = "from")]
+    pub paths: Vec<PathBuf>,
+    /// All sounds of a plugin instead of files, such as openxlr
+    #[arg(long, value_name = "PLUGIN", conflicts_with_all = ["paths", "copy"])]
+    pub from: Option<String>,
+    /// Copy the files into the data folder of usrdeck, so moving the originals breaks nothing
+    #[arg(long)]
+    pub copy: bool,
+}
+
+#[derive(Args, Clone, Debug, Default)]
+pub struct SoundboardOptions {
+    #[arg(long, value_enum)]
+    pub order: Option<SoundOrder>,
+    /// Each folder of files gets pages of its own
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, default_missing_value = "yes",
+          value_parser = yes_or_no)]
+    pub pages_by_folder: Option<bool>,
+    /// The keys for sounds, such as 1,2,3,9, or "all"
+    #[arg(long, value_name = "KEYS")]
+    pub keys: Option<String>,
+    /// Take the names from the title inside of the files
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, default_missing_value = "yes",
+          value_parser = yes_or_no)]
+    pub names_from_tags: Option<bool>,
+    /// Behind all sounds: #rrggbb, "folder" for one color for each folder, or "none"
+    #[arg(long)]
+    pub color: Option<String>,
+    /// Of sounds without a cover, such as ph-bold:music-note, or "none"
+    #[arg(long)]
+    pub icon: Option<String>,
+    /// Show the covers that are inside of the files
+    #[arg(long, value_name = "YES|NO", value_parser = yes_or_no)]
+    pub covers: Option<bool>,
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, default_missing_value = "yes",
+          value_parser = yes_or_no)]
+    pub hide_titles: Option<bool>,
+    /// What a press does while the sound plays
+    #[arg(long, value_enum)]
+    pub press: Option<SoundPress>,
+    /// Percent, for all sounds
+    #[arg(long, value_parser = clap::value_parser!(u8).range(..=100))]
+    pub volume: Option<u8>,
+    /// Another setting of "Play a sound" for all, such as fade_out=1.5
+    #[arg(long, value_name = "NAME=VALUE")]
+    pub set: Vec<String>,
+    /// Play all about equally loud. This reads all files from start to end
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, default_missing_value = "yes",
+          value_parser = yes_or_no)]
+    pub even: Option<bool>,
+    /// No keys or dials that turn the pages
+    #[arg(long, conflicts_with_all = ["previous", "next", "number", "back", "stop", "dial", "wrap"])]
+    pub no_paging: bool,
+    /// The key for the previous page, or "none"
+    #[arg(long, value_name = "KEY", value_parser = position)]
+    pub previous: Option<Position>,
+    /// The key for the next page, or "none"
+    #[arg(long, value_name = "KEY", value_parser = position)]
+    pub next: Option<Position>,
+    /// The key that shows the number of the page, or "none"
+    #[arg(long, value_name = "KEY", value_parser = position)]
+    pub number: Option<Position>,
+    /// The key that leaves the folder, or "none"
+    #[arg(long, value_name = "KEY", value_parser = position)]
+    pub back: Option<Position>,
+    /// The key that stops all sounds, or "none"
+    #[arg(long, value_name = "KEY", value_parser = position)]
+    pub stop: Option<Position>,
+    /// The dial that turns the pages, or "none". The strip shows the number of the page there
+    #[arg(long, value_name = "DIAL", value_parser = position)]
+    pub dial: Option<Position>,
+    /// Whether the first page comes after the last one
+    #[arg(long, value_name = "YES|NO", value_parser = yes_or_no)]
+    pub wrap: Option<bool>,
+}
+
+/// A key or dial, from 0. None: it is left out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Position(pub Option<u8>);
+
+fn position(text: &str) -> Result<Position, String> {
+    if text == "none" {
+        return Ok(Position(None));
+    }
+    let number = text.parse::<u8>().ok().filter(|number| *number > 0);
+    let number = number.ok_or("a number from 1, or none")?;
+    Ok(Position(Some(number - 1)))
+}
+
+fn yes_or_no(text: &str) -> Result<bool, String> {
+    match text {
+        "yes" | "true" => Ok(true),
+        "no" | "false" => Ok(false),
+        _ => Err("yes or no".into()),
+    }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum SoundOrder {
+    Name,
+    Folder,
+    /// The newest first
+    Date,
+    /// As they were given
+    Added,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum SoundPress {
+    /// Play it from the start
+    Again,
+    /// Stop it
+    Stop,
+    /// Play it once more on top
+    OnTop,
+    /// It plays only while the key is held
+    Hold,
+}
 
 #[derive(Debug, Subcommand)]
 pub enum PictureCommand {

@@ -17,6 +17,7 @@ mod session;
 mod settings;
 mod share;
 mod shows;
+mod soundboard;
 mod spot;
 mod values;
 mod words;
@@ -200,6 +201,7 @@ fn answer(cli: &Cli, client: &mut Client) -> Result<(), Problem> {
         Command::Action(command) => action(cli, client, command),
         Command::Slideshow(command) => shows::slideshow(cli, client, command),
         Command::Slide(command) => shows::slide(cli, client, command),
+        Command::Soundboard(command) => soundboard::soundboard(cli, client, command),
         Command::Condition(command) => conditions::condition(cli, client, command),
         Command::Settings(command) => settings::settings(cli, client, command),
         Command::ShowTime => done(cli, client, Call::ShowTime),
@@ -266,7 +268,8 @@ fn answer(cli: &Cli, client: &mut Client) -> Result<(), Problem> {
             profile,
             file,
             format,
-        } => export(cli, client, profile, file, *format),
+            with_sounds,
+        } => export(cli, client, profile, file, *format, *with_sounds),
         Command::Import { path } => import(cli, client, path),
         Command::Watch { pictures } => watch(cli, client, *pictures),
         Command::Quit => done(cli, client, Call::Quit),
@@ -336,6 +339,7 @@ fn export(
     profile: &str,
     file: &Path,
     format: Option<ExportFormat>,
+    with_sounds: bool,
 ) -> Result<(), Problem> {
     let format = match format {
         Some(format) => format.0,
@@ -350,7 +354,19 @@ fn export(
     };
     let profiles: Vec<Profile> = client.get(Call::Profiles)?;
     let profile = find(&profiles, profile, "profile", |p| (&p.id, &p.name))?;
-    let report = usrdeck_convert::export(profile, format, file).map_err(Problem::Failed)?;
+    let sounds = usrdeck_convert::used_sounds(profile);
+    let report = match (with_sounds, format) {
+        (false, _) => usrdeck_convert::export(profile, format, file)?,
+        (true, Format::Usrdeck) => usrdeck_convert::export_with_sounds(profile, file)?,
+        (true, _) => return Err("only a file for usrdeck can have sounds in it".into()),
+    };
+    if !with_sounds && !sounds.files.is_empty() && format == Format::Usrdeck {
+        let (count, size) = (sounds.files.len(), sounds.size() as f64 / 1024.0 / 1024.0);
+        eprintln!(
+            "usrdeckctl: {count} sound files with {size:.1} MiB are not in it, only their paths. \
+             --with-sounds adds them"
+        );
+    }
     notes(cli, &report.notes);
     let files: Vec<_> = report.files.iter().map(|file| file.display()).collect();
     let text: Vec<_> = files.iter().map(|file| format!("Wrote {file}")).collect();

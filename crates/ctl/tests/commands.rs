@@ -24,6 +24,7 @@ struct Store {
     orders: Vec<Value>,
     /// Changes the profile between reading and saving, once.
     disturb: bool,
+    has_deck: bool,
 }
 
 struct Daemon {
@@ -68,7 +69,10 @@ fn state(item: &str, settings: &Value) -> Value {
 fn answer(store: &mut Store, call: Call) -> Value {
     match call {
         Call::Status => {
-            return json!({"version": "1", "deck": null, "problem": null,
+            let deck = json!({"id": "1", "name": "Deck", "columns": 4, "rows": 2, "key_size": 120,
+                "dials": 4, "strip": [800, 100], "simulated": true});
+            let deck = store.has_deck.then_some(deck);
+            return json!({"version": "1", "deck": deck, "problem": null,
                 "profile": "main", "page": "p1", "brightness": 50});
         }
         Call::Profiles => {
@@ -722,4 +726,66 @@ fn a_deck_in_use_is_not_checked() {
     assert_eq!(output.status.code(), Some(1));
     let text = String::from_utf8(output.stderr).unwrap();
     assert!(text.contains("usrdeckctl quit"), "{text}");
+}
+
+/// Silence of one second.
+fn wave() -> Vec<u8> {
+    let mut bytes = b"RIFF".to_vec();
+    bytes.extend(16_036u32.to_le_bytes());
+    bytes.extend(b"WAVEfmt ");
+    bytes.extend([16, 0, 0, 0, 1, 0, 1, 0]);
+    bytes.extend(8000u32.to_le_bytes());
+    bytes.extend(16_000u32.to_le_bytes());
+    bytes.extend([2, 0, 16, 0]);
+    bytes.extend(b"data");
+    bytes.extend(16_000u32.to_le_bytes());
+    bytes.resize(16_044, 0);
+    bytes
+}
+
+#[test]
+fn soundboards() {
+    let daemon = Daemon::start("soundboards");
+    let folder = daemon.home.join("horns");
+    fs::create_dir_all(folder.join("old")).unwrap();
+    for name in ["1.wav", "2.wav", "old/air_horn.wav"] {
+        fs::write(folder.join(name), wave()).unwrap();
+    }
+    let path = folder.to_str().unwrap();
+    // There is no deck, and nobody can know its keys.
+    daemon.fail(&format!("soundboard create {path}"));
+
+    daemon.store.lock().unwrap().has_deck = true;
+    daemon.store.lock().unwrap().disturb = true;
+    let made = daemon.run(&format!(
+        "soundboard create {path} --folder 4 --dial none --press stop --color #abc --copy"
+    ));
+    assert_eq!(made, "3 sounds, 1 new pages");
+    let main = || daemon.store.lock().unwrap().profiles[0].clone();
+    let profile = main();
+    let made = &profile.soundboards[0];
+    assert_eq!(made.name, "horns");
+    let item = profile.find(&made.sounds[2].item).unwrap();
+    assert_eq!(item.look.title.as_deref(), Some("air horn"));
+    assert_eq!(item.look.background.as_deref(), Some("#aabbcc"));
+    assert_eq!(item.settings["press"], "stop");
+    // The first try was in vain, but it must not leave copies.
+    let copy = PathBuf::from(item.settings["file"].as_str().unwrap());
+    assert!(copy.is_file() && !copy.starts_with(&folder));
+    assert_eq!(fs::read_dir(copy.parent().unwrap()).unwrap().count(), 1);
+
+    fs::write(folder.join("3.wav"), wave()).unwrap();
+    let file = folder.join("3.wav");
+    daemon.run(&format!("soundboard add horns {}", file.display()));
+    daemon.run("soundboard change horns --no-paging --volume 30");
+    let profile = main();
+    let made = &profile.soundboards[0];
+    assert_eq!(
+        (made.sounds.len(), made.options.paging.is_none()),
+        (4, true)
+    );
+    let item = profile.find(&made.sounds[0].item).unwrap();
+    assert_eq!(item.settings["volume"], 30);
+    let list: Value = serde_json::from_str(&daemon.run("--json soundboard list")).unwrap();
+    assert_eq!(list[0]["sounds"], 4);
 }
