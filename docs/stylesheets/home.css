@@ -56,6 +56,7 @@
 .intro { padding: clamp(2.2rem, 6vw, 4.4rem) var(--side) 1.5rem; display: grid; gap: 1.3rem; }
 .intro h1 { max-width: 14em; }
 .intro .lead { font-size: .95rem; max-width: 28em; }
+.intro .tested { font-size: .75rem; }
 .stage { display: grid; place-items: center; padding-block: 1rem 2rem; }
 .stage canvas { display: none; }
 .closed { width: var(--width, min(1000px, 90vw)); }
