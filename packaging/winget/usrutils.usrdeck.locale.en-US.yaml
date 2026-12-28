@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 Arne K.
+# SPDX-License-Identifier: EUPL-1.2
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.12.0.schema.json
+
+PackageIdentifier: usrutils.usrdeck
+PackageVersion: "@VERSION@"
+PackageLocale: en-US
+Publisher: usrutils
+PublisherUrl: https://github.com/usrutils
+PublisherSupportUrl: https://github.com/usrutils/usrdeck/issues
+Author: Arne K.
+PackageName: usrdeck
+PackageUrl: https://deck.usrutils.org
+License: EUPL-1.2
+LicenseUrl: https://github.com/usrutils/usrdeck/blob/main/LICENSE
+ShortDescription: Editor and daemon for stream controllers
+Moniker: usrdeck
+Tags:
+  - macro
+  - shortcuts
+  - stream-controller
+  - streaming
+ReleaseNotesUrl: https://github.com/usrutils/usrdeck/releases/tag/@VERSION@
+ManifestType: defaultLocale
+ManifestVersion: 1.12.0

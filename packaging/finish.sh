@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Arne K.
 # SPDX-License-Identifier: EUPL-1.2
 #
-# Adds the source, the install script and SHA256SUMS to the files of a release.
+# Adds the source, the install scripts and SHA256SUMS to the files of a release.
 #
 # Usage: finish.sh DIST_DIR
 
@@ -16,7 +16,7 @@ version=$("$root/tools/release-version")
 # package builds from it. Git writes the commit into it.
 git -C "$root" archive --format=tar --prefix="usrdeck-$version/" HEAD |
     gzip -n -9 >"$dist/usrdeck-$version-source.tar.gz"
-cp "$root/packaging/install.sh" "$dist/"
+cp "$root/packaging/install.sh" "$root/packaging/install.ps1" "$dist/"
 
 cd "$dist"
 rm -f SHA256SUMS

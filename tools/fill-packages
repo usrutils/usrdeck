@@ -7,7 +7,7 @@
 # Usage: fill-packages VERSION [SHA256SUMS]
 #
 # Without a file it downloads the SHA256SUMS of that release. The results are in target/packages.
-# Without a checksum for every file it stops.
+# Packages for a system that the release does not have are left out.
 
 set -euo pipefail
 
@@ -30,6 +30,7 @@ fi
 {
     echo "s/@VERSION@/$version/g"
     echo "s/@PACKAGE@/${version/-/}/g"
+    echo "s/@DATE@/$(date -u +%F)/g"
     while read -r sum file; do
         file=${file#\*}
         if [[ ! $sum =~ ^[0-9a-f]{64}$ ]]; then
@@ -41,6 +42,9 @@ fi
         case $name in
         source.tar.gz) name=SOURCE ;;
         linux-*.tar.gz) name=${name%.tar.gz} ;;
+        windows-*-portable.zip) continue ;;
+        windows-*.zip) name=${name%.zip} ;;
+        windows-*.exe) name=${name%.exe} ;;
         *) continue ;;
         esac
         name=${name//-/_}
@@ -50,18 +54,21 @@ fi
 
 out=$root/target/packages
 rm -rf -- "$out"
-mkdir -p "$out"
-cp -R "$root/packaging/aur" "$out/"
-find "$out/aur" -type f -exec sed -i -f "$work/replace.sed" {} +
-missing=$(grep -rhoE '@[A-Z0-9_]+@' "$out/aur" | sort -u | tr '\n' ' ') || true
-if [[ -n $missing ]]; then
-    rm -rf -- "$out"
-    echo "fill-packages: the release has nothing for $missing" >&2
-    exit 1
-fi
+for folder in aur winget scoop; do
+    mkdir -p "$out/$folder"
+    cp -R "$root/packaging/$folder/." "$out/$folder/"
+    find "$out/$folder" -type f -exec sed -i -f "$work/replace.sed" {} +
+    missing=$(grep -rhoE '@[A-Z0-9_]+@' "$out/$folder" | sort -u | tr '\n' ' ') || true
+    if [[ -n $missing ]]; then
+        rm -rf -- "${out:?}/$folder"
+        echo "Left out $folder: the release has nothing for $missing" >&2
+    else
+        echo "Filled in $out/$folder"
+    fi
+done
 
 # The AUR reads .SRCINFO, so it has to say the same as PKGBUILD.
-if command -v makepkg >/dev/null; then
+if [[ -d $out/aur ]] && command -v makepkg >/dev/null; then
     for folder in "$out"/aur/*/; do
         if ! (cd "$folder" && makepkg --printsrcinfo | diff - .SRCINFO); then
             echo "fill-packages: $folder.SRCINFO differs from PKGBUILD" >&2
@@ -69,4 +76,3 @@ if command -v makepkg >/dev/null; then
         fi
     done
 fi
-echo "Filled in $out/aur"

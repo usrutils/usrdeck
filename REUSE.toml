@@ -17,7 +17,7 @@ SPDX-License-Identifier = "EUPL-1.2"
 
 # These formats have no comments, or tools write them.
 [[annotations]]
-path = ["flake.lock", "packaging/aur/*/.SRCINFO", "assets/icons/packs.json"]
+path = ["flake.lock", "packaging/aur/*/.SRCINFO", "packaging/scoop/usrdeck.json", "assets/icons/packs.json"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Arne K."
 SPDX-License-Identifier = "EUPL-1.2"
@@ -25,7 +25,7 @@ SPDX-License-Identifier = "EUPL-1.2"
 # Brand assets are not open source: all rights reserved, see
 # LICENSES/LicenseRef-usrdeck-Brand.txt.
 [[annotations]]
-path = ["assets/logo/**", "docs/assets/usrdeck-*.svg"]
+path = ["assets/logo/**", "assets/windows/usrdeck.ico", "docs/assets/usrdeck-*.svg", "packaging/windows/*.png"]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Arne K."
 SPDX-License-Identifier = "LicenseRef-usrdeck-Brand"

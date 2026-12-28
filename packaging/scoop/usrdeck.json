@@ -1,0 +1,33 @@
+{
+    "version": "@VERSION@",
+    "description": "Editor and daemon for stream controllers",
+    "homepage": "https://deck.usrutils.org",
+    "license": "EUPL-1.2",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/usrutils/usrdeck/releases/download/@VERSION@/usrdeck-@VERSION@-windows-x86_64.zip",
+            "hash": "@SHA256_WINDOWS_X86_64@",
+            "extract_dir": "usrdeck-@VERSION@-windows-x86_64"
+        }
+    },
+    "bin": ["usrdeck.exe", "usrdeckctl.exe"],
+    "pre_uninstall": "& \"$dir\\usrdeckctl.exe\" quit | Out-Null",
+    "shortcuts": [
+        ["usrdeck.exe", "usrdeck"]
+    ],
+    "checkver": {
+        "url": "https://api.github.com/repos/usrutils/usrdeck/releases",
+        "regex": "\"tag_name\": *\"([\\d.]+-rwx?|[\\d.]+-r)\""
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/usrutils/usrdeck/releases/download/$version/usrdeck-$version-windows-x86_64.zip",
+                "extract_dir": "usrdeck-$version-windows-x86_64"
+            }
+        },
+        "hash": {
+            "url": "$baseurl/SHA256SUMS"
+        }
+    }
+}

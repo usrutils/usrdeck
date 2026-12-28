@@ -51,7 +51,7 @@ version=$("$root/tools/release-version")
 arch=$(uname -m)
 name=usrdeck-$version-linux-$arch.tar.gz
 echo "Packing $name"
-"$root/packaging/archive.sh" "$build" "$arch" "$work/$version"
+"$root/packaging/archive.sh" "$build" linux "$arch" "$work/$version"
 (cd "$work/$version" && sha256sum -- "$name" >SHA256SUMS)
 cp -- "$root/packaging/install.sh" "$work/install.sh"
 # What the script reads from the list of releases on GitHub.

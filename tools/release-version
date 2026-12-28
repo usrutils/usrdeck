@@ -6,6 +6,7 @@
 #
 # Usage: release-version              13.1-rwx, also the Git tag and part of the file names
 #        release-version --package    13.1rwx, for pacman, apt and dnf
+#        release-version --number     13.1, for the version in the installer for Windows
 #        release-version --check TAG  fails if TAG is not the version
 
 set -euo pipefail
@@ -29,6 +30,7 @@ version=$number-$letters
 case ${1:-} in
 "") echo "$version" ;;
 --package) echo "$number$letters" ;;
+--number) echo "$number" ;;
 --check)
     if [[ ${2:-} != "$version" ]]; then
         echo "The tag is ${2:-empty}, but Cargo.toml says $version." >&2
