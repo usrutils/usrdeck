@@ -344,6 +344,53 @@ fn reads_elgato_pages_folders_and_steps() {
     assert!(key.settings["elgato:actions"][0]["Actions"][0]["States"][0]["Image"].is_null());
 }
 
+/// Such as a photo, a long GIF or a video next to the keys.
+#[test]
+fn large_files_do_not_stop_an_elgato_profile() {
+    let place = Place::new();
+    let key = |image: &str| json!({"UUID": "com.example.a.b", "States": [{"Image": image}]});
+    let page = json!({"Controllers": [{"Type": "Keypad", "Actions": {
+        "0,0": key("Images/A.png"), "1,0": key("Images/B.gif"), "2,0": key("Images/C.bmp"),
+    }}]});
+    let mut files = elgato_files(&page);
+    let picture = |ending: &str, bytes: Vec<u8>| {
+        let (name, _) = files
+            .iter()
+            .find(|(name, _)| name.ends_with("A.png"))
+            .unwrap();
+        (name.replace("A.png", ending), bytes)
+    };
+    // A bitmap with 2600 x 2600 pixels.
+    let mut large = b"BM".to_vec();
+    for number in [0_u32, 0, 54, 40, 2600, 2600, 24 << 16 | 1, 0, 0, 0, 0, 0, 0] {
+        large.extend(number.to_le_bytes());
+    }
+    large.resize(54 + 2600 * 2600 * 3, 90);
+    let mut huge = b"GIF89a".to_vec();
+    huge.resize(129 * 1024 * 1024, 0);
+    let more = [
+        picture("B.gif", huge),
+        picture("C.bmp", large),
+        picture("D.mp4", vec![7; 30 * 1024 * 1024]),
+    ];
+    files.extend(more);
+    let imported = place.import(&zip_of(&place, &files)).unwrap();
+    let keys = &imported.profiles[0].pages[0].keys;
+    assert_eq!(keys.len(), 3);
+    assert!(
+        keys[&0].look.icon.is_some() && keys[&2].look.icon.is_some(),
+        "{:?}",
+        imported.notes
+    );
+    assert!(keys[&1].look.icon.is_none());
+    let too_large = "Left out pictures that are too large: 1.";
+    assert!(
+        imported.notes.iter().any(|note| note == too_large),
+        "{:?}",
+        imported.notes
+    );
+}
+
 #[test]
 fn bad_archives_are_refused() {
     let place = Place::new();
@@ -361,7 +408,7 @@ fn bad_archives_are_refused() {
             .unwrap_err()
             .contains("forbidden path")
     );
-    let large = place.zip("c", &[("a", &vec![0; 17 * 1024 * 1024])]);
+    let large = place.zip("c", &[("a.json", &vec![0; 17 * 1024 * 1024])]);
     assert!(
         place
             .import(&large)

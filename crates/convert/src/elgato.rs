@@ -29,6 +29,10 @@ use crate::{Imported, Report, foreign, known, new_id, write_file};
 
 const MOST_FILES: usize = 10_000;
 const MOST_BYTES: u64 = 512 * 1024 * 1024;
+/// Enough to see whether a file is a picture.
+const START: u64 = 4096;
+/// Of an original. It is kept much smaller.
+const LARGEST_PICTURE: u64 = 128 * 1024 * 1024;
 const MOST_PAGES: usize = 500;
 /// Steps of a multi action or a stack of dials.
 const STEPS: &str = "elgato:actions";
@@ -45,7 +49,7 @@ const DECKS: [(&str, u8); 6] = [
 ];
 
 pub fn read(bytes: Vec<u8>, pictures: &mut Pictures) -> Result<Imported, String> {
-    let files = unpack(bytes)?;
+    let files = unpack(bytes, pictures)?;
     let mut imported = Imported::default();
     for (path, bytes) in &files {
         // Pages have a manifest too, but only the one of a profile has pages.
@@ -72,8 +76,9 @@ pub fn read(bytes: Vec<u8>, pictures: &mut Pictures) -> Result<Imported, String>
 }
 
 /// Reads everything into memory and writes nothing, so the names in the file cannot reach any
-/// other place. The sizes that the file claims are not trusted.
-fn unpack(bytes: Vec<u8>) -> Result<BTreeMap<String, Vec<u8>>, String> {
+/// other place. The sizes that the file claims are not trusted. Videos and other files that are no
+/// pictures are not needed, and pictures that are too large do not stop the rest.
+fn unpack(bytes: Vec<u8>, pictures: &mut Pictures) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let damaged = |error: &dyn std::fmt::Display| format!("this file is damaged: {error}");
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|error| damaged(&error))?;
     if archive.len() > MOST_FILES {
@@ -81,8 +86,9 @@ fn unpack(bytes: Vec<u8>) -> Result<BTreeMap<String, Vec<u8>>, String> {
     }
     let mut files = BTreeMap::new();
     let mut total = 0;
+    let mut left_out = 0;
     for number in 0..archive.len() {
-        let file = archive.by_index(number).map_err(|error| damaged(&error))?;
+        let mut file = archive.by_index(number).map_err(|error| damaged(&error))?;
         if !file.is_file() {
             continue;
         }
@@ -92,14 +98,36 @@ fn unpack(bytes: Vec<u8>) -> Result<BTreeMap<String, Vec<u8>>, String> {
             return Err(format!("this file has a forbidden path in it: {name}"));
         }
         let mut content = Vec::new();
-        file.take(LARGEST + 1)
-            .read_to_end(&mut content)
-            .map_err(|error| damaged(&error))?;
-        total += content.len() as u64;
-        if content.len() as u64 > LARGEST || total > MOST_BYTES {
-            return Err("this file unpacks to more than a profile can have".into());
+        let mut read = |content: &mut Vec<u8>, most: u64| {
+            let part = file.by_ref().take(most).read_to_end(content);
+            part.map_err(|error| damaged(&error))
+        };
+        if name.ends_with(".json") {
+            read(&mut content, LARGEST + 1)?;
+            total += content.len() as u64;
+            if content.len() as u64 > LARGEST || total > MOST_BYTES {
+                return Err("this file unpacks to more than a profile can have".into());
+            }
+        } else {
+            read(&mut content, START)?;
+            if pictures::kind(&content).is_none() {
+                continue;
+            }
+            let most = LARGEST_PICTURE.min(MOST_BYTES.saturating_sub(total));
+            read(&mut content, most)?;
+            // What was read for nothing counts too, or a small file could keep us busy for long.
+            total += content.len() as u64;
+            if content.len() as u64 > most {
+                left_out += 1;
+                continue;
+            }
         }
         files.insert(name, content);
+    }
+    if left_out > 0 {
+        pictures.note(&format!(
+            "Left out pictures that are too large: {left_out}."
+        ));
     }
     Ok(files)
 }
@@ -280,7 +308,7 @@ fn item(
     let icon = image.and_then(|image| {
         let bytes = files.get(&format!("{folder}/{image}"));
         if bytes.is_none() {
-            pictures.note("Left out pictures that are not in the file.");
+            pictures.note("Left out pictures that are missing or cannot be used.");
         }
         pictures.add(bytes?)
     });
