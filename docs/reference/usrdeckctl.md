@@ -193,6 +193,7 @@ usrdeckctl settings set time_signal quarter
 usrdeckctl settings set key_effect ripple
 usrdeckctl settings set dial_effect glow
 usrdeckctl settings set standby.on on
+usrdeckctl settings set closed.shows black
 ```
 
 ### Plugins and code

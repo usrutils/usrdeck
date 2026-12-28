@@ -153,6 +153,9 @@ impl Screen {
     fn set(&self, part: Option<u8>, set: impl FnOnce(&mut Wanted)) {
         let mut is_new = true;
         self.shared.change(|wanted| {
+            if wanted.stop {
+                return;
+            }
             set(wanted);
             is_new = wanted.waiting.insert(part);
             wanted.has_changed = true;
@@ -164,6 +167,9 @@ impl Screen {
 
     pub fn set_brightness(&self, percent: u8) {
         self.shared.change(|wanted| {
+            if wanted.stop {
+                return;
+            }
             wanted.brightness = Some(percent);
             wanted.has_changed = true;
         });

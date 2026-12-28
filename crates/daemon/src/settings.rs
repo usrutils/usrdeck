@@ -5,10 +5,11 @@
 
 use std::path::Path;
 
+use usrdeck_core::closed::Closed;
 use usrdeck_core::file::Problem;
 use usrdeck_core::file::kinds::SETTINGS;
 use usrdeck_core::ipc::{RATES, SLOW_RATES, Settings};
-
+use usrdeck_core::paths;
 use usrdeck_core::standby::{LONGEST, Standby};
 
 use crate::store::keep_aside;
@@ -85,6 +86,11 @@ pub fn check(settings: &Settings) -> Result<(), String> {
     for standby in own.chain([&settings.standby]) {
         check_standby(standby)?;
     }
+    let own = settings.decks.values();
+    let own = own.filter_map(|deck| deck.closed.as_ref());
+    for closed in own.chain([&settings.closed]) {
+        check_closed(closed)?;
+    }
     let own = settings.decks.values().map(|deck| &deck.font);
     let mut fonts = own.chain([&settings.font]).flatten();
     if fonts.any(|font| font.trim().is_empty() || font.len() > LONGEST_FONT) {
@@ -105,6 +111,19 @@ fn check_standby(standby: &Standby) -> Result<(), String> {
             "a brightness of {} % in standby is not from 0 to 100 %",
             standby.brightness
         ));
+    }
+    Ok(())
+}
+
+fn check_closed(closed: &Closed) -> Result<(), String> {
+    if let Some(brightness) = closed.brightness.filter(|percent| *percent > 100) {
+        return Err(format!(
+            "a brightness of {brightness} % while closed is not from 0 to 100 %"
+        ));
+    }
+    let picture = closed.picture.as_ref();
+    if let Some(name) = picture.filter(|name| paths::picture(name).is_none()) {
+        return Err(format!("{name} is not a picture that usrdeck keeps"));
     }
     Ok(())
 }
@@ -130,6 +149,14 @@ fn repair(settings: &mut Settings) {
         standby.minutes = standby.minutes.clamp(1, LONGEST);
         standby.brightness = standby.brightness.min(100);
     }
+    let own = settings.decks.values_mut();
+    let own = own.filter_map(|deck| deck.closed.as_mut());
+    for closed in own.chain([&mut settings.closed]) {
+        closed.brightness = closed.brightness.map(|percent| percent.min(100));
+        closed
+            .picture
+            .take_if(|name| paths::picture(name).is_none());
+    }
     if check(settings).is_err() {
         settings.font = None;
         settings.decks.clear();
@@ -147,6 +174,7 @@ mod tests {
     use super::*;
     use crate::testing::Folder;
     use std::fs;
+    use usrdeck_core::closed::ClosedShows;
 
     #[test]
     fn a_broken_file_is_kept_aside() {
@@ -183,12 +211,17 @@ mod tests {
     fn a_wrong_value_does_not_cost_the_others() {
         let folder = Folder::new();
         let path = folder.0.join("daemon.json");
-        let text =
-            r#"{"tray":false,"pictures_per_second":25,"busy_limit":5,"slow_rate":0,"font":"Hack"}"#;
+        let text = r#"{"tray":false,"pictures_per_second":25,"busy_limit":5,"slow_rate":0,"font":"Hack",
+            "closed":{"shows":"last","brightness":200,"picture":"/etc/passwd"}}"#;
         fs::write(&path, text).unwrap();
         let expected = Settings {
             tray: false,
             font: Some("Hack".into()),
+            closed: Closed {
+                shows: ClosedShows::Last,
+                picture: None,
+                brightness: Some(100),
+            },
             ..Settings::default()
         };
         assert_eq!(load(&path), expected);
@@ -203,6 +236,10 @@ mod tests {
         assert!(!wrong(|settings| settings.slow_rate = 20));
         assert!(wrong(|settings| settings.font = Some(" ".into())));
         assert!(!wrong(|settings| settings.busy_limit = 20));
+        assert!(wrong(|settings| settings.closed.brightness = Some(101)));
+        assert!(wrong(
+            |settings| settings.closed.picture = Some("cat.png".into())
+        ));
         assert!(wrong(|settings| settings.standby.minutes = 0));
         assert!(wrong(|settings| settings.standby.brightness = 101));
     }

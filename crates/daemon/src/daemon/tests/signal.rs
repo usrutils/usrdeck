@@ -10,7 +10,7 @@ use super::*;
 /// A daemon without its thread.
 pub(super) struct Still {
     pub(super) daemon: Daemon,
-    inbox: Receiver<Event>,
+    pub(super) inbox: Receiver<Event>,
     pub(super) heard: Receiver<ToProvider>,
     pub(super) decks: Vec<Simulated>,
     pub(super) start: Instant,

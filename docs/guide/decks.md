@@ -93,6 +93,33 @@ usrdeckctl settings set decks.AL12H1A00001.standby.minutes 60
 usrdeckctl settings reset decks.AL12H1A00001.standby
 ```
 
+## When usrdeck is closed { #closed }
+
+You can choose what a deck shows while no program uses it: after you quit usrdeck, and after you log out or shut down. Nothing changes while usrdeck or another program uses the deck. For a pause while usrdeck runs, there is the [standby](#standby).
+
+| Shows | |
+|---|---|
+| Logo | The logo of the deck, as at first |
+| Black | Nothing, and the deck is dark |
+| Picture | One picture over all keys and the strip. It fills the deck, so its edges can be cut off, and the parts between the keys are hidden |
+| Last page | What was there last. It does not move, so a clock stands still |
+
+For a picture and the last page you can choose a brightness of their own. The next start of usrdeck brings back the normal one. In a terminal:
+
+```sh
+usrdeckctl settings set closed.shows picture
+usrdeckctl settings set closed.picture ~/Pictures/mountains.jpg
+usrdeckctl settings set closed.brightness 20
+```
+
+One deck can have settings of its own, with names such as `decks.AL12H1A00001.closed.shows`.
+
+There are limits:
+
+- While the computer starts, the deck shows its own logo until usrdeck runs. There is no documented way to change that logo, so usrdeck does not try.
+- usrdeck sends the picture when it ends, and the deck keeps it only as long as it has power. If the USB port loses its power while the computer is off, the picture is gone.
+- After a crash, usrdeck cannot send anything, so what you chose does not come.
+
 ## Fonts
 
 The settings have a font for everything and one for the deck, and an item can have its own. The one of the item comes first, then the one of the deck. A wide font is drawn a little smaller, so that texts fit as before.

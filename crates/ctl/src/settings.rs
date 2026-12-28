@@ -4,10 +4,13 @@
 //! The settings of the daemon by name. The names come from the settings themselves, so new ones
 //! are here without a change.
 
+use std::path::Path;
+
 use serde_json::{Map, Value};
 use usrdeck_core::ipc::{Call, RATES, SLOW_RATES, Settings};
 use usrdeck_core::model::Profile;
 use usrdeck_core::standby::LONGEST;
+use usrdeck_pictures::Store;
 
 use crate::cli::{Cli, SettingsCommand};
 use crate::client::Client;
@@ -89,22 +92,33 @@ fn check(settings: &Settings) -> Result<(), String> {
             return Err("standby.brightness takes 0 to 100".into());
         }
     }
+    let own = settings.decks.values();
+    let own = own.filter_map(|deck| deck.closed.as_ref());
+    for closed in own.chain([&settings.closed]) {
+        if closed.brightness.is_some_and(|percent| percent > 100) {
+            return Err("closed.brightness takes 0 to 100".into());
+        }
+    }
     Ok(())
 }
 
-/// `decks.AB1.standby.minutes` becomes `decks.AB1.standby` and `standby.minutes`.
-fn standby_of_deck(name: &str) -> Option<(&str, &str)> {
+/// What a deck can have for itself as a whole.
+const GROUPS: [&str; 2] = ["standby", "closed"];
+
+/// `decks.AB1.standby.minutes` becomes `decks.AB1.standby`, `standby` and `standby.minutes`.
+fn group_of_deck(name: &str) -> Option<(&str, &str, &str)> {
     let (deck, rest) = name.strip_prefix("decks.")?.split_once('.')?;
-    let own = rest == "standby" || rest.starts_with("standby.");
-    own.then(|| (&name[.."decks..standby".len() + deck.len()], rest))
+    let group = rest.split_once('.').map_or(rest, |(group, _)| group);
+    let end = "decks..".len() + deck.len() + group.len();
+    GROUPS.contains(&group).then(|| (&name[..end], group, rest))
 }
 
 fn known(name: &str) -> Result<String, String> {
-    if let Some((own, rest)) = standby_of_deck(name) {
-        if rest == "standby" {
+    if let Some((own, group, rest)) = group_of_deck(name) {
+        if rest == group {
             return Ok(name.into());
         }
-        let own = own.strip_suffix("standby").unwrap_or(own);
+        let own = own.strip_suffix(group).unwrap_or(own);
         return Ok(format!("{own}{}", known(rest)?));
     }
     // Settings of one deck, by its serial number.
@@ -119,10 +133,19 @@ fn known(name: &str) -> Result<String, String> {
         .ok_or_else(|| format!("there is no setting {name}. There are {}", names.join(", ")))
 }
 
+/// A picture that is there already, or a file that becomes one.
+fn picture_name(value: &str) -> Result<String, Problem> {
+    let store = Store::default();
+    if store.path(value).is_some() {
+        return Ok(value.into());
+    }
+    Ok(store.add_file(Path::new(value))?)
+}
+
 /// The first reading of the text that the settings accept.
 fn set(settings: &Settings, name: &str, text: &str) -> Result<Settings, String> {
     let default = serde_json::to_value(Settings::default()).unwrap_or_default();
-    let common = standby_of_deck(name).map_or(name, |(_, rest)| rest);
+    let common = group_of_deck(name).map_or(name, |(.., rest)| rest);
     let default = flat(&default)
         .into_iter()
         .find(|(known, _)| known == common);
@@ -150,13 +173,13 @@ fn set(settings: &Settings, name: &str, text: &str) -> Result<Settings, String> 
     let mut problem = String::new();
     for value in values {
         let mut changed = serde_json::to_value(settings).map_err(|error| error.to_string())?;
-        if let Some((own, _)) = standby_of_deck(name)
+        if let Some((own, group, _)) = group_of_deck(name)
             && changed
                 .pointer(&format!("/{}", own.replace('.', "/")))
                 .is_none()
         {
             // Only this one is different from the other decks.
-            let common = changed["standby"].clone();
+            let common = changed[group].clone();
             put(&mut changed, own, common);
         }
         put(&mut changed, name, value);
@@ -195,6 +218,8 @@ pub fn settings(cli: &Cli, client: &mut Client, command: &SettingsCommand) -> Re
                 &font_name(client, value)?
             } else if name.ends_with("standby.profile") {
                 &profile_id(client, value)?
+            } else if name.ends_with("closed.picture") {
+                &picture_name(value)?
             } else {
                 value
             };
@@ -204,8 +229,8 @@ pub fn settings(cli: &Cli, client: &mut Client, command: &SettingsCommand) -> Re
         SettingsCommand::Reset { name } => {
             let name = known(name)?;
             let default = flat(&json(Settings::default())?);
-            let common = standby_of_deck(&name).map_or(name.as_str(), |(_, rest)| rest);
-            let is_whole = common == "standby";
+            let common = group_of_deck(&name).map_or(name.as_str(), |(.., rest)| rest);
+            let is_whole = GROUPS.contains(&common);
             let default = default
                 .into_iter()
                 .find(|(own, _)| *own == common && !is_whole);
@@ -225,6 +250,7 @@ pub fn settings(cli: &Cli, client: &mut Client, command: &SettingsCommand) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use usrdeck_core::closed::ClosedShows;
     use usrdeck_core::effect::Effect;
 
     #[test]
@@ -269,6 +295,15 @@ mod tests {
         assert!(error.contains("half-hour"), "{error}");
         let decks = set("decks.AB1.font", "Inter").unwrap().decks;
         assert_eq!(decks["AB1"].font.as_deref(), Some("Inter"));
+        let closed = set("decks.AB1.closed.Shows", "black").unwrap();
+        let own = closed.decks["AB1"].closed.as_ref().unwrap();
+        assert_eq!(own.shows, ClosedShows::Black);
+        assert_eq!(closed.closed.shows, ClosedShows::Logo);
+        let closed = set("closed.brightness", "20").unwrap().closed;
+        assert_eq!(closed.brightness, Some(20));
+        assert!(set("closed.brightness", "101").is_err());
+        let error = set("closed.shows", "video").unwrap_err();
+        assert!(error.contains("picture"), "{error}");
         assert!(set("standby.on", "on").unwrap().standby.on);
         assert!(set("standby.minutes", "0").is_err());
         assert!(set("standby.brightness", "101").is_err());

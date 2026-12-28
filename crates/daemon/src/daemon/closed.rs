@@ -24,6 +24,16 @@ impl Daemon {
         });
     }
 
+    pub(super) fn mark_closed_used(&self) {
+        let own = self.settings.decks.values();
+        let own = own.filter_map(|deck| deck.closed.as_ref());
+        let all = own.chain([&self.settings.closed]);
+        let names: BTreeSet<String> = all.filter_map(|closed| closed.picture.clone()).collect();
+        if let Some(used) = self.used.as_ref().filter(|_| !names.is_empty()) {
+            let _ = used.send(names);
+        }
+    }
+
     fn end(&self, deck: &DeckInfo) -> End {
         let own = self.settings.decks.get(&self.desk.id);
         let own = own.and_then(|own| own.closed.as_ref());

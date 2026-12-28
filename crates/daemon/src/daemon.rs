@@ -278,6 +278,7 @@ pub struct Daemon {
     /// What the plugins know: the first deck. Without a deck, but with the editor open, it is
     /// `layout`.
     plugin_deck: Option<DeckInfo>,
+    pictures: Option<Pictures>,
     /// For the names of pictures that are in use.
     used: Option<Sender<BTreeSet<String>>>,
 
@@ -338,7 +339,8 @@ impl Daemon {
             busy: Busy::default(),
             time: TimeOfDay::default(),
             plugin_deck: None,
-            used: paths.pictures.and_then(remember_used),
+            used: paths.pictures.clone().and_then(remember_used),
+            pictures: paths.pictures,
             unsaved: BTreeSet::new(),
             is_state_unsaved: false,
             save_at: None,
@@ -347,6 +349,7 @@ impl Daemon {
         if let Some(profile) = daemon.profile() {
             daemon.mark_used(profile);
         }
+        daemon.mark_closed_used();
         Ok(daemon)
     }
 
@@ -641,6 +644,7 @@ impl Daemon {
             });
         }
         self.change_standby(&old);
+        self.mark_closed_used();
         self.tell(&Told::Settings(self.settings.clone()));
         self.show_tray();
         Ok(())

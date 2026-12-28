@@ -4,6 +4,7 @@
 //! The whole daemon with a simulated deck and made-up providers.
 
 mod blocks;
+mod closed;
 mod decks;
 mod effects;
 mod flash;
