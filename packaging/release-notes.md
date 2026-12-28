@@ -10,7 +10,7 @@ It comes with clocks and timers, shortcuts, commands, volume, music, a system mo
 ## What is not tested
 
 - Only a Stream Deck + was used as a real deck. [Other models](https://deck.usrutils.org/guide/decks/) should work, but nobody has tried them.
-- The version for Windows is new and has not been used with a real deck. HTML widgets, OpenXLR and some other parts [are missing there](https://deck.usrutils.org/guide/linux-and-windows/).
+- The version for Windows is new and has not been used with a real deck. OpenXLR and some other parts [are missing there](https://deck.usrutils.org/guide/linux-and-windows/).
 - The builds for aarch64 have only run on a build machine.
 
 `rw` means: good for daily use, if you keep a copy of your profiles. Please [write an issue](https://github.com/usrutils/usrdeck/issues) if something is wrong.

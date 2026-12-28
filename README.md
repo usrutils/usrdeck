@@ -45,7 +45,7 @@ On Linux, your user needs the right to open the deck. The packages take care of 
 - **Weather:** now, the next hours and the next days, from [Open-Meteo](https://open-meteo.com/)
 - **Icons:** 17 families in one search, and your own SVG and PNG files
 - **Plugins:** programs in any language that read and write lines of JSON
-- **HTML widgets:** pages in HTML, CSS and JavaScript, on a key or the strip (Linux only for now)
+- **HTML widgets:** pages in HTML, CSS and JavaScript, on a key or the strip
 - **Plugins you already have:** many made for other apps work, as long as they are not protected
 - **Import and export:** profiles of other apps, in both directions
 - **Scripts:** `usrdeckctl` switches profiles, presses keys and prints JSON
