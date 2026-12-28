@@ -499,6 +499,35 @@ fn says_what_is_in_it() {
 }
 
 #[test]
+fn names_are_in_the_list() {
+    let mut folder = item("f", FOLDER, json!({"page": "in"}));
+    let mut extra = plain("e");
+    extra.look.title = Some("Call 0123".into());
+    folder.extras.push(Extra {
+        when: Gesture::Press,
+        item: extra,
+    });
+    let from = profile(vec![
+        Page {
+            keys: [(0, folder)].into(),
+            ..slideshow("ph-bold:play")
+        },
+        Page {
+            name: "Family".into(),
+            parent: Some("home".into()),
+            ..page("in")
+        },
+    ]);
+    let shared = share(&from, "home", &[Spot::Key(0), Spot::Key(1)]);
+    let contents = shared.contents(Known::default());
+    for name in ["Call 0123", "Family", "Mine"] {
+        let is_there =
+            |content: &Content| content.kind == ContentKind::Text && content.value == name;
+        assert!(contents.iter().any(is_there), "{name}");
+    }
+}
+
+#[test]
 fn bad_files_are_refused() {
     let files = Files::new();
     let shared = share(

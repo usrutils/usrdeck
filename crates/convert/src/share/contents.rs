@@ -130,6 +130,18 @@ impl List<'_> {
         });
     }
 
+    /// What the user calls something.
+    fn add_name(&mut self, of: &str, label: &str, name: &str) {
+        if !name.trim().is_empty() {
+            self.found.insert(Content {
+                kind: ContentKind::Text,
+                action: of.into(),
+                label: label.into(),
+                value: clean(name),
+            });
+        }
+    }
+
     fn look_at(&mut self, id: &str, all: &Value, is_test: bool) {
         let settings = all.as_object().into_iter().flatten();
         let fields = self.known.get(id).map_or(&[][..], |(_, fields)| fields);
@@ -247,7 +259,7 @@ impl Shared {
     }
 
     /// Commands, addresses, paths and everything else that can be private or do something, for a
-    /// list "This file contains". Titles and the names of folders are not in it.
+    /// list "This file contains".
     pub fn contents(&self, known: Known) -> Vec<Content> {
         let mut list = List {
             shared: self,
@@ -258,8 +270,21 @@ impl Shared {
             list.look_at(id, settings, is_test);
         }
         let pages = || self.profile.pages.iter();
-        let items = pages().flat_map(Page::items).flat_map(Item::with_extras);
-        let icons = items.filter_map(|item| item.look.icon.as_deref());
+        let items = || pages().flat_map(Page::items).flat_map(Item::with_extras);
+        for item in items() {
+            let title = item.look.title.as_deref().unwrap_or_default();
+            list.add_name(&self.name_of(&item.action, known), "Title", title);
+        }
+        for page in pages() {
+            list.add_name("Folder", "Name", &page.name);
+            for show in &page.shows {
+                list.add_name("Slideshow", "Name", &show.name);
+            }
+            for block in &page.blocks {
+                list.add_name("Conditions", "Name", &block.name);
+            }
+        }
+        let icons = items().filter_map(|item| item.look.icon.as_deref());
         let shows = pages().flat_map(|page| &page.shows);
         let slides = shows.flat_map(|show| &show.slides);
         let slides = slides.filter_map(|slide| slide.picture.as_deref());

@@ -394,9 +394,7 @@ fn with_folders(profile: &Profile, source: &Page, content: Page) -> Vec<Page> {
             let inside = profile.inside(&goal);
             for page in &profile.pages {
                 let id = page.id.as_str();
-                if (id == goal || inside.contains(id))
-                    && pages.iter().all(|other| other.id != id)
-                {
+                if (id == goal || inside.contains(id)) && pages.iter().all(|other| other.id != id) {
                     pages.push(page.clone());
                 }
             }
