@@ -11,6 +11,7 @@ mod pages;
 mod parts;
 mod pictures;
 mod plugins;
+mod routines;
 mod search;
 mod session;
 mod settings;
@@ -242,6 +243,7 @@ fn answer(cli: &Cli, client: &mut Client) -> Result<(), Problem> {
         }
         Command::Plugin(command) => plugins::plugin(cli, client, command),
         Command::Code(command) => plugins::code(cli, client, command),
+        Command::Routine(command) => routines::routine(cli, client, command),
         Command::Export {
             profile,
             file,

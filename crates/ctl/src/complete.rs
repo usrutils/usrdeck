@@ -15,6 +15,7 @@ use usrdeck_core::action::{ActionInfo, FieldKind};
 use usrdeck_core::deck::DeckStatus;
 use usrdeck_core::ipc::{Call, PluginInfo};
 use usrdeck_core::model::Item;
+use usrdeck_core::routine::Routine;
 
 use crate::Problem;
 use crate::cli::{Cli, Where};
@@ -127,6 +128,14 @@ pub fn plugins() -> ArgValueCompleter {
                 .map(|plugin| candidate(plugin.id, &plugin.name))
                 .collect(),
         )
+    })
+}
+
+pub fn routines() -> ArgValueCompleter {
+    completer(|session| {
+        let routines: Vec<Routine> = session.client.get(Call::Routines).ok()?;
+        let names = routines.into_iter().map(|own| candidate(own.name, ""));
+        Some(names.collect())
     })
 }
 

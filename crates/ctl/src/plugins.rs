@@ -273,7 +273,7 @@ fn item(client: &mut Client, place: &Spot, at: &Where) -> Result<(String, Value)
     Ok((item.id.clone(), item.settings.clone()))
 }
 
-fn read(file: &Path) -> Result<String, Problem> {
+pub fn read(file: &Path) -> Result<String, Problem> {
     let mut text = String::new();
     let result = if file == Path::new("-") {
         io::stdin().read_to_string(&mut text).map(|_| text)
@@ -283,13 +283,13 @@ fn read(file: &Path) -> Result<String, Problem> {
     result.map_err(|error| format!("cannot read {}: {error}", file.display()).into())
 }
 
-fn permissions(names: &[String]) -> Result<Vec<Permission>, String> {
+pub fn permissions(names: &[String]) -> Result<Vec<Permission>, String> {
     let names = names.iter().filter(|name| *name != "none");
     names.map(|name| name.parse()).collect()
 }
 
 /// Shows what the code wants and asks, because this can give away the whole account.
-fn allow(
+pub fn allow(
     cli: &Cli,
     client: &mut Client,
     kind: SubjectKind,

@@ -148,6 +148,9 @@ pub enum Command {
     /// Items with code of their own: show and change it, and allow what it may do
     #[command(subcommand, after_help = PLACES)]
     Code(CodeCommand),
+    /// What usrdeck does by itself, at a time or when something happens
+    #[command(subcommand)]
+    Routine(RoutineCommand),
     /// Write a profile to a file
     Export {
         #[arg(add = complete::profiles())]
@@ -1064,6 +1067,74 @@ pub enum CodeCommand {
         place: Spot,
         #[command(flatten)]
         at: Where,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RoutineCommand {
+    /// List the routines, and why one does not run
+    List,
+    /// Show what starts a routine and what it does
+    Show {
+        #[arg(add = complete::routines())]
+        routine: String,
+    },
+    /// Run a routine once, also when it is off
+    Run {
+        #[arg(add = complete::routines())]
+        routine: String,
+    },
+    /// Stop a routine that runs now
+    Stop {
+        #[arg(add = complete::routines())]
+        routine: String,
+    },
+    /// Let a routine start by itself
+    On {
+        #[arg(add = complete::routines())]
+        routine: String,
+    },
+    /// Start a routine only by hand from now on
+    Off {
+        #[arg(add = complete::routines())]
+        routine: String,
+    },
+    /// Add a routine from a file as `show --json` prints it, or replace the one with its id. - is
+    /// the standard input
+    Save {
+        #[arg(value_hint = ValueHint::FilePath)]
+        file: PathBuf,
+    },
+    /// Print the JavaScript of a routine, or replace it
+    Script {
+        #[arg(add = complete::routines())]
+        routine: String,
+        /// The new script. - is the standard input
+        #[arg(long, value_name = "FILE", value_hint = ValueHint::FilePath)]
+        js: Option<PathBuf>,
+        /// What the script asks for, such as deck,system, or none
+        #[arg(long, value_delimiter = ',')]
+        wants: Option<Vec<String>>,
+    },
+    /// Delete a routine
+    Delete {
+        #[arg(add = complete::routines())]
+        routine: String,
+    },
+    /// Let the script of a routine run, with what it asks for or only a part of it
+    Allow {
+        #[arg(add = complete::routines())]
+        routine: String,
+        /// Such as deck or network:example.org. Without it everything that it asks for
+        only: Vec<String>,
+        /// Do not ask
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Stop the script of a routine, until you allow it again
+    Forbid {
+        #[arg(add = complete::routines())]
+        routine: String,
     },
 }
 
