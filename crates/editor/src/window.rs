@@ -45,10 +45,7 @@ pub fn open(first: Option<First>, cx: &mut App) {
         let asks = first.opened();
         while let Ok(ask) = asks.recv().await {
             let raised = window.update(cx, |_, window, _| {
-                if let Some(token) = &ask.token {
-                    gpui_platform_linux::raise_with(token.clone());
-                }
-                window.activate_window();
+                crate::system::raise(ask.permit.as_deref(), window);
             });
             if raised.is_err() {
                 return;

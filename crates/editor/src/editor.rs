@@ -1485,6 +1485,10 @@ impl Editor {
         if std::mem::take(&mut self.moving) && event.dragging() {
             window.start_window_move();
         }
+        // The system keeps the release for itself when it has moved the window.
+        if self.mouse_held && event.pressed_button.is_none() {
+            self.mouse_released(window, cx);
+        }
         if self.resizing.is_some() {
             if event.dragging() {
                 self.drag_edge(event.position, event.modifiers.shift, cx);
@@ -1585,7 +1589,7 @@ fn drop_picture(picture: Picture, cx: &mut Context<Editor>) {
     cx.defer(move |cx| cx.drop_image(picture.image, None));
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 #[path = "shots.rs"]
 mod shots;
 #[cfg(test)]

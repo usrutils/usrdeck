@@ -21,9 +21,10 @@ use super::*;
 use crate::code::{CodeEvent, CodeField, Files, Language, MOST_BYTES};
 use crate::frame::{frame, window_buttons};
 use crate::icon::Icon;
+use crate::system::{on_title_bar, title_bar};
 use crate::theme::{MONO, SANS, Theme};
 use crate::widgets::{
-    action_button, button, keyboard, mono, no_drag, segment, segments, setting_label, switch, tip,
+    action_button, button, keyboard, mono, segment, segments, setting_label, switch, tip,
 };
 
 /// Changes are applied after this long without another one.
@@ -690,10 +691,10 @@ impl CodeWindow {
             segment(name, ix == self.open, theme)
                 .on_click(cx.listener(move |this, _, window, cx| this.open_part(ix, window, cx)))
         });
-        let tabs = no_drag(segments("code parts", theme).children(tabs));
+        let tabs = on_title_bar(segments("code parts", theme).children(tabs));
         let is_code = self.open < self.parts.len();
         let bar_tool = |id: &'static str, icon: Icon, text: &str| {
-            no_drag(
+            on_title_bar(
                 div()
                     .id(id)
                     .debug_selector(|| id.into())
@@ -720,15 +721,7 @@ impl CodeWindow {
             .flex()
             .items_center()
             .gap(px(2.))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| this.moving = true),
-            )
-            .on_click(|event, window, _| {
-                if event.click_count() == 2 {
-                    window.zoom_window();
-                }
-            })
+            .map(|bar| title_bar(bar, cx.listener(|this, _, _, _| this.moving = true)))
             .child(
                 div()
                     .flex_1()

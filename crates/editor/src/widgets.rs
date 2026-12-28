@@ -111,8 +111,8 @@ pub fn switch(id: impl Into<SharedString>, on: bool, theme: Theme) -> Stateful<D
         }))
 }
 
-/// Keeps a click on a control in the title bar from moving the window.
-pub fn no_drag(control: Stateful<Div>) -> Stateful<Div> {
+/// What is around the control does not hear of a press on it.
+pub fn press_stays(control: Stateful<Div>) -> Stateful<Div> {
     control.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 

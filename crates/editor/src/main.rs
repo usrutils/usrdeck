@@ -3,6 +3,8 @@
 
 //! The editor. It talks to `usrdeckd`, which has the deck and the profiles.
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod autostart;
 mod code;
 mod color_picker;
@@ -27,6 +29,7 @@ mod settings;
 mod shown;
 mod spot;
 mod strip;
+mod system;
 mod theme;
 mod widgets;
 mod window;
@@ -54,7 +57,11 @@ const LAST_WORDS: Duration = Duration::from_millis(150);
 
 fn main() {
     usrdeck_core::crash::catch("usrdeck", env!("CARGO_PKG_VERSION"));
-    match std::env::args().nth(1).as_deref() {
+    let first = std::env::args().nth(1);
+    if first.is_some() {
+        system::show_text_in_terminal();
+    }
+    match first.as_deref() {
         None => {}
         Some("--help" | "-h") => return println!("{HELP}"),
         Some("--version" | "-V") => {

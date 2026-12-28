@@ -11,13 +11,15 @@ use gpui::{
     transparent_black,
 };
 
+use crate::system;
 use crate::theme::Theme;
-use crate::widgets::{no_drag, window_glyph};
+use crate::widgets::window_glyph;
 
 const SHADOW: Pixels = px(12.);
 const ROUNDING: Pixels = px(14.);
 
 pub fn frame(content: impl IntoElement, theme: Theme, window: &mut Window) -> AnyElement {
+    system::match_theme(window, theme.dark);
     let Decorations::Client { tiling } = window.window_decorations() else {
         window.set_client_inset(px(0.));
         return div().size_full().child(content).into_any_element();
@@ -117,11 +119,11 @@ fn resize_edge(at: Point<Pixels>, size: Size<Pixels>) -> Option<ResizeEdge> {
 
 /// Minimize, maximize and close, where the system does not draw them.
 pub fn window_buttons(theme: Theme, window: &Window) -> Option<impl IntoElement + use<>> {
-    if !matches!(window.window_decorations(), Decorations::Client { .. }) {
+    if !system::draws_window_buttons(window) {
         return None;
     }
     let button = |id: &'static str, path: &str, area| {
-        no_drag(
+        system::window_button(
             div()
                 .id(id)
                 .size(px(32.))
@@ -130,9 +132,9 @@ pub fn window_buttons(theme: Theme, window: &Window) -> Option<impl IntoElement 
                 .items_center()
                 .justify_center()
                 .rounded(px(8.))
-                .window_control_area(area)
                 .hover(|button| button.bg(theme.hover))
                 .child(window_glyph(path, theme.muted)),
+            area,
         )
     };
     let maximize = if window.is_maximized() {
@@ -144,22 +146,13 @@ pub fn window_buttons(theme: Theme, window: &Window) -> Option<impl IntoElement 
         div()
             .flex()
             .gap(px(2.))
-            .child(
-                button("minimize", "M1 6H11", WindowControlArea::Min)
-                    .on_click(|_, window, _| window.minimize_window()),
-            )
-            .child(
-                button("maximize", maximize, WindowControlArea::Max)
-                    .on_click(|_, window, _| window.zoom_window()),
-            )
-            .child(
-                button(
-                    "close",
-                    "M1.5 1.5L10.5 10.5M10.5 1.5L1.5 10.5",
-                    WindowControlArea::Close,
-                )
-                .on_click(|_, window, _| window.remove_window()),
-            ),
+            .child(button("minimize", "M1 6H11", WindowControlArea::Min))
+            .child(button("maximize", maximize, WindowControlArea::Max))
+            .child(button(
+                "close",
+                "M1.5 1.5L10.5 10.5M10.5 1.5L1.5 10.5",
+                WindowControlArea::Close,
+            )),
     )
 }
 

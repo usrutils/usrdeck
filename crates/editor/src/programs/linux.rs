@@ -8,13 +8,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Program {
-    pub name: String,
-    /// A line for the shell.
-    pub command: String,
-    pub icon: Option<PathBuf>,
-}
+use super::Program;
 
 /// By name. Reads some hundred files, so not on the thread of the window.
 pub fn list() -> Vec<Program> {
@@ -490,20 +484,5 @@ mod tests {
         assert_eq!(languages("de_AT.UTF-8"), ["de_AT", "de"]);
         assert_eq!(languages("C"), ["C"]);
         assert!(languages("").is_empty());
-    }
-
-    /// `cargo test -p usrdeck programs_of_this -- --ignored --nocapture`
-    #[test]
-    #[ignore = "depends on the computer"]
-    fn programs_of_this_computer() {
-        let start = std::time::Instant::now();
-        let programs = list();
-        println!("{} programs in {:?}", programs.len(), start.elapsed());
-        for program in programs {
-            println!(
-                "{} | {} | {:?}",
-                program.name, program.command, program.icon
-            );
-        }
     }
 }

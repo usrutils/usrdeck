@@ -3,7 +3,7 @@
 
 [package]
 name = "usrdeck"
-description = "Editor for stream controllers on Linux"
+description = "Editor for stream controllers"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -17,7 +17,6 @@ base64.workspace = true
 dirs.workspace = true
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
-gpui_platform_linux = { version = "0.3.0", features = ["wayland"] }
 jiff = "1.1.1"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 serde.workspace = true
@@ -29,7 +28,31 @@ usrdeck-core.workspace = true
 usrdeck-pictures.workspace = true
 usrdeck-render.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform_linux = { version = "0.3.0", features = ["wayland"] }
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6.2"
+windows = { version = "0.62.2", features = [
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_EnhancedStorage",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-registry = "0.6.1"
+
+# The icon and the version in usrdeck.exe.
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3.0.12"
+
 [dev-dependencies]
 gpui = { version = "0.3.0", features = ["test-support"] }
 gpui_platform = { version = "0.3.0", features = ["test-support"] }
+
+# For pictures of the window without a window, see src/shots.rs.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 gpui_renderer_wgpu = "0.3.0"

@@ -22,6 +22,7 @@ use super::view::panel;
 use super::*;
 use crate::icon::Icon;
 use crate::settings::{Logo, ThemeChoice};
+use crate::system;
 use crate::theme::{MONO, Theme};
 use crate::widgets::{
     action_button, button, keyboard, mono, reset_slot, segment, segments, setting, setting_label,
@@ -562,14 +563,8 @@ impl Editor {
             ))
         }));
         let rows = vec![
-            wide_setting(
-                "Theme",
-                "System follows your desktop",
-                choice,
-                narrow,
-                theme,
-            )
-            .into_any_element(),
+            wide_setting("Theme", system::THEME_OF_SYSTEM, choice, narrow, theme)
+                .into_any_element(),
             wide_setting("Logo", "At the top left of the window", logo, narrow, theme)
                 .into_any_element(),
             wide_setting(
@@ -675,7 +670,7 @@ impl Editor {
             .child(follow)
             .into_any_element(),
             setting(
-                "Start with the session",
+                system::START,
                 "The deck works after you log in, without this window",
                 theme,
             )
@@ -1125,7 +1120,7 @@ impl Editor {
                     div()
                         .text_color(theme.muted)
                         .line_height(px(20.))
-                        .child("For stream controllers on Linux. usrdeck is part of usrutils, together with usrfm, vetctl and odfs."),
+                        .child("For stream controllers on Linux and Windows. usrdeck is part of usrutils, together with usrfm, vetctl and odfs."),
                 ),
         );
         let last = LINKS.len() - 1;

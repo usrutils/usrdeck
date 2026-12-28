@@ -16,8 +16,9 @@ use crate::frame::{frame, rounding, window_buttons};
 use crate::icon::Icon;
 use crate::motion::spring;
 use crate::settings::Logo;
+use crate::system::{group_on_title_bar, on_title_bar, title_bar};
 use crate::theme::{MONO, SANS, Theme};
-use crate::widgets::{action_button, button, heading, keyboard, no_drag, tip, window_glyph};
+use crate::widgets::{action_button, button, heading, keyboard, press_stays, tip, window_glyph};
 
 const TITLE_BAR: f32 = 52.;
 const LOGO_HEIGHT: f32 = 26.;
@@ -289,15 +290,7 @@ impl Editor {
             .flex()
             .items_center()
             .gap(px(2.))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| this.moving = true),
-            )
-            .on_click(|event, window, _| {
-                if event.click_count() == 2 {
-                    window.zoom_window();
-                }
-            })
+            .map(|bar| title_bar(bar, cx.listener(|this, _, _, _| this.moving = true)))
             .child(self.logo(narrow, theme))
             .children(self.profile_button(theme, cx))
             .child(self.page_tabs(theme, cx))
@@ -370,7 +363,7 @@ impl Editor {
 
     fn bar_tool(&self, id: &'static str, icon: Icon, enabled: bool, theme: Theme) -> Stateful<Div> {
         let color = if enabled { theme.text } else { theme.track };
-        no_drag(
+        on_title_bar(
             div()
                 .id(id)
                 .debug_selector(|| id.into())
@@ -395,7 +388,7 @@ impl Editor {
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        no_drag(div().id("name field"))
+        on_title_bar(div().id("name field"))
             .debug_selector(|| "name field".into())
             .h(px(34.))
             .w(px(width))
@@ -423,7 +416,7 @@ impl Editor {
             return Some(Self::name_field(input, 180., theme, cx).into_any_element());
         }
         let name = SharedString::from(profile.name.clone());
-        let button = no_drag(div().id("profile"))
+        let button = on_title_bar(div().id("profile"))
             .debug_selector(|| "profile".into())
             .h(px(34.))
             .max_w(px(220.))
@@ -474,7 +467,7 @@ impl Editor {
         let is_folder = parent.is_some();
         let out = parent.map(|parent| {
             let id = parent.id.clone();
-            let out = no_drag(div().id("out of the folder"))
+            let out = on_title_bar(div().id("out of the folder"))
                 .debug_selector(|| "out of the folder".into())
                 .h(px(34.))
                 .max_w(px(160.))
@@ -513,8 +506,7 @@ impl Editor {
         let settings_open = self.settings_open.is_some();
         bar.children(out)
             .child(
-                div()
-                    .id("pages")
+                group_on_title_bar(div().id("pages"))
                     .min_w_0()
                     .flex()
                     .flex_shrink(1.)
@@ -563,7 +555,7 @@ impl Editor {
                 cx.stop_propagation();
                 this.close_page(&close_id, cx);
             }));
-        let tab = no_drag(div().id(group.clone()))
+        let tab = press_stays(div().id(group.clone()))
             .group(group)
             .debug_selector(|| format!("page {ix}"))
             .h(px(34.))
@@ -700,7 +692,7 @@ impl Editor {
             .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                 this.deck_menu(event.position(), window, cx);
             }));
-        keyboard(no_drag(state), theme)
+        keyboard(on_title_bar(state), theme)
     }
 
     // Messages

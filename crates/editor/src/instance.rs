@@ -38,7 +38,8 @@ pub struct First {
 
 /// Somebody wants to see the window.
 pub struct Ask {
-    pub token: Option<String>,
+    /// What allows the window to come to the front, if the system wants to see something.
+    pub permit: Option<String>,
     seen: SyncSender<()>,
 }
 
@@ -53,9 +54,7 @@ fn socket() -> PathBuf {
 }
 
 pub fn start() -> Start {
-    // gpui takes it out of the environment, when this one stays.
-    let token = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
-    start_at(&socket(), &token, PATIENCE)
+    start_at(&socket(), &crate::system::permit(), PATIENCE)
 }
 
 /// The compositor gives it to a program that the user just used.
@@ -135,8 +134,8 @@ fn answer(
         return Ok(());
     };
     let (seen, was_seen) = sync_channel(1);
-    let token = is_token(token).then(|| token.into());
-    asks.send_blocking(Ask { token, seen }).ok();
+    let permit = is_token(token).then(|| token.into());
+    asks.send_blocking(Ask { permit, seen }).ok();
     // A window that is still on its way comes for sure. One that hangs is no help to anybody.
     if !is_open.load(Ordering::Relaxed) || was_seen.recv_timeout(PATIENCE / 2).is_ok() {
         stream.write_all(YES)?;
@@ -184,7 +183,7 @@ mod tests {
         while asks.try_recv().is_ok() {}
         thread::spawn(move || {
             let ask = asks.recv_blocking().unwrap();
-            assert_eq!(ask.token.as_deref(), Some("a-token_1"));
+            assert_eq!(ask.permit.as_deref(), Some("a-token_1"));
             ask.done();
         });
         assert!(matches!(second(), Start::HandedOver));

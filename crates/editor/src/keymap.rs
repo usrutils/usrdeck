@@ -8,15 +8,12 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use gpui::{
-    App, KeyBinding, KeyBindingContextPredicate, KeybindingKeystroke, Keystroke, OperatingSystem,
-};
+use gpui::{App, KeyBinding, KeyBindingContextPredicate, KeybindingKeystroke, Keystroke};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::keys::{COMMANDS, Command};
-
-const OS: OperatingSystem = OperatingSystem::Linux;
+use crate::system::{OS, SUPER};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -281,13 +278,13 @@ pub fn display(keys: &str) -> String {
     let strokes = strokes.iter().map(|stroke| {
         let held = &stroke.modifiers;
         let held = [
-            (held.control, "Ctrl+"),
-            (held.alt, "Alt+"),
-            (held.platform, "Super+"),
-            (held.shift, "Shift+"),
+            (held.control, "Ctrl"),
+            (held.alt, "Alt"),
+            (held.platform, SUPER),
+            (held.shift, "Shift"),
         ];
         let held = held.into_iter().filter(|(held, _)| *held);
-        let mut text: String = held.map(|(_, name)| name).collect();
+        let mut text: String = held.flat_map(|(_, name)| [name, "+"]).collect();
         text.push_str(&key_name(&stroke.key));
         text
     });
@@ -407,7 +404,7 @@ mod tests {
         assert_eq!(display("g g"), "G G");
         assert_eq!(display("alt-left"), "Alt+←");
         assert_eq!(display("ctrl--"), "Ctrl+-");
-        assert_eq!(display("super-pageup"), "Super+Page up");
+        assert_eq!(display("super-pageup"), format!("{SUPER}+Page up"));
         assert_eq!(display("not a-key"), "not a-key");
     }
 
