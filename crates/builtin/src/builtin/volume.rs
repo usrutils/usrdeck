@@ -9,7 +9,7 @@ use serde_json::Value;
 use usrdeck_core::action::{ActionInfo, Field};
 
 use super::{Action, Context, Now};
-use crate::audio::{Sound, Volumed};
+use crate::audio::{MOST, Sound, Volumed};
 use crate::dress::{self, Level};
 use crate::fields;
 use crate::known::Known;
@@ -38,7 +38,7 @@ pub fn level_fields(presses: &[(&str, &str)]) -> Vec<Field> {
 }
 
 fn most_field() -> Field {
-    fields::advanced(fields::number("most", "Loudest", 100, (50, 150, 5)))
+    fields::advanced(fields::number("most", "Loudest", 100, (50, MOST, 5)))
 }
 
 pub fn device_info() -> ActionInfo {
@@ -161,7 +161,8 @@ impl Action for Volume {
         };
         self.press = text(settings, "press", "mute").into();
         self.step = (number(settings, "step", 5.0) / 100.0).clamp(0.01, 0.25) as f32;
-        self.most = (number(settings, "most", 100.0) / 100.0).clamp(0.5, 1.5) as f32;
+        self.most =
+            (number(settings, "most", 100.0) / 100.0).clamp(0.5, f64::from(MOST) / 100.0) as f32;
     }
 
     fn press(&mut self, cx: &Context) {

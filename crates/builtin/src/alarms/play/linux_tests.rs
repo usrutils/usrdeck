@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::thread;
 
 use super::*;
+use crate::alarms::play::tests::{plan, samples};
 
 /// What the made-up server got.
 #[derive(Default)]
@@ -81,22 +82,6 @@ fn serve(mut socket: UnixStream, answers: bool) -> Heard {
     }
 }
 
-fn samples(count: usize, channels: u8) -> Samples {
-    Samples {
-        list: vec![10_000; count * usize::from(channels)],
-        rate: 48_000,
-        channels,
-    }
-}
-
-fn plan(loops: bool) -> Plan {
-    Plan {
-        gain: 0.5,
-        loops,
-        longest: Duration::from_secs(600),
-    }
-}
-
 #[test]
 fn a_sound_is_played_once_and_to_its_end() {
     let (own, server) = UnixStream::pair().unwrap();
@@ -140,16 +125,4 @@ fn a_refusal_is_an_error() {
     let played = play_on(own, &samples(10, 1), &plan(true), &Flags::default());
     assert!(matches!(played, Err(ProtocolError::ServerError(_))));
     server.join().unwrap();
-}
-
-#[test]
-fn nobody_has_to_hear_a_loop_forever() {
-    let samples = samples(1000, 1);
-    let plan = plan(true);
-    let mut reader = Reader::new(&samples, &plan);
-    let mut frames = 0;
-    while !reader.is_over() {
-        frames += reader.next(480_000).len() as u64 / 2;
-    }
-    assert_eq!(frames, 600 * 48_000);
 }

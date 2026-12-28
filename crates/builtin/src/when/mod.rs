@@ -9,7 +9,7 @@ mod time;
 mod window;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::{Path, PathBuf, is_separator};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
@@ -20,11 +20,12 @@ use usrdeck_core::block::ConditionInfo;
 use usrdeck_core::provider::{FromProvider, Outbox, Provider, ToProvider};
 
 use crate::audio::{self, Link, Sound, Volumed};
-use crate::builtin::monitor::Readings;
+use crate::builtin::monitor::{HAS_HEAT, Readings};
 use crate::fields;
 use crate::known::Known;
 use crate::player::bus::{Bus, News};
 use crate::player::state::{Players, base};
+use crate::system;
 use crate::worker::{Event, Number, Out, Worker, number, text};
 use programs::{Programs, Wanted};
 use time::Hours;
@@ -38,6 +39,13 @@ const MOMENT: Duration = Duration::from_millis(300);
 const MINUTE: Duration = Duration::from_secs(60);
 const NO_SOUND: &str = "there is no sound server";
 const NO_PLAYERS: &str = "there is no connection to the players";
+
+/// Those that this system can tell.
+fn levels() -> Vec<(&'static str, &'static str)> {
+    let mut levels = LEVELS.to_vec();
+    levels.retain(|(name, _)| HAS_HEAT || *name != "temperature");
+    levels
+}
 
 /// Names and labels of the values. `Readings::values` has the same names.
 const LEVELS: [(&str, &str); 6] = [
@@ -154,7 +162,7 @@ fn infos(players: &Known) -> Vec<ConditionInfo> {
             "{what} is {is} {value}",
             "",
             vec![
-                fields::choice("what", "Value", &LEVELS),
+                fields::choice("what", "Value", &levels()),
                 fields::choice("is", "Is", &[("above", "above"), ("below", "below")]),
                 fields::note(
                     fields::number("value", "Limit", 80, (0, 120, 1)),
@@ -247,9 +255,11 @@ fn kind_of(condition: &str, settings: &Value) -> Result<Kind, String> {
             if path.is_empty() {
                 return Err("no file is chosen yet".into());
             }
-            let home = std::env::var_os("HOME").map(PathBuf::from);
-            Kind::File(match (path.strip_prefix("~/"), home) {
-                (Some(rest), Some(home)) => home.join(rest),
+            let rest = path
+                .strip_prefix('~')
+                .filter(|rest| rest.starts_with(is_separator));
+            Kind::File(match (rest, system::home()) {
+                (Some(rest), Some(home)) => home.join(&rest[1..]),
                 _ => path.into(),
             })
         }
@@ -318,7 +328,7 @@ impl Watcher {
 
     fn run(mut self, inbox: &Receiver<Event<Own>>) {
         self.offer();
-        window::kwin::clean();
+        window::clean();
         loop {
             let event = match self.next() {
                 Some(next) => {
@@ -597,7 +607,7 @@ mod tests {
         let mut readings = Readings::new();
         readings.read();
         let values = readings.values();
-        assert!(LEVELS.iter().all(|(name, _)| values.get(name).is_some()));
+        assert!(levels().iter().all(|(name, _)| values.get(name).is_some()));
     }
 
     /// Two pages with the same condition: the first ends its watch, the second starts one.

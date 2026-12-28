@@ -32,15 +32,15 @@ struct Role {
 
 /// In the order of the lists.
 fn all() -> Vec<Role> {
-    let [spotify, openxlr] = usrdeck_builtin::BUNDLED;
     vec![
         Role {
-            own: spotify,
+            own: usrdeck_builtin::SPOTIFY,
             description: "Controls Spotify and other players, and shows what plays",
             icon: include_str!("../assets/plugins/spotify.svg"),
         },
+        #[cfg(target_os = "linux")]
         Role {
-            own: openxlr,
+            own: usrdeck_builtin::OPENXLR,
             description: "Levels, mutes and routes of OpenXLR",
             icon: include_str!("../assets/plugins/openxlr.svg"),
         },

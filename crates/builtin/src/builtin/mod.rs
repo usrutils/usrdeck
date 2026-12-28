@@ -13,6 +13,7 @@ mod keyboard;
 mod layout;
 pub mod monitor;
 mod multi;
+mod notice;
 pub mod run;
 mod set_digits;
 mod set_time;
@@ -25,7 +26,6 @@ use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, SystemTime};
 
-use rustix::time::{ClockId, clock_gettime};
 use serde_json::Value;
 use usrdeck_core::action::{ActionInfo, Place};
 use usrdeck_core::model::Look;
@@ -38,6 +38,7 @@ use crate::known::Known;
 use crate::listen::{self, Ear, Source};
 use crate::pen::Pen;
 use crate::player::Watch;
+use crate::system;
 use crate::worker::{Event, Number, Out, Worker};
 use alarm::Alarm;
 use keyboard::Keyboard;
@@ -64,10 +65,9 @@ struct Now {
 
 impl Now {
     fn get() -> Self {
-        let boot = clock_gettime(ClockId::Boottime);
         Self {
             wall: SystemTime::now(),
-            boot: Duration::new(boot.tv_sec as u64, boot.tv_nsec as u32),
+            boot: system::since_start(),
         }
     }
 }

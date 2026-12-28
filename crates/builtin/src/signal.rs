@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::system;
 use jiff::ZonedDateTime;
 use jiff::tz::TimeZone;
 use usrdeck_core::draw::Drawing;
@@ -33,7 +34,7 @@ pub struct Local {
 impl Local {
     /// jiff keeps it for minutes, which is long after a flight.
     pub fn zone(&mut self) -> TimeZone {
-        let link = std::fs::read_link("/etc/localtime").ok();
+        let link = system::zone_mark();
         if link != self.link {
             jiff::tz::reset_system_time_zone_cache();
             self.link = link;

@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! Wakes the provider at a time of the wall clock. The kernel also wakes it when the clock was
-//! set or the computer slept, which a normal timeout would miss.
+//! A timer of the kernel, which also tells when the clock was set.
 
 use std::os::fd::OwnedFd;
 use std::sync::Arc;

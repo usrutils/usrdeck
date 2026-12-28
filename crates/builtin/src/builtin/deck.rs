@@ -3,9 +3,6 @@
 
 //! Pages, profiles and the brightness of the deck. The daemon does the work.
 
-use std::mem::MaybeUninit;
-
-use rustix::fs::inotify;
 use serde_json::Value;
 use usrdeck_core::action::{ActionInfo, Place};
 use usrdeck_core::file::kinds::PROFILE;
@@ -16,7 +13,8 @@ use usrdeck_core::provider::Command;
 use super::{Action, Context, Now};
 use crate::fields;
 use crate::pen::{Pen, TEXT, YELLOW};
-use crate::worker::{number, spawn, text};
+use crate::system;
+use crate::worker::{number, text};
 
 const CATEGORY: &str = "Deck";
 
@@ -178,23 +176,7 @@ pub fn read_profiles() -> Vec<model::Profile> {
 
 /// Tells when a profile file changed. The daemon makes the folder before it starts the actions.
 pub fn watch(changed: impl Fn() -> bool + Send + 'static) {
-    let Ok(watch) = inotify::init(inotify::CreateFlags::CLOEXEC) else {
-        return;
-    };
-    let events = inotify::WatchFlags::CLOSE_WRITE
-        | inotify::WatchFlags::MOVED_TO
-        | inotify::WatchFlags::DELETE;
-    if inotify::add_watch(&watch, paths::config().join("profiles"), events).is_err() {
-        return;
-    }
-    spawn("profiles", move || {
-        let mut buffer = [MaybeUninit::uninit(); 4096];
-        while rustix::io::read(&watch, &mut buffer).is_ok() {
-            if !changed() {
-                return;
-            }
-        }
-    });
+    system::watch(&paths::config().join("profiles"), changed);
 }
 
 #[derive(Default)]
