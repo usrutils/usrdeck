@@ -299,6 +299,13 @@ impl Stage {
         });
     }
 
+    /// Until the item can be used. The status says "connected" a moment before Discord has sent how
+    /// everything is, and the picture with it may have come already, so this asks for a new one.
+    fn waits_for(&mut self, item: &str, wanted: &str) {
+        self.show(item, Value::Null);
+        self.says(item, wanted);
+    }
+
     /// Until a picture of the item has this text.
     fn reads(&mut self, item: &str, wanted: &str) {
         self.until(wanted, |message| match message {
@@ -790,6 +797,7 @@ fn a_refused_screen_share_keeps_the_old_sign_in() {
         fake.next("AUTHORIZE");
         assert_eq!(fake.next("AUTHENTICATE")["access_token"], "access-one");
         stage.status(LESS);
+        stage.waits_for("mute", "On");
         stage.press("mute");
         stage.reads("mute", "Muted");
         assert_eq!(stage.file().unwrap()["refresh"], "refresh-one");
@@ -809,6 +817,7 @@ fn a_part_of_the_permissions_is_enough_for_that_part() {
     stage.status(LESS);
     stage.show("screen", Value::Null);
     stage.says("screen", OFF);
+    stage.waits_for("camera", "State unknown");
     stage.press("camera");
     fake.next("TOGGLE_VIDEO");
     stage.provider.stop();
