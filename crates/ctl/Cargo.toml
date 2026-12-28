@@ -21,3 +21,7 @@ clap = { version = "4.6.10", features = ["derive"] }
 # version, and the scripts only start the program.
 clap_complete = { version = "4.6", features = ["unstable-dynamic"] }
 serde.workspace = true
+
+# The icon and the version in usrdeckctl.exe.
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3.0.12"
