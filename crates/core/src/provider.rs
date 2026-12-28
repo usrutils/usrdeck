@@ -325,6 +325,9 @@ pub enum PanelChange {
     /// Only in answer to a press or a tap of the item: while it is held and shortly after. The
     /// answer is `PanelEvent::Opened` or `PanelEvent::Refused`.
     Open,
+    /// The same for a panel that only shows something. Dials and keys go on to their items. It
+    /// stays until the item closes it or somebody touches the strip, and nobody gets that touch.
+    View,
     /// The panel appears with the first one, and goes away when that takes too long.
     Draw {
         drawing: Drawing,

@@ -4,6 +4,7 @@
 //! A large control over the whole touch strip, which an item can open when somebody presses it.
 
 use usrdeck_core::provider::{PanelChange, PanelEvent};
+use usrdeck_core::show::{Show, Slide};
 
 use super::menu::Fade;
 use super::*;
@@ -28,6 +29,8 @@ pub(super) struct Panel {
     until: Instant,
     touched: Option<Instant>,
     keys: Option<Keys>,
+    /// See `PanelChange::View`.
+    only_shows: bool,
 }
 
 /// The keys while a panel has them.
@@ -41,7 +44,7 @@ struct Keys {
 }
 
 impl Panel {
-    fn new(item: String, size: (u32, u32), now: Instant) -> Self {
+    fn new(item: String, size: (u32, u32), only_shows: bool, now: Instant) -> Self {
         Self {
             item,
             size,
@@ -52,6 +55,7 @@ impl Panel {
             until: now + FIRST,
             touched: None,
             keys: None,
+            only_shows,
         }
     }
 
@@ -61,7 +65,8 @@ impl Panel {
     }
 
     pub(super) fn due(&self) -> Option<Instant> {
-        self.is_open().then_some(self.until)
+        let stays = self.only_shows && self.drawing.is_some();
+        (self.is_open() && !stays).then_some(self.until)
     }
 
     pub(super) fn is_moving(&self) -> bool {
@@ -136,8 +141,13 @@ impl Daemon {
         panel.is_some_and(|panel| panel.keys.is_some())
     }
 
-    pub(super) fn is_panel_open(&self) -> bool {
-        self.open_panel().is_some()
+    /// A panel that somebody uses stops all slideshows, and one that only shows something stops
+    /// the one that has its item.
+    pub(super) fn panel_stops(&self, show: &Show) -> bool {
+        self.open_panel().is_some_and(|panel| {
+            let mut items = show.slides.iter().flat_map(Slide::items);
+            !panel.only_shows || items.any(|item| item.id == panel.item)
+        })
     }
 
     /// Remembers who may open one. For each message to an item that is shown.
@@ -181,8 +191,9 @@ impl Daemon {
         }
         let is_open = self.open_panel().is_some_and(|panel| panel.item == id);
         match change {
-            PanelChange::Open if !is_open => {
-                if let Err(message) = self.try_to_open(&id) {
+            PanelChange::Open | PanelChange::View if !is_open => {
+                let only_shows = change == PanelChange::View;
+                if let Err(message) = self.try_to_open(&id, only_shows) {
                     self.tell_panel(&id, PanelEvent::Refused { message });
                 }
             }
@@ -200,7 +211,7 @@ impl Daemon {
                 }
             }
             PanelChange::Keys { keys: Some(keys) } if is_open => {
-                if let Some(panel) = &mut self.desk.panel {
+                if let Some(panel) = self.desk.panel.as_mut().filter(|panel| !panel.only_shows) {
                     let new = keys.into_iter().map(|key| (key.key, key.drawing));
                     panel.take_keys(new.collect(), Instant::now());
                     self.redraw_keys();
@@ -212,7 +223,7 @@ impl Daemon {
         }
     }
 
-    fn try_to_open(&mut self, id: &str) -> Result<(), String> {
+    fn try_to_open(&mut self, id: &str, only_shows: bool) -> Result<(), String> {
         let deck = self.layout_deck();
         let strip = deck.strip.filter(|_| deck.can_have_panel());
         let size = strip.ok_or("this deck has no touch strip")?;
@@ -223,7 +234,7 @@ impl Daemon {
         self.desk.pressed = None;
         self.close_panel();
         self.close_menu();
-        self.desk.panel = Some(Panel::new(id.to_owned(), size, Instant::now()));
+        self.desk.panel = Some(Panel::new(id.to_owned(), size, only_shows, Instant::now()));
         self.desk.is_strip_outdated = true;
         let (width, height) = size;
         let opened = PanelEvent::Opened {
@@ -329,6 +340,14 @@ impl Daemon {
         let Some(panel) = self.open_panel() else {
             return false;
         };
+        if panel.only_shows {
+            let is_touch = matches!(input, Input::Tap { .. } | Input::Swipe { .. });
+            if is_touch {
+                self.close_panel();
+                self.arrange();
+            }
+            return is_touch;
+        }
         let (width, height) = panel.size;
         let has_keys = panel.has_keys();
         let event = match input {
@@ -484,7 +503,7 @@ mod tests {
     fn it_waits_shortly_for_a_drawing_and_longer_for_a_touch() {
         let start = Instant::now();
         let later = |seconds| start + Duration::from_secs(seconds);
-        let mut panel = Panel::new("a".into(), (800, 100), start);
+        let mut panel = Panel::new("a".into(), (800, 100), false, start);
         // Nobody sees it yet, so a touch does not keep it.
         panel.touched(start);
         assert_eq!(panel.due(), Some(later(1)));

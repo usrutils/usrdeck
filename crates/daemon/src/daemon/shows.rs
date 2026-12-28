@@ -182,7 +182,7 @@ impl Daemon {
     fn next_slide_at(&self, show: &Show, index: usize) -> Option<Instant> {
         let time = show.time_of(index).filter(|_| show.slides.len() > 1)?;
         self.desk.deck.as_ref()?;
-        if self.is_panel_open() {
+        if self.panel_stops(show) {
             return None;
         }
         Some(Instant::now() + Duration::from_secs(time.into()))

@@ -96,6 +96,8 @@ trait Action {
         self.press(cx);
         self.release(cx);
     }
+    /// Twice in a row, in place of both presses or taps. Only for actions that ask for it.
+    fn press_twice(&mut self, _cx: &Context) {}
     /// About the large control over the strip that this action opened.
     fn panel(&mut self, _event: PanelEvent, _cx: &Context) {}
     /// Somebody touched the deck while all of it flashed for this item, or that ended by itself.
@@ -346,6 +348,9 @@ impl Engine {
             } => self.act(&item, |action, cx| action.turn(steps, pressed, cx)),
             ToProvider::Tap { item, long, .. } => {
                 self.act(&item, |action, cx| action.tap(long, cx));
+            }
+            ToProvider::PressedTwice { item } => {
+                self.act(&item, |action, cx| action.press_twice(cx));
             }
             ToProvider::Panel { item, event } => {
                 self.act(&item, |action, cx| action.panel(event, cx));

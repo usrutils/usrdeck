@@ -6,7 +6,7 @@
 use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
-use usrdeck_core::action::ActionInfo;
+use usrdeck_core::action::{ActionInfo, PressesTwice};
 use usrdeck_core::model::Look;
 use usrdeck_core::provider::{FromProvider, PanelChange, PanelEvent};
 
@@ -76,6 +76,22 @@ pub fn timer_info() -> ActionInfo {
             fields::number("fine", "Small step", 60, (1, 3600, 1)),
             "In seconds, for the second dial while you set the time",
         ),
+        fields::note(
+            fields::choice(
+                "large",
+                "Large view on a double press",
+                &[
+                    ("time", "For some seconds"),
+                    ("open", "Until you touch the strip"),
+                    ("off", "Off"),
+                ],
+            ),
+            "Shows the timer over the whole touch strip. Another double press closes it too.",
+        ),
+        fields::note(
+            fields::number("large_seconds", "Seconds", 5, (1, 3600, 1)),
+            "How long the large view stays, if it is there for some seconds",
+        ),
         fields::text("name", "Name", "Tea"),
         dress::long_field(),
         fields::switch("notify", "Notification at the end", true),
@@ -87,15 +103,21 @@ pub fn timer_info() -> ActionInfo {
     ));
     settings.push(flip::field());
     settings.extend(dress::progress_fields());
-    fields::action(
-        "builtin/timer",
-        "Timer",
-        "Time",
-        "timer",
-        fields::ALL,
-        steps,
-        settings,
-    )
+    ActionInfo {
+        presses_twice: Some(PressesTwice {
+            setting: Some("large".into()),
+            needs_panel: true,
+        }),
+        ..fields::action(
+            "builtin/timer",
+            "Timer",
+            "Time",
+            "timer",
+            fields::ALL,
+            steps,
+            settings,
+        )
+    }
 }
 
 pub fn stopwatch_info() -> ActionInfo {
@@ -152,6 +174,23 @@ enum State {
     Over,
 }
 
+/// What a double press does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Large {
+    Off,
+    For(Duration),
+    /// Until somebody touches the strip.
+    Open,
+}
+
+/// The timer over the whole strip, only to look at.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct View {
+    /// None until it is open.
+    size: Option<(u32, u32)>,
+    until: Option<Duration>,
+}
+
 /// The large control over the strip.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Panel {
@@ -201,6 +240,9 @@ pub struct Timer {
     /// A press opens the panel.
     sets: bool,
     panel: Option<Panel>,
+    large: Large,
+    /// Never together with the panel.
+    view: Option<View>,
     /// The deck has no strip, so the time from the settings is all there is.
     is_refused: bool,
     dress: Dress,
@@ -230,6 +272,8 @@ impl Timer {
             kinds: Kinds::default(),
             sets: false,
             panel: None,
+            large: Large::For(Duration::from_secs(5)),
+            view: None,
             is_refused: false,
             dress: Dress::default(),
             settings: Value::Null,
@@ -295,8 +339,8 @@ impl Timer {
 
 impl Timer {
     fn call(&mut self, cx: &Context) {
-        if self.panel.is_some() {
-            // It was a very short time.
+        if self.panel.is_some() || self.view.is_some() {
+            // It was a very short time, or the large view. The alarm needs the strip.
             self.close(cx);
         }
         self.ring = (self.start_ring)(&self.settings, cx);
@@ -336,6 +380,9 @@ impl Timer {
         if self.panel.is_some() {
             // The same key again: away with it, and nothing has changed.
             self.close(cx);
+        } else if self.asks() && self.view.is_some() {
+            // The bar for the time needs the strip, and it comes with the next press.
+            self.close(cx);
         } else if self.asks() {
             self.panel = Some(Panel {
                 choice: Choice::new(self.whole.as_secs()),
@@ -358,7 +405,47 @@ impl Timer {
 
     fn close(&mut self, cx: &Context) {
         self.panel = None;
+        self.view = None;
         tell(cx, PanelChange::Close);
+    }
+
+    fn draw_view(&self, cx: &Context) {
+        let Some((width, height)) = self.view.and_then(|view| view.size) else {
+            return;
+        };
+        let mut pen = Pen::new(width, height).dressed(self.dress.clone());
+        pen.drawing.has_look = true;
+        let left = self.left(cx.now);
+        let digits = duration(left.as_secs_f64().ceil() as u64);
+        let (state, level) = match self.state {
+            State::Ready => ("Ready", ACCENT),
+            State::Runs { .. } => ("Running", ACCENT),
+            State::Paused { .. } => ("Paused", YELLOW),
+            State::Over => ("Time is up", DANGER),
+        };
+        let edge = 20.0;
+        let inner = pen.width - 2.0 * edge;
+        let half = inner * 0.5;
+        let letters = digits.chars().count() as f32 * DIGIT;
+        let line = area(edge, 6.0, half - 10.0, 50.0);
+        let large = size(f32::min(line.width / letters, 50.0));
+        pen.text(line, digits, large.digits());
+        let name = if self.name.is_empty() {
+            "Timer"
+        } else {
+            &self.name
+        };
+        let line = area(edge + half, 6.0, half, 28.0);
+        pen.name(line, name, size(22.0).bold().right());
+        let whole = duration(self.whole.as_secs());
+        let line = area(edge + half, 34.0, half, 22.0);
+        let words = format!("{state}, {whole} in total");
+        pen.text(line, words, size(16.0).right().color(MUTED));
+        let part = left.as_secs_f32() / self.whole.as_secs_f32().max(1.0);
+        let color = pen.dress.tone(level);
+        pen.bar(area(edge, 64.0, inner, 24.0), part, &color);
+        let drawing = pen.finish();
+        tell(cx, PanelChange::Draw { drawing });
     }
 
     fn draw_panel(&self, cx: &Context) {
@@ -471,6 +558,14 @@ impl Action for Timer {
         }
         self.settings = settings.clone();
         self.sets = text(settings, "press", "toggle") == "set";
+        self.large = match text(settings, "large", "time") {
+            "off" => Large::Off,
+            "open" => Large::Open,
+            _ => {
+                let seconds = number(settings, "large_seconds", 5.0).clamp(1.0, 3600.0);
+                Large::For(Duration::from_secs(seconds as u64))
+            }
+        };
         self.marks = set_time::own_marks(text(settings, "marks", ""));
         self.fine = number(settings, "fine", 60.0).clamp(1.0, 3600.0) as u64;
         self.dress = Dress::new(settings, &Look::default());
@@ -485,6 +580,7 @@ impl Action for Timer {
     fn release(&mut self, cx: &Context) {
         if self.press.up() {
             self.pressed(cx);
+            self.draw_view(cx);
         }
     }
 
@@ -495,6 +591,7 @@ impl Action for Timer {
         // A time that nobody sees does not change.
         if !self.asks() {
             self.change(steps, cx.now);
+            self.draw_view(cx);
         }
     }
 
@@ -507,9 +604,37 @@ impl Action for Timer {
         } else {
             self.pressed(cx);
         }
+        self.draw_view(cx);
+    }
+
+    fn press_twice(&mut self, cx: &Context) {
+        if self.silence(cx) {
+            return;
+        }
+        if self.panel.is_some() || self.view.is_some() {
+            self.close(cx);
+        } else if self.large != Large::Off {
+            self.view = Some(View::default());
+            tell(cx, PanelChange::View);
+        }
     }
 
     fn panel(&mut self, event: PanelEvent, cx: &Context) {
+        if let Some(view) = &mut self.view {
+            match event {
+                PanelEvent::Opened { width, height, .. } => {
+                    view.size = Some((width, height));
+                    view.until = match self.large {
+                        Large::For(time) => Some(cx.now.boot + time),
+                        _ => None,
+                    };
+                }
+                PanelEvent::Closed | PanelEvent::Refused { .. } => self.view = None,
+                _ => {}
+            }
+            self.draw_view(cx);
+            return;
+        }
         if let PanelEvent::Refused { .. } = event {
             // Without a strip the press does what it always did.
             self.is_refused = true;
@@ -638,6 +763,11 @@ impl Action for Timer {
             self.state = State::Over;
             self.call(cx);
         }
+        let until = self.view.and_then(|view| view.until);
+        if until.is_some_and(|until| until <= cx.now.boot) {
+            self.close(cx);
+        }
+        self.draw_view(cx);
     }
 
     fn draw(&mut self, pen: &mut Pen, now: Now) {
@@ -653,7 +783,7 @@ impl Action for Timer {
 
     fn next(&self, now: Now, shown: bool) -> Option<SystemTime> {
         let change = match self.state {
-            State::Runs { end } if shown => {
+            State::Runs { end } if shown || self.view.is_some() => {
                 let left = end.saturating_sub(now.boot);
                 // To the moment where the rounded seconds change.
                 let part = Duration::from_nanos(u64::from(left.subsec_nanos()));
@@ -672,7 +802,8 @@ impl Action for Timer {
         let repeat = digits.and_then(|digits| digits.next());
         let glides = self.panel.and_then(|panel| panel.glide);
         let glides = glides.map(|_| now.boot + FRAME);
-        earliest(now, [change, self.press.next(), ends, repeat, glides])
+        let view = self.view.and_then(|view| view.until);
+        earliest(now, [change, self.press.next(), ends, repeat, glides, view])
     }
 
     fn stays(&self) -> bool {
@@ -1015,6 +1146,7 @@ mod tests {
             let sent = sent.map(|message| match message {
                 FromProvider::Panel { change, .. } => match change {
                     PanelChange::Open => "open".into(),
+                    PanelChange::View => "view".into(),
                     PanelChange::Close => "close".into(),
                     PanelChange::Keys { keys } => {
                         format!("keys {}", keys.map_or(0, |keys| keys.len()))
@@ -1274,6 +1406,138 @@ mod tests {
         assert!(matches!(stage.timer.state, State::Paused { .. }));
         assert!(stage.press(7.0).is_empty());
         assert!(matches!(stage.timer.state, State::Runs { .. }));
+    }
+
+    fn opened(width: u32) -> PanelEvent {
+        PanelEvent::Opened {
+            width,
+            height: 100,
+            dials: 4,
+            columns: 4,
+            rows: 2,
+            key_size: 120,
+        }
+    }
+
+    impl Stage {
+        fn twice(&mut self, seconds: f64) -> Vec<String> {
+            self.act(seconds, |timer, cx| timer.press_twice(cx))
+        }
+
+        fn view(settings: Value) -> Self {
+            let mut stage = Self::new("toggle");
+            stage.timer.settings(&settings);
+            assert_eq!(stage.twice(0.0), ["view"]);
+            assert_eq!(stage.panel(0.0, opened(800)), ["draw"]);
+            stage
+        }
+    }
+
+    #[test]
+    fn a_double_press_shows_it_large_for_a_while() {
+        let mut stage = Stage::view(json!({"minutes": 5, "notify": false}));
+        // The timer itself did not start, and a press starts it as always.
+        assert_eq!(stage.timer.state, State::Ready);
+        assert_eq!(stage.timer.next(at(0.0), true), Some(at(5.0).wall));
+        assert_eq!(stage.press(1.0), ["draw"]);
+        assert!(matches!(stage.timer.state, State::Runs { .. }));
+        // Also for a timer on a dial, which has no picture of its own.
+        assert_eq!(stage.timer.next(at(1.0), false), Some(at(2.0).wall));
+        assert_eq!(stage.tick(2.0), ["draw"]);
+        assert_eq!(stage.press(3.0), ["draw"]);
+        assert_eq!(
+            stage.act(3.0, |timer, cx| timer.turn(1, false, cx)),
+            ["draw"]
+        );
+        assert_eq!(stage.press(3.0), ["draw"]);
+        assert_eq!(stage.tick(5.0), ["close"]);
+        assert!(stage.panel(5.0, PanelEvent::Closed).is_empty());
+        assert!(stage.tick(6.0).is_empty());
+        assert!(matches!(stage.timer.state, State::Runs { .. }));
+    }
+
+    #[test]
+    fn the_large_view_can_stay_until_a_double_press_a_touch_or_the_end() {
+        let open = json!({"minutes": 5, "large": "open", "notify": false, "flash": true});
+        let mut stage = Stage::view(open.clone());
+        assert_eq!(stage.timer.next(at(0.0), true), None);
+        assert_eq!(stage.tick(4000.0), ["draw"]);
+        assert_eq!(stage.twice(4001.0), ["close"]);
+        assert_eq!(stage.timer.view, None);
+        // The deck closes it after a touch.
+        let mut stage = Stage::view(open.clone());
+        stage.panel(1.0, PanelEvent::Closed);
+        assert!(stage.tick(2.0).is_empty());
+        let mut stage = Stage::view(open);
+        stage.press(0.0);
+        assert_eq!(stage.tick(300.0), ["close", "flash true"]);
+        // While it calls, a double press only ends that.
+        assert_eq!(stage.twice(301.0), ["flash false"]);
+        assert_eq!(stage.timer.state, State::Ready);
+    }
+
+    #[test]
+    fn a_double_press_can_be_turned_off_with_its_setting() {
+        let setting = timer_info().presses_twice.unwrap().setting.unwrap();
+        assert!(timer_info().fields.iter().any(|field| field.key == setting));
+    }
+
+    #[test]
+    fn the_large_view_can_be_off_and_goes_with_setting_the_time() {
+        let mut stage = Stage::new("toggle");
+        stage.timer.settings(&json!({"large": "off"}));
+        assert!(stage.twice(0.0).is_empty());
+        let mut stage = Stage::view(json!({"press": "set"}));
+        assert_eq!(stage.press(1.0), ["close"]);
+        stage.panel(1.0, PanelEvent::Closed);
+        assert_eq!(stage.press(2.0), ["open"]);
+        // Without a strip nothing happens, and presses stay as they are.
+        let mut stage = Stage::new("set");
+        assert_eq!(stage.twice(0.0), ["view"]);
+        let message = String::new();
+        assert!(stage.panel(0.0, PanelEvent::Refused { message }).is_empty());
+        assert_eq!(stage.timer.state, State::Ready);
+        assert_eq!(stage.press(1.0), ["open"]);
+    }
+
+    #[test]
+    fn the_large_view_fits_all_strips() {
+        for (name, width, before, now) in [
+            ("ready", 800, vec![], 0.0),
+            ("running", 800, vec![0.0], 80.0),
+            ("paused", 1200, vec![0.0, 200.0], 210.0),
+        ] {
+            let mut stage = Stage::new("toggle");
+            let settings = json!({"minutes": 725, "seconds": 9, "name": "Bread in the oven"});
+            stage.timer.settings(&settings);
+            for seconds in before {
+                stage.press(seconds);
+            }
+            stage.timer.view = Some(View {
+                size: Some((width, 100)),
+                until: None,
+            });
+            let cx = Context {
+                item: "a",
+                now: at(now),
+                out: &stage.out,
+                keyboard: &stage.keyboard,
+                link: None,
+                sound: None,
+                apps: &Default::default(),
+            };
+            stage.timer.draw_view(&cx);
+            let sent = stage.inbox.try_iter().last().unwrap().1;
+            let FromProvider::Panel {
+                change: PanelChange::Draw { drawing },
+                ..
+            } = sent
+            else {
+                panic!("{sent:?}");
+            };
+            check(&drawing, width, 100);
+            save(&drawing, &format!("timer-large-{name}"), width, 100);
+        }
     }
 
     #[test]

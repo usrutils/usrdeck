@@ -236,6 +236,8 @@ An item can open a large control over the whole touch strip, such as a bar to se
 
 It works while the item is held and for 2 seconds after that, once for each press. The answer is `opened` or `refused`.
 
+With `"change": "view"` it only shows something, such as the time left. You get only `opened`, `refused` and `closed`: dials and keys go on to their items, and the first touch of the strip closes it. It has no time limit.
+
 | `event` | More keys | |
 |---|---|---|
 | `opened` | `width`, `height`, `dials`, `columns`, `rows`, `key_size` | The size of the strip, how many dials and keys there are, and the size of a key. Draw now. After a second without a drawing the control closes |

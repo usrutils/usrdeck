@@ -109,6 +109,14 @@ Both start and pause with a press. Hold the key for a moment to reset them.
 
 The timer has minutes, seconds and a name. Turn a linked dial to change the time. **Progress** chooses how the time left looks: a bar or ring, the background, a pie or nothing. At the end you get a notification of your desktop, unless you turn that off. Both go on while another page is open.
 
+### Large view { #large-view }
+
+Press a timer twice, or tap it twice, to see it over the whole touch strip: a bar with the time left, the whole time and the name. It works before the start, while the timer runs and while it is paused.
+
+**Large view on a double press** says how long it stays: for some seconds, at first 5, or until you touch the strip. Another double press closes it too. Keys and dials work as usual meanwhile, and a touch only closes the view. When the time is up, it makes room for the alarm.
+
+Because a second press could follow, a single one starts the timer a quarter of a second later. With "Off", or on a deck without a touch strip, it starts at once.
+
 ### Sound and flash at the end { #alarm }
 
 **Sound at the end** has 20 sounds:

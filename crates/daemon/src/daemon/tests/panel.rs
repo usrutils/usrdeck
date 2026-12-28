@@ -451,3 +451,80 @@ fn the_keys_come_back_when_the_provider_or_the_deck_goes() {
     let item = "timer".to_owned();
     running.hears(ToProvider::KeyDown { item });
 }
+
+#[test]
+fn one_that_only_shows_leaves_dials_and_keys_alone() {
+    let running = Running::start(&pages());
+    running.strip_becomes(400, RED);
+    let view = || {
+        running.deck.input(Input::KeyDown { key: 0 });
+        running.deck.input(Input::KeyUp { key: 0 });
+        let item = || "timer".to_owned();
+        running.hears(ToProvider::KeyDown { item: item() });
+        running.hears(ToProvider::KeyUp { item: item() });
+        running.panel("timer", PanelChange::View);
+        assert!(matches!(
+            running.hear(),
+            ToProvider::Panel {
+                event: PanelEvent::Opened { .. },
+                ..
+            }
+        ));
+        running.draw_panel("timer");
+        running.strip_becomes(799, BLUE);
+    };
+    view();
+    let item = || "wide".to_owned();
+    running.deck.input(Input::DialDown { dial: 1 });
+    running.hears(ToProvider::DialDown {
+        item: item(),
+        dial: 1,
+    });
+    running.deck.input(Input::DialUp { dial: 1 });
+    running.hears(ToProvider::DialUp {
+        item: item(),
+        dial: 1,
+    });
+    // It does not get the keys either.
+    let keys = Some(Vec::new());
+    running.panel("timer", PanelChange::Keys { keys });
+    running.deck.input(Input::KeyDown { key: 1 });
+    let other = "other".to_owned();
+    running.hears(ToProvider::KeyDown { item: other });
+
+    // A touch closes it and does nothing else.
+    running.deck.input(tap(400));
+    running.hears_event("timer", PanelEvent::Closed);
+    running.strip_becomes(400, RED);
+    running.hears_nothing();
+
+    // The item can close it too.
+    view();
+    running.panel("timer", PanelChange::Close);
+    running.hears_event("timer", PanelEvent::Closed);
+    running.strip_becomes(400, RED);
+}
+
+#[test]
+fn slideshows_go_on_behind_one_that_only_shows() {
+    let slide = |id: &str| Slide {
+        keys: [(2, item(id, "fake/key"))].into(),
+        ..Slide::default()
+    };
+    let mut pages = pages();
+    pages.pages[0].shows = vec![Show {
+        id: "show".into(),
+        keys: vec![2],
+        every: Some(1),
+        slides: vec![slide("one"), slide("two")],
+        ..Show::default()
+    }];
+    let running = Running::start(&pages);
+    running.strip_becomes(400, RED);
+    running.deck.input(Input::KeyDown { key: 0 });
+    running.panel("timer", PanelChange::View);
+    running.draw_panel("timer");
+    running.strip_becomes(799, BLUE);
+    while !matches!(running.hear(), ToProvider::Hide { .. }) {}
+    assert_eq!(*running.deck.strip().get_pixel(799, 50), BLUE);
+}
