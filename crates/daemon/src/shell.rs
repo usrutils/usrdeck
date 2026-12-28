@@ -23,7 +23,7 @@ use windows_sys::Win32::UI::HiDpi::{
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_NONE, NIM_ADD, NIM_DELETE,
     NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONHIDE, NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK,
-    NIN_KEYSELECT, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CheckMenuRadioItem, CreateIconIndirect,
@@ -43,6 +43,8 @@ const ORDER: u32 = WM_APP + 1;
 /// From the icon.
 const CLICK: u32 = WM_APP + 2;
 const ICON: u32 = 1;
+/// The space bar or Enter on the icon.
+const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 /// Takes away an icon that is only there for a notification.
 const TIMER: usize = 1;
 const NOTE_TIME: u32 = 15_000;
@@ -415,7 +417,7 @@ fn draw() -> HICON {
         let size = GetSystemMetrics(SM_CXSMICON).max(16);
         let (width, height, mut pixels) = icon::draw(size as usize);
         // ARGB with the first byte first is BGRA for Windows.
-        for pixel in pixels.chunks_exact_mut(4) {
+        for pixel in pixels.as_chunks_mut::<4>().0 {
             pixel.reverse();
         }
         let color = CreateBitmap(width, height, 1, 32, pixels.as_ptr().cast());

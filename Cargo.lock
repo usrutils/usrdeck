@@ -6812,7 +6812,6 @@ dependencies = [
  "futures-lite",
  "image",
  "jiff 1.1.1",
- "rustix",
  "serde",
  "serde_json",
  "signal-hook",
@@ -6824,6 +6823,7 @@ dependencies = [
  "usrdeck-plugins",
  "usrdeck-render",
  "usrdeck-weather",
+ "windows-sys 0.61.2",
  "zbus 6.9.0",
 ]
 
