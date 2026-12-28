@@ -151,6 +151,13 @@ impl Editor {
             }
             (false, false) => None,
         };
+        let presses_twice =
+            item.extras_for(Gesture::PressTwice).next().is_some() || self.takes_two(item);
+        let twice = on(Gesture::Press) && presses_twice;
+        let text = text.map(|text| match twice {
+            true => format!("{text} A double press still goes to the widget."),
+            false => text.to_string(),
+        });
         if text.is_none() && add.is_none() {
             return None;
         }

@@ -596,6 +596,11 @@ fn standby_shots() {
         shots.settle(20);
         shots.take("settings");
         shots.act(|this, _, cx| {
+            this.change_daemon(|settings| settings.standby.minutes = 0, cx);
+        });
+        shots.settle(20);
+        shots.take("button");
+        shots.act(|this, _, cx| {
             this.change_daemon(|settings| settings.standby = Default::default(), cx);
             this.toggle_settings(cx);
             this.turn_standby(true);
@@ -658,6 +663,7 @@ fn closed_shots() {
 #[test]
 #[ignore = "needs a simulated deck, see above"]
 fn turn_shots() {
+    use usrdeck_core::model::Gesture;
     for (theme, width) in [("dark", 1180.), ("light", 1180.), ("light", 760.)] {
         let mut shots = Shots::new(theme, width, 1400.);
         let another = |shots: &mut Shots, id: &str| {
@@ -679,6 +685,13 @@ fn turn_shots() {
             cx.notify();
         });
         shots.take("turns-two");
+        shots.act(|this, _, cx| {
+            let volume = this.info("builtin/volume").cloned().unwrap();
+            this.add_extra(Gesture::PressTwice, &volume, cx);
+            this.show_open = false;
+        });
+        shots.settle(20);
+        shots.take("turns-twice");
         shots.act(|this, _, cx| {
             this.show_open = false;
             let clock = this.info("builtin/clock").cloned().unwrap();

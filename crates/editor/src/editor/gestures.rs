@@ -15,7 +15,12 @@ use crate::quick::{Goal, Quick};
 use crate::theme::Theme;
 use crate::widgets::{chevron, heading, keyboard, segment, segments, tip};
 
-const OF_DIAL: [Gesture; 3] = [Gesture::Press, Gesture::Turn, Gesture::TurnPressed];
+const OF_DIAL: [Gesture; 4] = [
+    Gesture::Press,
+    Gesture::PressTwice,
+    Gesture::Turn,
+    Gesture::TurnPressed,
+];
 
 fn name_of_gesture(gesture: Gesture) -> &'static str {
     match gesture {
@@ -87,7 +92,10 @@ impl Editor {
 
     pub(super) fn add_extra(&mut self, when: Gesture, action: &ActionInfo, cx: &mut Context<Self>) {
         if !action.places.contains(&Place::Dial) {
-            let text = format!("{} does not fit on a dial.", action.name);
+            let text = match when {
+                Gesture::PressTwice => format!("{} cannot be for a double press.", action.name),
+                _ => format!("{} does not fit on a dial.", action.name),
+            };
             return self.tell_problem(text, cx);
         }
         let item = new_item(action);
@@ -100,7 +108,10 @@ impl Editor {
     fn find_extra(&mut self, when: Gesture, window: &mut Window, cx: &mut Context<Self>) {
         self.find(
             Place::Dial,
-            "Actions for a dial",
+            match when {
+                Gesture::PressTwice => "Actions for a double press",
+                _ => "Actions for a dial",
+            },
             window,
             cx,
             move |this, info, cx| {
@@ -143,7 +154,7 @@ impl Editor {
         cx.notify();
     }
 
-    /// One row for each gesture. Keys have only one, and that is the action itself.
+    /// One row for each gesture.
     pub(super) fn gestures(
         &self,
         item: &Item,
@@ -156,6 +167,7 @@ impl Editor {
             [Spot::Widget(_)] => (
                 &[
                     Gesture::Press,
+                    Gesture::PressTwice,
                     Gesture::Turn,
                     Gesture::TurnPressed,
                     Gesture::Tap,
@@ -164,6 +176,8 @@ impl Editor {
                 "The widget itself",
             ),
             [Spot::Key(_)] if has_linked_dial(item) => (&OF_DIAL, "The action itself"),
+            // Its press is the action itself.
+            [Spot::Key(_)] => (&[Gesture::PressTwice], "The action itself"),
             _ => return None,
         };
         let is_key = matches!(self.selected.as_slice(), [Spot::Key(_)]);
@@ -194,8 +208,10 @@ impl Editor {
                 .child(segments("first dial", theme).children(dials))
         });
         let what = if widget.is_some() { "widget" } else { "action" };
-        let note = if is_key {
-            "For the linked dial. The key itself keeps its action.".to_string()
+        let note = if is_key && has_linked_dial(item) {
+            "For the linked dial. The key itself keeps its action, but a double press is the same \
+             on both."
+                .to_string()
         } else {
             format!("An action here replaces what the {what} does itself.")
         };
@@ -220,6 +236,13 @@ impl Editor {
         )
     }
 
+    /// Whether the action itself has something for a double press here.
+    pub(super) fn takes_two(&self, item: &Item) -> bool {
+        let deck = self.status.as_ref().and_then(|status| status.deck.as_ref());
+        let of = self.info(&item.action).zip(deck);
+        of.is_some_and(|(info, deck)| info.takes_two(&item.settings, deck))
+    }
+
     fn gesture(
         &self,
         item: &Item,
@@ -235,11 +258,19 @@ impl Editor {
         let turns_pressed = self
             .info(&item.action)
             .is_some_and(|info| info.turns_pressed);
-        let itself = if gesture == Gesture::TurnPressed && !turns_pressed {
-            "The same as Turn"
-        } else {
-            itself
+        let takes_two = self.takes_two(item);
+        let itself = match gesture {
+            Gesture::TurnPressed if !turns_pressed => "The same as Turn",
+            Gesture::PressTwice if !takes_two => "The same as two presses",
+            _ => itself,
         };
+        let slower = (gesture == Gesture::PressTwice && (count > 0 || takes_two)).then(|| {
+            div()
+                .debug_selector(|| "slower press".into())
+                .text_size(px(12.))
+                .text_color(theme.muted)
+                .child("A single press then takes a quarter of a second longer")
+        });
         let has_both = turns_pressed || item.extras_for(Gesture::TurnPressed).next().is_some();
         let late = (gesture == Gesture::Press && count > 0 && has_both).then(|| {
             div()
@@ -259,10 +290,17 @@ impl Editor {
         let content = if entries.is_empty() {
             div()
                 .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(add)
-                .child(div().pl(px(4.)).text_color(theme.muted).child(itself))
+                .flex_col()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(add)
+                        .child(div().pl(px(4.)).text_color(theme.muted).child(itself)),
+                )
+                .children(slower)
         } else {
             div()
                 .flex()
@@ -271,6 +309,7 @@ impl Editor {
                 .gap(px(4.))
                 .children(entries)
                 .children(late)
+                .children(slower)
                 .child(add)
         };
         self.part_row(name, content, theme, cx, move |this, info, cx| {

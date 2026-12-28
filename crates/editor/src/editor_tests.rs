@@ -697,6 +697,7 @@ fn finds_actions_with_the_keyboard(cx: &mut TestAppContext) {
 #[gpui::test]
 fn settings_change_the_item(cx: &mut TestAppContext) {
     let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(1500.)));
     test.click("key 0");
     let settings = |test: &mut Test| test.page().keys[&0].settings.clone();
     test.click("switch seconds");
@@ -953,6 +954,23 @@ fn a_dial_turns_while_it_is_held(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_double_press_has_actions_too(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(1500.)));
+    test.click("key 0");
+    test.click("add Double press");
+    test.cx.simulate_input("vol");
+    assert!(!test.is_drawn("slower press"));
+    test.keys("enter");
+    assert!(test.is_drawn("slower press"));
+    let extras = &test.page().keys[&0].extras;
+    assert_eq!(extras.len(), 1);
+    assert_eq!(extras[0].when, Gesture::PressTwice);
+    test.click("widget 200");
+    assert!(test.is_drawn("gesture Double press"));
+}
+
+#[gpui::test]
 fn extras_have_their_own_settings_and_order(cx: &mut TestAppContext) {
     let mut test = open(cx);
     test.cx.simulate_resize(size(px(1180.), px(1500.)));
@@ -1030,6 +1048,7 @@ fn a_widget_without_a_dial_can_get_one(cx: &mut TestAppContext) {
 #[gpui::test]
 fn advanced_stays_open(cx: &mut TestAppContext) {
     let mut test = open(cx);
+    test.cx.simulate_resize(size(px(1180.), px(1500.)));
     assert!(!test.is_drawn("field accent"));
     test.click("advanced");
     test.click("field accent");
@@ -2035,6 +2054,14 @@ fn standby_is_set_up_in_the_settings(cx: &mut TestAppContext) {
     test.click("reset After");
     assert_eq!(last(&mut test).standby.minutes, 10);
     assert_eq!(field(&mut test)[0], "10");
+    test.click("After Only by button");
+    assert_eq!(last(&mut test).standby.minutes, 0);
+    assert_eq!(field(&mut test)[0], "");
+    test.click("standby min");
+    test.keys("7");
+    assert_eq!(last(&mut test).standby.minutes, 7);
+    test.click("After 10");
+    test.calls();
     test.click("standby %");
     test.keys("ctrl-a 8");
     assert_eq!(last(&mut test).standby.brightness, 8);
@@ -2562,7 +2589,7 @@ fn a_free_dial_controls_a_key(cx: &mut TestAppContext) {
     // Dial 2 has the widget.
     test.click("link to Dial 2");
     assert_eq!(test.links(&Spot::Key(1)), []);
-    assert!(!test.is_drawn("gestures"));
+    assert!(test.is_drawn("gesture Double press") && !test.is_drawn("gesture Press"));
     test.click("link to Dial 1");
     assert_eq!(test.links(&Spot::Key(1)), [Link::Dial(0)]);
     // The turns of the dial can do something else.

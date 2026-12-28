@@ -6,7 +6,7 @@
 use gpui::{AnyElement, Div, MouseButton, div};
 use usrdeck_core::deck::DeckSettings;
 use usrdeck_core::ipc::Status;
-use usrdeck_core::standby::{LONGEST, MINUTES, Standby, StandbyShows, clock_profile};
+use usrdeck_core::standby::{LONGEST, MINUTES, NEVER, Standby, StandbyShows, clock_profile};
 
 use super::inspector::drop_button;
 use super::settings_page::with_reset;
@@ -16,6 +16,13 @@ use crate::theme::{MONO, Theme};
 use crate::widgets::{
     button, keyboard, reset_slot, segment, segments, setting, settings_panel, switch, wide_setting,
 };
+
+fn minutes_text(minutes: u16) -> String {
+    match minutes {
+        NEVER => String::new(),
+        minutes => minutes.to_string(),
+    }
+}
 
 const BRIGHTNESS: [u8; 5] = [5, 10, 15, 25, 50];
 
@@ -116,7 +123,7 @@ impl Editor {
             return;
         }
         let texts = [
-            (self.numbers.minutes.clone(), now.0.to_string()),
+            (self.numbers.minutes.clone(), minutes_text(now.0)),
             (self.numbers.brightness.clone(), now.1.to_string()),
         ];
         for (input, text) in texts {
@@ -138,6 +145,14 @@ impl Editor {
             true => self.numbers.minutes.clone(),
             false => self.numbers.brightness.clone(),
         };
+        // The field is empty then, which is no mistake.
+        let is_never = self.standby().is_some_and(|now| now.minutes == NEVER);
+        if is_minutes && is_never && input.read(cx).text().trim().is_empty() {
+            if input.read(cx).is_wrong() {
+                input.update(cx, |input, cx| input.set_error(false, cx));
+            }
+            return;
+        }
         let number = input.read(cx).text().trim().parse::<u16>().ok();
         let fits = if is_minutes { 1..=LONGEST } else { 0..=100 };
         match number.filter(|number| fits.contains(number)) {
@@ -250,10 +265,15 @@ impl Editor {
                 .into_any_element(),
         ];
         if on {
+            let times = MINUTES.map(|value| (value.to_string(), value));
+            let never = ("Only by button".to_string(), NEVER);
             let minutes = Row {
                 title: "After",
-                note: "Minutes without use",
-                options: MINUTES.map(|value| (value.to_string(), value)).into(),
+                note: match standby.minutes {
+                    NEVER => "With the action Standby, or the button below",
+                    _ => "Minutes without use",
+                },
+                options: times.into_iter().chain([never]).collect(),
                 current: standby.minutes,
                 usual: (usual.minutes.to_string(), usual.minutes),
                 field: Some(number_field(&self.numbers.minutes, "min", theme)),
@@ -349,6 +369,7 @@ impl Editor {
             field,
             set,
         } = row;
+        let is_long = options.len() > 6;
         let choices = options.into_iter().map(|(name, value)| {
             let selector = format!("{title} {name}");
             segment(name, value == current, theme)
@@ -362,6 +383,10 @@ impl Editor {
             .flex()
             .flex_none()
             .items_center()
+            // Many choices and the field are too wide for one line there.
+            .when(narrow && is_long, |control| {
+                control.flex_col().items_start()
+            })
             .gap(px(8.))
             .child(segments(title, theme).children(choices))
             .children(field);
