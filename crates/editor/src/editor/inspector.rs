@@ -936,7 +936,7 @@ impl Editor {
     }
 
     /// Shows the installed programs. `with_icon`: only those that have one.
-    fn pick_program(
+    pub(super) fn pick_program(
         &mut self,
         with_icon: bool,
         take: impl Fn(&mut Self, &Program, &mut Context<Self>) + 'static,
@@ -950,28 +950,33 @@ impl Editor {
                 Some(programs) => programs,
                 None => cx.background_spawn(async { crate::programs::list() }).await,
             };
-            this.update_in(cx, |this, window, cx| {
-                if this.fields.of != ids {
-                    return;
-                }
-                this.close_popups(window, cx);
-                let programs = programs.into_iter();
-                let programs = programs.filter(|program| !with_icon || program.icon.is_some());
-                let goals = programs.map(Goal::Program).collect();
-                let quick = cx.new(|cx| Quick::new(goals, "Programs", window, cx));
-                this.popup = vec![cx.subscribe_in(
-                    &quick,
-                    window,
-                    move |this, _, goal: &Option<Goal>, window, cx| {
-                        this.close_popups(window, cx);
-                        if let Some(Goal::Program(program)) = goal {
-                            take(this, program, cx);
-                        }
-                        cx.notify();
-                    },
-                )];
-                this.quick = Some(quick);
-                cx.notify();
+            // `update_in` would look for the window that drew the editor last, and the one for code
+            // reads it too.
+            cx.update(|window, cx| {
+                this.update(cx, |this, cx| {
+                    if this.fields.of != ids {
+                        return;
+                    }
+                    this.close_popups(window, cx);
+                    let programs = programs.into_iter();
+                    let programs = programs.filter(|program| !with_icon || program.icon.is_some());
+                    let goals = programs.map(Goal::Program).collect();
+                    let quick = cx.new(|cx| Quick::new(goals, "Programs", window, cx));
+                    this.popup = vec![cx.subscribe_in(
+                        &quick,
+                        window,
+                        move |this, _, goal: &Option<Goal>, window, cx| {
+                            this.close_popups(window, cx);
+                            if let Some(Goal::Program(program)) = goal {
+                                take(this, program, cx);
+                            }
+                            cx.notify();
+                        },
+                    )];
+                    this.quick = Some(quick);
+                    cx.notify();
+                })
+                .ok();
             })
             .ok();
         })

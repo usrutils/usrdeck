@@ -41,7 +41,7 @@ fn with_show(cx: &mut TestAppContext) -> Test<'_> {
 #[gpui::test]
 fn asks_what_leaves_a_slideshow(cx: &mut TestAppContext) {
     let mut test = with_show(cx);
-    let all = "menu The slideshow with all 2 slides";
+    let all = "menu The slideshow with both slides";
     let before = test.profile();
     test.drag_to("key 0", "key 5", NONE);
     assert!(test.is_drawn_by(ONLY) && test.is_drawn_by(all));
@@ -75,7 +75,7 @@ fn asks_what_goes_into_a_slideshow(cx: &mut TestAppContext) {
     assert_eq!(test.slide_keys(0), [id(0, "b")]);
     assert_eq!(test.ids(), [id(1, "a")]);
     test.drag_to("key 1", "key 0", NONE);
-    test.click("menu The slideshow with all 2 slides");
+    test.click("menu The slideshow with both slides");
     assert_eq!(test.profile().pages[0].shows[0].keys, [1]);
     assert_eq!(test.ids(), [id(0, "a")]);
     // A new action goes on the open slide, there is nothing else it could mean.
@@ -103,7 +103,7 @@ fn copies_all_of_it(cx: &mut TestAppContext) {
         ..NONE
     };
     test.drag_to("key 0", "key 6", control);
-    test.click("menu The slideshow with all 2 slides");
+    test.click("menu The slideshow with both slides");
     let page = test.profile().pages[0].clone();
     assert_eq!((page.shows.len(), &*page.shows[1].keys), (2, &[6][..]));
     // Into one: the copy goes on the open slide.

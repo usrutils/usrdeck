@@ -374,6 +374,59 @@ fn first_widget(editor: &Editor) -> Spot {
     Spot::Widget(page.strip[0].item.id.clone())
 }
 
+/// The question when something leaves a slideshow or a block, and an empty branch.
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn ask_shots() {
+    for (theme, width, height) in [("dark", 1180., 900.), ("light", 760., 900.)] {
+        let mut shots = Shots::new(theme, width, height);
+        shots.name += "-ask";
+        shots.act(|this, window, cx| {
+            this.document.change_page(None, |page| {
+                page.shows.clear();
+                page.blocks.clear();
+            });
+            for (key, id) in [(0, "builtin/clock"), (1, "builtin/open")] {
+                let info = this.actions.iter().find(|info| info.id == id);
+                let info = Rc::new(info.cloned().unwrap());
+                this.add(&info, Some(Spot::Key(key)), cx);
+            }
+            this.select(vec![Spot::Key(0)], cx);
+            this.make_show(cx);
+            let step = super::ask::Move::One {
+                from: Spot::Key(0),
+                to: Spot::Key(1),
+                copy: false,
+            };
+            this.ask_and_move(step, point(px(300.), px(170.)), window, cx);
+        });
+        shots.settle(40);
+        shots.take("slides");
+        shots.act(|this, window, cx| {
+            this.close_popups(window, cx);
+            this.undo(&Undo, window, cx);
+            this.select(vec![Spot::Key(0)], cx);
+            this.make_block("when/page", true, cx);
+            this.branch_menu(0, point(px(width - 560.), px(560.)), window, cx);
+        });
+        shots.settle(40);
+        shots.take("branch");
+        shots.act(|this, window, cx| {
+            this.close_popups(window, cx);
+            this.undo(&Undo, window, cx);
+            this.select(vec![Spot::Key(0)], cx);
+            this.item_menu(Spot::Key(0), point(px(200.), px(150.)), window, cx);
+        });
+        shots.settle(20);
+        shots.take("menu");
+        shots.act(|this, window, cx| {
+            this.close_popups(window, cx);
+            this.save_now(cx);
+        });
+        shots.settle(20);
+    }
+}
+
 /// Slideshows, folders, pins, the menu of a widget and what is behind the strip.
 #[test]
 #[ignore = "needs a simulated deck, see above"]

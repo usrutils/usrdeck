@@ -209,6 +209,12 @@ impl Test<'_> {
         self.cx.run_until_parked();
     }
 
+    /// As if the thread of the connection was gone.
+    pub(super) fn end_news(&mut self) {
+        self.news.close();
+        self.cx.run_until_parked();
+    }
+
     pub(crate) fn at(&mut self, name: &str) -> Point<Pixels> {
         let name: &'static str = Box::leak(name.to_string().into_boxed_str());
         let bounds = self.cx.debug_bounds(name);

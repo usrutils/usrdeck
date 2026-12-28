@@ -230,6 +230,7 @@ impl Editor {
                 let count = show(one).map_or(0, |show| show.slides.len());
                 let name = match count {
                     0 | 1 => "The whole slideshow".into(),
+                    2 => "The slideshow with both slides".into(),
                     _ => format!("The slideshow with all {count} slides"),
                 };
                 (name, Icon::Slideshow)
@@ -239,6 +240,7 @@ impl Editor {
                 let count = branches.iter().filter(|b| b.when.is_some()).count();
                 let name = match count {
                     0 | 1 => "Everything, with its condition".into(),
+                    2 => "Everything, with both conditions".into(),
                     _ => format!("Everything, with all {count} conditions"),
                 };
                 (name, Icon::ArrowsSplit)

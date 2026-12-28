@@ -374,3 +374,33 @@ fn the_deck_is_still_heard_after_the_window_is_closed(cx: &mut TestAppContext) {
     test.tell(News::Fonts(vec!["One".into(), "Two".into()]));
     assert_eq!(count(&mut test), 2);
 }
+
+#[gpui::test]
+fn the_list_of_programs_opens_after_the_window_is_closed(cx: &mut TestAppContext) {
+    let (test, mut code) = start(cx);
+    code.click("choice Permissions");
+    test.cx.update(|window, cx| {
+        test.editor.update(cx, |this, cx| {
+            this.programs = Some(Vec::new());
+            this.pick_program(false, |_, _, _| {}, window, cx);
+        });
+    });
+    code.window
+        .update(&mut code.cx, |_, window, _| window.remove_window())
+        .unwrap();
+    code.cx.run_until_parked();
+    let is_open = test
+        .editor
+        .read_with(test.cx, |this, _| this.quick.is_some());
+    assert!(is_open);
+}
+
+#[gpui::test]
+fn says_when_the_connection_has_ended(cx: &mut TestAppContext) {
+    let (mut test, _code) = start(cx);
+    test.end_news();
+    let is_offline = test.editor.read_with(test.cx, |this, _| {
+        matches!(this.connection, Connection::Offline(_))
+    });
+    assert!(is_offline);
+}

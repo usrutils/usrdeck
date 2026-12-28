@@ -288,6 +288,10 @@ impl Editor {
                     return;
                 }
             }
+            // Its thread is gone. Without this the window would look as if all was well.
+            let text = "The connection to usrdeckd has ended. Start usrdeck again.";
+            this.update(cx, |this, cx| this.hear(News::Offline(text.into()), cx))
+                .ok();
         });
         let search = cx.new(|cx| Input::new("", "Search actions", cx).tab_stop());
         let accent_text = settings.accent.clone().unwrap_or_default();

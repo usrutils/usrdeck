@@ -659,7 +659,7 @@ impl Editor {
         self.show_menu(entries, at, window, cx);
     }
 
-    fn branch_menu(
+    pub(super) fn branch_menu(
         &mut self,
         index: usize,
         at: Point<Pixels>,
