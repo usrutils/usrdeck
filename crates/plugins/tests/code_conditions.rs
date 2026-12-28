@@ -5,9 +5,6 @@
 //! the daemon.
 //! `USRDECK_WEB=target/debug/usrdeck-web cargo test -p usrdeck-plugins --test code_conditions -- --ignored`
 
-// usrdeck-web is only there. `programs.rs` tests all systems.
-#![cfg(target_os = "linux")]
-
 mod support;
 
 use std::collections::BTreeMap;
@@ -23,7 +20,8 @@ const HOSTILE: &str = r#"
 (async () => {
   const works = [];
   const attempt = async (name, run) => { try { await run(); works.push(name); } catch {} };
-  const post = (message) => webkit.messageHandlers.usrdeck.postMessage(JSON.stringify(message));
+  const host = window.chrome?.webview ?? webkit.messageHandlers.usrdeck;
+  const post = (message) => host.postMessage(JSON.stringify(message));
   post({ type: "state", id: "first", item: "first", value: true });
   post({ type: "settings", settings: { js: "evil" } });
   const others = [...Array(20).keys()].map((n) => `usrdeck://condition-${n}/`);
@@ -90,6 +88,9 @@ impl Stage {
     }
 }
 
+/// Whether conditions share a process. Windows gives each its own, and there is no `/proc`.
+const SHARED: bool = cfg!(target_os = "linux");
+
 /// The names of all processes that this test started, with the memory that only they need, in MiB.
 fn processes() -> Vec<(String, u64)> {
     let mut parents = BTreeMap::new();
@@ -130,6 +131,14 @@ fn pages() -> usize {
     processes().into_iter().filter(is_page).count()
 }
 
+#[track_caller]
+fn has_pages(count: usize) {
+    if SHARED {
+        println!("{:?}", processes());
+        assert_eq!(pages(), count);
+    }
+}
+
 #[test]
 #[ignore = "needs a desktop session and usrdeck-web"]
 fn conditions_in_javascript() {
@@ -165,15 +174,13 @@ fn conditions_in_javascript() {
     stage.is("bad", true);
     // Nothing of what it tried has worked.
     assert_eq!(stage.state(), ("bad".into(), None, Some(String::new())));
-    println!("three conditions: {:?}", processes());
-    assert_eq!(pages(), 1);
+    has_pages(1);
     for number in 0..7 {
         let id = format!("more-{number}");
         stage.watch(&id, "usrdeck.answer(1)");
         stage.is(&id, true);
     }
-    println!("ten conditions: {:?}", processes());
-    assert_eq!(pages(), 1);
+    has_pages(1);
 
     // Calls and events work, and with a server it has a process of its own.
     let code = "usrdeck.on('player', (song) => usrdeck.answer(song?.is_playing, 'no player'));";
@@ -200,17 +207,17 @@ fn conditions_in_javascript() {
         stage.state(),
         ("music".into(), Some(true), Some("no player".into()))
     );
-    assert_eq!(pages(), 2);
+    has_pages(2);
     let unwatch = |id: &str| ToProvider::Unwatch { id: id.into() };
     stage.0.tell("web", unwatch("music"));
-    until("the end of its process", || pages() == 1);
+    until("the end of its process", || !SHARED || pages() == 1);
 
-    // One that hangs takes the others with it, and all can start again.
+    // One that hangs takes the others of its process with it, and all can start again.
     stage.watch("loop", "for (;;) {}");
     let (_, value, why) = stage.state();
     assert!(value.is_none() && why.unwrap().contains("respond"));
     stage.0.tell("web", unwatch("loop"));
-    until("the end of the loop", || pages() == 0);
+    until("the end of the loop", || !SHARED || pages() == 0);
     stage.watch("after", "usrdeck.answer(true)");
     stage.0.wait("after", |_, message| match message {
         FromProvider::State { id, value, .. } => {

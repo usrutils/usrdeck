@@ -40,7 +40,7 @@ In a second terminal with the same variable, `cargo run -p usrdeck` opens the wi
 | `crates/discord` | The Discord plugin that comes with usrdeck |
 | `crates/weather` | The Weather plugin that comes with usrdeck |
 | `crates/plugins` | Plugins and widgets |
-| `crates/web` | `usrdeck-web`, which shows HTML: with WebKitGTK on Linux, and with WebView2 on Windows, where it has only the settings pages of plugins |
+| `crates/web` | `usrdeck-web`, which shows HTML: with WebKitGTK on Linux, and with WebView2 on Windows |
 | `crates/convert` | Import and export |
 | `crates/pictures` | Copies of the user's pictures, and adding icon packs |
 | `crates/editor` | `usrdeck`, the window |
@@ -56,11 +56,17 @@ cargo test --workspace
 
 ## HTML on Windows
 
-On Windows there are no HTML widgets, because WebView2 has no documented way to draw a page without a window. If you want to work on it, this is what its documentation says:
+WebView2 has no documented way to draw a page without a window. So `usrdeck-web` gives each page a small window that is far outside of all screens and not in the taskbar. The pictures come through the DevTools protocol of the browser engine, which sends one when the page changed. `crates/web/src/windows/offscreen.rs` says how.
 
-- WebView2 can be hosted in a window, in a visual of a window, or in a visual of the program. All three need a window as the parent.
-- When the page is set to be not visible, it is not drawn at all.
-- A page in a visual together with the screen capture of Windows could work. Nothing promises it, and nobody has tried it here.
+The tests with the real engine need a desktop, so they only run when you ask for them. They work on Linux and on Windows:
+
+```sh
+cargo build -p usrdeck-web
+export USRDECK_WEB=$PWD/target/debug/usrdeck-web
+cargo test -p usrdeck-plugins -- --ignored
+```
+
+In PowerShell, the second line is `$env:USRDECK_WEB = "$PWD\target\debug\usrdeck-web.exe"`.
 
 ## Send a change
 

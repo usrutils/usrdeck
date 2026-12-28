@@ -7,9 +7,9 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 use usrdeck_core::file::Problem;
 use usrdeck_core::file::kinds::{PAGE, Values};
-use webkit6::glib::{ChecksumType, compute_checksum_for_string};
 
 /// Bytes of everything together, as JSON.
 const MOST: usize = 1024 * 1024;
@@ -23,7 +23,8 @@ pub struct Storage {
 impl Storage {
     /// The id comes from a profile and can be any text, so the file is called after its hash.
     pub fn new(folder: &Path, id: &str) -> Self {
-        let name = compute_checksum_for_string(ChecksumType::Sha256, id).unwrap_or_default();
+        let hash = Sha256::digest(id.as_bytes());
+        let name: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
         Self {
             path: folder.join(format!("{name}.json")),
             values: None,
@@ -98,6 +99,9 @@ mod tests {
         assert_eq!(ask(&mut Storage::new(&folder, "b"), get), Ok(Value::Null));
         assert!(ask(&mut again, json!({"do": "get"})).is_err());
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        // Files from before have to be found again.
+        let a = "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb.json";
+        assert!(Storage::new(&folder, "a").path.ends_with(a));
 
         let newer = r#"{"format":99,"app":"99-rwx","values":{}}"#;
         fs::write(&again.path, newer).unwrap();

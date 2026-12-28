@@ -4,25 +4,26 @@
 //! With WebKitGTK.
 
 mod fetch;
-mod files;
 mod frame;
 mod offscreen;
 mod page;
-mod storage;
 mod view;
-mod widget;
 
 use std::cell::RefCell;
-use std::io::{BufRead, Write};
+use std::io::BufRead;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::thread;
+use std::time::Duration;
 
 use async_channel::Receiver;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use webkit6::{glib, gtk};
 
+pub use self::offscreen::Offscreen;
+pub use self::view::{Room, Shared, View};
 use crate::Start;
+use crate::widget::Widgets;
 
 /// Seconds between two looks for pages that nobody needs.
 const CLEAN: u32 = 30;
@@ -49,11 +50,11 @@ pub fn run(start: Start, input: impl BufRead + Send + 'static) -> ExitCode {
     let ending = main_loop.clone();
     match start {
         Start::Widget(start) => {
-            let widgets = widget::Widgets::folder(start, storage);
+            let widgets = Widgets::folder(start, storage);
             run_widgets(widgets, lines, ending);
         }
         Start::Custom(start) => {
-            run_widgets(widget::Widgets::code(start, storage), lines, ending);
+            run_widgets(Widgets::code(start, storage), lines, ending);
         }
         Start::Plugin(start) => {
             let page = page::Plugin::open(&start);
@@ -78,17 +79,28 @@ pub fn run(start: Start, input: impl BufRead + Send + 'static) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Prints one message for the plugin host.
-fn say(message: &Value) {
-    let mut out = std::io::stdout().lock();
-    let is_sent = writeln!(out, "{message}").and_then(|()| out.flush());
-    if is_sent.is_err() {
-        // Nobody listens any more.
-        std::process::exit(0);
-    }
+/// Calls it again and again until it returns false.
+pub fn every(pause: Duration, mut run: impl FnMut() -> bool + 'static) {
+    glib::timeout_add_local(pause, move || match run() {
+        true => glib::ControlFlow::Continue,
+        false => glib::ControlFlow::Break,
+    });
 }
 
-fn run_widgets(widgets: widget::Widgets, lines: Receiver<String>, ending: glib::MainLoop) {
+/// `usrdeck.fetch`: `then` gets the answer to one request of a page.
+pub fn answer(
+    message: Map<String, Value>,
+    servers: Vec<String>,
+    then: impl FnOnce(Result<Value, String>) + 'static,
+) {
+    glib::spawn_future_local(async move { then(fetch::answer(message, servers).await) });
+}
+
+fn run_widgets(widgets: Widgets, lines: Receiver<String>, ending: glib::MainLoop) {
+    // The size of a widget is in pixels of the deck, whatever the desktop uses.
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_xft_dpi(96 * 1024);
+    }
     let widgets = Rc::new(RefCell::new(widgets));
     let weak = Rc::downgrade(&widgets);
     glib::timeout_add_seconds_local(CLEAN, move || {

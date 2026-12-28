@@ -9,12 +9,9 @@ usrdeck is made on Linux, and most testing was there. The version for Windows is
 
 Profiles are the same on both. You can [export](import-and-export.md) one on Linux and import it on Windows. What Windows does not have yet keeps its settings and works again on Linux.
 
-## Not on Windows yet
+## Not on Windows
 
-- The widget Custom and [HTML widgets](../customize/html-widgets.md)
-- [Conditions](conditions.md) written in JavaScript
-- [Plugins for other apps](../customize/other-plugins.md) that are written in HTML
-- [OpenXLR](openxlr.md), because OpenXLR itself is only for Linux
+[OpenXLR](openxlr.md) is not there, because OpenXLR itself is only for Linux.
 
 ## What is different
 
@@ -36,7 +33,8 @@ Profiles are the same on both. You can [export](import-and-export.md) one on Lin
 | System monitor: temperature of the graphics card | Yes | If its driver tells it |
 | [Condition](conditions.md) for a program | All programs | Not for a few entries of the Start menu that do not say which file they start. Type the name of the file then |
 | [Native plugins](../customize/plugins.md) | A program or a script | A program that ends in `.exe` |
-| [Plugins for other apps](../customize/other-plugins.md) | Programs for Linux, Node.js, HTML, and programs for Windows through Wine | Programs for Windows, and Node.js if it is installed |
+| [Plugins for other apps](../customize/other-plugins.md) | Programs for Linux, Node.js, HTML, and programs for Windows through Wine | Programs for Windows, HTML, and Node.js if it is installed |
+| [HTML widgets](../customize/html-widgets.md), the widget Custom, and conditions in JavaScript | With WebKitGTK | With the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) from Microsoft, which works like Edge. Small things can look different, so try a widget on both before you share it |
 | Portable version | No | [Yes](install.md#portable) |
 
 The folders have other names too. [Settings and files](../reference/settings.md#folders) has both.

@@ -13,8 +13,9 @@
   const waiting = new Map();
   let last = 0;
 
-  const post = (message) =>
-    window.webkit.messageHandlers.usrdeck.postMessage(JSON.stringify(message));
+  // WebView2 on Windows, WebKit on Linux.
+  const host = window.chrome?.webview ?? window.webkit.messageHandlers.usrdeck;
+  const post = (message) => host.postMessage(JSON.stringify(message));
 
   /** Sends something that has an answer. */
   const ask = (message) =>

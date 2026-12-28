@@ -20,7 +20,8 @@ use usrdeck_core::model::DeckInfo;
 use usrdeck_core::provider::{FromProvider, Provider, ToProvider};
 use usrdeck_plugins::{Host, Own};
 
-pub const SOON: Duration = Duration::from_secs(20);
+/// The first start of the browser engine takes long on Windows.
+pub const SOON: Duration = Duration::from_secs(if cfg!(windows) { 60 } else { 20 });
 
 pub struct Bench {
     pub home: PathBuf,

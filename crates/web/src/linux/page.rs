@@ -10,12 +10,12 @@ use webkit6::{
     PolicyDecisionType, Settings, WebView, gio, glib, gtk,
 };
 
-use super::offscreen::Offscreen;
+use super::offscreen::Page;
 use crate::PageStart;
 
 /// A plugin without a window.
 pub struct Plugin {
-    _page: Offscreen,
+    _page: Page,
 }
 
 impl Plugin {
@@ -25,8 +25,8 @@ impl Plugin {
             eprintln!("the page crashed");
             std::process::exit(1);
         });
-        let page = Offscreen::new(view, 640, 480);
-        load(&page.view, start);
+        let page = Page::new(view.clone(), 640, 480);
+        load(&view, start);
         Self { _page: page }
     }
 }

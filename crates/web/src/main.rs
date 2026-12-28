@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! `usrdeck-web` shows HTML: widgets for the deck, plugins that are a page, and settings pages. On
-//! Windows there are only settings pages, because WebView2 draws nothing without a window.
+//! `usrdeck-web` shows HTML: widgets for the deck, plugins that are a page, and settings pages.
 //!
 //! The plugin host starts it when something needs a browser engine, tells it what to do in the
 //! first line of its standard input, and closes the input when it can go.
@@ -15,14 +14,18 @@ mod linux;
 #[cfg(windows)]
 mod windows;
 
-use std::io::{BufRead, BufReader};
+mod allowed;
+mod files;
+mod storage;
+mod widget;
+
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[cfg(target_os = "linux")]
 use linux as system;
 use serde::Deserialize;
-#[cfg(target_os = "linux")]
 use serde_json::{Map, Value};
 #[cfg(windows)]
 use windows as system;
@@ -30,7 +33,6 @@ use windows as system;
 const CONNECT: &str = "connectElgatoStreamDeckSocket";
 
 /// The texts of an item that does not have its own.
-#[cfg(target_os = "linux")]
 #[derive(Deserialize)]
 struct CustomStart {
     html: String,
@@ -43,17 +45,13 @@ struct CustomStart {
 #[derive(Deserialize)]
 #[serde(tag = "mode", rename_all = "kebab-case")]
 enum Start {
-    #[cfg(target_os = "linux")]
     Widget(WidgetStart),
     /// The widget "Custom", with code in the settings of its items.
-    #[cfg(target_os = "linux")]
     Custom(CustomStart),
-    #[cfg(target_os = "linux")]
     Plugin(PageStart),
     Settings(PageStart),
 }
 
-#[cfg(target_os = "linux")]
 #[derive(Deserialize)]
 struct WidgetStart {
     folder: PathBuf,
@@ -82,6 +80,16 @@ impl PageStart {
              else if (typeof connectSocket === 'function') connectSocket(...{arguments}); \
              else throw new Error('The page has no function {CONNECT}');"
         )
+    }
+}
+
+/// Prints one message for the plugin host.
+fn say(message: &Value) {
+    let mut out = std::io::stdout().lock();
+    let is_sent = writeln!(out, "{message}").and_then(|()| out.flush());
+    if is_sent.is_err() {
+        // Nobody listens any more.
+        std::process::exit(0);
     }
 }
 

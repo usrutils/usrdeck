@@ -1,29 +1,27 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! Settings pages of plugins in the format of Elgato. They have the files of their plugin, and
-//! connect to the plugin host over its WebSocket.
+//! Pages of plugins in the format of Elgato: settings pages in a window, and plugins that are a page
+//! themselves. They have the files of their plugin, and connect to the plugin host over its
+//! WebSocket.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use ::windows::Win32::Foundation::E_POINTER;
-use ::windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
+use ::windows::core::{HSTRING, Interface, Result, w};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
-    CreateCoreWebView2EnvironmentCompletedHandler, DownloadStartingEventHandler,
-    ExecuteScriptCompletedHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
-    NewWindowRequestedEventHandler, PermissionRequestedEventHandler,
-    WebResourceRequestedEventHandler, WindowCloseRequestedEventHandler, take_pwstr,
+    DownloadStartingEventHandler, ExecuteScriptCompletedHandler, NavigationCompletedEventHandler,
+    NavigationStartingEventHandler, NewWindowRequestedEventHandler,
+    PermissionRequestedEventHandler, ProcessFailedEventHandler, WebResourceRequestedEventHandler,
+    WindowCloseRequestedEventHandler,
 };
 
+use super::engine::{self, Kind, flag, text};
 use super::files::{Folder, address};
-use super::window::Window;
+use super::window::{Hidden, Window};
 use crate::PageStart;
-
-/// The scripts of a page may be in modules, which count as another file.
-const ARGUMENTS: &str = "--allow-file-access-from-files";
 
 /// What all windows of one page have in common.
 struct Common {
@@ -33,16 +31,12 @@ struct Common {
     size: (i32, i32),
 }
 
-type Then = Box<dyn FnOnce(&ICoreWebView2) -> Result<()>>;
-
-pub fn is_installed() -> bool {
-    let mut version = PWSTR::null();
-    // SAFETY: Windows writes the pointer, and `take_pwstr` frees it.
-    unsafe {
-        GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), &mut version).is_ok()
-            && !take_pwstr(version).is_empty()
-    }
+thread_local! {
+    /// The page of a plugin, which would end when nobody has it.
+    static PLUGIN: Cell<Option<ICoreWebView2Controller>> = const { Cell::new(None) };
 }
+
+type Then = Box<dyn FnOnce(&ICoreWebView2) -> Result<()>>;
 
 /// Opens the window. The page follows when the messages of the window are handled.
 pub fn open(start: &PageStart) -> Result<Window> {
@@ -51,41 +45,81 @@ pub fn open(start: &PageStart) -> Result<Window> {
     let folder = Folder::new(&start.folder)?;
     let (title, page) = (start.title.clone(), HSTRING::from(address(&start.page)));
     let script = HSTRING::from(start.script());
-
-    let options = CoreWebView2EnvironmentOptions::default();
-    // SAFETY: the options are not used by anybody else yet. Reports about crashes stay here.
-    unsafe {
-        options.set_additional_browser_arguments(ARGUMENTS.into());
-        options.set_is_custom_crash_reporting_enabled(true);
-    }
-    let options: ICoreWebView2EnvironmentOptions = options.into();
-    let kept = HSTRING::from(usrdeck_core::paths::state().join("webview2").as_path());
-    let handler = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(
-        move |result, environment| {
-            let begin = || {
-                result?;
-                let common = Rc::new(Common {
-                    environment: environment.ok_or(E_POINTER)?,
-                    folder,
-                    title,
-                    size,
-                });
-                let load = Box::new(move |view: &ICoreWebView2| {
-                    connect_once(view, script)?;
-                    // SAFETY: the address lives longer than the call.
-                    unsafe { view.Navigate(&page) }
-                });
-                fill(&common, window, load)
-            };
-            end_if_wrong(window, begin());
-            Ok(())
-        },
-    ));
-    // SAFETY: the texts live longer than the call, and the handler belongs to this thread.
-    unsafe {
-        CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &kept, &options, &handler)?;
-    }
+    engine::with(Kind::Pages, move |environment| {
+        let common = Rc::new(Common {
+            environment: environment.clone(),
+            folder,
+            title,
+            size,
+        });
+        let load = Box::new(move |view: &ICoreWebView2| go(view, script, &page));
+        fill(&common, window, load);
+    });
     Ok(window)
+}
+
+/// A plugin that is a page. Nobody sees it, and the process ends with it.
+pub fn open_plugin(start: &PageStart) -> Result<Hidden> {
+    let window = Hidden::open()?;
+    let folder = Folder::new(&start.folder)?;
+    let page = HSTRING::from(address(&start.page));
+    let script = HSTRING::from(start.script());
+    window.resize(640, 480);
+    let (parent, area) = (window.0, window.inside());
+    engine::with(Kind::Pages, move |environment| {
+        let common = Rc::new(Common {
+            environment: environment.clone(),
+            folder,
+            title: String::new(),
+            size: (0, 0),
+        });
+        engine::new_page(environment, parent, move |result| {
+            let result = result.and_then(|controller| {
+                // SAFETY: the page belongs to this thread.
+                unsafe {
+                    controller.SetBounds(area)?;
+                    let view = controller.CoreWebView2()?;
+                    protect(&common, &view, None)?;
+                    end_with(&view)?;
+                    go(&view, script, &page)?;
+                }
+                PLUGIN.set(Some(controller));
+                Ok(())
+            });
+            if let Err(error) = result {
+                eprintln!("the page does not open: {error}");
+                std::process::exit(1);
+            }
+        });
+    });
+    Ok(window)
+}
+
+/// The plugin host starts the plugin again when its page crashed.
+fn end_with(view: &ICoreWebView2) -> Result<()> {
+    let handler = ProcessFailedEventHandler::create(Box::new(|_, failed| {
+        let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+        // SAFETY: it is valid while this runs, and writes to our own value.
+        unsafe { failed.ok_or(E_POINTER)?.ProcessFailedKind(&mut kind)? };
+        if matches!(
+            kind,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+                | COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+        ) {
+            eprintln!("the page crashed");
+            std::process::exit(1);
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    // SAFETY: the handler belongs to this thread.
+    unsafe { view.add_ProcessFailed(&handler, &mut token) }
+}
+
+fn go(view: &ICoreWebView2, script: HSTRING, page: &HSTRING) -> Result<()> {
+    connect_once(view, script)?;
+    // SAFETY: the address lives longer than the call.
+    unsafe { view.Navigate(page) }
 }
 
 fn end_if_wrong(window: Window, result: Result<()>) {
@@ -96,38 +130,18 @@ fn end_if_wrong(window: Window, result: Result<()>) {
 }
 
 /// Puts an empty page into a window, and tells `then` when it is there.
-fn fill(common: &Rc<Common>, window: Window, then: Then) -> Result<()> {
+fn fill(common: &Rc<Common>, window: Window, then: Then) {
     let shared = common.clone();
-    let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
-        move |result, controller| {
-            let begin = || {
-                result?;
-                let controller: ICoreWebView2Controller = controller.ok_or(E_POINTER)?;
-                // SAFETY: the page belongs to this thread.
-                let view = unsafe { controller.CoreWebView2()? };
-                protect(&shared, &view, window)?;
-                window.fill(controller)?;
-                then(&view)
-            };
-            end_if_wrong(window, begin());
-            Ok(())
-        },
-    ));
-    // SAFETY: the window is ours, and the handler belongs to this thread.
-    unsafe {
-        match common.environment.cast::<ICoreWebView2Environment10>() {
-            Ok(environment) => {
-                let options = environment.CreateCoreWebView2ControllerOptions()?;
-                // Nothing on the disk: the plugin has its settings from usrdeck.
-                options.SetIsInPrivateModeEnabled(true)?;
-                environment.CreateCoreWebView2ControllerWithOptions(window.0, &options, &handler)
-            }
-            // WebView2 from before 2022.
-            Err(_) => common
-                .environment
-                .CreateCoreWebView2Controller(window.0, &handler),
-        }
-    }
+    engine::new_page(&common.environment, window.0, move |result| {
+        let result = result.and_then(|controller| {
+            // SAFETY: the page belongs to this thread.
+            let view = unsafe { controller.CoreWebView2()? };
+            protect(&shared, &view, Some(window))?;
+            window.fill(controller)?;
+            then(&view)
+        });
+        end_if_wrong(window, result);
+    });
 }
 
 /// Runs the script when the first page is there.
@@ -151,20 +165,6 @@ fn connect_once(view: &ICoreWebView2, script: HSTRING) -> Result<()> {
     unsafe { view.add_NavigationCompleted(&handler, &mut token) }
 }
 
-/// Reads a text that Windows allocated.
-fn text(read: impl FnOnce(*mut PWSTR) -> Result<()>) -> String {
-    let mut text = PWSTR::null();
-    match read(&mut text) {
-        Ok(()) => take_pwstr(text),
-        Err(_) => String::new(),
-    }
-}
-
-fn flag(read: impl FnOnce(*mut BOOL) -> Result<()>) -> bool {
-    let mut flag = BOOL::default();
-    read(&mut flag).is_ok() && flag.as_bool()
-}
-
 fn is_web(address: &str) -> bool {
     address.starts_with("https://") || address.starts_with("http://")
 }
@@ -185,8 +185,9 @@ impl Common {
     }
 }
 
-/// The page keeps to the files of its plugin and gets nothing else from the computer.
-fn protect(common: &Rc<Common>, view: &ICoreWebView2, window: Window) -> Result<()> {
+/// The page keeps to the files of its plugin and gets nothing else from the computer. Without a
+/// window it cannot open others.
+fn protect(common: &Rc<Common>, view: &ICoreWebView2, window: Option<Window>) -> Result<()> {
     let mut token = 0;
     // SAFETY: all handlers belong to this thread, and what they get is valid while they run.
     unsafe {
@@ -263,18 +264,24 @@ fn protect(common: &Rc<Common>, view: &ICoreWebView2, window: Window) -> Result<
                 open_outside(&address, flag(|flag| wanted.IsUserInitiated(flag)));
                 return Ok(());
             }
+            if window.is_none() {
+                return Ok(());
+            }
             let later = wanted.GetDeferral()?;
             let window = Window::open(&own.title, own.size, false)?;
             let give = move |view: &ICoreWebView2| {
                 wanted.SetNewWindow(view)?;
                 later.Complete()
             };
-            fill(&own, window, Box::new(give))
+            fill(&own, window, Box::new(give));
+            Ok(())
         }));
         view.add_NewWindowRequested(&handler, &mut token)?;
 
         let handler = WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
-            window.close();
+            if let Some(window) = window {
+                window.close();
+            }
             Ok(())
         }));
         view.add_WindowCloseRequested(&handler, &mut token)?;

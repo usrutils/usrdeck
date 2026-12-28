@@ -11,6 +11,9 @@ use usrdeck_core::process::windows::Job;
 use windows_sys::Win32::Security::Cryptography::{
     BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
 };
+use windows_sys::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
+};
 use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
 
 use crate::log::Log;
@@ -116,7 +119,8 @@ pub fn keep_executable(_: &Path, _: Option<u32>) -> io::Result<()> {
     Ok(())
 }
 
-/// The helper for a window with a page. `USRDECK_WEB` names another one.
+/// The helper for a window with a page. It says itself when WebView2 is missing. `USRDECK_WEB`
+/// names another one.
 pub fn page_helper() -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("USRDECK_WEB").filter(|path| !path.is_empty()) {
         return Ok(path.into());
@@ -126,17 +130,68 @@ pub fn page_helper() -> Result<PathBuf, String> {
         .map(|own| own.with_file_name("usrdeck-web.exe"));
     beside
         .filter(|path| is_program(path))
-        .ok_or_else(|| "usrdeck-web is missing. Settings pages need it".into())
+        .ok_or_else(|| "usrdeck-web is missing. HTML pages need it".into())
 }
 
-/// For pages without a window. WebView2 draws nothing then.
+/// For pages without a window.
 pub fn web_helper() -> Result<PathBuf, String> {
-    Err("HTML pages do not work on Windows yet".into())
+    let helper = page_helper()?;
+    if !has_webview() {
+        return Err(
+            "This needs the WebView2 Runtime from Microsoft, which is missing on this computer: \
+             https://developer.microsoft.com/microsoft-edge/webview2/"
+                .into(),
+        );
+    }
+    Ok(helper)
+}
+
+/// Microsoft documents these places: one for all users, and one for this user.
+fn has_webview() -> bool {
+    const NAME: &str = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+    [
+        (HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node"),
+        (HKEY_LOCAL_MACHINE, "SOFTWARE"),
+        (HKEY_CURRENT_USER, "Software"),
+    ]
+    .into_iter()
+    .filter_map(|(root, start)| registry_text(root, &format!(r"{start}\{NAME}"), "pv"))
+    // It stays there without a number after somebody removed WebView2.
+    .any(|version| !version.is_empty() && version != "0.0.0.0")
+}
+
+fn registry_text(root: HKEY, key: &str, name: &str) -> Option<String> {
+    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
+    let mut text = [0_u16; 128];
+    let mut size = size_of_val(&text) as u32;
+    // SAFETY: the names end with 0, and the size is the one of the buffer in bytes.
+    let result = unsafe {
+        RegGetValueW(
+            root,
+            wide(key).as_ptr(),
+            wide(name).as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            text.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    let end = text.iter().position(|letter| *letter == 0)?;
+    (result == 0).then(|| String::from_utf16_lossy(&text[..end]))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_registry_has_texts() {
+        let key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+        let read = |name| registry_text(HKEY_LOCAL_MACHINE, key, name);
+        assert!(read("CurrentVersion").is_some_and(|text| text.contains('.')));
+        assert_eq!(read("not there"), None);
+        has_webview();
+    }
 
     #[test]
     fn paths_are_the_usual_ones() {

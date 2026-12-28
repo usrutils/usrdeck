@@ -5,6 +5,8 @@
 
 use std::path::{Component, Path, PathBuf, Prefix};
 
+use crate::files::decoded;
+
 /// The folder of a plugin, without links in its path.
 pub struct Folder(PathBuf);
 
@@ -28,17 +30,7 @@ fn path(address: &str) -> Option<PathBuf> {
         return None;
     }
     let text = address[8..].split(['?', '#']).next()?;
-    let mut bytes = Vec::new();
-    let mut rest = text.bytes();
-    while let Some(byte) = rest.next() {
-        if byte != b'%' {
-            bytes.push(byte);
-            continue;
-        }
-        let mut digit = || char::from(rest.next()?).to_digit(16);
-        bytes.push((digit()? * 16 + digit()?) as u8);
-    }
-    let path = PathBuf::from(String::from_utf8(bytes).ok()?);
+    let path = PathBuf::from(decoded(text)?);
     let is_on_disk = matches!(
         path.components().next(),
         Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_))

@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-NC-4.0
 
 # HTML widgets
 
-An HTML widget is a page that usrdeck shows on a key or on the touch strip. It is written in HTML, CSS and JavaScript, needs no build step, and can have any width. It needs WebKitGTK for GTK 4.
+An HTML widget is a page that usrdeck shows on a key or on the touch strip. It is written in HTML, CSS and JavaScript, needs no build step, and can have any width. On Linux it needs WebKitGTK for GTK 4. On Windows it needs the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) from Microsoft, which is a part of Windows 11 and of most computers with Windows 10.
 
 There are two ways to make one:
 
@@ -26,7 +26,7 @@ New code runs after you have allowed it, see [permissions](permissions.md). Code
 
 ## A widget in a folder
 
-A widget is a folder with the ending `.usrdeckweb` in `~/.local/share/usrutils/usrdeck/plugins`. They work only on Linux for now. This one shows a word that you can type in:
+A widget is a folder with the ending `.usrdeckweb` in `~/.local/share/usrutils/usrdeck/plugins`, or in `%LOCALAPPDATA%\usrutils\usrdeck\data\plugins` on Windows. This one shows a word that you can type in:
 
 ```toml title="word.usrdeckweb/widget.toml"
 name = "Word"
@@ -168,7 +168,7 @@ usrdeck.on("player", (song) => usrdeck.answer(song?.artist === "Nina Simone"));
 - It runs only after you have allowed it, with the [permissions](permissions.md) that it wants. Each condition with code is asked about on its own.
 - There is no picture and no input. `usrdeck.place` is `"condition"`, and `setSettings`, `done` and `fail` do nothing. `usrdeck.storage` works.
 - It runs only while a page with it is open, and starts from the beginning each time. For something that you want to know when you come back, use the storage.
-- Conditions that need no server share one process and its limits below. If one of them hangs, all of them stop until the page is opened again. They cannot read anything from each other.
+- On Linux, conditions that need no server share one process and its limits below. If one of them hangs, all of them stop until the page is opened again. They cannot read anything from each other.
 
 ## What a page may do
 

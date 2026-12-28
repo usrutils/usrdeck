@@ -32,7 +32,7 @@ A plugin runs with the rights of your user, like any program you start. Install 
 | Plugin | Needs |
 |---|---|
 | JavaScript for Node.js | Node.js. usrdeck uses the one of your system |
-| HTML | WebKitGTK. Does not work on Windows yet |
+| HTML | WebKitGTK on Linux, the WebView2 Runtime on Windows |
 | A program for Linux | Linux. The manifest names it in `CodePaths` or `CodePathLin`, as for OpenDeck |
 | A program for Windows | Windows. On Linux it needs Wine, and many of them work only partly |
 | A program for macOS | Does not work |

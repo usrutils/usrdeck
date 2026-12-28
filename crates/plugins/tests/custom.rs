@@ -4,9 +4,6 @@
 //! The widget "Custom" with the real browser engine and pages that mean harm. This test plays the
 //! daemon. `USRDECK_WEB=target/debug/usrdeck-web cargo test -p usrdeck-plugins --test custom -- --ignored`
 
-// usrdeck-web is only there. `programs.rs` tests all systems.
-#![cfg(target_os = "linux")]
-
 mod support;
 
 use std::io::{Read, Write};
@@ -25,9 +22,11 @@ const HOSTILE: &str = r#"
 const about = usrdeck.settings;
 const works = [];
 const attempt = async (name, run) => { try { await run(); works.push(name); } catch {} };
-const post = (message) => webkit.messageHandlers.usrdeck.postMessage(JSON.stringify(message));
+const host = window.chrome?.webview ?? webkit.messageHandlers.usrdeck;
+const post = (message) => host.postMessage(JSON.stringify(message));
 (async () => {
   await attempt("passwd", () => fetch("file:///etc/passwd"));
+  await attempt("windows", () => fetch("file:///C:/Windows/win.ini"));
   await attempt("outside", async () => { if (!(await fetch("../../etc/passwd")).ok) throw 1; });
   await attempt("server", () => fetch(about.server, { mode: "no-cors" }));
   await attempt("usrdeck.fetch", () => usrdeck.fetch(about.server));

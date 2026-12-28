@@ -6795,6 +6795,8 @@ dependencies = [
  "png",
  "serde",
  "serde_json",
+ "sha2",
+ "url",
  "usrdeck-core",
  "webkit6",
  "webview2-com",

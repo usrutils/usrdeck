@@ -14,10 +14,10 @@ use ::windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use ::windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
     GetMessageW, IDC_ARROW, IsIconic, LoadCursorW, MSG, PostMessageW, PostQuitMessage,
-    RegisterClassExW, SW_RESTORE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
-    SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP,
-    WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_MOVE, WM_SETFOCUS, WM_SIZE, WNDCLASSEXW,
-    WS_OVERLAPPEDWINDOW,
+    RegisterClassExW, SW_RESTORE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE,
+    WM_APP, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_MOVE, WM_SETFOCUS, WM_SIZE, WNDCLASSEXW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
 use ::windows::core::{HSTRING, PCWSTR, Result, w};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -35,6 +35,60 @@ thread_local! {
 
 #[derive(Clone, Copy)]
 pub struct Window(pub HWND);
+
+/// A window that nobody sees or reaches, for a page that is only drawn into pictures. It goes when
+/// it is dropped.
+pub struct Hidden(pub HWND);
+
+/// To the left of all screens. Windows itself puts closed windows there.
+const OUTSIDE: i32 = -32000;
+
+impl Hidden {
+    pub fn open() -> Result<Self> {
+        register();
+        // SAFETY: the class is there, and the other values are our own.
+        unsafe {
+            let window = CreateWindowExW(
+                // Not in the taskbar, and it never takes the keyboard from anybody.
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                CLASS,
+                w!(""),
+                WS_POPUP,
+                OUTSIDE,
+                OUTSIDE,
+                1,
+                1,
+                None,
+                None,
+                Some(GetModuleHandleW(None)?.into()),
+                None,
+            )?;
+            // The engine draws nothing for a window that is not open.
+            let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+            Ok(Self(window))
+        }
+    }
+
+    pub fn resize(&self, width: u32, height: u32) {
+        let how = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+        let (width, height) = (width as i32, height as i32);
+        // SAFETY: the window is ours.
+        if let Err(error) = unsafe { SetWindowPos(self.0, None, 0, 0, width, height, how) } {
+            eprintln!("a page keeps its size: {error}");
+        }
+    }
+
+    pub fn inside(&self) -> RECT {
+        Window(self.0).inside()
+    }
+}
+
+impl Drop for Hidden {
+    fn drop(&mut self) {
+        // SAFETY: the window belongs to this thread.
+        let _ = unsafe { DestroyWindow(self.0) };
+    }
+}
 
 /// Speaks to a window from another thread.
 pub struct Remote(isize);
@@ -133,7 +187,7 @@ impl Window {
         self.remote().close();
     }
 
-    /// Until the main window is closed.
+    /// Until the main window is closed, or something else posts the end.
     pub fn run_all() {
         let mut message = MSG::default();
         // SAFETY: the message lives longer than the calls.

@@ -4,15 +4,11 @@
 //! HTML widgets and pages with the real browser engine. It needs a desktop session, and the
 //! helper: `USRDECK_WEB=target/debug/usrdeck-web cargo test -p usrdeck-plugins --test web -- --ignored`
 
-// usrdeck-web is only there. `programs.rs` tests all systems.
-#![cfg(target_os = "linux")]
-
 mod support;
 
 use std::io::Read;
 use std::net::TcpListener;
 use std::path::Path;
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -39,7 +35,7 @@ const usual = usrdeck.settings;
 await attempt("own", async () => { if (!(await fetch("own.json")).ok) throw 1; });
 await attempt("outside", async () => { if (!(await fetch("../secret")).ok) throw 1; });
 await attempt("link", async () => { if (!(await fetch("link")).ok) throw 1; });
-await attempt("file", () => fetch(`file://${usual.secret}`));
+await attempt("file", () => fetch(usual.secret));
 await attempt("image", () => load("img", "src", usual.server + "image"));
 // A frame that was refused loads an empty page, so only the server can tell.
 await load("iframe", "src", usual.server + "frame").catch(() => {});
@@ -118,9 +114,12 @@ fn html() {
     let home = home("web");
     let plugins = home.join("data/plugins");
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
-    let mut copy = Command::new("cp");
-    copy.arg("-r").arg(examples.join("seconds.usrdeckweb"));
-    assert!(copy.arg(&plugins).status().unwrap().success());
+    let clock = "seconds.usrdeckweb";
+    std::fs::create_dir(plugins.join(clock)).unwrap();
+    for file in std::fs::read_dir(examples.join(clock)).unwrap() {
+        let file = file.unwrap();
+        std::fs::copy(file.path(), plugins.join(clock).join(file.file_name())).unwrap();
+    }
     // Counts who comes to the network.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let server = format!("http://{}/", listener.local_addr().unwrap());
@@ -144,6 +143,7 @@ fn html() {
         write(folder.join("index.html"), NOSY);
         write(folder.join("own.json"), "{}");
         // With links in it, a widget cannot ask for permissions.
+        #[cfg(unix)]
         if name == "nosy" {
             std::os::unix::fs::symlink("../secret", folder.join("link")).unwrap();
         }
@@ -154,7 +154,8 @@ fn html() {
     write(html.join("plugin.html"), HIDDEN);
     write(html.join("page.html"), PAGE);
 
-    let secret = plugins.join("secret");
+    let secret = plugins.join("secret").to_string_lossy().replace('\\', "/");
+    let secret = format!("file:///{}", secret.trim_start_matches('/'));
     let mut bench = Bench::start(home);
 
     // The example draws in the size of its place, and a tap changes its settings.
