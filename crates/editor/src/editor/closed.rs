@@ -38,6 +38,9 @@ const HEIGHT: f32 = 120.;
 /// Pixels of the picture for one of the window, for sharp screens.
 const FINE: u32 = 2;
 
+/// The parts of a picture, or why there are none. None: not ready yet.
+type Parts = Option<Result<Vec<Arc<RenderImage>>, String>>;
+
 /// The own picture in parts, as on the deck. It is made anew for another picture or deck.
 #[derive(Default)]
 pub(super) struct Preview(RefCell<Shown>);
@@ -46,8 +49,8 @@ pub(super) struct Preview(RefCell<Shown>);
 struct Shown {
     /// The name of the picture, and the places of its parts.
     of: Option<(String, Front)>,
-    /// Keys, then the strip. None: not ready yet.
-    parts: Option<Result<Vec<Arc<RenderImage>>, String>>,
+    /// Keys, then the strip.
+    parts: Parts,
 }
 
 /// The deck in the size of the preview.
@@ -145,12 +148,7 @@ impl Editor {
     }
 
     /// The parts for this deck. The first time they are not there yet.
-    fn preview_parts(
-        &self,
-        name: &str,
-        front: &Front,
-        cx: &mut Context<Self>,
-    ) -> Option<Result<Vec<Arc<RenderImage>>, String>> {
+    fn preview_parts(&self, name: &str, front: &Front, cx: &mut Context<Self>) -> Parts {
         let mut shown = self.closed_preview.0.borrow_mut();
         let of = (name.to_string(), front.clone());
         if shown.of.as_ref() == Some(&of) {
@@ -208,8 +206,14 @@ impl Editor {
             (narrow, theme),
             cx,
         )];
+        let small = self.status.as_ref().and_then(Status::layout);
+        let small = small.filter(|deck| deck.key_size > 0);
+        let small = small.map(|deck| self::small(&Front::new(deck)));
+        let picture = closed.picture.as_ref().zip(small.as_ref());
+        let picture = picture.filter(|_| closed.shows == ClosedShows::Picture);
+        let parts = picture.and_then(|(name, small)| self.preview_parts(name, small, cx));
         if closed.shows == ClosedShows::Picture {
-            rows.push(self.closed_picture_row(&closed, narrow, theme, cx));
+            rows.push(self.closed_picture_row(&closed, &parts, narrow, theme, cx));
         }
         // The logo of the deck and black have none.
         let has_brightness = match closed.shows {
@@ -226,6 +230,9 @@ impl Editor {
                 (narrow, theme),
                 cx,
             ));
+        }
+        if let Some(small) = small {
+            rows.push(self.closed_preview_row(&closed, &small, parts, narrow, theme, cx));
         }
         let is_separate = self.own_closed().is_some();
         let is_changed = closed.shows != ClosedShows::default();
@@ -277,49 +284,16 @@ impl Editor {
     fn closed_picture_row(
         &self,
         closed: &Closed,
+        parts: &Parts,
         narrow: bool,
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let deck = self.status.as_ref().and_then(Status::layout);
-        let front = deck.map(|deck| small(&Front::new(deck)));
-        let parts = closed.picture.as_ref().zip(front.as_ref());
-        let parts = parts.and_then(|(name, front)| self.preview_parts(name, front, cx));
-        let note = match (&closed.picture, &parts) {
+        let note = match (&closed.picture, parts) {
             (None, _) => "Until you choose one, the deck shows its logo",
             (_, Some(Err(_))) => "It is not there any more, so the deck shows its logo",
             _ => "It fills the deck, and what does not fit is cut off",
         };
-        let preview = front.filter(|_| closed.picture.is_some() && !matches!(parts, Some(Err(_))));
-        let preview = preview.map(|front| {
-            let parts = parts.and_then(Result::ok).unwrap_or_default();
-            let of = |length: u32| px((length / FINE) as f32);
-            let places = front.keys.iter().chain(&front.strip).enumerate();
-            let places = places.map(|(ix, place)| {
-                let radius = px((place.width.min(place.height) / FINE) as f32 * 0.12);
-                div()
-                    .absolute()
-                    .left(of(place.x))
-                    .top(of(place.y))
-                    .w(of(place.width))
-                    .h(of(place.height))
-                    .rounded(radius)
-                    .bg(rgb(0x0c0c0c))
-                    .children(parts.get(ix).map(|part| {
-                        img(part.clone())
-                            .debug_selector(|| format!("part {ix}"))
-                            .size_full()
-                            .rounded(radius)
-                    }))
-            });
-            div()
-                .debug_selector(|| "closed preview".into())
-                .relative()
-                .flex_none()
-                .w(of(front.width))
-                .h(of(front.height))
-                .children(places.collect::<Vec<_>>())
-        });
         let name = match closed.picture {
             Some(_) => "Choose another…",
             None => "Choose…",
@@ -334,14 +308,126 @@ impl Editor {
                 this.change_closed(this.deck_id(), |closed| closed.picture = None, cx);
             }),
         );
+        let control = with_reset(choose, back, narrow);
+        wide_setting("Picture", note, control, narrow, theme).into_any_element()
+    }
+
+    /// What the page on the deck shows now, in the order of a `Front`.
+    fn last_view(&self, front: &Front) -> Vec<Option<Arc<RenderImage>>> {
+        let page = self.page_on_deck();
+        let picture = |id: &str| self.pictures.get(id).map(|found| Arc::clone(&found.image));
+        let keys = (0..front.keys.len()).map(|key| {
+            let (page, key) = (page.as_ref()?, key as u8);
+            match page.keys.get(&key) {
+                Some(item) => picture(&item.id),
+                None => picture(&empty_key(page, key)),
+            }
+        });
+        let strip = front
+            .strip
+            .map(|_| picture(&whole_strip(&page.as_ref()?.id)));
+        keys.chain(strip).collect()
+    }
+
+    /// A small deck with the choice, and the button that shows it on the real one.
+    fn closed_preview_row(
+        &self,
+        closed: &Closed,
+        front: &Front,
+        parts: Parts,
+        narrow: bool,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_logo = match closed.shows {
+            ClosedShows::Logo => true,
+            ClosedShows::Picture => closed.picture.is_none() || matches!(parts, Some(Err(_))),
+            ClosedShows::Black | ClosedShows::Last => false,
+        };
+        let parts = match closed.shows {
+            ClosedShows::Last => self.last_view(front),
+            _ => {
+                let parts = parts.and_then(Result::ok).unwrap_or_default();
+                parts.into_iter().map(Some).collect()
+            }
+        };
+        let normal = self.status.as_ref().map(|status| status.brightness);
+        let percent = closed.brightness.or(normal).unwrap_or(100);
+        // The eye sees half of the light as much more than half as bright.
+        let brightness = (f32::from(percent) / 100.).powf(0.45);
+        let of = |length: u32| px((length / FINE) as f32);
+        let places = front.keys.iter().chain(&front.strip).enumerate();
+        let places = places.map(|(ix, place)| {
+            let radius = px((place.width.min(place.height) / FINE) as f32 * 0.12);
+            div()
+                .absolute()
+                .left(of(place.x))
+                .top(of(place.y))
+                .w(of(place.width))
+                .h(of(place.height))
+                .rounded(radius)
+                .bg(rgb(0x0c0c0c))
+                .children(parts.get(ix).cloned().flatten().map(|part| {
+                    img(part)
+                        .debug_selector(|| format!("part {ix}"))
+                        .size_full()
+                        .rounded(radius)
+                        .opacity(brightness)
+                }))
+        });
+        // Nobody can read the logo from a deck.
+        let logo = is_logo.then(|| {
+            div()
+                .debug_selector(|| "closed logo".into())
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .max_w(px(150.))
+                        .px(px(8.))
+                        .py(px(4.))
+                        .rounded(px(6.))
+                        .bg(rgb(0x0c0c0c))
+                        .text_color(rgb(0xf2f2f2))
+                        .text_size(px(12.))
+                        .text_center()
+                        .child("The deck shows its own logo"),
+                )
+        });
+        let preview = div()
+            .debug_selector(|| "closed preview".into())
+            .relative()
+            .flex_none()
+            .w(of(front.width))
+            .h(of(front.height))
+            .children(places.collect::<Vec<_>>())
+            .children(logo);
+        let is_there = self.deck_id().is_some();
+        let show = is_there.then(|| {
+            keyboard(button("Show on the deck", theme), theme).on_click(cx.listener(
+                |this, _, _, _| {
+                    // What is chosen here counts, even if it could not be saved.
+                    let closed = this.when_closed().cloned();
+                    this.link.send(Call::ShowClosed { closed });
+                },
+            ))
+        });
+        let note = match is_there {
+            true => "The deck can show it for 5 seconds. A press, turn or touch ends it earlier.",
+            false => "To see it on the deck, connect one that no other program uses",
+        };
         let control = div()
             .flex()
             .flex_none()
+            .flex_wrap()
             .items_center()
             .gap(px(16.))
-            .children(preview)
-            .child(with_reset(choose, back, narrow));
-        wide_setting("Picture", note, control, narrow, theme).into_any_element()
+            .child(preview)
+            .children(show);
+        wide_setting("Preview", note, control, narrow, theme).into_any_element()
     }
 }
 

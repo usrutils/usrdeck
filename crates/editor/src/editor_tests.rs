@@ -2136,17 +2136,31 @@ fn the_view_of_a_closed_deck_is_set_up(cx: &mut TestAppContext) {
     let shows = |name: &str| format!("When usrdeck is closed {name}");
     let brightness = "Brightness when closed 15";
     assert!(!test.is_drawn(brightness) && !test.is_drawn("closed of deck"));
+    // Nobody knows how the logo looks.
+    assert!(test.is_drawn("closed preview") && test.is_drawn("closed logo"));
     test.click(&shows("Black"));
     assert_eq!(last(&mut test).closed.shows, ClosedShows::Black);
+    assert!(!test.is_drawn("closed logo") && !test.is_drawn("part 0"));
+    test.click("button Show on the deck");
+    let black = Closed {
+        shows: ClosedShows::Black,
+        ..Closed::default()
+    };
+    let closed = Some(black);
+    assert_eq!(test.calls(), [Call::ShowClosed { closed }]);
+    // The page as it is now.
+    let key = image::RgbaImage::from_pixel(120, 120, image::Rgba([9, 0, 0, 255]));
+    test.tell(News::Picture(Part::Key(0), key));
     assert!(!test.is_drawn(brightness));
     test.click(&shows("Last view"));
+    assert!(test.is_drawn("part 0"));
     test.click(brightness);
     assert_eq!(last(&mut test).closed.brightness, Some(15));
     test.click("reset Brightness when closed");
     assert_eq!(last(&mut test).closed.brightness, None);
 
     test.click(&shows("Own picture"));
-    assert!(!test.is_drawn("closed preview"));
+    assert!(test.is_drawn("closed logo"));
     let file = test.file.with_file_name("closed.png");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     image::RgbaImage::from_pixel(300, 100, image::Rgba([9, 80, 200, 255]))
@@ -2187,9 +2201,15 @@ fn the_view_of_a_closed_deck_is_set_up(cx: &mut TestAppContext) {
         closed: gone,
         ..DaemonSettings::default()
     }));
-    assert!(!test.is_drawn("closed preview"));
+    assert!(test.is_drawn("closed logo") && !test.is_drawn("part 0"));
     test.click("reset closed picture");
     assert_eq!(last(&mut test).closed.picture, None);
+
+    // Another program has the deck.
+    let mut blocked = status("main");
+    blocked.layout = blocked.deck.take();
+    test.tell(News::Status(blocked));
+    assert!(test.is_drawn("closed preview") && !test.is_drawn("button Show on the deck"));
 }
 
 #[gpui::test]

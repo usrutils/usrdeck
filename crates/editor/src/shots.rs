@@ -632,6 +632,7 @@ fn closed_shots() {
         shots.act(|this, _, cx| this.open_settings(Category::Deck, cx));
         for (name, shows) in [
             ("logo", ClosedShows::Logo),
+            ("black", ClosedShows::Black),
             ("last", ClosedShows::Last),
             ("no-picture", ClosedShows::Picture),
             ("picture", ClosedShows::Picture),

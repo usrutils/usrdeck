@@ -105,7 +105,7 @@ You can choose what a deck shows while no program uses it: after you quit usrdec
 | Picture | One picture over all keys and the strip. It fills the deck, so its edges can be cut off, and the parts between the keys are hidden |
 | Last page | What was there last. It does not move, so a clock stands still |
 
-For a picture and the last page you can choose a brightness of their own. The next start of usrdeck brings back the normal one. In a terminal:
+For a picture and the last page you can choose a brightness of their own. The next start of usrdeck brings back the normal one. **Show on the deck**, or `usrdeckctl show-closed`, shows your choice for 5 seconds, and a press, turn or touch ends it earlier. In a terminal:
 
 ```sh
 usrdeckctl settings set closed.shows picture
