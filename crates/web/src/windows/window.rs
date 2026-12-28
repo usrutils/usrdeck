@@ -7,17 +7,21 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::Once;
 
-use ::windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use ::windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
+use ::windows::Win32::Foundation::{HMODULE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use ::windows::Win32::Graphics::Gdi::{
+    COLOR_WINDOW, GetMonitorInfoW, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+};
 use ::windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use ::windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use ::windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
-    GetMessageW, IDC_ARROW, IsIconic, LoadCursorW, MSG, PostMessageW, PostQuitMessage,
-    RegisterClassExW, SW_RESTORE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE,
-    WM_APP, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_MOVE, WM_SETFOCUS, WM_SIZE, WNDCLASSEXW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, WS_POPUP,
+    GetMessageW, GetSystemMetrics, GetWindowRect, HICON, IDC_ARROW, IMAGE_ICON, IsIconic,
+    LR_SHARED, LoadCursorW, LoadImageW, MSG, PostMessageW, PostQuitMessage, RegisterClassExW,
+    SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_RESTORE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SYSTEM_METRICS_INDEX, SetForegroundWindow,
+    SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY,
+    WM_DPICHANGED, WM_MOVE, WM_SETFOCUS, WM_SIZE, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
 use ::windows::core::{HSTRING, PCWSTR, Result, w};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -142,15 +146,12 @@ impl Window {
             };
             let style = WS_OVERLAPPEDWINDOW;
             AdjustWindowRectExForDpi(&mut area, style, false, WINDOW_EX_STYLE::default(), dots)?;
-            SetWindowPos(
-                window,
-                None,
-                0,
-                0,
-                area.right - area.left,
-                area.bottom - area.top,
-                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-            )?;
+            let mut place = RECT::default();
+            GetWindowRect(window, &mut place)?;
+            let size = (area.right - area.left, area.bottom - area.top);
+            let (x, y, width, height) = inside(room_at(window), (place.left, place.top), size);
+            let how = SWP_NOZORDER | SWP_NOACTIVATE;
+            SetWindowPos(window, None, x, y, width, height, how)?;
             if is_main {
                 MAIN.set(Some(window.0 as isize));
             }
@@ -200,15 +201,74 @@ impl Window {
     }
 }
 
+/// The screen of a window without the taskbar.
+fn room_at(window: HWND) -> RECT {
+    let mut screen = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..MONITORINFO::default()
+    };
+    // SAFETY: the window is ours, and the size says how much may be written.
+    let is_known = unsafe {
+        GetMonitorInfoW(
+            MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
+            &mut screen,
+        )
+    };
+    if !is_known.as_bool() {
+        eprintln!("the size of the screen is not known");
+    }
+    screen.rcWork
+}
+
+/// Moves a window so that all of it is there, and makes it smaller only if it has to be: the place
+/// and the size.
+fn inside(room: RECT, (x, y): (i32, i32), (width, height): (i32, i32)) -> (i32, i32, i32, i32) {
+    let fit = |start: i32, end: i32, at: i32, size: i32| {
+        if end <= start {
+            return (at, size);
+        }
+        let size = size.min(end - start);
+        (at.clamp(start, end - size), size)
+    };
+    let (x, width) = fit(room.left, room.right, x, width);
+    let (y, height) = fit(room.top, room.bottom, y, height);
+    (x, y, width, height)
+}
+
+/// Icon 1 of the program, in the size that the taskbar or the title bar wants.
+///
+/// SAFETY: the module has to be this program.
+unsafe fn icon(
+    module: HMODULE,
+    width: SYSTEM_METRICS_INDEX,
+    height: SYSTEM_METRICS_INDEX,
+) -> HICON {
+    // SAFETY: the number stands for a name. A program without icons gives an error.
+    let icon = unsafe {
+        LoadImageW(
+            Some(module.into()),
+            PCWSTR(1 as _),
+            IMAGE_ICON,
+            GetSystemMetrics(width),
+            GetSystemMetrics(height),
+            LR_SHARED,
+        )
+    };
+    icon.map(|icon| HICON(icon.0)).unwrap_or_default()
+}
+
 fn register() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         // SAFETY: the class name is a constant, and the function below fits.
         unsafe {
+            let module = GetModuleHandleW(None).unwrap_or_default();
             let class = WNDCLASSEXW {
                 cbSize: size_of::<WNDCLASSEXW>() as u32,
                 lpfnWndProc: Some(handle),
-                hInstance: GetModuleHandleW(None).unwrap_or_default().into(),
+                hInstance: module.into(),
+                hIcon: icon(module, SM_CXICON, SM_CYICON),
+                hIconSm: icon(module, SM_CXSMICON, SM_CYSMICON),
                 hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
                 // Windows wants the number of the color plus one.
                 hbrBackground: HBRUSH((COLOR_WINDOW.0 + 1) as usize as *mut _),
@@ -220,9 +280,11 @@ fn register() {
     });
 }
 
-/// Without keeping the list open: the page may cause the next message at once.
+/// Without keeping the list open: the page may cause the next message at once. A window can also go
+/// when the lists are gone already, and a panic in its function would end the process.
 fn page(window: HWND) -> Option<ICoreWebView2Controller> {
-    PAGES.with_borrow(|pages| pages.get(&(window.0 as isize)).cloned())
+    let page = PAGES.try_with(|pages| pages.try_borrow().ok()?.get(&(window.0 as isize)).cloned());
+    page.ok().flatten()
 }
 
 /// SAFETY: Windows calls it for our windows, on their thread.
@@ -273,11 +335,12 @@ unsafe extern "system" fn handle(
                 let _ = DestroyWindow(window);
             }
             WM_DESTROY => {
-                let own = PAGES.with_borrow_mut(|pages| pages.remove(&(window.0 as isize)));
-                if let Some(page) = own {
+                let own = PAGES
+                    .try_with(|pages| pages.try_borrow_mut().ok()?.remove(&(window.0 as isize)));
+                if let Ok(Some(page)) = own {
                     let _ = page.Close();
                 }
-                if MAIN.get() == Some(window.0 as isize) {
+                if MAIN.try_with(Cell::get) == Ok(Some(window.0 as isize)) {
                     PostQuitMessage(0);
                 }
             }
@@ -285,4 +348,27 @@ unsafe extern "system" fn handle(
         }
     }
     LRESULT(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_stays_on_its_screen() {
+        // The second screen is to the left of the first one, and the taskbar is at the top.
+        let room = RECT {
+            left: -1280,
+            top: 40,
+            right: 0,
+            bottom: 800,
+        };
+        assert_eq!(inside(room, (-900, 100), (500, 600)), (-900, 100, 500, 600));
+        assert_eq!(inside(room, (-900, 300), (500, 650)), (-900, 150, 500, 650));
+        assert_eq!(
+            inside(room, (-1300, 0), (2000, 900)),
+            (-1280, 40, 1280, 760)
+        );
+        assert_eq!(inside(RECT::default(), (5, 6), (7, 8)), (5, 6, 7, 8));
+    }
 }

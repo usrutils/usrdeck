@@ -6791,6 +6791,7 @@ version = "1.0.0-r"
 dependencies = [
  "async-channel",
  "base64 0.22.1",
+ "embed-resource",
  "gtk4",
  "png",
  "serde",
