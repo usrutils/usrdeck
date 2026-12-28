@@ -142,12 +142,11 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
-      # The Microsoft runtime goes into the programs, so nobody has to install it. usrdeck-web is only
-      # for Linux.
+      # The Microsoft runtime goes into the programs, so nobody has to install it.
       - name: Build
         env:
           RUSTFLAGS: -C target-feature=+crt-static
-        run: cargo build --release --locked --workspace --exclude usrdeck-web
+        run: cargo build --release --locked --workspace
       - name: Pack
         run: |
           packaging/archive.sh target/release windows x86_64 dist

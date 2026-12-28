@@ -154,6 +154,13 @@ precedence = "override"
 SPDX-FileCopyrightText = "Zed Industries, Inc."
 SPDX-License-Identifier = "Apache-2.0"
 
+# The notice for the part of WebView2 in usrdeck-web.exe.
+[[annotations]]
+path = "packaging/windows/WebView2Loader.txt"
+precedence = "override"
+SPDX-FileCopyrightText = "Microsoft Corporation"
+SPDX-License-Identifier = "LicenseRef-WebView2"
+
 # What a new HTML widget starts with. A header in it would end up in the code of the user.
 [[annotations]]
 path = "crates/plugins/src/custom/*"

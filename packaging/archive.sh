@@ -43,8 +43,9 @@ linux)
         --mtime="@$time" -cf - "$name" | gzip -n -9 >"$out/$name.tar.gz"
     ;;
 windows)
-    # There is no usrdeck-web for Windows yet.
-    cp "$build/usrdeck.exe" "$build/usrdeckd.exe" "$build/usrdeckctl.exe" "$dir/"
+    # usrdeckd looks for usrdeck-web in its own folder.
+    cp "$build/usrdeck.exe" "$build/usrdeckd.exe" "$build/usrdeckctl.exe" "$build/usrdeck-web.exe" "$dir/"
+    cp "$root/packaging/windows/WebView2Loader.txt" "$dir/"
     (cd "$work" && 7z a -tzip -bd "$name.zip" "$name" >/dev/null)
     mv "$work/$name.zip" "$out/"
     number=$("$root/tools/release-version" --number)

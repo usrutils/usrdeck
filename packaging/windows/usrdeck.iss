@@ -179,6 +179,11 @@ begin
     Exec(ExpandConstant('{app}\usrdeckctl.exe'), 'quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
     Result := HasEnded('usrdeckd.exe');
   end;
+  { It ends with usrdeckd, a moment later, and has nothing to save. }
+  if Result and not HasEnded('usrdeck-web.exe') then begin
+    EachProcess('usrdeck-web.exe', '/F /PID');
+    Result := HasEnded('usrdeck-web.exe');
+  end;
 end;
 
 { Only the newest copies stay. Their names sort by date. }
@@ -299,6 +304,7 @@ begin
     if not StopAll then begin
       EachProcess('usrdeck.exe', '/F /PID');
       EachProcess('usrdeckd.exe', '/F /PID');
+      EachProcess('usrdeck-web.exe', '/F /PID');
     end;
     RemoveAutostart;
   end;

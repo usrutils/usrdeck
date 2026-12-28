@@ -83,10 +83,18 @@ param(
     function Stop-Usrdeck {
         Get-Running 'usrdeck' | ForEach-Object { [void]$_.CloseMainWindow() }
         Wait-End 'usrdeck'
-        if (-not (Get-Running 'usrdeckd')) { return $false }
-        Start-Process (Join-Path $dir 'usrdeckctl.exe') -ArgumentList 'quit' -Wait -WindowStyle Hidden
-        Wait-End 'usrdeckd'
-        return $true
+        $ran = [bool](Get-Running 'usrdeckd')
+        if ($ran) {
+            Start-Process (Join-Path $dir 'usrdeckctl.exe') -ArgumentList 'quit' -Wait -WindowStyle Hidden
+            Wait-End 'usrdeckd'
+        }
+        # It ends with usrdeckd, a moment later, and has nothing to save.
+        try { Wait-End 'usrdeck-web' }
+        catch {
+            Get-Running 'usrdeck-web' | Stop-Process -Force
+            Wait-End 'usrdeck-web'
+        }
+        return $ran
     }
 
     if ($Uninstall) {

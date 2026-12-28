@@ -72,15 +72,21 @@ jobs:
           rustup toolchain install stable --profile minimal --component clippy
           rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # usrdeck-web needs WebKitGTK and is only for Linux.
       - name: Clippy
-        run: cargo clippy --locked --workspace --exclude usrdeck-web --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Build
         if: ${{ !cancelled() }}
-        run: cargo build --locked --workspace --exclude usrdeck-web
+        run: cargo build --locked --workspace
       - name: Test
         if: ${{ !cancelled() }}
-        run: cargo test --locked --workspace --exclude usrdeck-web --no-fail-fast
+        run: cargo test --locked --workspace --no-fail-fast
+      # Opens a window. The WebView2 Runtime is a part of this system.
+      - name: Settings page of a plugin
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          USRDECK_WEB: ${{ github.workspace }}\target\debug\usrdeck-web.exe
+        run: cargo test --locked -p usrdeck-plugins --test settings_window -- --ignored
 
   files:
     name: Scripts and licenses

@@ -7,7 +7,7 @@ SPDX-License-Identifier: CC-BY-NC-4.0
 
 ## Build
 
-You need Linux or Windows, the current stable [Rust](https://rustup.rs) and what [Install](../guide/install.md#build-it-from-source) lists. On Windows, add `--exclude usrdeck-web` to every command with `--workspace`.
+You need Linux or Windows, the current stable [Rust](https://rustup.rs) and what [Install](../guide/install.md#build-it-from-source) lists.
 
 ```sh
 git clone https://github.com/usrutils/usrdeck

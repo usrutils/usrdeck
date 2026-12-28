@@ -15,6 +15,7 @@ usrdeck is free software under the [European Union Public Licence 1.2](https://e
 | The example plugins and widgets, the code that a new Custom widget starts with, and the alarm sounds | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/): use them for anything, without conditions |
 | Icon packs | MIT, ISC, Apache-2.0 or CC0-1.0, by their authors |
 | Hack and DejaVu Sans | Their own free licenses |
+| The loader of WebView2 in `usrdeck-web.exe`, only on Windows | [Microsoft's license for it](https://github.com/usrutils/usrdeck/blob/main/LICENSES/LicenseRef-WebView2.txt), of the BSD kind |
 | The name usrdeck and the logos | All rights reserved. Forks need their own name and logo |
 
 [REUSE.toml](https://github.com/usrutils/usrdeck/blob/main/REUSE.toml) names the license and the authors of every file that does not say it itself.

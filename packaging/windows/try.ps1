@@ -38,8 +38,8 @@ function Get-Daemon { Get-Process usrdeckd -ErrorAction SilentlyContinue }
 function Get-UserPath { [Environment]::GetEnvironmentVariable('Path', 'User') }
 
 function Test-Versions([string]$In) {
-    # The window and the daemon have no console, so their output has to go into a file.
-    foreach ($program in 'usrdeck', 'usrdeckd', 'usrdeckctl') {
+    # All but usrdeckctl have no console, so the output has to go into a file.
+    foreach ($program in 'usrdeck', 'usrdeckd', 'usrdeckctl', 'usrdeck-web') {
         $file = Join-Path $Log "version-$program.txt"
         $process = Start-Process "$In\$program.exe" -ArgumentList '--version' -Wait -PassThru -NoNewWindow -RedirectStandardOutput $file
         $text = (Get-Content -Raw $file) + ''

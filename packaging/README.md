@@ -25,6 +25,8 @@
 
 `tools/install-linux.sh --package` knows where every file belongs. The archive, the packages and the AUR use it, so a new file has to be added only there, in `install.sh` and in `flake.nix`. On Windows there are only the programs and the licenses, see `archive.sh`.
 
+`usrdeck-web.exe` contains the loader of WebView2 by Microsoft, so `windows/WebView2Loader.txt` and its license come with it. That is only true when it is built with MSVC. A build with the GNU tools needs `WebView2Loader.dll` next to it.
+
 ## What it needs
 
 | | |
@@ -32,7 +34,7 @@
 | Building | Rust, and what `linux/build-packages.sh` lists for Ubuntu |
 | `usrdeck` | libxcb, libxkbcommon, Vulkan or OpenGL |
 | `usrdeckd` | libudev, libxkbcommon |
-| `usrdeck-web` | WebKitGTK for GTK 4 (`webkitgtk-6.0`), and GTK 4.12 or newer. Optional: only HTML widgets and the settings pages of plugins use it. Not on Windows |
+| `usrdeck-web` | WebKitGTK for GTK 4 (`webkitgtk-6.0`), and GTK 4.12 or newer. Optional: only HTML widgets and the settings pages of plugins use it. On Windows the WebView2 Runtime, which Windows 11 and most Windows 10 have. The installer does not download it |
 
 ## Versions
 

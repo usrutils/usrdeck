@@ -59,7 +59,7 @@ The programs need glibc 2.39 or newer: Ubuntu 24.04, Debian 13, Fedora 40 or lat
 | `usrdeck` | The window in which you set up the deck |
 | `usrdeckd` | The daemon. It runs the deck in the background, also when the window is closed |
 | `usrdeckctl` | [Controls the daemon](../reference/usrdeckctl.md) from a terminal or a script |
-| `usrdeck-web` | Shows [HTML widgets](../customize/html-widgets.md) and settings pages of plugins |
+| `usrdeck-web` | Shows [HTML widgets](../customize/html-widgets.md) and settings pages of plugins. On Windows it needs the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) of Microsoft, which Windows 11 and most Windows 10 have |
 
 !!! note "What the udev rule allows"
     It lets the user at the screen use stream controllers and create virtual keyboards. usrdeck needs the second part for shortcuts, text and media keys. It also means that any program of that user can type keys. If you do not want that, remove the line with `uinput` from `70-usrdeck.rules`, and only these three actions stop working.
@@ -152,10 +152,10 @@ tools/install-linux.sh
 
 This builds usrdeck and installs it into `~/.local`. At the end it prints what is left to do.
 
-On Windows you need Rust and the C++ build tools of Visual Studio, which the installer of Rust offers to install. `usrdeck-web` is only for Linux:
+On Windows you need Rust and the C++ build tools of Visual Studio, which the installer of Rust offers to install:
 
 ```powershell
-cargo build --release --workspace --exclude usrdeck-web
+cargo build --release --workspace
 ```
 
 The programs are then in `target\release`.
