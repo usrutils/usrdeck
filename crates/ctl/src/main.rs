@@ -39,7 +39,10 @@ use usrdeck_core::model::Profile;
 use usrdeck_core::provider::Command as Order;
 use usrdeck_core::stats::Statistics;
 
-use cli::{ActionCommand, Brightness, Cli, Command, DeckCommand, ExportFormat, StatisticsCommand};
+use cli::{
+    ActionCommand, Brightness, Cli, Command, DeckCommand, ExportFormat, NotificationCommand,
+    StatisticsCommand,
+};
 use client::Client;
 use session::find;
 
@@ -206,6 +209,11 @@ fn answer(cli: &Cli, client: &mut Client) -> Result<(), Problem> {
         Command::Settings(command) => settings::settings(cli, client, command),
         Command::ShowTime => done(cli, client, Call::ShowTime),
         Command::ShowClosed => done(cli, client, Call::ShowClosed { closed: None }),
+        Command::Notification(NotificationCommand::Try) => done(cli, client, Call::ShowNotice),
+        Command::Notification(NotificationCommand::Apps) => {
+            let apps: Vec<String> = client.get(Call::NoticeApps)?;
+            print(cli, &json(&apps)?, &apps.join("\n"))
+        }
         Command::Standby {
             what: cli::Standby::Status,
         } => {

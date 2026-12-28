@@ -97,6 +97,9 @@ pub enum Command {
     /// Show on the deck for 5 seconds what it shows while usrdeck is closed, as the
     /// settings "closed" say. A press, turn or touch ends it earlier
     ShowClosed,
+    /// Show an example of a notification on the deck, or list the apps that sent one
+    #[command(subcommand)]
+    Notification(NotificationCommand),
     /// Darken the deck now, wake it, or ask whether it is in standby. The settings
     /// "standby" say what it shows then
     Standby {
@@ -1094,6 +1097,14 @@ pub enum SlideCommand {
         #[command(flatten)]
         at: OnPage,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum NotificationCommand {
+    /// Show an example now, also when the setting "notices.on" is off
+    Try,
+    /// List the apps that sent one since usrdeck started. "notices.without" leaves out some of them
+    Apps,
 }
 
 #[derive(Debug, Subcommand)]
