@@ -81,7 +81,45 @@ declare namespace Usrdeck {
     | { name: "next-page" | "previous-page" }
     | { name: "page" | "profile"; id: string }
     | { name: "brightness"; value: number }
-    | { name: "change-brightness"; by: number };
+    | { name: "change-brightness"; by: number }
+    | { name: "standby"; is_on: boolean }
+    /** Needs `actions`. */
+    | { name: "routine"; id: string };
+
+  /** Why a routine runs. Started by hand, `when` and `trigger` are `null`. */
+  interface RoutineEvent {
+    when: string | null;
+    /** The id of the trigger. */
+    trigger: string | null;
+    /** The serial number of the deck. */
+    deck: string | null;
+    /** What the event was about, or `null`, also when the routine may not know it. */
+    data: any;
+  }
+  /** A place on the deck, counted from 0. The strip is in pixels. */
+  type Spot =
+    | { key: number }
+    | { dial: number }
+    | { x: number; width: number; dials?: number[] }
+    | { background: true };
+  /** `null` takes one away. */
+  interface ItemLook {
+    title?: string | null;
+    icon?: string | null;
+    color?: string | null;
+    icon_color?: string | null;
+    background?: string | null;
+    accent?: string | null;
+    font?: string | null;
+    effect?: string | null;
+    hide_title?: boolean | null;
+  }
+  interface ShownItem {
+    spot: Spot;
+    id: string;
+    action: string;
+    look: ItemLook;
+  }
   type Input =
     | { input: "key-down" | "key-up"; key: number }
     | { input: "dial-turn"; dial: number; steps: number }
@@ -259,7 +297,9 @@ declare namespace Usrdeck {
   }
 
   interface Api {
-    readonly place: "key" | "dial" | "strip" | "condition";
+    readonly place: "key" | "dial" | "strip" | "condition" | "routine";
+    /** Only in the script of a routine, `null` elsewhere. */
+    readonly event: RoutineEvent | null;
     /** Pixels of the deck. */
     readonly width: number;
     readonly height: number;
@@ -311,6 +351,8 @@ declare namespace Usrdeck {
     open(address: string): Promise<null>;
     /** Needs `commands`. Starts a program without a shell and does not wait for it. */
     run(program: string, ...parts: unknown[]): Promise<null>;
+    /** Needs `actions`. Starts another routine and does not wait for it. */
+    runRoutine(id: string): Promise<null>;
     /** Needs `commands`. */
     runAction(action: string, settings?: object): Promise<null>;
     /** Needs `deck`, and `input` needs `actions`. */
@@ -324,6 +366,24 @@ declare namespace Usrdeck {
       nextPage(): Promise<null>;
       previousPage(): Promise<null>;
       input(input: Input): Promise<null>;
+
+      // Only in the script of a routine. The changes are only for now, see `keep`.
+      /** What is on the deck, without settings. */
+      items(): Promise<ShownItem[]>;
+      /** Changes how something looks. */
+      look(spot: Spot, look: ItemLook): Promise<null>;
+      /** Takes something away. */
+      clear(spot: Spot): Promise<null>;
+      /** Puts something there. Needs `commands`. */
+      put(spot: Spot, item: { action: string; settings?: object; look?: ItemLook }): Promise<null>;
+      /** Takes all changes back. */
+      restore(): Promise<null>;
+      /** Saves the changes in the profile. Needs `profiles`. */
+      keep(): Promise<null>;
+
+      /** In percent. */
+      brightness(value: number): Promise<null>;
+      standby(on: boolean): Promise<null>;
     };
     /** Needs `profiles`. */
     readonly profiles: {

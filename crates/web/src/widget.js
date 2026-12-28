@@ -19,11 +19,17 @@
 
   /** Sends something that has an answer. */
   const ask = (message) =>
-    new Promise((done, fail) => {
+    new Promise((done, refuse) => {
       const id = ++last;
+      // Made here, so that it knows the line that asked.
+      const problem = new Error();
+      const fail = (message) => {
+        problem.message = message;
+        refuse(problem);
+      };
       const timer = setTimeout(() => {
         waiting.delete(id);
-        fail(new Error("usrdeck did not answer in time"));
+        fail("usrdeck did not answer in time");
       }, PATIENCE);
       waiting.set(id, { done, fail, timer });
       post({ ...message, id });
@@ -85,6 +91,8 @@
     get place() { return start.place; },
     get width() { return start.width; },
     get height() { return start.height; },
+    /** Only for routines: why it runs. */
+    get event() { return structuredClone(start.event ?? null); },
     get settings() { return structuredClone(start.settings); },
     setSettings(settings) {
       start.settings = JSON.parse(JSON.stringify(settings));
@@ -124,6 +132,7 @@
     notify: (title, more = "") => call("notify", { title, text: more }),
     open: (address) => call("open", { address: String(address) }),
     run: (program, ...parts) => call("run", { program, arguments: parts.map(String) }),
+    runRoutine: (id) => call("command", { name: "routine", id }),
     runAction: (action, settings = {}) => call("run-action", { action, settings }),
 
     deck: Object.freeze({
@@ -136,6 +145,16 @@
       nextPage: () => call("command", { name: "next-page" }),
       previousPage: () => call("command", { name: "previous-page" }),
       input: (input) => call("input", input),
+
+      // Only for routines.
+      items: () => call("items"),
+      look: (spot, look) => call("change-look", { spot, look }),
+      clear: (spot) => call("clear-spot", { spot }),
+      put: (spot, item) => call("put-item", { spot, item }),
+      restore: () => call("restore"),
+      keep: () => call("keep"),
+      brightness: (value) => call("command", { name: "brightness", value }),
+      standby: (is_on) => call("command", { name: "standby", is_on }),
     }),
     profiles: Object.freeze({
       list: () => call("profiles"),
@@ -170,14 +189,32 @@
   Object.defineProperty(window, "usrdeck", { value: Object.freeze(usrdeck) });
 
   // Called by usrdeck-web.
+  /** The end of the script of a routine, and the line of its error. */
+  const end = (error, { file, line } = {}) =>
+    post({ type: "ended", error: error === undefined ? null : `${text(error)}${line && file === "script.js" ? `, line ${line}` : ""}` });
+  let has_begun = false;
+  /** Runs it. An error in how it is written comes to the listener for errors instead. */
+  const run = async (script) => {
+    if (has_begun || start.place !== "routine") return;
+    has_begun = true;
+    try {
+      await script();
+      end();
+    } catch (error) {
+      report(error);
+      end(error ?? "it failed", place(error?.stack));
+    }
+  };
+
   Object.defineProperty(window, "__usrdeck", {
     value: (name, event) => {
+      if (name === "run") return void run(event);
       if (name === "reply") {
         const asked = waiting.get(event.id);
         if (!asked) return;
         waiting.delete(event.id);
         clearTimeout(asked.timer);
-        if ("error" in event) asked.fail(new Error(event.error));
+        if ("error" in event) asked.fail(event.error);
         else asked.done(event.ok);
         return;
       }
@@ -199,7 +236,11 @@
   // The first line of a stack that is code of the page, as in `run@usrdeck://widget/script.js:3:9`.
   const place = (stack) => {
     const found = /usrdeck:\/\/[^/:\s]+\/([^:\s]*):(\d+):(\d+)/.exec(stack ?? "");
-    return found ? { file: found[1], line: Number(found[2]), column: Number(found[3]) } : {};
+    if (!found) return {};
+    const [file, line, column] = [found[1], Number(found[2]), Number(found[3])];
+    // Something of usrdeck is before a script of a routine.
+    const before = line === 1 && file === "script.js" ? (start.before ?? 0) : 0;
+    return { file, line, column: Math.max(1, column - before) };
   };
   const report = (error) =>
     post({ type: "console", level: "error", text: text(error), ...place(error?.stack) });
@@ -215,6 +256,10 @@
     if (event.message === undefined) return;
     const file = place(`${event.filename}:${event.lineno}:${event.colno}`);
     post({ type: "console", level: "error", text: event.message, ...file });
+    if (start.place === "routine" && !has_begun) {
+      has_begun = true;
+      end(event.message, file);
+    }
   });
   window.addEventListener("unhandledrejection", (event) => report(event.reason));
   document.addEventListener("securitypolicyviolation", (event) => {

@@ -8,6 +8,9 @@
 //!
 //! The code of a condition is a page as well, without a picture. Those that talk to no server
 //! share one process, because each process takes much more memory than what runs in it.
+//!
+//! The script of a routine has a page for each run, with a process of its own. A script that hangs
+//! can only be stopped with its process, and that must not take anything else with it.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -41,6 +44,12 @@ const MOST_DATA: usize = 256 * 1024;
 const MOST_CODE: usize = 512 * 1024;
 /// A page that does not run anything for this long hangs.
 const HANGS: Duration = Duration::from_secs(10);
+/// Before the script of a routine, on its first line, so that the lines in errors are right.
+const RUN: &str = "__usrdeck('run', async () => {";
+/// The page of a run closes this long after its end, when nothing of it is in use any more.
+const CLOSES: Duration = Duration::from_millis(20);
+/// Letters of the reason why a script failed.
+const MOST_REASON: usize = 1000;
 const PING: Duration = Duration::from_secs(2);
 
 /// Why a page ended by itself.
@@ -58,11 +67,14 @@ pub struct Widgets {
     source: Source,
     storage: PathBuf,
     items: HashMap<String, Known>,
+    runs: Runs,
     /// The `Show` of what is on the deck.
     shows: HashMap<String, ToProvider>,
 }
 
 type Known = Rc<RefCell<Item>>;
+/// The scripts of routines that run now, by routine.
+type Runs = Rc<RefCell<HashMap<String, Known>>>;
 
 /// Where the pages come from.
 enum Source {
@@ -93,6 +105,8 @@ struct Item {
     storage: Rc<RefCell<Storage>>,
     /// It has no picture and only answers. This is what it said last.
     condition: Option<Option<Value>>,
+    /// The number of this run of a routine, until it has ended.
+    run: Option<u64>,
     is_shown: bool,
     is_loaded: bool,
     /// It hung or took too much memory. The next `Show` starts it again.
@@ -150,6 +164,7 @@ impl Widgets {
             source,
             storage,
             items: HashMap::new(),
+            runs: Runs::default(),
             shows: HashMap::new(),
         }
     }
@@ -166,6 +181,21 @@ impl Widgets {
                 self.show(&message);
             }
             ToProvider::Watch { id, settings, .. } => self.watch(&id, &settings),
+            ToProvider::Run {
+                id,
+                run,
+                settings,
+                event,
+            } => self.run(&id, run, &settings, &event),
+            ToProvider::StopRun { id, run } => {
+                let known = self.runs.borrow().get(&id).cloned();
+                if let Some(known) = known.filter(|known| known.borrow().run == Some(run)) {
+                    let view = known.borrow().page.view.clone();
+                    self::end(&known, Some("it was stopped"));
+                    // It may be in the middle of something that never ends.
+                    view.terminate();
+                }
+            }
             ToProvider::Unwatch { id } => {
                 self.items.remove(&id);
                 self.close_shared();
@@ -228,7 +258,7 @@ impl Widgets {
                     Outcome::Ok(value) => Ok(value),
                     Outcome::Error(error) => Err(error),
                 };
-                if let Some(known) = self.items.get(&item) {
+                if let Some(known) = self.find(&item) {
                     known.borrow_mut().reply(id, result);
                 }
             }
@@ -376,6 +406,7 @@ impl Widgets {
             servers,
             storage: Rc::new(RefCell::new(Storage::new(&self.storage, item))),
             condition: None,
+            run: None,
             is_shown: true,
             is_loaded: false,
             is_stopped: false,
@@ -440,6 +471,7 @@ impl Widgets {
             servers,
             storage: Rc::new(RefCell::new(Storage::new(&self.storage, id))),
             condition: Some(None),
+            run: None,
             is_shown: true,
             is_loaded: false,
             is_stopped: false,
@@ -453,6 +485,91 @@ impl Widgets {
         watch(&known);
         known.borrow().page.view.load();
         self.items.insert(id.into(), known);
+    }
+
+    /// Runs the script of a routine once.
+    fn run(&mut self, id: &str, run: u64, settings: &Value, event: &Value) {
+        let old = self.runs.borrow_mut().remove(id);
+        if let Some(old) = old {
+            end(&old, Some("it was started again"));
+        }
+        let granted = match &self.source {
+            Source::Code { granted, .. } => granted.get(id).cloned(),
+            Source::Folder { .. } => None,
+        };
+        let Some((hash, servers)) = granted else {
+            return tell_end(id, run, Some("nobody allowed this script yet"));
+        };
+        let js = settings.get("js").and_then(Value::as_str);
+        let js = js.unwrap_or_default();
+        if js.len() > MOST_CODE {
+            return tell_end(id, run, Some("the script is longer than 512 KiB"));
+        }
+        let (html, css) = (String::new(), String::new());
+        let js = format!("{RUN}{js}\n}})");
+        let about = json!({
+            "place": "routine", "width": 0, "height": 0, "settings": {}, "event": event,
+            "before": RUN.len(),
+        });
+        let slot: Rc<RefCell<Weak<RefCell<Item>>>> = Rc::default();
+        let own = slot.clone();
+        let hear = move |text: &str| {
+            let item = own.borrow().upgrade();
+            if let Some(item) = item {
+                receive(&item, text);
+            }
+        };
+        let room = Room::new(Files::Code { html, css, js }, &servers);
+        let view = room.open(&about, None, hear);
+        let now = Instant::now();
+        let known = Rc::new(RefCell::new(Item {
+            id: id.into(),
+            page: Offscreen::new(view, (0, 0), KEEP, |_, _| {}),
+            _room: Some(room),
+            hash,
+            code: None,
+            servers,
+            storage: Rc::new(RefCell::new(Storage::new(&self.storage, id))),
+            condition: None,
+            run: Some(run),
+            is_shown: true,
+            is_loaded: false,
+            is_stopped: false,
+            early: Vec::new(),
+            last_use: now,
+            answered: now,
+            messages: (now, 0),
+        }));
+        *slot.borrow_mut() = Rc::downgrade(&known);
+        follow(&known);
+        watch(&known);
+        known.borrow().page.view.load();
+        self.runs.borrow_mut().insert(id.into(), known);
+        // Not from inside of the page, which cannot close while it is in use.
+        let runs = Rc::downgrade(&self.runs);
+        let id = id.to_owned();
+        every(CLOSES, move || {
+            let Some(runs) = runs.upgrade() else {
+                return false;
+            };
+            let known = runs.borrow().get(&id).cloned();
+            match known.map(|known| known.borrow().run) {
+                Some(Some(own)) if own == run => true,
+                Some(None) => {
+                    let old = runs.borrow_mut().remove(&id);
+                    drop(old);
+                    false
+                }
+                // Another run began.
+                _ => false,
+            }
+        });
+    }
+
+    /// With the scripts of routines.
+    fn find(&self, id: &str) -> Option<Known> {
+        let item = self.items.get(id).cloned();
+        item.or_else(|| self.runs.borrow().get(id).cloned())
     }
 
     /// The process ends with its last condition.
@@ -469,7 +586,7 @@ impl Widgets {
     }
 
     fn event(&self, item: &str, name: &str, event: &Value) {
-        if let Some(known) = self.items.get(item) {
+        if let Some(known) = self.find(item) {
             let mut open = known.borrow_mut();
             open.run(name, event);
             open.look_again();
@@ -511,6 +628,21 @@ fn tell_state(id: &str, value: &Value, message: Option<&str>) {
     say(&json!({"type": "state", "id": id, "value": value, "message": message}));
 }
 
+fn tell_end(id: &str, run: u64, error: Option<&str>) {
+    let error = error.map(|error| error.chars().take(MOST_REASON).collect::<String>());
+    say(&json!({"type": "ended", "id": id, "run": run, "error": error}));
+}
+
+/// The end of a run, which there is only once. Its page closes soon.
+fn end(item: &Known, error: Option<&str>) {
+    let mut open = item.borrow_mut();
+    if let Some(run) = open.run.take() {
+        open.is_stopped = true;
+        open.page.stop();
+        tell_end(&open.id, run, error);
+    }
+}
+
 fn fail(item: &str, message: &str) {
     say(&json!({"type": "failed", "item": item, "message": message}));
     say(&json!({"type": "console", "item": item, "level": "error", "text": message}));
@@ -545,7 +677,13 @@ fn receive(item: &Known, text: &str) {
     let number = message.get("id").and_then(Value::as_u64);
     let kind = message.remove("type");
     let kind = kind.as_ref().and_then(Value::as_str);
-    let is_condition = item.borrow().condition.is_some();
+    let (is_condition, is_routine) = {
+        let open = item.borrow();
+        if open.is_stopped {
+            return;
+        }
+        (open.condition.is_some(), open.run.is_some())
+    };
     match (kind, number) {
         (Some("state"), _) if is_condition => {
             let value = message.remove("value").filter(Value::is_boolean);
@@ -559,8 +697,11 @@ fn receive(item: &Known, text: &str) {
                 tell_state(&id, &value, text);
             }
         }
+        (Some("ended"), _) if is_routine => {
+            end(item, message.get("error").and_then(Value::as_str));
+        }
         // There is nothing on the deck that could show it, and nothing to save it in.
-        (Some("state" | "settings" | "done" | "failed"), _) if is_condition => {}
+        (Some("state" | "settings" | "done" | "failed"), _) if is_condition || is_routine => {}
         (Some("console"), _) => {
             let level = message.get("level").and_then(Value::as_str);
             let level = level
@@ -701,6 +842,12 @@ fn watch(item: &Known) {
 
 /// Ends a page that cannot go on, and says so on the deck.
 fn stop(item: &Known, why: &str) {
+    let run = item.borrow().run;
+    if run.is_some() {
+        let id = item.borrow().id.clone();
+        say(&json!({"type": "console", "item": id, "level": "error", "text": why}));
+        return end(item, Some(why));
+    }
     let mut open = item.borrow_mut();
     if std::mem::replace(&mut open.is_stopped, true) {
         return;

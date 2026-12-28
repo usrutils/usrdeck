@@ -61,18 +61,35 @@ What the actions do stays, as if you had pressed them.
 
 A script does not run until you allow it, like all [code](permissions.md#how-it-works). It says what it wants, and you decide what it gets. The usual [calls](permissions.md#calls) are there, and these, which only routines have:
 
-| Call | `with` | Needs | |
-|---|---|---|---|
-| `items` | | `deck` | What is on the deck now: `spot`, `id`, `action` and `look` of each. Without the settings, because there can be passwords in them |
-| `change-look` | `spot`, `look` | `deck` | Changes `title`, `icon`, `color`, `icon_color`, `background`, `accent`, `font`, `effect` or `hide_title` of what is there. `null` takes one away |
-| `clear-spot` | `spot` | `deck` | Nothing is there for now |
-| `put-item` | `spot`, `item` with `action`, `settings` and `look` | `commands` | Puts something else there |
-| `restore` | | `deck` | Takes these changes back, also those of other routines |
-| `keep` | | `profiles` | Saves them in the profile |
+| Call | In JavaScript | `with` | Needs | |
+|---|---|---|---|---|
+| `items` | `items()` | | `deck` | What is on the deck now: `spot`, `id`, `action` and `look` of each. Without the settings, because there can be passwords in them |
+| `change-look` | `look(spot, look)` | `spot`, `look` | `deck` | Changes `title`, `icon`, `color`, `icon_color`, `background`, `accent`, `font`, `effect` or `hide_title` of what is there. `null` takes one away |
+| `clear-spot` | `clear(spot)` | `spot` | `deck` | Nothing is there for now |
+| `put-item` | `put(spot, item)` | `spot`, `item` with `action`, `settings` and `look` | `commands` | Puts something else there |
+| `restore` | `restore()` | | `deck` | Takes these changes back, also those of other routines |
+| `keep` | `keep()` | | `profiles` | Saves them in the profile |
 
 `spot` is `{"key": 0}`, `{"dial": 0}`, `{"x": 0, "width": 200, "dials": [0]}` for the strip, or `{"background": true}` for what is behind the whole strip.
 
 `put-item` needs `commands`, because the new item can run a program when somebody presses it. The command `routine` with `id` starts another routine and needs `actions`.
+
+The functions are in `usrdeck.deck`, which also has `brightness(value)` and `standby(on)`. `usrdeck.runRoutine(id)` starts another routine. The [types](usrdeck.d.ts) list everything.
+
+The script is the inside of an `async` function, so `await` and `return` work anywhere in it. `usrdeck.event` says why it runs: `when`, `trigger`, `deck` and `data`. All but `deck` are `null` when you start the routine yourself. `data` is what came with the event, and `null` if the script may not know it.
+
+This one is for a condition such as "Discord is in a call". It turns key 1 red, dims the deck, and is done:
+
+```js
+const { when } = usrdeck.event;
+console.log("started by", when ?? "hand");
+await usrdeck.deck.look({ key: 0 }, { title: "In a call", background: "#7a1f1f" });
+await usrdeck.deck.brightness(30);
+```
+
+It wants `deck`. A second routine with only `await usrdeck.deck.restore();` takes it back when the call is over.
+
+`usrdeck.storage` keeps something for the next run. What `console.log` prints is in the window with the code. An error ends the script, and its text says the line.
 
 ### Changes are only for now
 

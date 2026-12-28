@@ -47,6 +47,7 @@ pub fn start(plugin: Plugin, shared: Shared) -> (Handle, Sender<Event>) {
         waiting: Vec::new(),
         shown: BTreeMap::new(),
         watched: BTreeMap::new(),
+        runs: BTreeMap::new(),
         program: None,
         run: 0,
         pauses: Pauses::default(),
@@ -117,6 +118,8 @@ struct Native {
     shown: BTreeMap<String, ToProvider>,
     /// The `Watch` of every condition that a block needs, for the same reason.
     watched: BTreeMap<String, ToProvider>,
+    /// The scripts of routines that run now, with the number of the run.
+    runs: BTreeMap<String, u64>,
     program: Option<Program>,
     run: u64,
     pauses: Pauses,
@@ -168,6 +171,7 @@ impl Native {
             || self.first.listened.is_some()
             || !self.shown.is_empty()
             || !self.watched.is_empty()
+            || !self.runs.is_empty()
             || !self.waiting.is_empty()
     }
 
@@ -244,6 +248,14 @@ impl Native {
                 value: None,
                 message: Some("its plugin has stopped".into()),
             });
+        }
+        // A script does not start again, because half of what it does could be done.
+        self.waiting
+            .retain(|message| !matches!(message, ToProvider::Run { .. }));
+        for (id, run) in std::mem::take(&mut self.runs) {
+            self.first.items.remove(&id);
+            let error = Some("the part of usrdeck that runs JavaScript has stopped".into());
+            self.shared.send(FromProvider::Ended { id, run, error });
         }
         let pause = self.pauses.next(ran);
         if self.is_needed() {
@@ -344,6 +356,29 @@ impl Native {
                     return;
                 }
             }
+            ToProvider::Run { id, run, .. } => {
+                self.runs.insert(id.clone(), *run);
+                self.idle_at = None;
+                if self.program.is_none() {
+                    // The start sends it, after what the script may do.
+                    self.waiting.extend(self.first.items.get(id).cloned());
+                    self.waiting.push(message);
+                    self.wake();
+                    return;
+                }
+            }
+            ToProvider::StopRun { id, run } => {
+                if self.runs.get(id) != Some(run) {
+                    return;
+                }
+                if self.program.is_none() {
+                    self.waiting.retain(
+                        |message| !matches!(message, ToProvider::Run { id: own, .. } if own == id),
+                    );
+                    self.end_run(id, *run, Some("it was stopped".into()));
+                    return;
+                }
+            }
             ToProvider::Unwatch { id } => {
                 if self.watched.remove(id).is_none() {
                     return;
@@ -370,6 +405,18 @@ impl Native {
             _ => {}
         }
         self.write(&message);
+    }
+
+    /// The first end of a run counts, and there is no other.
+    fn end_run(&mut self, id: &str, run: u64, error: Option<String>) {
+        if self.runs.get(id) != Some(&run) {
+            return;
+        }
+        self.runs.remove(id);
+        self.first.items.remove(id);
+        self.rest();
+        let id = id.to_owned();
+        self.shared.send(FromProvider::Ended { id, run, error });
     }
 
     fn hear(&mut self, heard: Heard) {
@@ -415,7 +462,11 @@ impl Native {
             _ => None,
         };
         // It may still draw something that was hidden a moment ago.
-        let is_known = |item| self.shown.contains_key(item) || self.watched.contains_key(item);
+        let is_known = |item| {
+            self.shown.contains_key(item)
+                || self.watched.contains_key(item)
+                || self.runs.contains_key(item)
+        };
         if item.is_some_and(|item| !is_known(item)) {
             return;
         }
@@ -511,8 +562,12 @@ impl Native {
             {
                 return;
             }
+            FromProvider::Ended { id, run, error } => {
+                let error = error.as_deref();
+                let error = error.map(|text| text.chars().take(MAX_TEXT).collect());
+                return self.end_run(&id.clone(), *run, error);
+            }
             FromProvider::Page { .. }
-            | FromProvider::Ended { .. }
             | FromProvider::Listed
             | FromProvider::Conditions { .. }
             | FromProvider::State { .. }
