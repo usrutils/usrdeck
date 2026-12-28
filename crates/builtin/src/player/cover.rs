@@ -77,6 +77,14 @@ fn to_path(bytes: Vec<u8>) -> Option<PathBuf> {
 /// Keeps a picture that a player gave instead of an address. The answer is its address.
 #[cfg(target_os = "windows")]
 pub fn keep(picture: &[u8]) -> Option<String> {
+    let png;
+    let picture = match picture.starts_with(b"BM") {
+        true => {
+            png = to_png(picture)?;
+            png.as_slice()
+        }
+        false => picture,
+    };
     if picture.len() as u64 > LARGEST || !is_picture(picture) {
         return None;
     }
@@ -86,6 +94,24 @@ pub fn keep(picture: &[u8]) -> Option<String> {
     }
     let path = path.to_str()?.replace('%', "%25").replace('\\', "/");
     Some(format!("file:///{path}"))
+}
+
+/// The media player of Windows only has bitmaps, which are large and which pages cannot show.
+#[cfg(target_os = "windows")]
+fn to_png(bitmap: &[u8]) -> Option<Vec<u8>> {
+    use image::{ImageFormat, ImageReader, Limits};
+    use std::io::Cursor;
+
+    let mut reader = ImageReader::with_format(Cursor::new(bitmap), ImageFormat::Bmp);
+    let mut limits = Limits::default();
+    // The file is small, but it can say anything about its size.
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    reader.limits(limits);
+    let mut png = Cursor::new(Vec::new());
+    let picture = reader.decode().ok()?;
+    picture.write_to(&mut png, ImageFormat::Png).ok()?;
+    Some(png.into_inner())
 }
 
 fn place_of(what: &impl Hash) -> PathBuf {
@@ -239,6 +265,25 @@ mod tests {
             let light = |x: u32| picture.get_pixel(x, side / 2).0[1];
             assert!(light(side / 2) > 90 && light(1) < 60);
         }
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn bitmaps_become_png() {
+        use image::{ImageFormat, Rgb, RgbImage};
+
+        let red = RgbImage::from_pixel(5, 3, Rgb([200, 0, 0]));
+        let mut bitmap = std::io::Cursor::new(Vec::new());
+        red.write_to(&mut bitmap, ImageFormat::Bmp).unwrap();
+        let png = to_png(bitmap.get_ref()).unwrap();
+        assert!(is_picture(&png));
+        let again = image::load_from_memory(&png).unwrap();
+        assert_eq!(again.to_rgb8(), red);
+        // Larger than its file, and nothing of a picture.
+        let mut large = bitmap.into_inner();
+        large[18..22].copy_from_slice(&60_000_u32.to_le_bytes());
+        assert_eq!(to_png(&large), None);
+        assert_eq!(to_png(b"BM"), None);
     }
 
     #[test]
