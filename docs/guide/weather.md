@@ -19,26 +19,21 @@ The wider the widget, the more hours and days fit. A widget of 600 pixels or mor
 
 ## Choose a place
 
-1. Enter the name of your town or village under **Find a place** in the settings of the widget, such as `Berlin`. For places that share a name, add the country, such as `Berlin, Germany`.
-2. Wait a moment, and then choose one of the places under **Place**. The widget shows nothing before that.
+1. Click **Place** in the settings of the widget and type the name of your town or village, such as `Berlin`. The list below fills while you type. The region and the country stand below each name, so you can tell places with the same name apart.
+2. Choose one with the mouse, or with ++up++, ++down++ and ++enter++. ++escape++ closes the list and keeps the place from before.
 
-If your place is not in the list, enter a larger one nearby, or coordinates: first the latitude, then the longitude, such as `52.52, 13.41`. Maps on the internet show them for every point. With coordinates, nothing is searched for on the internet.
+You can also type a country after a comma, such as `Berlin, Germany`. If your place is not in the list, try a larger town nearby, or enter coordinates: first the latitude, then the longitude, such as `52.52, 13.41`. Maps on the internet show them for every point. With coordinates, nothing is searched for on the internet.
 
-With [`usrdeckctl`](../reference/usrdeckctl.md), search for a name first and then choose one of the places:
+Before you type, the list has the places that your other widgets and the plugin use. The cross in the box takes the place away.
 
-```sh
-usrdeckctl item add key2 weather/weather search=Berlin
-usrdeckctl action show weather/weather
-usrdeckctl item set key2 "place=52.52 13.41 Berlin"
-```
-
-`action show` searches, waits for the answer and lists the places under `place`. With `--json` it also says in which region and country each one is.
-
-If you know the coordinates, you need no search. `place` is the latitude, the longitude and a name of your choice, with spaces between them and a point in both numbers. As this place is in no list, add `--unchecked`:
+With [`usrdeckctl`](../reference/usrdeckctl.md) it works the same way:
 
 ```sh
-usrdeckctl item add key2 weather/weather "place=52.52 13.41 Berlin" --unchecked
+usrdeckctl item add key2 weather/weather place=Berlin
+usrdeckctl item set key2 "place=52.52, 13.41"
 ```
+
+It takes the place if there is only one with this name, or if one is far larger than all others. Otherwise it changes nothing and lists the places it found, each with what to write after `place=` to get that one.
 
 To use one place for all widgets, choose it in the settings of the Weather plugin instead. Widgets use that one as long as they have none of their own.
 
@@ -50,11 +45,11 @@ Temperature, wind and rain follow the units in the [settings of usrdeck](../refe
 
 ## What goes where { #source }
 
-Nothing is sent before you have searched for a place or chosen one. A name that came with a widget is not sent just because the widget is on the deck.
+Nothing is sent before you search for a place or choose one.
 
 | To | When | What |
 |---|---|---|
-| `geocoding-api.open-meteo.com` | You enter a name under **Find a place**. Or a widget without a place came with a name, from `usrdeckctl`, an import or a copy, and you open its settings or run `usrdeckctl action show weather/weather` | The name |
+| `geocoding-api.open-meteo.com` | You type at least two letters into the box **Place** and pause for a moment, or you open it with a name that an older version left there. Or you use a name with `place=` in `usrdeckctl` | What you typed, without the part after a comma |
 | `api.open-meteo.com` | A widget with weather is on the deck, or a page listens. For each place at most every 15 minutes | Its coordinates, rounded to two decimals, which is about a kilometer |
 
 Both also see your IP address, as every server does, and the version of usrdeck. Nothing else about you is sent. Open-Meteo says in its [terms](https://open-meteo.com/en/terms) that its logs can have IP addresses and coordinates in them and are deleted after 90 days.

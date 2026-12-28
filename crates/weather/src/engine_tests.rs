@@ -83,7 +83,6 @@ fn quick() -> Pace {
         every: 900,
         again: [1, 1, 1000, 1000],
         busy: 1000,
-        typing: Duration::from_millis(80),
         address: Duration::from_millis(80),
         back: Duration::from_millis(100),
     }
@@ -173,8 +172,22 @@ impl Stage {
         });
     }
 
-    /// Waits for a place in the list of the action.
-    fn offers(&mut self, wanted: &str) -> Vec<(String, String)> {
+    fn look_up(&mut self, id: u64, text: &str, known: &[&str]) -> Found {
+        self.send(ToProvider::LookUp {
+            id,
+            action: view::ACTION.into(),
+            key: "place".into(),
+            text: text.into(),
+            known: known.iter().map(|one| json!(one)).collect(),
+        });
+        self.until("places", |message| match message {
+            FromProvider::Found { id: own, found } if *own == id => Some(found.clone()),
+            _ => None,
+        })
+    }
+
+    /// Waits until the empty choice of a widget says this.
+    fn says_as_usual(&mut self, wanted: &str) {
         self.until(wanted, |message| {
             let FromProvider::Actions { actions } = message else {
                 return None;
@@ -183,13 +196,8 @@ impl Stage {
             let FieldKind::Choice { options, .. } = &field?.kind else {
                 return None;
             };
-            let pair = |one: &action::Choice| {
-                let value = one.value.as_str().unwrap().to_string();
-                (value, one.label.clone())
-            };
-            let all: Vec<_> = options.iter().map(pair).collect();
-            all.iter().any(|(_, label)| label == wanted).then_some(all)
-        })
+            (options.first()?.label == wanted).then_some(())
+        });
     }
 
     fn ask(&mut self, name: &str) -> Result<Value, String> {
@@ -241,11 +249,19 @@ fn nothing_is_asked_before_there_is_a_place() {
     stage.reads("a", "Choose a place");
     assert!(stage.ask("now").unwrap_err().contains("Choose a place"));
     // Coordinates need no search.
-    stage.set("a", json!({"search": "52.5243, 13.4105"}));
-    let places = stage.offers("52.52, 13.41");
+    let found = stage.look_up(1, "52.5243, 13.4105", &[]);
+    let place = found.only().unwrap();
+    assert_eq!(
+        (&place.value, &*place.label),
+        (&json!("52.52 13.41"), "52.52, 13.41")
+    );
+    assert_eq!(stage.look_up(2, BERLIN, &[]).options[0].label, "Berlin");
+    assert!(stage.look_up(3, " ", &[]).note.contains("coordinates"));
+    // An old text is not searched for by showing the item.
+    stage.set("a", json!({"search": "Paris"}));
     assert!(requests.recv_timeout(QUIET).is_err());
 
-    stage.set("a", json!({"place": places[1].0}));
+    stage.set("a", json!({"place": place.value}));
     stage.reads("a", "21°");
     let request = requests.recv_timeout(WAIT).unwrap();
     let wanted = "/v1/forecast?latitude=52.52&longitude=13.41&current=";
@@ -298,85 +314,48 @@ fn an_old_answer_is_shown_without_a_network() {
 }
 
 #[test]
-fn a_name_is_searched_for_once_and_nothing_is_chosen() {
-    let (address, requests) = server(vec![]);
+fn places_are_found_without_an_item() {
+    let (address, requests) = server(vec![200, 500, 429]);
     let folder = folder();
     let mut stage = Stage::new(&address, folder.path(), "");
-    stage.show("a", json!({}));
-    for name in ["B", "Be", "Berl", "Berlin"] {
-        stage.set("a", json!({"search": name}));
-    }
-    let places = stage.offers("Berlin, New Jersey, United States");
+    let found = stage.look_up(1, "Berlin, germany ", &[]);
+    assert_eq!(found.options.len(), 1);
     assert_eq!(
-        places[1],
-        (BERLIN.into(), "Berlin, Land Berlin, Germany".into())
+        found.options[0].value,
+        "52.52 13.41 Berlin, Land Berlin, Germany"
     );
+    assert_eq!(found.options[0].full_name(), "Berlin, Land Berlin, Germany");
     let request = requests.recv_timeout(WAIT).unwrap();
-    assert_eq!(request.path, "/v1/search?name=Berlin&count=10&format=json");
-    assert!(requests.recv_timeout(QUIET).is_err());
-    stage.set("a", json!({"search": "Berlin", "place": BERLIN}));
-    stage.reads("a", "Berlin");
-    let request = requests.recv_timeout(WAIT).unwrap();
-    assert!(request.path.contains("/v1/forecast?latitude=52.52"));
+    assert_eq!(request.path, "/v1/search?name=Berlin&count=20&format=json");
+
+    // A search that failed says why, without the text.
+    let offline = stage.look_up(2, "Berlin", &[]).problem;
+    assert_eq!(offline.as_deref(), Some(Problem::Offline.text()));
+    let busy = stage.look_up(3, "Berlin", &[]).problem;
+    assert_eq!(busy.as_deref(), Some(Problem::Busy.text()));
+    assert_eq!(stage.look_up(4, "Berlin", &[]).options.len(), 2);
 }
 
 #[test]
-fn a_name_that_came_with_an_item_waits_until_somebody_looks() {
-    let (address, requests) = server(vec![]);
+fn places_in_use_are_suggested_with_their_names() {
+    let (address, _requests) = server(vec![]);
     let folder = folder();
-    let mut stage = Stage::new(&address, folder.path(), "");
-    let look = |stage: &Stage, is_on| stage.send(ToProvider::LookedAt { is_on });
-    stage.show("a", json!({"search": "Berlin"}));
-    stage.show("chosen", json!({"search": "Rome", "place": "bad"}));
-    stage.show("typed", json!({"search": "48.86, 2.35"}));
-    stage.set(
-        "chosen",
-        json!({"search": "Rome", "place": "41.89 12.48 Rome"}),
-    );
-    // The weather for the chosen place, and no name.
-    let request = requests.recv_timeout(WAIT).unwrap();
-    assert!(request.path.starts_with("/v1/forecast"), "{}", request.path);
-    assert!(requests.recv_timeout(QUIET).is_err());
-
-    look(&stage, true);
-    stage.until("search", |message| match message {
-        FromProvider::Options(options) => options.is_searching.then_some(()),
-        _ => None,
+    let mut stage = Stage::new(&address, folder.path(), "52.52 13.41 Berlin, Germany");
+    stage.says_as_usual("As in the plugin: Berlin");
+    stage.show("a", json!({"place": "48.86 2.35 Paris, France"}));
+    let known = ["41.89 12.48 Rome, Italy", "not a place"];
+    let found = stage.look_up(1, "", &known);
+    let names: Vec<_> = found.options.iter().map(Choice::full_name).collect();
+    assert_eq!(names, ["Rome, Italy", "Berlin, Germany", "Paris, France"]);
+    // The deck has less room.
+    stage.reads("a", "Paris");
+    let long = stage.said.iter().any(|message| match message {
+        FromProvider::Draw { drawing, .. } => {
+            texts(drawing).iter().any(|text| text.contains("France"))
+        }
+        _ => false,
     });
-    let places = stage.offers("Berlin, New Jersey, United States");
-    assert!(places.iter().any(|(_, label)| label == "48.86, 2.35"));
-    stage.until("end", |message| match message {
-        FromProvider::Options(options) => (!options.is_searching).then_some(()),
-        _ => None,
-    });
-    let request = requests.recv_timeout(WAIT).unwrap();
-    assert_eq!(request.path, "/v1/search?name=Berlin&count=10&format=json");
-
-    // Not again when it moves, or when the settings are opened again.
-    stage.show("a", json!({"search": "Berlin"}));
-    look(&stage, false);
-    look(&stage, true);
-    assert!(requests.recv_timeout(QUIET).is_err());
-    // One that comes while somebody looks, and only that one.
-    stage.show("b", json!({"search": "Oslo"}));
-    let request = requests.recv_timeout(WAIT).unwrap();
-    assert!(request.path.contains("name=Oslo"), "{}", request.path);
-    assert!(requests.recv_timeout(QUIET).is_err());
-}
-
-#[test]
-fn a_search_that_failed_is_tried_when_the_settings_open_again() {
-    let (address, requests) = server(vec![500]);
-    let folder = folder();
-    let mut stage = Stage::new(&address, folder.path(), "");
-    stage.show("a", json!({"search": "Berlin"}));
-    let look = |stage: &Stage, is_on| stage.send(ToProvider::LookedAt { is_on });
-    look(&stage, true);
-    assert!(requests.recv_timeout(WAIT).is_ok());
-    assert!(requests.recv_timeout(QUIET).is_err());
-    look(&stage, false);
-    look(&stage, true);
-    stage.offers("Berlin, New Jersey, United States");
+    assert!(!long);
 }
 
 #[test]

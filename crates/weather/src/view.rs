@@ -8,7 +8,7 @@ use jiff::tz::{Offset, TimeZone};
 use usrdeck_builtin::dress::{self, Shows};
 use usrdeck_builtin::pen::{ACCENT, MUTED, Pen, Style, TEXT, YELLOW, area, measure, size};
 use usrdeck_builtin::{change, fields};
-use usrdeck_core::action::{ActionInfo, Field};
+use usrdeck_core::action::{ActionInfo, Choice, Field, Search};
 use usrdeck_core::draw::Area;
 use usrdeck_core::units::{Rain, Temperature, Units, Wind};
 
@@ -47,29 +47,45 @@ impl View {
     }
 }
 
-/// The same in a widget and in the settings of the plugin.
-pub fn search_field(note: &str) -> Field {
-    let field = fields::text("search", "Find a place", "Berlin, or 52.52, 13.41");
+/// Below the places that were found.
+pub fn note_of_search(is_usual: bool) -> &'static str {
+    if is_usual {
+        "Open-Meteo, names by GeoNames, CC BY 4.0"
+    } else {
+        "Your weather server does this search"
+    }
+}
+
+/// The same in a widget and in the settings of the plugin. `used` are places that somebody chose
+/// already.
+pub fn place_field(used: Vec<Choice>, old_text: Option<&str>, note: &str) -> Field {
+    let search = Search {
+        placeholder: "Search for a town…".into(),
+        icon: "ph-bold:map-pin".into(),
+        help_label: "How to enter a place".into(),
+        old_text: old_text.map(Into::into),
+    };
+    let field = fields::search("place", "Place", used, search);
     fields::help(fields::note(field, note), "weather/#choose-a-place")
 }
 
-/// `places` are values and names. `note` says what came out of the last search.
-pub fn info(places: &[(String, String)], note: &str) -> ActionInfo {
+/// `chosen` is the name of the place in the settings of the plugin.
+pub fn info(used: Vec<Choice>, chosen: Option<&str>, note: &str) -> ActionInfo {
     let mut show: Vec<(&str, &str)> = VIEWS.iter().map(|one| (one.id(), one.label())).collect();
     show.push(("turns", "Several in turn"));
-    let mut choices = vec![(
-        String::new(),
-        "As in the settings of the plugin".to_string(),
-    )];
-    choices.extend_from_slice(places);
+    let usual = chosen.map(|name| Choice {
+        value: "".into(),
+        label: format!("As in the plugin: {name}"),
+        note: String::new(),
+    });
+    let places = usual.into_iter().chain(used).collect();
     let clock = [
         ("system", "Like the system"),
         ("24", "24 hours"),
         ("12", "12 hours"),
     ];
     let mut settings = vec![
-        search_field("Then choose it below. The name goes to the weather server."),
-        fields::note(fields::choice("place", "Place", &choices), note),
+        place_field(places, Some("search"), note),
         fields::note(
             fields::choice("show", "Show", &show),
             "A press, a tap or the dial shows the others for a while",

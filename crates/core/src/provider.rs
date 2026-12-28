@@ -162,11 +162,6 @@ pub enum ToProvider {
     Listened {
         is_on: bool,
     },
-    /// Whether somebody has the settings of this plugin or of one of its items open. It is off at
-    /// the start. Only plugins that come with usrdeck get it.
-    LookedAt {
-        is_on: bool,
-    },
     /// Somebody types into a `Choice` with `Search`. It answers with `FromProvider::Found`, in
     /// seconds at most. The item does not have to be on the deck.
     LookUp {
@@ -407,9 +402,6 @@ pub struct Options {
     /// By the keys of the fields. The daemon keeps them and fills them in. They are not secret:
     /// every program on the socket can read them.
     pub values: Map<String, Value>,
-    /// It looks something up for its settings or its actions, so they change in a moment.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub is_searching: bool,
     /// What the user has to know before removing the plugin. Empty: nothing special.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub warning: String,

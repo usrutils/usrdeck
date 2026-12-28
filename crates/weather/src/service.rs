@@ -10,6 +10,7 @@ use std::time::Duration;
 use serde_json::Value;
 use ureq::Agent;
 use ureq::tls::TlsConfig;
+use usrdeck_core::action::{Choice, Found};
 
 use crate::place::{Place, line};
 use crate::report::Report;
@@ -154,69 +155,94 @@ fn encoded(text: &str) -> String {
     text.bytes().map(letter).collect()
 }
 
-/// Places with this name, and how to tell them apart.
-pub type Found = Vec<(Place, String)>;
+const NOTHING: &str =
+    "No place found. Try a larger town nearby, or coordinates such as 52.52, 13.41";
+/// So many times the people of all others with its name, and everybody means this one.
+const LEAD: f64 = 10.0;
 
-pub fn search(server: &Server, name: &str) -> Result<Found, Problem> {
-    let query = format!("name={}&count=10&format=json", encoded(name));
+/// What somebody typed: a name, and after a comma the region or country.
+pub fn search(server: &Server, text: &str) -> Result<Found, Problem> {
+    let (name, rest) = text.split_once(',').unwrap_or((text, ""));
+    let (name, rest) = (name.trim(), rest.trim());
+    let query = format!("name={}&count=20&format=json", encoded(name));
     let answer = get(&server.address("/v1/search", &query))?;
     if !answer.is_object() {
         return Err(Problem::Odd);
     }
-    Ok(found(&answer))
+    Ok(found(&answer, name, rest))
 }
 
-/// The places with one of these names. Coordinates are places without a search.
-pub fn search_all(server: Result<Server, Problem>, names: &[String]) -> Result<Found, Problem> {
-    let mut all = Found::new();
-    let mut last = None;
-    for name in names {
-        let result = match Place::typed(name) {
-            Some(place) => Ok(vec![(place.clone(), place.name())]),
-            None => server.clone().and_then(|server| search(&server, name)),
-        };
-        match result {
-            Ok(found) => {
-                for one in found {
-                    if !all.contains(&one) {
-                        all.push(one);
-                    }
-                }
-            }
-            Err(problem) => last = Some(problem),
-        }
-    }
-    match last {
-        Some(problem) if all.is_empty() => Err(problem),
-        _ => Ok(all),
-    }
+struct Town {
+    choice: Choice,
+    people: f64,
+    is_named_so: bool,
+    is_there: bool,
 }
 
-fn found(answer: &Value) -> Found {
-    let mut all = Found::new();
-    for one in answer["results"].as_array().into_iter().flatten() {
-        let text = |key: &str| line(one[key].as_str().unwrap_or_default());
-        let degrees = one["latitude"].as_f64().zip(one["longitude"].as_f64());
-        let name = text("name");
-        let Some(place) = degrees.and_then(|(a, b)| Place::new(a, b, &name)) else {
-            continue;
-        };
-        let mut parts = vec![name];
-        for part in [text("admin1"), text("country")] {
-            if !part.is_empty() && !parts.contains(&part) {
-                parts.push(part);
-            }
-        }
-        let mut label = parts.join(", ");
-        if all.iter().any(|(other, _)| *other == place) {
-            continue;
-        }
-        if all.iter().any(|(_, other)| *other == label) {
-            label = format!("{label} ({})", place.key());
-        }
-        all.push((place, label));
+fn town(one: &Value, wanted: &str, rest: &str) -> Option<Town> {
+    let text = |key: &str| line(one[key].as_str().unwrap_or_default());
+    let (name, region, country) = (text("name"), text("admin1"), text("country"));
+    let mut note = vec![region, country];
+    note.retain(|part| !part.is_empty() && *part != name);
+    note.dedup();
+    let note = note.join(", ");
+    let whole = match &*note {
+        "" => name.clone(),
+        note => format!("{name}, {note}"),
+    };
+    let place = Place::new(
+        one["latitude"].as_f64()?,
+        one["longitude"].as_f64()?,
+        &whole,
+    )?;
+    let rest = rest.to_lowercase();
+    let mut areas = ["admin1", "admin2", "admin3", "country"].into_iter();
+    let is_there = rest.is_empty()
+        || text("country_code").to_lowercase() == rest
+        || areas.any(|key| text(key).to_lowercase().contains(&rest));
+    Some(Town {
+        is_named_so: name.to_lowercase() == wanted.to_lowercase(),
+        people: one["population"].as_f64().unwrap_or_default(),
+        is_there,
+        choice: Choice {
+            value: place.setting().into(),
+            label: name,
+            note,
+        },
+    })
+}
+
+fn found(answer: &Value, name: &str, rest: &str) -> Found {
+    let all = answer["results"].as_array().into_iter().flatten();
+    let mut towns: Vec<Town> = all.filter_map(|one| town(one, name, rest)).collect();
+    // The country can be typed in another language.
+    if towns.iter().any(|town| town.is_there) {
+        towns.retain(|town| town.is_there);
     }
-    all
+    let is_clear = towns.split_first().is_some_and(|(first, others)| {
+        let mut same = others.iter().filter(|town| town.is_named_so);
+        first.is_named_so && same.all(|town| town.people * LEAD < first.people)
+    });
+    let mut options: Vec<Choice> = Vec::new();
+    for Town { mut choice, .. } in towns {
+        if options.iter().any(|other| other.value == choice.value) {
+            continue;
+        }
+        let is_twin = |other: &Choice| (&other.label, &other.note) == (&choice.label, &choice.note);
+        if options.iter().any(is_twin) {
+            let place = choice.value.as_str().and_then(Place::read);
+            let key = place.map(|place| place.key()).unwrap_or_default();
+            choice.note = format!("{} ({key})", choice.note);
+        }
+        options.push(choice);
+    }
+    let note = if options.is_empty() { NOTHING } else { "" };
+    Found {
+        options,
+        note: note.into(),
+        problem: None,
+        is_clear,
+    }
 }
 
 #[cfg(test)]
@@ -267,14 +293,44 @@ mod tests {
             place(1000.0, "Nowhere"), {"name": "x"},
             {"name": "Singapore", "latitude": 1.29, "longitude": 103.85, "country": "Singapore"},
         ]});
-        let labels = found(&answer).into_iter().map(|(_, label)| label);
-        let labels: Vec<String> = labels.collect();
+        let all = found(&answer, "springfield", "");
+        assert!(!all.is_clear && all.note.is_empty());
+        assert_eq!(
+            all.options[0].value,
+            "39.80 -90.00 Springfield, Illinois, United States"
+        );
+        assert_eq!(all.options[2].value, "1.29 103.85 Singapore");
+        let labels: Vec<String> = all.options.iter().map(Choice::full_name).collect();
         let first = "Springfield, Illinois, United States";
         assert_eq!(
             labels,
             [first, &format!("{first} (40.80 -90.00)"), "Singapore"]
         );
-        assert!(found(&json!({"generationtime_ms": 1})).is_empty());
+        let none = found(&json!({"generationtime_ms": 1}), "x", "");
+        assert!(none.options.is_empty() && none.note == NOTHING && !none.is_clear);
         assert_eq!(encoded("São Paulo&x=1"), "S%C3%A3o%20Paulo%26x%3D1");
+    }
+
+    #[test]
+    fn a_large_town_is_meant_and_a_country_chooses() {
+        let town = |name: &str, people: u32, country: &str, code: &str| {
+            json!({"name": name, "latitude": 1.0, "longitude": f64::from(people % 90),
+                "population": people, "country": country, "country_code": code})
+        };
+        let answer = json!({"results": [
+            town("Berlin", 3_426_354, "Germany", "DE"),
+            town("Berlin Treptow", 1_000_000, "Germany", "DE"),
+            town("Berlin", 20_001, "United States", "US"),
+        ]});
+        let clear = |name: &str, rest: &str| {
+            let all = found(&answer, name, rest);
+            (all.options.len(), all.is_clear)
+        };
+        assert_eq!(clear("berlin", ""), (3, true));
+        assert_eq!(clear("berl", ""), (3, false));
+        assert_eq!(clear("Berlin", "germany"), (2, true));
+        assert_eq!(clear("Berlin", "us"), (1, true));
+        // A country in another language does not hide everything.
+        assert_eq!(clear("Berlin", "Deutschland"), (3, true));
     }
 }

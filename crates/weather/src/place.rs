@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! A place, as it is in the settings: `52.52 13.41 Berlin`.
+//! A place, as it is in the settings: `52.52 13.41 Berlin, Germany`.
+
+use usrdeck_core::action::Choice;
 
 /// In hundredths of a degree, which is about a kilometer.
 #[derive(Clone, PartialEq, Eq)]
@@ -54,6 +56,11 @@ impl Place {
         Self::new(number(latitude)?, number(longitude)?, "")
     }
 
+    /// What needs no search: coordinates, also with a name behind them as in the settings.
+    pub fn entered(text: &str) -> Option<Self> {
+        Self::typed(text).or_else(|| Self::read(text))
+    }
+
     /// For the list of answers.
     pub fn key(&self) -> String {
         format!("{} {}", degrees(self.latitude), degrees(self.longitude))
@@ -79,6 +86,25 @@ impl Place {
         }
         self.name.clone()
     }
+
+    /// Without the country, for the deck.
+    pub fn short(&self) -> String {
+        let short = self.name.split(", ").next().unwrap_or_default();
+        if short.is_empty() {
+            self.name()
+        } else {
+            short.into()
+        }
+    }
+
+    pub fn choice(&self) -> Choice {
+        let rest = self.name.split_once(", ").map(|(_, rest)| rest.to_string());
+        Choice {
+            value: self.setting().into(),
+            label: self.short(),
+            note: rest.unwrap_or_default(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -94,6 +120,10 @@ mod tests {
         let nameless = Place::read("0 -0.001").unwrap();
         assert_eq!(nameless.key(), "0.00 0.00");
         assert_eq!(nameless.name(), "0.00, 0.00");
+        assert_eq!(nameless.choice().label, "0.00, 0.00");
+        let whole = Place::read("52.52 13.41 Berlin, Germany").unwrap();
+        assert_eq!(whole.short(), "Berlin");
+        assert_eq!(whole.choice().full_name(), "Berlin, Germany");
         for wrong in ["", "Berlin", "91 0", "0 181", "NaN 1", "1", "inf 2"] {
             assert!(Place::read(wrong).is_none(), "{wrong}");
         }
