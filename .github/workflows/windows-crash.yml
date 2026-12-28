@@ -1,0 +1,97 @@
+# SPDX-FileCopyrightText: 2026 Arne K.
+# SPDX-License-Identifier: EUPL-1.2
+
+# Only for the branch windows-crash, never for main: where usrdeck-web crashes in the test "custom".
+name: Windows crash
+on:
+  push:
+    branches: [windows-crash]
+permissions:
+  contents: read
+concurrency:
+  group: windows-crash
+  cancel-in-progress: true
+env:
+  CARGO_INCREMENTAL: "0"
+jobs:
+  custom:
+    name: custom
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - name: Keep line ends
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build
+        run: |
+          cargo build --locked -p usrdeck-web
+          if ($LASTEXITCODE) { exit 1 }
+          $lines = cargo test --locked -p usrdeck-plugins --test custom --no-run --message-format=json
+          if ($LASTEXITCODE) { exit 1 }
+          $test = $lines | ConvertFrom-Json | Where-Object { $_.executable -and $_.target.name -eq 'custom' } | Select-Object -Last 1
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item $test.executable out\custom.exe
+          Copy-Item target\debug\usrdeck-web.exe, target\debug\usrdeck_web.pdb out
+          Get-ChildItem out
+      - name: The computer
+        run: |
+          $computer = Get-CimInstance Win32_ComputerSystem
+          "$([Math]::Round($computer.TotalPhysicalMemory / 1GB)) GB, $($computer.NumberOfLogicalProcessors) processors"
+          Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application" | Select-Object Name
+          Test-Path "$env:ProgramFiles\LLVM\bin\llvm-symbolizer.exe"
+      - name: Native crash report
+        continue-on-error: true
+        run: cargo test --locked -p usrdeck-core --test native_crash -- --nocapture
+      - name: Run it
+        id: run
+        env:
+          USRDECK_WEB: ${{ github.workspace }}\out\usrdeck-web.exe
+        run: |
+          # The runner turns the error reports of Windows off for all programs that it starts.
+          Add-Type -Namespace Win -Name Mode -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
+          "error mode was $([Win.Mode]::SetErrorMode(0))"
+          $key = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\usrdeck-web.exe"
+          New-Item -Force $key | Out-Null
+          New-ItemProperty -Force $key -Name DumpFolder -PropertyType ExpandString -Value "$PWD\out\dumps" | Out-Null
+          New-ItemProperty -Force $key -Name DumpType -PropertyType DWord -Value 1 | Out-Null
+          $failed = 0
+          foreach ($number in 1..4) {
+            & out\custom.exe --ignored --nocapture *> "out\custom$number.log"
+            "run ${number}: $LASTEXITCODE"
+            if ($LASTEXITCODE) { $failed++ }
+            # Without the pictures
+            Get-Content "out\custom$number.log" | Where-Object { $_ -notmatch '^\s*"' }
+          }
+          exit $failed
+      - name: Names of the places
+        if: ${{ failure() && steps.run.outcome == 'failure' }}
+        timeout-minutes: 10
+        run: |
+          $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+          $dumps = @(Get-ChildItem out\dumps -Filter *.dmp -ErrorAction SilentlyContinue)
+          "$($dumps.Count) dumps"
+          $symbols = "$PWD\out;srv*$env:RUNNER_TEMP\symbols*https://msdl.microsoft.com/download/symbols"
+          foreach ($dump in $dumps | Select-Object -First 2) {
+            & $cdb -z $dump.FullName -y $symbols -c ".ecxr; k 60; lmv m EmbeddedBrowserWebView; q"
+          }
+          # The same from our own reports, in case there is no dump
+          $places = Select-String -Path out\custom*.log -Pattern 'usrdeck-web\.exe\+(0x[0-9a-f]+)' -AllMatches |
+            ForEach-Object { $_.Matches } | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique -First 60
+          $symbolizer = "$env:ProgramFiles\LLVM\bin\llvm-symbolizer.exe"
+          if (Test-Path $symbolizer) {
+            foreach ($place in $places) { $place; & $symbolizer --obj=out\usrdeck-web.exe --relative-address $place }
+          }
+          exit 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-crash
+          path: out
+          retention-days: 3
