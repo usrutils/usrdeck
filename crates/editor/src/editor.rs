@@ -66,6 +66,7 @@ mod pictures;
 mod plugins;
 mod programs;
 mod settings_page;
+mod share;
 mod slideshow;
 mod standby;
 mod statistics;
@@ -207,6 +208,8 @@ pub struct Editor {
     open_extra: Option<String>,
     /// The settings of a slideshow are open above those of the item.
     show_open: bool,
+    /// A file with single items that goes out or comes in.
+    sharing: Option<share::Sharing>,
     /// How a block changes is shown.
     block_open: bool,
     /// What blocks can ask for.
@@ -394,6 +397,7 @@ impl Editor {
             fields: Fields::default(),
             open_extra: None,
             show_open: false,
+            sharing: None,
             block_open: false,
             conditions: Vec::new(),
             condition_infos: Vec::new(),
@@ -1153,7 +1157,10 @@ impl Editor {
             self.hint = None;
         } else if self.renaming.is_some() {
             self.end_rename(false, window, cx);
-        } else if self.resizing.take().is_some() || self.close_popups(window, cx) {
+        } else if self.resizing.take().is_some()
+            || self.close_popups(window, cx)
+            || self.settings_open.is_none() && self.end_sharing(cx)
+        {
         } else if self.settings_open.take().is_some() || !self.deck_focus.is_focused(window) {
             window.focus(&self.deck_focus, cx);
         } else {

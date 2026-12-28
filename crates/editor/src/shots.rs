@@ -700,6 +700,57 @@ fn toggle_shots() {
     }
 }
 
+/// What is in a file with a slideshow, before it goes out and before it comes in.
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn share_shots() {
+    let file = std::env::temp_dir().join("usrdeck-shots.usrdeckitem");
+    for (theme, width) in [("dark", 1180.), ("light", 1180.), ("light", 760.)] {
+        let mut shots = Shots::new(theme, width, 1200.);
+        shots.act(|this, _, cx| {
+            let command = this.info("builtin/command").or(this.info("builtin/run"));
+            let command = command.cloned().unwrap();
+            this.add(&command, Some(Spot::Key(0)), cx);
+            let field = command.fields.first().unwrap().key.clone();
+            this.change_item(
+                "command",
+                |item| {
+                    let text =
+                        "notify-send --icon=dialog-information \"Build\" \"All tests passed\"";
+                    inspector::set_setting(item, &field, text.into());
+                },
+                cx,
+            );
+            this.make_show(cx);
+            let open = this.info("builtin/open").cloned().unwrap();
+            this.add_another(&open, cx);
+            this.show_open = false;
+            this.ask_to_export(true, cx);
+        });
+        shots.settle(20);
+        shots.take("share-export");
+        let path = file.clone();
+        shots.act(move |this, _, cx| {
+            if let Some(share::Sharing::Export { shared, .. }) = &this.sharing {
+                shared.write(&path).unwrap();
+            }
+            this.select(vec![Spot::Key(5)], cx);
+            this.read_item_file(path.clone(), cx);
+        });
+        shots.settle(20);
+        shots.take("share-import");
+        shots.act(|this, window, cx| {
+            this.sharing = None;
+            while this.document.undo() {}
+            this.close_popups(window, cx);
+            this.changed(cx);
+            this.save_now(cx);
+        });
+        shots.settle(10);
+    }
+    std::fs::remove_file(file).ok();
+}
+
 /// Several widgets for one place of the strip, a key, and a place with conditions.
 #[test]
 #[ignore = "needs a simulated deck, see above"]

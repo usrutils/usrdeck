@@ -2638,6 +2638,64 @@ fn a_toggle_on_an_empty_place_is_one_step(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn single_items_go_to_files_and_back(cx: &mut TestAppContext) {
+    let mut test = open(cx);
+    test.cx.executor().allow_parking();
+    test.cx.simulate_resize(size(px(1180.), px(1500.)));
+    test.click("key 0");
+    test.click("field title");
+    test.cx.simulate_input("Hello");
+    let before = test.page();
+    let empty = (0..8).find(|key| !before.keys.contains_key(key)).unwrap();
+    test.choose("key 0", "Export…");
+    assert!(test.is_drawn("sharing"));
+    // The question is about this place only.
+    test.click("key 1");
+    assert!(!test.is_drawn("sharing"));
+    test.choose("key 0", "Export…");
+    let folder = std::env::temp_dir().join(format!("usrdeck-share-{}", spot::new_id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("hello.usrdeckitem");
+    test.click("save item");
+    let chosen = file.clone();
+    test.cx
+        .simulate_new_path_selection(move |_| Some(chosen.clone()));
+    test.cx.run_until_parked();
+    assert!(file.exists() && !test.is_drawn("sharing"));
+    assert_eq!(test.page(), before);
+
+    let drop = |test: &mut Test, key: u8| {
+        test.editor.update(test.cx, |this, cx| {
+            this.select(vec![Spot::Key(key)], cx);
+            this.read_item_file(file.clone(), cx);
+        });
+        test.cx.run_until_parked();
+    };
+    drop(&mut test, empty);
+    assert!(test.is_drawn("sharing"));
+    assert_eq!(test.page(), before);
+    test.click("import item");
+    let old = &before.keys[&0];
+    let new = test.page().keys[&empty].clone();
+    assert_eq!((&new.action, &new.look), (&old.action, &old.look));
+    assert_ne!(new.id, old.id);
+    test.keys("ctrl-z");
+    assert_eq!(test.page(), before);
+
+    // Something is there already.
+    drop(&mut test, 0);
+    test.click("import item");
+    assert_eq!(test.page(), before);
+    test.click("import item");
+    assert_ne!(test.page().keys[&0].id, old.id);
+    assert_eq!(test.page().keys[&0].look, old.look);
+    drop(&mut test, 1);
+    test.keys("escape");
+    assert!(!test.is_drawn("sharing"));
+    std::fs::remove_dir_all(folder).ok();
+}
+
+#[gpui::test]
 fn morph_takes_longer(cx: &mut TestAppContext) {
     use usrdeck_core::show::ChangeKind;
     let mut test = open(cx);

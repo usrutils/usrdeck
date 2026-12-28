@@ -1205,6 +1205,9 @@ impl Editor {
             .flex()
             .flex_col()
             .gap(px(16.));
+        if let Some(panel) = self.sharing_panel(theme, cx) {
+            return body.child(panel).into_any_element();
+        }
         let body = body
             .children(self.slide_bar(theme, window, cx))
             .children(self.block_bar(theme, window, cx));

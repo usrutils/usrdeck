@@ -243,6 +243,10 @@ impl Editor {
         if self.install_dropped(paths, cx) {
             return;
         }
+        if let Some(file) = paths.paths().iter().find(|path| share::is_item_file(path)) {
+            self.select(vec![spot], cx);
+            return self.read_item_file(file.clone(), cx);
+        }
         let pictures = paths.paths().iter();
         let pictures = pictures.filter(|path| is_picture(path)).cloned();
         let pictures: Vec<PathBuf> = pictures.collect();

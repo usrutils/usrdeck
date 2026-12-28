@@ -108,6 +108,10 @@ impl Editor {
             .key("duplicate")
             .enabled(has_item),
             Entry::Separator,
+        ]);
+        items.extend(self.file_entries(&this));
+        items.extend([
+            Entry::Separator,
             Entry::action(
                 "Delete",
                 with(&this, |this, w, cx| this.delete(&Delete, w, cx)),
@@ -194,6 +198,35 @@ impl Editor {
             items.push(Entry::Separator);
         }
         items
+    }
+
+    /// For giving single things to others.
+    fn file_entries(&self, this: &Entity<Self>) -> Vec<Entry> {
+        let export = |name: &'static str, whole: bool| {
+            Entry::action(
+                name,
+                with(this, move |this, _, cx| this.ask_to_export(whole, cx)),
+            )
+            .icon(Icon::UploadSimple)
+        };
+        let has_item = self.items().next().is_some();
+        let exports = match self.chosen_show() {
+            Some(show) if crate::toggle::is_toggle(show) => vec![export("Export toggle…", true)],
+            Some(_) => vec![
+                export("Export slideshow…", true),
+                export("Export only this slide…", false).enabled(has_item),
+            ],
+            None if self.has_block() => vec![
+                export("Export with conditions…", true),
+                export("Export only what is shown…", false).enabled(has_item),
+            ],
+            None => vec![export("Export…", true).enabled(has_item)],
+        };
+        let import = with(this, |this, _, cx| this.pick_item_file(cx));
+        let import = Entry::action("Import here…", import)
+            .icon(Icon::DownloadSimple)
+            .enabled(self.selected.len() == 1);
+        exports.into_iter().chain([import]).collect()
     }
 
     /// Parts of an item that go to others.
