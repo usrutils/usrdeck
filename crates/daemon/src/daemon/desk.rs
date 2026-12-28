@@ -58,6 +58,8 @@ pub(super) struct Desk {
 
 impl Desk {
     pub(super) fn new(number: usize, id: String, state: Open) -> Self {
+        let mut shows = Shows::default();
+        shows.restore(&state.slides);
         Self {
             number,
             id,
@@ -66,7 +68,7 @@ impl Desk {
             state,
             base: Page::default(),
             now: Page::default(),
-            shows: Shows::default(),
+            shows,
             blocks: Blocks::default(),
             menu: None,
             panel: None,
@@ -270,6 +272,7 @@ impl Daemon {
             // Until now this one was for a deck that is not there.
             self.release(|_| true);
             self.desk.state = self.state.take(&info.id);
+            self.desk.shows.restore(&self.desk.state.slides);
             self.desk.id = info.id.clone();
         }
         self.used_last(&info);

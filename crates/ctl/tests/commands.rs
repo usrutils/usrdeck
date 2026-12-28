@@ -383,6 +383,18 @@ fn slideshows_take_turns() {
     let orders = daemon.store.lock().unwrap().orders.clone();
     let next = json!({"call": "command", "with": {"name": "next-slide", "show": id}});
     assert_eq!(orders, [next]);
+    daemon.run("slideshow set Photos --every 0 --on press,tap");
+    assert_eq!(
+        daemon.page(0)["shows"][0]["changes_on"],
+        json!(["press", "tap"])
+    );
+    assert!(
+        daemon
+            .run("slideshow show Photos")
+            .contains("next one on press")
+    );
+    daemon.run("slideshow set Photos --on none");
+    assert_eq!(daemon.page(0)["shows"][0]["changes_on"], Value::Null);
     daemon.run("slideshow delete Photos --keep 3");
     let page = daemon.page(0);
     assert_eq!(page["keys"]["0"]["action"], "test/count");

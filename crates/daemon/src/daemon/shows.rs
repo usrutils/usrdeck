@@ -48,6 +48,13 @@ pub(super) enum Step {
 }
 
 impl Shows {
+    /// With the slides that were open before the start.
+    pub(super) fn restore(&mut self, slides: &BTreeMap<String, usize>) {
+        for (show, index) in slides {
+            self.open_at(show, *index);
+        }
+    }
+
     pub(super) fn index(&self, show: &str) -> usize {
         self.open.get(show).map_or(0, |open| open.index)
     }
@@ -104,6 +111,12 @@ impl Daemon {
         Ok(())
     }
 
+    /// Somebody pressed or tapped it.
+    pub(super) fn change_by_hand(&mut self, show: &str) {
+        self.change_slide(show, &Step::Next);
+        self.arrange();
+    }
+
     /// `arrange` has to follow.
     pub(super) fn change_slide(&mut self, id: &str, step: &Step) {
         let Some(show) = self.desk.base.show(id).cloned() else {
@@ -144,10 +157,25 @@ impl Daemon {
         (open.index, open.next) = (new, next);
         open.time = show.time_of(new);
         if is_new && !self.desk.blocks.has(id) {
+            self.keep_slide(&show, new);
             self.tell_here(&Told::Slide {
                 show: id.to_owned(),
                 index: new as u32,
             });
+        }
+    }
+
+    /// For the next start. A slideshow that changes by itself begins with its first slide.
+    fn keep_slide(&mut self, show: &Show, index: usize) {
+        let slides = &mut self.desk.state.slides;
+        let old = slides.get(&show.id).copied();
+        let new = Some(index).filter(|index| *index > 0 && show.every.is_none());
+        match new {
+            Some(index) => slides.insert(show.id.clone(), index),
+            None => slides.remove(&show.id),
+        };
+        if old != new {
+            self.state_changed();
         }
     }
 

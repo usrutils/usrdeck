@@ -267,6 +267,7 @@ impl Block {
             keys: self.keys.clone(),
             strip: self.strip,
             every: None,
+            changes_on: Vec::new(),
             change: self.change,
             slides: slides.collect(),
         }

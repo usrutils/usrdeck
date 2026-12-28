@@ -80,7 +80,26 @@ pub fn brightness_info() -> ActionInfo {
     )
 }
 
-pub fn slideshow_info() -> ActionInfo {
+pub fn slideshow_info(profiles: &[model::Profile]) -> ActionInfo {
+    let mut shows = vec![(String::new(), "All on the page".to_string())];
+    for profile in profiles {
+        let pages = profile.pages.iter().enumerate();
+        let pages = pages.map(|(number, page)| (page_name(page, number), page));
+        let pinned = std::iter::once(("all pages".to_string(), &profile.pinned));
+        for (name, page) in pages.chain(pinned) {
+            for (number, show) in page.shows.iter().enumerate() {
+                let own = match show.name.trim() {
+                    "" => format!("Slideshow {}", number + 1),
+                    own => own.into(),
+                };
+                let label = match profiles.len() {
+                    1 => format!("{own} ({name})"),
+                    _ => format!("{own} ({name}, {})", profile.name),
+                };
+                shows.push((show.id.clone(), label));
+            }
+        }
+    }
     let options = [
         ("next", "Next slide"),
         ("previous", "Previous slide"),
@@ -88,21 +107,21 @@ pub fn slideshow_info() -> ActionInfo {
     ];
     fields::action(
         "builtin/slideshow",
-        "Change slideshow",
+        "Change widget or slide",
         CATEGORY,
         "slideshow",
         &[Place::Key, Place::Dial],
-        "Shows another slide of a slideshow on this page. A dial goes forward and back.",
+        "Shows the next widget or slide of a slideshow on this page. A dial goes forward and back.",
         vec![
             fields::choice("do", "Show", &options),
             fields::note(
                 fields::number("slide", "Slide", 1, (1, 100, 1)),
                 "Only for a certain slide",
             ),
-            fields::advanced(fields::note(
-                fields::text("show", "Slideshow", ""),
-                "Empty for all slideshows on the page",
-            )),
+            fields::note(
+                fields::choice("show", "Slideshow", &shows),
+                "It has to be on the open page",
+            ),
         ],
     )
 }

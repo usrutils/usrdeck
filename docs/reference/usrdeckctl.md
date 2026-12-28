@@ -113,7 +113,7 @@ When somebody changes the same profile in the window at the same moment, `usrdec
 | Command | |
 |---|---|
 | `slideshow list`, `slideshow show SLIDESHOW` | |
-| `slideshow new [NAME]` | `--keys 1,2`, `--strip X WIDTH`, `--every SECONDS`, `--change KIND`, `--ms MS` and `--slides NUMBER` |
+| `slideshow new [NAME]` | `--keys 1,2`, `--strip X WIDTH`, `--every SECONDS`, `--on GESTURES`, `--change KIND`, `--ms MS` and `--slides NUMBER` |
 | `slideshow set SLIDESHOW` | The same options, and `--name` |
 | `slideshow delete SLIDESHOW` | `--keep 1` leaves on the page what is on the first slide |
 | `slide next [SLIDESHOW]`, `slide previous [SLIDESHOW]` | Without a name for all on the open page |
@@ -125,6 +125,14 @@ When somebody changes the same profile in the window at the same moment, `usrdec
 | `slide delete SLIDESHOW SLIDE` | |
 
 `--change` takes `none`, `fade`, `slide-left`, `slide-right`, `slide-up`, `slide-down`, `cover`, `key-by-key` and `morph`. With `--every 0` the slides change only by hand.
+
+`--on press,tap` lets a press of the key or dial, or a tap on the strip, go to the next slide. `--on none` ends that. This puts two widgets in one place that change with each press of the third dial:
+
+```sh
+usrdeckctl slideshow new Volumes --strip 400 200 --every 0 --on press,tap
+usrdeckctl item add strip400 builtin/volume --dials 3 --slideshow Volumes --slide 1
+usrdeckctl item add strip400 builtin/volume --slideshow Volumes --slide 2
+```
 
 `item` commands take `--slideshow` and `--slide` to work on a slide:
 

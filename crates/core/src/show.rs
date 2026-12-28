@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Item, Page, Widget, by_number};
+use crate::model::{Gesture, Item, Page, Widget, by_number};
 
 /// These spaces belong to the slideshow. No other item of the page can be there.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -21,6 +21,11 @@ pub struct Show {
     pub strip: Option<Stretch>,
     /// Seconds until the next slide. None: only by hand.
     pub every: Option<u32>,
+    /// What goes to the next slide, on every slide. It wins over what the items do with it, but
+    /// not while there is only one slide. `Press`: a key, or a dial or key that belongs to a
+    /// widget. `Tap`: a short tap on the strip. Others are ignored.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changes_on: Vec<Gesture>,
     pub change: Change,
     pub slides: Vec<Slide>,
 }
@@ -105,9 +110,48 @@ impl Show {
         self.every.map(|every| own.unwrap_or(every).max(1))
     }
 
+    /// Whether this changes the slide.
+    pub fn listens_to(&self, gesture: Gesture) -> bool {
+        self.slides.len() > 1 && self.changes_on.contains(&gesture)
+    }
+
+    /// The open slide. With a press for the next one, the items of a place share its links and
+    /// dials, so nobody has to set them on each slide.
+    fn shared(&self, index: usize) -> Option<Slide> {
+        let mut slide = self.slide(index)?.clone();
+        if self.changes_on.is_empty() {
+            return Some(slide);
+        }
+        for (key, item) in &mut slide.keys {
+            let same = self.slides.iter().filter_map(|slide| slide.keys.get(key));
+            share_links(item, same);
+        }
+        // With several widgets nobody knows which ones belong together.
+        if let [widget] = slide.strip.as_mut_slice()
+            && self.slides.iter().all(|slide| slide.strip.len() < 2)
+        {
+            let same = || self.slides.iter().flat_map(|slide| &slide.strip);
+            share_links(&mut widget.item, same().map(|widget| &widget.item));
+            if widget.dials.is_empty()
+                && let Some(other) = same().find(|other| !other.dials.is_empty())
+            {
+                widget.dials.clone_from(&other.dials);
+            }
+        }
+        Some(slide)
+    }
+
     fn overlaps(&self, x: u32, width: u32) -> bool {
         self.strip
             .is_some_and(|own| x < own.range().end && own.x < x.saturating_add(width))
+    }
+}
+
+fn share_links<'a>(item: &mut Item, mut same: impl Iterator<Item = &'a Item>) {
+    if item.links.is_empty()
+        && let Some(other) = same.find(|other| !other.links.is_empty())
+    {
+        item.links.clone_from(&other.links);
     }
 }
 
@@ -157,12 +201,12 @@ impl Page {
             page.keys.retain(|key, _| !show.keys.contains(key));
             page.strip
                 .retain(|widget| !show.overlaps(widget.x, widget.width));
-            if let Some(slide) = show.slide(open(show)) {
-                let keys = slide.keys.iter().filter(|(key, _)| show.keys.contains(key));
+            if let Some(slide) = show.shared(open(show)) {
+                let keys = slide.keys.into_iter();
                 page.keys
-                    .extend(keys.map(|(key, item)| (*key, item.clone())));
+                    .extend(keys.filter(|(key, _)| show.keys.contains(key)));
                 // In front, because the first widget with a dial gets it.
-                page.strip.splice(0..0, slide.strip.iter().cloned());
+                page.strip.splice(0..0, slide.strip);
             }
         }
         page
@@ -174,7 +218,7 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::model::Look;
+    use crate::model::{Link, Look};
 
     fn item(id: &str) -> Item {
         Item {
@@ -246,6 +290,31 @@ mod tests {
             serde_json::to_string(&old).unwrap().matches("stay").count(),
             0
         );
+    }
+
+    #[test]
+    fn slides_share_what_belongs_to_the_place() {
+        let mut page = page();
+        page.shows[0].slides[0].keys.get_mut(&1).unwrap().links = vec![Link::Dial(0)];
+        page.shows[0].slides[1].strip[0].dials.clear();
+        let second = |page: &Page| {
+            let page = page.with_slides(|_| 1);
+            (page.dial(2).is_some(), page.keys[&1].links.len())
+        };
+        assert_eq!(second(&page), (false, 0));
+        page.shows[0].changes_on = vec![Gesture::Press];
+        assert_eq!(second(&page), (true, 1));
+        assert!(page.shows[0].listens_to(Gesture::Press));
+        assert!(!page.shows[0].listens_to(Gesture::Tap));
+
+        let text = serde_json::to_string(&page.shows[0]).unwrap();
+        assert!(text.contains(r#""changes_on":["press"]"#), "{text}");
+        page.shows[0].changes_on.clear();
+        let text = serde_json::to_string(&page.shows[0]).unwrap();
+        assert!(!text.contains("changes_on"), "{text}");
+        page.shows[0].slides.truncate(1);
+        page.shows[0].changes_on = vec![Gesture::Press];
+        assert!(!page.shows[0].listens_to(Gesture::Press));
     }
 
     #[test]

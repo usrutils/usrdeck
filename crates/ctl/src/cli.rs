@@ -668,6 +668,9 @@ pub struct ShowOptions {
     /// Seconds until the next slide. With 0 it changes only by hand
     #[arg(long, value_name = "SECONDS")]
     pub every: Option<u32>,
+    /// What goes to the next slide, such as press,tap. The items on it do not get it then
+    #[arg(long, value_delimiter = ',', value_name = "GESTURES")]
+    pub on: Option<Vec<ShowGesture>>,
     /// How one slide becomes the next
     #[arg(long)]
     pub change: Option<ChangeName>,
@@ -1043,6 +1046,15 @@ impl From<Gesture> for model::Gesture {
             Gesture::Swipe => Self::Swipe,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum ShowGesture {
+    /// Pressing the key, or the dial of the widget
+    Press,
+    /// A short tap on the strip
+    Tap,
+    None,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]

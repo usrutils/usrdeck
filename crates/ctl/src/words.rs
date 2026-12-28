@@ -287,6 +287,13 @@ pub fn show_line(show: &Show) -> String {
         Some(every) => format!("every {every} s"),
         None => "changes by hand".into(),
     });
+    for gesture in &show.changes_on {
+        parts.push(match gesture {
+            Gesture::Press => "next one on press".into(),
+            Gesture::Tap => "next one on tap".into(),
+            _ => continue,
+        });
+    }
     parts.push(format!(
         "{} {} ms",
         ChangeName(show.change.kind).name(),

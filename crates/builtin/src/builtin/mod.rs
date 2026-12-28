@@ -174,7 +174,7 @@ fn infos(apps: &Known) -> Vec<ActionInfo> {
         multi::info(),
         deck::page_info(&profiles),
         deck::profile_info(&profiles),
-        deck::slideshow_info(),
+        deck::slideshow_info(&profiles),
         deck::folder_info(&profiles),
         deck::back_info(),
         deck::brightness_info(),

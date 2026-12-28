@@ -532,6 +532,7 @@ fn rich(place: &Place) -> Profile {
         id: "show".into(),
         keys: vec![2, 3],
         strip: Some(Stretch { x: 0, width: 200 }),
+        changes_on: vec![Gesture::Press],
         slides: vec![slide("s1"), slide("s2")],
         ..Show::default()
     });
@@ -574,6 +575,7 @@ fn own_files_keep_everything() {
     assert_eq!(widget.extras[0].item.settings, to_folder);
     let button = widget.menu.as_ref().unwrap().left.as_ref().unwrap();
     assert_eq!(button.settings, json!({"to": deep.id}));
+    assert_eq!(main.shows[0].changes_on, [Gesture::Press]);
     let slide = &main.shows[0].slides[1];
     for picture in [&button.look.icon, &slide.picture] {
         assert_eq!(*picture, place.picture());

@@ -19,6 +19,9 @@ pub struct Open {
     /// The open page of each profile.
     pub pages: BTreeMap<String, String>,
     pub brightness: u8,
+    /// Of slideshows that change only by hand, where it is not the first slide.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub slides: BTreeMap<String, usize>,
 }
 
 impl Default for Open {
@@ -27,6 +30,7 @@ impl Default for Open {
             profile: String::new(),
             pages: BTreeMap::new(),
             brightness: 70,
+            slides: BTreeMap::new(),
         }
     }
 }

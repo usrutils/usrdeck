@@ -39,6 +39,12 @@ impl Daemon {
 
     pub(super) fn after_change(&mut self) {
         self.on_all(|daemon| {
+            let profiles = daemon.store.all();
+            let is_there = |id: &str| {
+                let mut pages = profiles.iter().flat_map(|profile| profile.all_pages());
+                pages.any(|page| page.show(id).is_some())
+            };
+            daemon.desk.state.slides.retain(|id, _| is_there(id));
             let before = daemon.desk.state.profile.clone();
             daemon.settle();
             if before != daemon.desk.state.profile {

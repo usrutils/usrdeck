@@ -5,11 +5,11 @@
 
 use serde_json::Value;
 use usrdeck_core::ipc::Call;
-use usrdeck_core::model::{Page, Profile, Widget};
+use usrdeck_core::model::{Gesture, Page, Profile, Widget};
 use usrdeck_core::provider::Command as Order;
 use usrdeck_core::show::{Show, Slide, Stretch};
 
-use crate::cli::{Cli, OnPage, ShowOptions, SlideCommand, SlideshowCommand};
+use crate::cli::{Cli, OnPage, ShowGesture, ShowOptions, SlideCommand, SlideshowCommand};
 use crate::client::Client;
 use crate::pages::print_new;
 use crate::session::{PageAt, Session, page_mut, page_of, show_position};
@@ -108,6 +108,14 @@ fn change(show: &mut Show, options: &ShowOptions) {
     }
     if let Some(every) = options.every {
         show.every = (every > 0).then_some(every);
+    }
+    if let Some(on) = &options.on {
+        let gestures = [
+            (ShowGesture::Press, Gesture::Press),
+            (ShowGesture::Tap, Gesture::Tap),
+        ];
+        let wanted = gestures.into_iter().filter(|(name, _)| on.contains(name));
+        show.changes_on = wanted.map(|(_, gesture)| gesture).collect();
     }
     if let Some(change) = options.change {
         show.change.kind = change.0;

@@ -5,6 +5,7 @@
 
 use usrdeck_core::model::Link;
 use usrdeck_core::provider::PanelEvent;
+use usrdeck_core::show::{Show, Slide};
 
 use super::menu::Button;
 use super::*;
@@ -54,6 +55,10 @@ impl Daemon {
                 if self.desk.keys.contains_key(&key) {
                     return;
                 }
+                if let Some(show) = self.show_of_key(key) {
+                    self.desk.keys.insert(key, Held::new(vec![], connection));
+                    return self.change_by_hand(&show);
+                }
                 if let Some(widget) = self.widget_of_key(key) {
                     let dial = self.position(&widget);
                     let items = self.goals(&widget, Gesture::Press).0;
@@ -84,6 +89,22 @@ impl Daemon {
                     return;
                 }
                 let item = self.dial_item(dial);
+                if let Some(show) = self.show_of_dial(dial, item.as_deref()) {
+                    let takes_turns = |item: &String| {
+                        self.goals(item, Gesture::TurnPressed).1 || self.turns_pressed(item)
+                    };
+                    let is_late = item.as_ref().is_some_and(takes_turns);
+                    let held = Held {
+                        is_late,
+                        show: is_late.then(|| show.clone()),
+                        ..Held::new(vec![], connection)
+                    };
+                    self.desk.dials.insert(dial, held);
+                    if !is_late {
+                        self.change_by_hand(&show);
+                    }
+                    return;
+                }
                 let items = item.as_ref();
                 let items = items.map(|item| self.goals(item, Gesture::Press).0);
                 let is_late = item.is_some_and(|item| self.waits_for_turns(&item));
@@ -99,6 +120,9 @@ impl Daemon {
             }
             Input::DialUp { dial } => {
                 if let Some(held) = self.desk.dials.remove(&dial) {
+                    if let Some(show) = held.show {
+                        return self.change_by_hand(&show);
+                    }
                     if held.is_late {
                         let items = held.items.clone();
                         self.send_all(items, |item| ToProvider::DialDown { item, dial });
@@ -112,6 +136,7 @@ impl Daemon {
                 if let Some(held) = held.filter(|held| held.is_late) {
                     // It is no press any more.
                     held.items.clear();
+                    held.show = None;
                 }
                 if let Some(item) = self.dial_item(dial) {
                     let items = if pressed {
@@ -128,9 +153,16 @@ impl Daemon {
                 }
             }
             Input::Tap { x, y, long } => {
-                if let Some((item, start, width)) = self.widget_at(x)
-                    && !self.touch_menu(&item, x - start, width, long)
+                let widget = self.widget_at(x);
+                if let Some((item, start, width)) = &widget
+                    && self.touch_menu(item, x - start, *width, long)
                 {
+                    return;
+                }
+                // Holding the finger is still for the widget.
+                if let Some(show) = self.show_tapped(x).filter(|_| !long) {
+                    self.change_by_hand(&show);
+                } else if let Some((item, start, _)) = widget {
                     self.tap(&item, (x - start, y), long);
                 }
             }
@@ -142,6 +174,11 @@ impl Daemon {
                         self.press_button(Button::Left);
                     } else {
                         self.press_button(Button::Right);
+                    }
+                }
+                _ if from.0.abs_diff(to.0) < SWIPE && self.show_tapped(from.0).is_some() => {
+                    if let Some(show) = self.show_tapped(from.0) {
+                        self.change_by_hand(&show);
                     }
                 }
                 Some((item, start, width)) => {
@@ -275,6 +312,46 @@ impl Daemon {
             Some(item) => Some(item.id.clone()),
             None => self.linked(Link::Dial(dial)),
         }
+    }
+
+    /// The slideshow that a press of this key changes: the one there, or that of a linked widget.
+    fn show_of_key(&self, key: u8) -> Option<String> {
+        let own = self.desk.base.show_on_key(key);
+        if let Some(show) = own.filter(|show| show.listens_to(Gesture::Press)) {
+            return Some(show.id.clone());
+        }
+        self.show_of(&self.widget_of_key(key)?)
+    }
+
+    /// `item` is what gets the turns of the dial. On an empty slide there is none, but the dial
+    /// still belongs to the place.
+    fn show_of_dial(&self, dial: u8, item: Option<&str>) -> Option<String> {
+        if let Some(item) = item {
+            return self.show_of(item);
+        }
+        let has_dial = |show: &&Show| {
+            let mut widgets = show.slides.iter().flat_map(|slide| &slide.strip);
+            widgets.any(|widget| widget.dials.contains(&dial))
+        };
+        let mut shows = self.desk.base.shows.iter().filter(has_dial);
+        let show = shows.find(|show| show.listens_to(Gesture::Press))?;
+        Some(show.id.clone())
+    }
+
+    /// The slideshow of a shown item, if a press changes it.
+    fn show_of(&self, item: &str) -> Option<String> {
+        let mut shows = self.desk.base.shows.iter();
+        let show = shows.find(|show| {
+            let mut items = show.slides.iter().flat_map(Slide::items);
+            show.listens_to(Gesture::Press) && items.any(|own| own.id == item)
+        })?;
+        Some(show.id.clone())
+    }
+
+    fn show_tapped(&self, x: u32) -> Option<String> {
+        let show = self.desk.base.show_at(x);
+        let show = show.filter(|show| show.listens_to(Gesture::Tap))?;
+        Some(show.id.clone())
     }
 
     /// The widget that gets the presses of a key, because the key itself does nothing with them.

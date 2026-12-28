@@ -21,10 +21,24 @@ The button with the three dots duplicates, moves and removes the open slide, and
 
 While you have a place of the slideshow selected, the window stays on your slide. Otherwise it goes along with the deck.
 
+## Several widgets in one place
+
+A place can have more than one widget, and a press changes between them. For example, a dial changes the volume of the microphone. Press it, and it changes the volume of the headphones. Press it again, and the microphone is back.
+
+This is a slideshow that covers just this place and has no time:
+
+- **Press**: the key, the dial of the widget, or a key or dial that is linked to it goes to the next widget. After the last one comes the first.
+- **Tap**: a short tap on the touch strip does the same. Leave it off if the widget needs its taps.
+- **Turn**: a dial always works for the widget that you see.
+
+The press counts for all widgets there, also for those that you add later. What the widgets do with a press themselves, such as mute, is not used while it is on. If the tap changes them too, holding a finger on the widget still reaches it. Widgets without a dial or a link of their own share those of the others.
+
+The widget that you chose is there again after a restart.
+
 ## When it changes
 
 - **By itself**, after the seconds that you set. The time starts again when you change the slide by hand. It waits while the page is closed or the deck is away. A slide can have its own time, so an important one stays longer: open it and change the seconds in the bar. Its number then has the time beside it.
-- **By hand**, with the action **Change slideshow** on a key or a dial: next slide, previous slide, or a certain one. On a dial it goes forward and back.
+- **By hand**, with a press on the place itself, as above, or with the action **Change widget or slide** on a key or a dial: next slide, previous slide, or a certain one. On a dial it goes forward and back.
 - **From a script**, with [`usrdeckctl slide next`](../reference/usrdeckctl.md#slideshows).
 
 After the last slide comes the first one. When you come back to a page, the same slide is there as before.
