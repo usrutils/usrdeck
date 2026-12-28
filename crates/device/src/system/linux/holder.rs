@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 pub struct Holder {
     process: u32,
     device: PathBuf,
-    pub name: String,
+    name: String,
 }
 
 impl Holder {
@@ -31,6 +31,12 @@ impl Holder {
                     .map(|name| name.trim().to_owned())
                     .unwrap_or_else(|_| "another program".into()),
             })
+    }
+
+    /// For the user. `deck` is its name.
+    pub fn problem(&self, deck: &str) -> String {
+        let name = &self.name;
+        format!("{name} is using the {deck}. Quit it, and usrdeck takes over.")
     }
 
     pub fn is_still_there(&self) -> bool {

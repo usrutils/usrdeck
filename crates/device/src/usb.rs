@@ -3,7 +3,6 @@
 
 //! Decks on USB, through the `elgato-streamdeck` crate.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,17 +13,15 @@ use elgato_streamdeck::images::{ImageRect, convert_image_with_format};
 use elgato_streamdeck::info::{ImageFormat, Kind};
 use elgato_streamdeck::{DeviceStateUpdate, StreamDeck, StreamDeckError};
 use image::{DynamicImage, RgbaImage};
-use rustix::fs::{Access, access};
 use usrdeck_core::deck::{Facts, Usb as UsbFacts};
 use usrdeck_core::ipc::Input;
 use usrdeck_core::model::DeckInfo;
 
-use crate::holder::Holder;
-use crate::{Blocked, Deck, Listener, Signal, Source, hotplug, models};
+use crate::system::{self, Holder};
+use crate::{Blocked, Deck, Listener, Signal, Source, models};
 
 /// The longest wait that the library knows. Input and unplugging end it at once.
 const FOREVER: Duration = Duration::from_millis(i32::MAX as u64);
-const DEVICES: &str = "/sys/class/hidraw";
 
 /// Finds decks that are plugged in.
 #[derive(Default)]
@@ -50,7 +47,7 @@ struct Plugged {
 impl Source for Usb {
     fn open(&mut self, open: &[String], listener: &dyn Fn(&str) -> Listener) -> crate::Found {
         let mut found = crate::Found::default();
-        let devices = devices();
+        let devices = system::devices();
         // Asked again and again while another program has a deck, so this is the short way.
         if let Some(held) = &self.held
             && held.devices == devices
@@ -85,16 +82,10 @@ impl Source for Usb {
                 held.others.push(info.id);
                 continue;
             }
-            let problem = if access(&plugged.path, Access::READ_OK | Access::WRITE_OK).is_err() {
-                format!(
-                    "usrdeck may not use the {name}. Install the udev rule of usrdeck, then plug \
-                     the deck in again."
-                )
+            let problem = if let Some(problem) = system::locked(&plugged.path, name) {
+                problem
             } else if let Some(holder) = Holder::find(&plugged.path) {
-                let problem = format!(
-                    "{} is using the {name}. Quit it, and usrdeck takes over.",
-                    holder.name
-                );
+                let problem = holder.problem(name);
                 let blocked = Blocked {
                     deck: Some(info),
                     problem,
@@ -125,20 +116,10 @@ impl Source for Usb {
     }
 
     fn watch(&mut self, changed: Box<dyn Fn() + Send>) {
-        if let Err(error) = hotplug::watch(changed) {
+        if let Err(error) = system::watch(changed) {
             eprintln!("usrdeck: cannot watch for new decks: {error}");
         }
     }
-}
-
-/// The names of all HID devices.
-fn devices() -> Vec<String> {
-    let entries = fs::read_dir(DEVICES).into_iter().flatten().flatten();
-    let mut names: Vec<String> = entries
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .collect();
-    names.sort();
-    names
 }
 
 /// Does not open anything. Sorted, so it is always the same deck that comes first.
@@ -157,17 +138,14 @@ fn find(api: &hidapi::HidApi) -> Vec<Plugged> {
         })
         .collect();
     found.sort_by(|a, b| (&a.info.id, &a.path).cmp(&(&b.info.id, &b.path)));
-    found.dedup_by(|a, b| a.path == b.path);
+    // Windows lists each part of a deck, but they are opened by the serial number.
+    found.dedup_by(|a, b| a.path == b.path || a.info.id == b.info.id);
     found
 }
 
 fn facts(device: &hidapi::DeviceInfo, path: &Path) -> UsbFacts {
     let release = device.release_number();
-    let (port, speed) = path
-        .file_name()
-        .and_then(|name| fs::canonicalize(Path::new(DEVICES).join(name)).ok())
-        .map(|place| usb_port(&place))
-        .unwrap_or_default();
+    let (port, speed) = system::port(path);
     UsbFacts {
         vendor: device.vendor_id(),
         product: device.product_id(),
@@ -175,29 +153,13 @@ fn facts(device: &hidapi::DeviceInfo, path: &Path) -> UsbFacts {
         name: device.product_string().unwrap_or_default().into(),
         // Each digit has four bits.
         release: format!("{:x}.{:02x}", release >> 8, release & 0xff),
-        speed: port.as_ref().and_then(|_| {
-            let speed = fs::read_to_string(speed.join("speed")).ok()?;
-            speed.trim().parse().ok()
-        }),
+        speed,
         port,
         device: path.display().to_string(),
         interface: device.interface_number(),
         usage_page: device.usage_page(),
         usage: device.usage(),
     }
-}
-
-/// The name of the port and its folder, from a path such as
-/// `/sys/devices/…/usb1/1-2/1-2.1/1-2.1:1.0/0003:0FD9:0084.0006/hidraw/hidraw5`.
-fn usb_port(device: &Path) -> (Option<String>, PathBuf) {
-    // `1-2.1:1.0` is an interface of what is plugged in at `1-2.1`.
-    let port = device.ancestors().find_map(|folder| {
-        let parent = folder.parent()?;
-        let (port, interface) = (parent.file_name()?.to_str()?, folder.file_name()?.to_str()?);
-        let is_interface = interface.strip_prefix(port)?.starts_with(':');
-        (is_interface && port.contains('-')).then(|| (port.to_owned(), parent.to_owned()))
-    });
-    port.map_or_else(Default::default, |(port, folder)| (Some(port), folder))
 }
 
 struct UsbDeck {
@@ -406,17 +368,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn finds_the_port() {
-        let usb = "/sys/devices/pci0000:00/0000:03:00.0/usb1/1-2/1-2.1";
-        let device = format!("{usb}/1-2.1:1.0/0003:0FD9:0084.0006/hidraw/hidraw5");
-        let (port, folder) = usb_port(Path::new(&device));
-        assert_eq!(port.as_deref(), Some("1-2.1"));
-        assert_eq!(folder, Path::new(usb));
-        let other = "/sys/devices/virtual/misc/uhid/0005:046D:B342.0009/hidraw/hidraw9";
-        assert_eq!(usb_port(Path::new(other)).0, None);
-    }
-
-    #[test]
     fn touch_keys_light_up_in_the_color_of_the_picture() {
         let mut picture = RgbaImage::from_pixel(10, 10, image::Rgba([0, 0, 0, 255]));
         assert_eq!(light(&picture), [0; 3]);
@@ -453,8 +404,8 @@ mod tests {
         let decks = find(&elgato_streamdeck::new_hidapi().unwrap());
         assert!(!decks.is_empty());
         for deck in decks {
-            let holder = Holder::find(&deck.path).map(|holder| holder.name);
-            println!("{} at {:?}, used by {holder:?}", deck.info.name, deck.path);
+            let problem = Holder::find(&deck.path).map(|holder| holder.problem(&deck.info.name));
+            println!("{} at {:?}, {problem:?}", deck.info.name, deck.path);
         }
     }
 

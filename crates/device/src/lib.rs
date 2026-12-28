@@ -7,11 +7,10 @@
 //! `Screen` for each of them, which sends the pictures that changed.
 
 mod decks;
-mod holder;
-mod hotplug;
 mod models;
 mod screen;
 mod simulated;
+mod system;
 mod traffic;
 mod usb;
 

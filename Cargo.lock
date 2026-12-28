@@ -6694,6 +6694,7 @@ dependencies = [
  "image",
  "rustix",
  "usrdeck-core",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
