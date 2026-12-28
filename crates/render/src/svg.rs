@@ -253,6 +253,35 @@ impl<'a> Counter<'a> {
     }
 }
 
+/// `usvg` leaves out a text without a font, and takes a serif one for families that are not there.
+/// Ours is always there, and looks like the rest of the deck.
+fn select_font() -> usvg::FontSelectionFn<'static> {
+    use usvg::fontdb::{Family, Query, Weight};
+    let usual = usvg::FontResolver::default_font_selector();
+    Box::new(move |font, fonts| {
+        let is_there = |family: &usvg::FontFamily| match family {
+            usvg::FontFamily::Named(name) => {
+                let families = &[Family::Name(name)];
+                let query = Query {
+                    families,
+                    ..Default::default()
+                };
+                fonts.query(&query).is_some()
+            }
+            _ => true,
+        };
+        let found = font.families().iter().any(is_there);
+        let found = found.then(|| usual(font, fonts)).flatten();
+        found.or_else(|| {
+            fonts.query(&Query {
+                families: &[Family::Name(fonts::TEXT)],
+                weight: Weight(font.weight()),
+                ..Default::default()
+            })
+        })
+    })
+}
+
 /// Nothing from the disk or the network. Pictures inside need a known, small size.
 fn options(has_text: bool) -> usvg::Options<'static> {
     static OURS: LazyLock<Arc<usvg::fontdb::Database>> =
@@ -260,6 +289,7 @@ fn options(has_text: bool) -> usvg::Options<'static> {
     static ALL: LazyLock<Arc<usvg::fontdb::Database>> = LazyLock::new(|| {
         let mut fonts = OURS.as_ref().clone();
         fonts.load_system_fonts();
+        fonts::repair!(fonts, resvg::usvg::fontdb);
         Arc::new(fonts)
     });
 
@@ -268,6 +298,10 @@ fn options(has_text: bool) -> usvg::Options<'static> {
     usvg::Options {
         font_family: fonts::TEXT.into(),
         fontdb: if has_text { ALL.clone() } else { OURS.clone() },
+        font_resolver: usvg::FontResolver {
+            select_font: select_font(),
+            ..Default::default()
+        },
         image_href_resolver: usvg::ImageHrefResolver {
             resolve_data: Box::new(move |mime, data, options| {
                 // An SVG has no size here, so there is no drawing in a drawing.
@@ -354,8 +388,19 @@ mod tests {
 
     #[test]
     fn text_is_drawn() {
-        let text = r#"<svg viewBox="0 0 40 40"><text x="0" y="38" font-size="52" font-family="Nowhere">M</text></svg>"#;
-        let picture = draw(text, 40, 40, Fit::Inside).unwrap();
-        assert!(picture.pixels.contains(&255));
+        let draw = |family: &str| {
+            let text = format!(
+                r#"<svg viewBox="0 0 40 40"><text x="0" y="38" font-size="52" {family}>M</text></svg>"#
+            );
+            draw(&text, 40, 40, Fit::Inside).unwrap().pixels
+        };
+        let usual = draw("");
+        assert!(usual.contains(&255));
+        assert!(draw(r#"font-family="Nowhere""#) == usual);
+        assert!(draw(r#"font-family="Nowhere, Gone" font-weight="bold""#) != usual);
+        for family in ["serif", "sans-serif", "monospace", "cursive", "fantasy"] {
+            let pixels = draw(&format!(r#"font-family="Nowhere, {family}""#));
+            assert!(pixels.iter().any(|value| *value > 200), "{family}");
+        }
     }
 }

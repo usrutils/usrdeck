@@ -869,3 +869,34 @@ fn busy() -> f64 {
     let time = text.split(' ').next().unwrap();
     time.parse::<f64>().unwrap() / 1e9
 }
+
+/// The tests about fonts again, on a computer without fonts whose settings name some that are
+/// missing. A second process, because the fonts are only read once.
+#[test]
+fn a_computer_can_have_no_fonts() {
+    let folder = std::env::temp_dir().join(format!("usrdeck-no-fonts-{}", std::process::id()));
+    std::fs::create_dir_all(folder.join("fonts")).unwrap();
+    let names = ["serif", "sans-serif", "monospace", "cursive", "fantasy"];
+    let alias = |name| {
+        format!("<alias><family>{name}</family><prefer><family>Gone</family></prefer></alias>")
+    };
+    let settings = format!(
+        "<fontconfig><dir>{}</dir>{}</fontconfig>",
+        folder.join("fonts").display(),
+        names.map(alias).concat()
+    );
+    std::fs::write(folder.join("fonts.conf"), settings).unwrap();
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .env("FONTCONFIG_FILE", folder.join("fonts.conf"))
+        .args(["--exact", "svg::tests::text_is_drawn"])
+        .args([
+            "tests::no_font_is_wider_than_ours",
+            "tests::unknown_fonts_become_ours",
+        ])
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
+    let text = String::from_utf8_lossy(&result.stdout);
+    assert!(result.status.success(), "{text}");
+    assert!(text.contains("3 passed"), "{text}");
+}

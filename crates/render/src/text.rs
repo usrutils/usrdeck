@@ -37,6 +37,7 @@ fn ours() -> fontdb::Database {
 static SYSTEM_FONTS: LazyLock<fontdb::Database> = LazyLock::new(|| {
     let mut fonts = ours();
     fonts.load_system_fonts();
+    fonts::repair!(fonts, cosmic_text::fontdb);
     fonts
 });
 
