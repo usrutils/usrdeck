@@ -583,7 +583,7 @@ mod tests {
                     && deck.brightness() == brightness
             };
             screen.cover(Some(End::Pictures(0, BTreeMap::new())));
-            wait(|| shows(0, 0, 0));
+            wait(|| shows(0, 0, 0) && !screen.is_busy());
             deck.take_sent();
             // They come later.
             screen.set_key(0, picture(size, size, 5));

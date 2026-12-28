@@ -148,8 +148,6 @@ fn is_back(deck: &Simulated) -> bool {
 impl Still {
     /// Shows it on the first deck.
     fn preview(&mut self, closed: Closed) {
-        // Previews count from the real time.
-        self.start = Instant::now();
         let id = self.decks[0].deck_info().id;
         let desks = self.daemon.in_order();
         let number = desks.iter().find(|desk| desk.id == id).unwrap().number;
@@ -157,6 +155,8 @@ impl Still {
         self.decks.iter().for_each(|deck| drop(deck.take_sent()));
         let closed = Some(closed);
         self.daemon.answer(0, Call::ShowClosed { closed }).unwrap();
+        // Previews count from the real time, as soon as the pictures are ready.
+        self.start = Instant::now();
     }
 
     fn preview_black(&mut self) {
@@ -295,6 +295,7 @@ fn a_preview_in_standby_leaves_the_standby_alone() {
 #[test]
 fn quitting_during_a_preview_leaves_what_is_saved() {
     let mut still = Still::new("plus");
+    still.until(0, |still| is_back(&still.decks[0]));
     still.preview(Closed::default());
     let decks = end(still, shows(ClosedShows::Last));
     assert!(is_back(&decks[0]));
