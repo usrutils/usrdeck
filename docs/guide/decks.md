@@ -94,6 +94,30 @@ usrdeckctl settings set decks.AL12H1A00001.standby.minutes 60
 usrdeckctl settings reset decks.AL12H1A00001.standby
 ```
 
+## Notifications { #notifications }
+
+On Linux, the deck can show the notifications of your computer. Turn on **Notifications on the deck** in the settings under Deck. One fades in over the touch strip with the name of the app, its picture, the title and two lines of text, and goes after 5 seconds. Your desktop shows it as always.
+
+Everybody who sees the deck can read it. With **Only the app**, it says only who sent it.
+
+- A tap closes a notification, and a swipe closes all. A dial, or a touch in its first moment, is still for what lies below, and the notification makes room.
+- Notifications wait while a timer or a large control has the strip, the deck flashes or the time is announced. They come one after the other, urgent ones first, and several of one app are put together. After 2 minutes they are not shown any more.
+- In standby none come, unless you turn on **Wake the deck**.
+- On a deck without a touch strip, they come only if you turn on **On a key too**, with the picture and the title.
+- Under **Leave out** you choose apps that never come up on the deck. An app is in the list after its first notification.
+- While "do not disturb" is on in KDE Plasma or GNOME, none come. On other desktops usrdeck may not notice it.
+
+A tap does not open the app, because there is no way for that which works with all desktops. Some apps for GNOME send their notifications in a way of their own, and those do not come.
+
+What a notification says stays in memory until it was shown. It is not saved and not in logs, and plugins do not get it. In a terminal:
+
+```sh
+usrdeckctl settings set notices.on on
+usrdeckctl settings set notices.seconds 8
+usrdeckctl settings set notices.private on
+usrdeckctl notification try
+```
+
 ## When usrdeck is closed { #closed }
 
 You can choose what a deck shows while no program uses it: after you quit usrdeck, and after you log out or shut down. Nothing changes while usrdeck or another program uses the deck. For a pause while usrdeck runs, there is the [standby](#standby).

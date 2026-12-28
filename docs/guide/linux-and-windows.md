@@ -13,6 +13,8 @@ Profiles are the same on both. You can [export](import-and-export.md) one on Lin
 
 [OpenXLR](openxlr.md) is not there, because OpenXLR itself is only for Linux.
 
+[Notifications on the deck](decks.md#notifications) are not there either. Windows lets only programs from a signed package read the notifications of other apps, and usrdeck does not have one yet.
+
 ## What is different
 
 | | Linux | Windows |
