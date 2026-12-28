@@ -19,7 +19,16 @@ usrdeckctl plugin reload
 usrdeckctl plugin list
 ```
 
+If another program on your computer has the plugin already, copy its folder instead. The name of the folder has to end in `.sdPlugin`:
+
+```sh
+cp -r /path/to/NAME.sdPlugin ~/.local/share/usrutils/usrdeck/plugins
+usrdeckctl plugin reload
+```
+
 **Settings > Plugins** has a button that opens this folder, and it shows what is wrong with a plugin.
+
+The license of a plugin decides whether you may use it outside of the Stream Deck app. Some licenses do not allow it. usrdeck cannot check that for you.
 
 A plugin runs with the rights of your user, like any program you start. Install only what you trust.
 
@@ -39,9 +48,17 @@ A dial action becomes a widget on the [touch strip](../guide/touch-strip.md). It
 
 ## What does not work
 
-- **Protected plugins.** Many plugins from Elgato's Marketplace are encrypted, so that only Elgato's app can run them. usrdeck does not run these and does not get around the protection. Ask the author for an unprotected version.
-- **Elgato's own actions** for its lights, cameras and Wave Link. They are part of Elgato's app.
+- **[Protected plugins](#protected).** This is most of what is new in Elgato's Marketplace.
+- **Elgato's own actions** that are part of its app.
 - **Downloads from the Marketplace.** usrdeck has no store and does not connect to Elgato.
+
+## Protected plugins { #protected }
+
+A protected plugin is encrypted, so that only the Stream Deck app can run it. usrdeck does not run these plugins and does not get around the protection. They do not start.
+
+[Elgato's documentation](https://docs.elgato.com/streamdeck/sdk/introduction/distribution) calls this DRM. It says that Elgato's tool for making plugins turns it on by default since version 1.6. So expect that a current plugin from the Marketplace does not run here. Plugins that their authors give out themselves, for example on GitHub, are often not protected.
+
+Wave Link is one example. usrdeck has no actions of its own for it. Elgato has a plugin for Wave Link in its Marketplace, which nobody has tried with usrdeck. If it is protected, it does not run here. It also needs Wave Link on the same computer, and Wave Link does not exist for Linux.
 
 ## For authors
 
