@@ -16,10 +16,12 @@ use crate::icon::Icon;
 use crate::theme::Theme;
 use crate::widgets::tip;
 
-/// In pixels of the strip, where 200 belong to one column.
+/// In pixels of the strip. A key has this much room for itself, unless more of them have to fit
+/// above the strip.
 const PITCH: f32 = 200.;
-const KEY: f32 = 136.;
-const ROW: f32 = 164.;
+/// Parts of that.
+const KEY: f32 = 0.68;
+const ROW: f32 = 0.82;
 const LANE: f32 = 48.;
 /// The icon at the bottom of the lane.
 const LINK: f32 = 20.;
@@ -64,6 +66,10 @@ fn width_of(shape: Shape) -> f32 {
         .map_or(PITCH * f32::from(shape.columns), |strip| strip.width as f32)
 }
 
+fn pitch(shape: Shape) -> f32 {
+    width_of(shape) / f32::from(shape.columns)
+}
+
 fn height_of(shape: Shape) -> f32 {
     let strip = if shape.strip.is_some() {
         shape.strip_height as f32 + 12.
@@ -71,7 +77,7 @@ fn height_of(shape: Shape) -> f32 {
         0.
     };
     let dials = if shape.dials > 0 { LANE + DIAL } else { 0. };
-    f32::from(shape.rows) * ROW + strip + dials
+    f32::from(shape.rows) * ROW * pitch(shape) + strip + dials
 }
 
 impl Editor {
@@ -80,23 +86,24 @@ impl Editor {
             return div().into_any_element();
         };
         let shape = self.shape;
+        let pitch = pitch(shape);
         let rows = (0..shape.rows).map(|row| {
             let keys = (0..shape.columns).map(|column| {
                 let key = row * shape.columns + column;
                 div()
-                    .w(scale.of(width_of(shape) / f32::from(shape.columns)))
+                    .w(scale.of(pitch))
                     .relative()
                     .flex()
                     .justify_center()
                     .child(self.key(key, page.keys.get(&key), scale, theme, cx))
                     .children(self.key_mark(page, key, theme).map(|mark| {
                         // In the space between two keys.
-                        let edge = scale.of((PITCH - KEY) / 2.) - px(MARK + 7.);
+                        let edge = scale.of((1. - KEY) * pitch / 2.) - px(MARK + 7.);
                         mark.absolute().top_0().right(edge.max(px(0.)))
                     }))
             });
             let keys: Vec<_> = keys.collect();
-            div().h(scale.of(ROW)).flex().children(keys)
+            div().h(scale.of(ROW * pitch)).flex().children(keys)
         });
         let rows: Vec<_> = rows.collect();
         div()
@@ -208,7 +215,8 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let spot = Spot::Key(key);
-        let size = scale.of(KEY);
+        let height = KEY * pitch(self.shape);
+        let size = scale.of(height);
         let tile = self
             .place(
                 ("key", usize::from(key)),
@@ -247,7 +255,7 @@ impl Editor {
         };
         let picture = self.pictures.get(&item.id).map(|p| Arc::clone(&p.image));
         let ghost = self.ghost(self.icon_of(item), picture, (size, size));
-        tile.child(self.face(item, scale, KEY))
+        tile.child(self.face(item, scale, height))
             .on_drag(Dragged::Item(spot), ghost)
     }
 
