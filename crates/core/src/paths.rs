@@ -3,26 +3,36 @@
 
 //! Where usrdeck keeps its files.
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(windows)]
+mod windows;
+
 use std::path::PathBuf;
 
+#[cfg(target_os = "linux")]
+use linux as system;
+#[cfg(windows)]
+use windows as system;
+
 /// `USRDECK_HOME` puts everything into one folder. Tests and a second daemon use it.
-fn place(folder: &str, usual: Option<PathBuf>) -> PathBuf {
-    if let Some(home) = std::env::var_os("USRDECK_HOME").filter(|home| !home.is_empty()) {
-        return PathBuf::from(home).join(folder);
-    }
-    usual
-        .unwrap_or_else(std::env::temp_dir)
-        .join("usrutils/usrdeck")
+fn home() -> Option<PathBuf> {
+    let home = std::env::var_os("USRDECK_HOME").filter(|home| !home.is_empty());
+    home.map(PathBuf::from).or_else(system::portable)
+}
+
+fn place(folder: &str, usual: fn() -> PathBuf) -> PathBuf {
+    home().map_or_else(usual, |home| home.join(folder))
 }
 
 /// `settings.toml` and `profiles/`.
 pub fn config() -> PathBuf {
-    place("config", dirs::config_dir())
+    place("config", system::config)
 }
 
 /// `plugins/`, `widgets/`, `icons/` and `pictures/`.
 pub fn data() -> PathBuf {
-    place("data", dirs::data_dir())
+    place("data", system::data)
 }
 
 /// The file of a picture of the user, from its name such as `image:0123456789abcdef0123456789abcdef`.
@@ -38,11 +48,26 @@ pub fn picture(name: &str) -> Option<PathBuf> {
 
 /// Logs and what was open last.
 pub fn state() -> PathBuf {
-    place("state", dirs::state_dir())
+    place("state", system::state)
 }
 
+/// Locks, and on Linux the sockets.
+pub fn run() -> PathBuf {
+    place("run", system::run)
+}
+
+/// The address of `usrdeckd` for `local`. It is a file only on Linux.
 pub fn socket() -> PathBuf {
-    place("run", dirs::runtime_dir()).join("usrdeckd.sock")
+    address("usrdeckd")
+}
+
+/// The address of the window of the editor.
+pub fn window() -> PathBuf {
+    address("usrdeck")
+}
+
+fn address(name: &str) -> PathBuf {
+    system::address(name, home().as_deref())
 }
 
 #[cfg(test)]

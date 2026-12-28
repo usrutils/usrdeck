@@ -14,8 +14,10 @@ pub mod file;
 pub mod folder;
 pub mod grant;
 pub mod ipc;
+pub mod local;
 pub mod model;
 pub mod paths;
+pub mod process;
 pub mod provider;
 pub mod show;
 pub mod signal;
@@ -23,3 +25,6 @@ pub mod standby;
 pub mod stats;
 pub mod units;
 pub mod version;
+pub mod wait;
+#[cfg(windows)]
+mod windows;

@@ -6,15 +6,23 @@
 //! lists all files.
 
 pub mod kinds;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(windows)]
+mod windows;
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+#[cfg(target_os = "linux")]
+use linux as system;
+#[cfg(windows)]
+use windows as system;
 
 /// Turns the content of one format into the next one.
 pub type Step = fn(Value) -> Result<Value, String>;
@@ -226,6 +234,22 @@ pub fn read(path: &Path) -> Result<Vec<u8>, Problem> {
     })
 }
 
+/// Makes a file that is not there yet. Only the user can read a private one.
+pub fn create(path: &Path, is_private: bool) -> io::Result<File> {
+    system::create(path, is_private)
+}
+
+/// Makes a folder with its parents, or takes one that belongs to the user. Nobody else may look
+/// into it.
+pub fn private_folder(folder: &Path) -> io::Result<()> {
+    system::private_folder(folder)
+}
+
+/// Whether it is a file of the user, not a link, that nobody else can change.
+pub fn is_only_ours(path: &Path) -> io::Result<bool> {
+    system::is_only_ours(path)
+}
+
 /// Replaces a file as a whole, so that a crash or a full disk leaves the old one. Makes the
 /// folder too.
 pub fn write(path: &Path, content: &[u8], is_private: bool) -> io::Result<()> {
@@ -242,16 +266,12 @@ pub fn write(path: &Path, content: &[u8], is_private: bool) -> io::Result<()> {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
     }
-    let result = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(if is_private { 0o600 } else { 0o666 })
-        .open(&new)
+    let result = create(&new, is_private)
         .and_then(|mut file| {
             file.write_all(content)?;
             file.sync_all()
         })
-        .and_then(|()| fs::rename(&new, path));
+        .and_then(|()| system::replace(&new, path));
     if result.is_err() {
         let _ = fs::remove_file(&new);
     }

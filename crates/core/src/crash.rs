@@ -3,19 +3,28 @@
 
 //! A file for every crash, and facts for problem reports. Nothing is sent anywhere.
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(windows)]
+mod windows;
+
 use std::backtrace::Backtrace;
 use std::collections::HashSet;
 use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError, RwLock};
-use std::{env, fs, panic, process, thread};
+use std::{fs, panic, process, thread};
 
 use jiff::ZonedDateTime;
 use jiff::fmt::strtime;
 
-use crate::{paths, version};
+use crate::{file, paths, version};
+
+#[cfg(target_os = "linux")]
+use linux as system;
+#[cfg(windows)]
+use windows as system;
 
 /// Older reports are deleted.
 const KEPT: usize = 20;
@@ -32,7 +41,7 @@ static SEEN: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 /// `CARGO_PKG_VERSION`.
 pub fn catch(name: &'static str, version: &str) {
     let mut all = vec![(name, version::version(version))];
-    all.extend(system());
+    all.extend(system::facts());
     if PROGRAM.set(all).is_err() {
         return;
     }
@@ -73,28 +82,7 @@ fn is_new(place: String) -> bool {
 
 /// The program and the system it runs on.
 pub fn facts() -> Facts {
-    PROGRAM.get().cloned().unwrap_or_else(system)
-}
-
-fn system() -> Facts {
-    let mut facts = Vec::new();
-    let release = fs::read_to_string("/etc/os-release").unwrap_or_default();
-    let name = release
-        .lines()
-        .find_map(|line| line.strip_prefix("PRETTY_NAME="));
-    facts.push(("System", name.unwrap_or("Linux").trim_matches('"').into()));
-    if let Ok(kernel) = fs::read_to_string("/proc/sys/kernel/osrelease") {
-        let kernel = format!("{}, {}", kernel.trim(), env::consts::ARCH);
-        facts.push(("Kernel", kernel));
-    }
-    let desktop: Vec<_> = ["XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE"]
-        .into_iter()
-        .filter_map(|name| env::var(name).ok().filter(|value| !value.is_empty()))
-        .collect();
-    if !desktop.is_empty() {
-        facts.push(("Desktop", desktop.join(", ")));
-    }
-    facts
+    PROGRAM.get().cloned().unwrap_or_else(system::facts)
 }
 
 pub fn as_text(facts: &[(&'static str, String)]) -> String {
@@ -147,12 +135,7 @@ fn write(folder: &Path, program: &str, text: &str) -> io::Result<PathBuf> {
     let time = time("%Y-%m-%d_%H-%M-%S");
     let count = COUNT.fetch_add(1, Ordering::Relaxed);
     let path = folder.join(format!("{time}_{program}_{}-{count}.txt", process::id()));
-    let mut options = fs::File::options();
-    let mut file = options
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(&path)?;
+    let mut file = file::create(&path, true)?;
     file.write_all(text.as_bytes())?;
     for path in reports_in(folder).iter().rev().skip(KEPT) {
         fs::remove_file(path).ok();
@@ -162,6 +145,8 @@ fn write(folder: &Path, program: &str, text: &str) -> io::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::env;
+
     use super::*;
 
     #[test]
