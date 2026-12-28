@@ -73,6 +73,12 @@ impl Editor {
                 )
                 .icon(Icon::MagnifyingGlass)
                 .key("edit-item"),
+                Entry::action(
+                    "Show a picture…",
+                    with(&this, |this, _, cx| this.ask_for_look(cx)),
+                )
+                .icon(Icon::Image)
+                .enabled(self.can_show_picture()),
                 Entry::Separator,
             ]);
         }
@@ -127,7 +133,7 @@ impl Editor {
                 .icon(Icon::Slideshow),
             );
         }
-        items.extend(self.block_entry(this));
+        items.extend(self.block_entries(this));
         let ids: Vec<String> = self
             .selected
             .iter()
@@ -289,14 +295,18 @@ impl Editor {
     }
 
     /// Below the strip, since the place of the cursor is not known here.
+    pub(super) fn place_of_menu(&self) -> Point<Pixels> {
+        let bounds = self.strip_bounds.get();
+        point(bounds.center().x, bounds.top())
+    }
+
     pub(super) fn menu_by_key(
         &mut self,
         _: &OpenItemMenu,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let bounds = self.strip_bounds.get();
-        let at = point(bounds.center().x, bounds.top());
+        let at = self.place_of_menu();
         self.item_menu(self.cursor(), at, window, cx);
     }
 

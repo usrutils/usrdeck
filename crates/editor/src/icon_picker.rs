@@ -34,6 +34,8 @@ pub enum Chosen {
     Icon(Option<String>),
     /// The user wants the one of a program and has to choose it.
     OfProgram,
+    /// The user wants a picture from a file. The picker can be gone before it is there.
+    OfFile,
     Nothing,
 }
 
@@ -189,34 +191,6 @@ impl IconPicker {
         if let Some(name) = self.names.get(ix) {
             cx.emit(Chosen::Icon(Some(name.clone())));
         }
-    }
-
-    fn choose_file(&mut self, cx: &mut Context<Self>) {
-        let asked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Choose".into()),
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = asked.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            let kept =
-                cx.background_spawn(
-                    async move { usrdeck_pictures::Store::default().add_file(&path) },
-                );
-            let kept = kept.await;
-            this.update(cx, |this, cx| match kept {
-                Ok(name) => cx.emit(Chosen::Icon(Some(name))),
-                Err(error) => this.say(error, true, cx),
-            })
-            .ok();
-        })
-        .detach();
     }
 
     // Packs of the user
@@ -585,7 +559,7 @@ impl Render for IconPicker {
             .child(heading("Icon").flex_1())
             .child(
                 keyboard(button("Picture from a file…", theme), theme)
-                    .on_click(cx.listener(|this, _, _, cx| this.choose_file(cx))),
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Chosen::OfFile))),
             )
             .child(
                 keyboard(button("From a program…", theme), theme)

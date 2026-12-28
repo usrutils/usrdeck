@@ -73,6 +73,7 @@ icons! {
     Browsers = "browsers",
     Stack = "stack",
     ArrowUp = "arrow-up",
+    ArrowsDownUp = "arrows-down-up",
     ArrowDown = "arrow-down",
     ArrowSquareOut = "arrow-square-out",
     Rectangle = "rectangle",

@@ -30,7 +30,7 @@ const WORD: f32 = 88.;
 type Choose = Rc<dyn Fn(&mut Editor, &str, &mut Context<Editor>)>;
 
 /// The block that has all of these places.
-fn block_of<'a>(page: &'a Page, spots: &[Spot]) -> Option<&'a Block> {
+pub(super) fn block_of<'a>(page: &'a Page, spots: &[Spot]) -> Option<&'a Block> {
     let one = |spot: &Spot| match spot {
         Spot::Key(key) => page.block_on_key(*key),
         Spot::Gap(x) => page.block_at(*x),
@@ -269,8 +269,9 @@ impl Editor {
         spots.any(|spot| block_of(page, std::slice::from_ref(spot)).is_some())
     }
 
-    /// What is on the selected places is shown when the new condition is not true.
-    pub(super) fn make_block(&mut self, kind: &str, cx: &mut Context<Self>) {
+    /// `keeps`: what is on the selected places is shown when the new condition is true, otherwise
+    /// when it is not.
+    pub(super) fn make_block(&mut self, kind: &str, keeps: bool, cx: &mut Context<Self>) {
         let Some(page) = self.document.page() else {
             return;
         };
@@ -338,16 +339,22 @@ impl Editor {
             last.dial = dial.and_then(|dial| page.dials.remove(&dial));
             last.background = page.strip_background.take_if(|_| background);
             let has_items = last.items().next().is_some();
+            let mut first = first;
+            let mut last = has_items.then_some(last);
+            if let Some(items) = last.take_if(|_| keeps) {
+                first = Branch {
+                    id: first.id,
+                    when: first.when,
+                    ..items
+                };
+            }
             page.blocks.push(Block {
                 id: id.clone(),
                 keys,
                 strip: stretch,
                 dial,
                 background,
-                branches: [first]
-                    .into_iter()
-                    .chain(has_items.then_some(last))
-                    .collect(),
+                branches: [first].into_iter().chain(last).collect(),
                 ..Block::default()
             });
         });
@@ -427,7 +434,8 @@ impl Editor {
         self.go_to_branch(id, open, cx);
         // An item of the block would be another one on this branch.
         if !is_own && let Some(spot) = self.place_of(id) {
-            self.drop_on(spot, dragged, window, cx);
+            // It is clear where it belongs.
+            self.drop_at(spot, dragged, false, window, cx);
         }
     }
 
@@ -588,19 +596,52 @@ impl Editor {
     }
 
     /// For the menu of a place.
-    pub(super) fn block_entry(&self, this: &Entity<Self>) -> Option<Entry> {
+    pub(super) fn block_entries(&self, this: &Entity<Self>) -> Vec<Entry> {
         if self.selected.is_empty() || self.has_block() || self.has_show() {
-            return None;
+            return Vec::new();
         }
-        let choose: Choose = Rc::new(|this, kind, cx| this.make_block(kind, cx));
-        let entries = Self::entries_of(&self.conditions, this, &choose, "");
-        let name = "Show something else if…";
-        let entry = if entries.is_empty() {
-            Entry::action(name, |_, _| {}).enabled(false)
-        } else {
-            Entry::submenu(name, entries)
+        let entry = |name: &'static str, keeps: bool| {
+            let choose: Choose = Rc::new(move |this, kind, cx| this.make_block(kind, keeps, cx));
+            let entries = Self::entries_of(&self.conditions, this, &choose, "");
+            let entry = if entries.is_empty() {
+                Entry::action(name, |_, _| {}).enabled(false)
+            } else {
+                Entry::submenu(name, entries)
+            };
+            entry.icon(Icon::ArrowsSplit)
         };
-        Some(entry.icon(Icon::ArrowsSplit))
+        if self.items().next().is_none() {
+            return vec![entry("Show something if…", false)];
+        }
+        vec![
+            entry("Show this only if…", true),
+            entry("Show something else if…", false),
+        ]
+    }
+
+    /// What the two show changes, their conditions stay.
+    fn swap_with_otherwise(&mut self, at: usize, cx: &mut Context<Self>) {
+        let Some(id) = self.chosen_block().map(|block| block.id.clone()) else {
+            return;
+        };
+        self.document.change_block(None, &id, |block| {
+            let last = block.otherwise().unwrap_or(block.branches.len());
+            if at >= last {
+                return;
+            }
+            if last == block.branches.len() {
+                block.branches.push(Branch {
+                    id: spot::new_id(),
+                    ..Branch::default()
+                });
+            }
+            block.branches.swap(at, last);
+            // The items have changed places now, and these go back.
+            let (one, other) = block.branches.split_at_mut(last);
+            std::mem::swap(&mut one[at].id, &mut other[0].id);
+            std::mem::swap(&mut one[at].when, &mut other[0].when);
+        });
+        self.go_to_branch(&id, Some(at), cx);
     }
 
     fn choose_condition(
@@ -647,6 +688,9 @@ impl Editor {
             Entry::action("Move down", run(|this, at, cx| this.move_branch(at, 1, cx)))
                 .icon(Icon::ArrowDown)
                 .enabled(index + 1 < last),
+            Entry::action("Swap with “Otherwise”", run(Self::swap_with_otherwise))
+                .icon(Icon::ArrowsDownUp)
+                .enabled(index < last),
             Entry::Separator,
             Entry::action("Remove branch", run(Self::remove_branch))
                 .icon(Icon::Trash)

@@ -5,6 +5,7 @@
 
 use gpui::{AnyElement, DragMoveEvent, ExternalPaths, div};
 
+use super::ask::Move;
 use super::slideshow::is_picture;
 use super::*;
 use crate::theme::Theme;
@@ -136,13 +137,15 @@ impl Editor {
         let copy = window.modifiers().control;
         match (hint, dragged) {
             (Some(Hint::Widget(id)), _) => self.drop_on(Spot::Widget(id), dragged, window, cx),
-            (Some(Hint::Room { x, width }), Dragged::Item(Spot::Widget(id))) if !copy => {
-                if let Some(strip) = self.strip() {
-                    self.document
-                        .change_page(None, |page| strip::place(page, strip, id, (x, width)));
-                }
-                self.selected = vec![Spot::Widget(id.clone())];
-                self.changed(cx);
+            (Some(Hint::Room { x, width }), Dragged::Item(from)) => {
+                let step = Move::Room {
+                    from: from.clone(),
+                    place: (x, width),
+                    left: self.on_strip(at).unwrap_or_default() - self.grab,
+                    snap: !window.modifiers().shift,
+                    copy,
+                };
+                self.ask_and_move(step, window.mouse_position(), window, cx);
             }
             (Some(Hint::Room { x, width }), _) => self.drop_in_gap(dragged, (x, width), copy, cx),
             (None, Dragged::Action(info)) if !info.places.contains(&Place::Strip) => {
@@ -158,7 +161,7 @@ impl Editor {
     }
 
     /// Exactly where the hint was.
-    fn drop_in_gap(
+    pub(super) fn drop_in_gap(
         &mut self,
         dragged: &Dragged,
         place: (u32, u32),
@@ -191,6 +194,18 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.drop_at(spot, dragged, true, window, cx);
+    }
+
+    /// `asks`: when a slideshow or a block is part of it, which can go along.
+    pub(super) fn drop_at(
+        &mut self,
+        spot: Spot,
+        dragged: &Dragged,
+        asks: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let copy = window.modifiers().control;
         self.hint = None;
         window.focus(&self.deck_focus, cx);
@@ -198,40 +213,32 @@ impl Editor {
             Dragged::Action(info) => self.add(&Rc::clone(info), Some(spot), cx),
             Dragged::Item(from) => {
                 // A key of a selection takes the others along.
-                let keys: Vec<u8> = self
-                    .selected
-                    .iter()
-                    .filter_map(|spot| match spot {
-                        Spot::Key(key) => Some(*key),
-                        _ => None,
-                    })
-                    .collect();
-                let (Spot::Key(first), Spot::Key(to)) = (from, &spot) else {
-                    return self.move_to(from, &spot, copy, cx);
+                let keys = self.chosen_keys();
+                let step = match (from, &spot) {
+                    (Spot::Key(first), Spot::Key(to)) if keys.len() > 1 && keys.contains(first) => {
+                        Move::Keys {
+                            keys,
+                            by: self.shape.distance(*first, *to),
+                            copy,
+                        }
+                    }
+                    _ => Move::One {
+                        from: from.clone(),
+                        to: spot,
+                        copy,
+                    },
                 };
-                if keys.len() < 2 || !keys.contains(first) {
-                    return self.move_to(from, &spot, copy, cx);
-                }
-                let (shape, by) = (self.shape, self.shape.distance(*first, *to));
-                let moved = self
-                    .document
-                    .change_page(None, |page| spot::move_keys(page, shape, &keys, by, copy));
-                match moved.flatten() {
-                    Some(keys) => {
-                        self.selected = keys.into_iter().map(Spot::Key).collect();
-                        self.changed(cx);
-                    }
-                    None if by != (0, 0) => {
-                        self.tell_problem("The selected keys do not all fit there.", cx);
-                    }
-                    None => {}
+                if asks {
+                    self.ask_and_move(step, window.mouse_position(), window, cx);
+                } else {
+                    self.move_shown(&step, cx);
                 }
             }
         }
     }
 
     /// A picture from a file manager becomes the icon. Several, or one on an empty place of a
-    /// slideshow, become slides.
+    /// slideshow, become slides. On another empty place it is shown without an action.
     pub(super) fn drop_files(&mut self, spot: Spot, paths: &ExternalPaths, cx: &mut Context<Self>) {
         let pictures = paths.paths().iter();
         let pictures = pictures.filter(|path| is_picture(path)).cloned();
@@ -247,25 +254,20 @@ impl Editor {
             }
             return self.add_picture_slides(&pictures, cx);
         }
-        if pictures.is_empty() || !has_item {
-            let text =
-                "Drop a picture on an item for its icon, or several pictures for a slideshow.";
-            return self.tell_problem(text, cx);
-        }
-        self.select(vec![spot], cx);
-        let ids = self.item_ids();
-        self.keep_files(&pictures, cx, move |this, names, cx| {
-            // Something else can be selected by now.
-            if this.item_ids() == ids {
-                this.document.end_field();
-                this.change_item("icon", |item| item.look.icon = names.first().cloned(), cx);
+        let Some(picture) = pictures.first() else {
+            return self.tell_problem("Only pictures can be dropped here.", cx);
+        };
+        self.select(vec![spot.clone()], cx);
+        if !has_item {
+            if self.can_show_picture() {
+                return self.put_file(spot, picture, cx);
             }
+            return self.tell_problem("Pictures fit on keys and on the touch strip.", cx);
+        }
+        let ids = self.icon_goals(None);
+        self.keep_files(&pictures, cx, move |this, names, cx| {
+            this.take_icon(&ids, names.first().map(String::as_str), cx);
         });
-    }
-
-    fn item_ids(&self) -> Vec<String> {
-        let items = self.selected.iter().filter_map(|spot| self.item(spot));
-        items.map(|item| item.id.clone()).collect()
     }
 
     // Edges of widgets

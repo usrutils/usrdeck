@@ -135,10 +135,10 @@ impl Editor {
             .on_action(cx.listener(|this, _: &ExtendRight, _, cx| this.extend(1, 0, cx)))
             .on_action(cx.listener(|this, _: &ExtendUp, _, cx| this.extend(0, -1, cx)))
             .on_action(cx.listener(|this, _: &ExtendDown, _, cx| this.extend(0, 1, cx)))
-            .on_action(cx.listener(|this, _: &MoveLeft, _, cx| this.nudge(-1, 0, cx)))
-            .on_action(cx.listener(|this, _: &MoveRight, _, cx| this.nudge(1, 0, cx)))
-            .on_action(cx.listener(|this, _: &MoveUp, _, cx| this.nudge(0, -1, cx)))
-            .on_action(cx.listener(|this, _: &MoveDown, _, cx| this.nudge(0, 1, cx)))
+            .on_action(cx.listener(|this, _: &MoveLeft, window, cx| this.nudge(-1, 0, window, cx)))
+            .on_action(cx.listener(|this, _: &MoveRight, window, cx| this.nudge(1, 0, window, cx)))
+            .on_action(cx.listener(|this, _: &MoveUp, window, cx| this.nudge(0, -1, window, cx)))
+            .on_action(cx.listener(|this, _: &MoveDown, window, cx| this.nudge(0, 1, window, cx)))
             .on_action(cx.listener(|this, _: &Narrower, _, cx| this.resize_by(-NUDGE, cx)))
             .on_action(cx.listener(|this, _: &Wider, _, cx| this.resize_by(NUDGE, cx)))
             .on_action(cx.listener(Self::edit_item))
@@ -244,6 +244,11 @@ impl Editor {
                 div().opacity(0.4).child(icon)
             });
             let tile = tile.children(icon);
+            // An empty place of a slideshow or a block takes all of it along.
+            let tile = tile.when(self.group_of(&spot).is_some(), |tile| {
+                let icon: AnyIcon = Rc::new(|_, _| div().into_any_element());
+                tile.on_drag(Dragged::Item(spot), self.ghost(icon, None, (size, size)))
+            });
             let tile = tile.when_some(note, |tile, note| tile.tooltip(tip(note)));
             return tile.children(picture.map(|picture| {
                 img(Arc::clone(&picture.image))

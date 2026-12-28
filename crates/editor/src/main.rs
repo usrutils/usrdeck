@@ -31,6 +31,7 @@ mod spot;
 mod strip;
 mod system;
 mod theme;
+mod whole;
 mod widgets;
 mod window;
 

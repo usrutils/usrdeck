@@ -19,7 +19,8 @@ use usrdeck_core::show::{Show, Stretch};
 
 use crate::folders;
 use crate::shown::{self, Open};
-use crate::spot::{copy_of, new_id};
+use crate::spot::{Shape, copy_of, new_id};
+use crate::whole::{self, Step};
 
 const STEPS_KEPT: usize = 200;
 /// Typing in one field is one step until there is a pause.
@@ -108,7 +109,7 @@ pub fn fresh_pages(pages: &[Page]) -> Vec<Page> {
     pages.iter().map(copy).collect()
 }
 
-fn renew_blocks(blocks: &mut [Block]) {
+pub fn renew_blocks(blocks: &mut [Block]) {
     for block in blocks {
         block.id = new_id();
         for test in block.tests_mut() {
@@ -506,6 +507,24 @@ impl Document {
             page.map(change)
         })
         .flatten()
+    }
+
+    /// Moves or copies a slideshow or a block with everything in it.
+    pub fn move_whole(&mut self, shape: Shape, step: &Step) -> bool {
+        let Some(new) = self.with_whole(shape, step) else {
+            return false;
+        };
+        self.change_profile(None, |profile| *profile = new);
+        true
+    }
+
+    pub fn can_move_whole(&self, shape: Shape, step: &Step) -> bool {
+        self.with_whole(shape, step).is_some()
+    }
+
+    fn with_whole(&self, shape: Shape, step: &Step) -> Option<Profile> {
+        let mut profile = (**self.profile()?).clone();
+        whole::apply(&mut profile, &self.now.page, self.page()?, shape, step).then_some(profile)
     }
 
     /// Whether an item shows up on all pages.

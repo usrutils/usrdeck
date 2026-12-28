@@ -9,7 +9,7 @@ use super::*;
 
 const MENU: &str = "Show something else if…";
 
-fn conditions() -> Vec<ConditionInfo> {
+pub(super) fn conditions() -> Vec<ConditionInfo> {
     let text = FieldKind::Text {
         placeholder: String::new(),
     };
@@ -43,7 +43,7 @@ fn conditions() -> Vec<ConditionInfo> {
     ]
 }
 
-fn open_with_conditions(cx: &mut TestAppContext) -> Test<'_> {
+pub(super) fn open_with_conditions(cx: &mut TestAppContext) -> Test<'_> {
     let mut test = open(cx);
     test.cx.simulate_resize(size(px(1180.), px(1300.)));
     test.tell(News::Conditions(conditions()));
@@ -52,8 +52,15 @@ fn open_with_conditions(cx: &mut TestAppContext) -> Test<'_> {
 
 impl Test<'_> {
     /// Opens the menu of a place and turns it into a block.
-    fn make_block(&mut self, on: &str, condition: &str) {
-        self.choose(on, MENU);
+    pub(super) fn make_block(&mut self, on: &str, condition: &str) {
+        self.right_click(on);
+        // On an empty place there is only one of them.
+        let empty = "menu Show something if…";
+        if self.is_drawn(empty) {
+            self.click(empty);
+        } else {
+            self.click(&format!("menu {MENU}"));
+        }
         self.click(&format!("menu {condition}"));
     }
 
@@ -66,7 +73,7 @@ impl Test<'_> {
     }
 
     /// The daemon found out what the tests say.
-    fn decide(&mut self, values: &[bool], open: Option<u32>, is_held: bool) {
+    pub(super) fn decide(&mut self, values: &[bool], open: Option<u32>, is_held: bool) {
         let block = self.block();
         let tests = block.tests().zip(values).map(|(test, value)| TestState {
             id: test.id.clone(),
@@ -285,7 +292,7 @@ fn the_strip_dials_and_background_too(cx: &mut TestAppContext) {
     };
     let make = |test: &mut Test<'_>| {
         test.editor
-            .update(test.cx, |this, cx| this.make_block("when/mute", cx));
+            .update(test.cx, |this, cx| this.make_block("when/mute", false, cx));
         test.cx.run_until_parked();
     };
     select(&mut test, Spot::Widget("w".into()));
@@ -330,7 +337,7 @@ fn not_on_slides_and_pinned_items(cx: &mut TestAppContext) {
     let mut test = open_with_conditions(cx);
     let make = |test: &mut Test<'_>| {
         test.editor
-            .update(test.cx, |this, cx| this.make_block("when/mute", cx));
+            .update(test.cx, |this, cx| this.make_block("when/mute", false, cx));
         test.cx.run_until_parked();
         test.editor
             .read_with(test.cx, |this, _| this.notice.is_some())

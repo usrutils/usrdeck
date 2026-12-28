@@ -895,17 +895,21 @@ impl Editor {
         };
         let current = item.and_then(|item| item.look.icon.clone());
         let daemon = self.link.clone();
+        let ids = self.icon_goals(button.as_deref());
         let picker = cx.new(|cx| IconPicker::new(current, daemon, window, cx));
         self.popup = vec![cx.subscribe_in(
             &picker,
             window,
             move |this, _, event: &crate::icon_picker::Chosen, window, cx| {
                 use crate::icon_picker::Chosen;
+                if matches!(event, Chosen::OfFile) {
+                    return this.ask_for_icon(ids.clone(), cx);
+                }
                 this.close_popups(window, cx);
                 match event {
-                    Chosen::Icon(icon) => this.take_icon(button.as_deref(), icon, cx),
-                    Chosen::OfProgram => this.pick_icon_of_program(button.clone(), window, cx),
-                    Chosen::Nothing => {}
+                    Chosen::Icon(icon) => this.take_icon(&ids, icon.as_deref(), cx),
+                    Chosen::OfProgram => this.pick_icon_of_program(ids.clone(), window, cx),
+                    Chosen::OfFile | Chosen::Nothing => {}
                 }
             },
         )];
@@ -913,19 +917,9 @@ impl Editor {
         cx.notify();
     }
 
-    fn take_icon(&mut self, button: Option<&str>, icon: &Option<String>, cx: &mut Context<Self>) {
-        self.document.end_field();
-        if let Some(id) = button {
-            self.change_button("icon", id, |look| look.icon.clone_from(icon), cx);
-        } else {
-            self.change_item("icon", |item| item.look.icon.clone_from(icon), cx);
-        }
-        self.document.end_field();
-    }
-
     fn pick_icon_of_program(
         &mut self,
-        button: Option<String>,
+        ids: Vec<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -933,21 +927,10 @@ impl Editor {
             let Some(path) = program.icon.clone() else {
                 return this.tell_problem(format!("{} has no icon.", program.name), cx);
             };
-            let (ids, button) = (this.fields.of.clone(), button.clone());
-            cx.spawn(async move |this, cx| {
-                let kept = cx.background_spawn(async move {
-                    usrdeck_pictures::Store::default().add_file(&path)
-                });
-                let kept = kept.await;
-                this.update(cx, |this, cx| match kept {
-                    // Something else can be selected by now.
-                    Ok(_) if this.fields.of != ids => {}
-                    Ok(name) => this.take_icon(button.as_deref(), &Some(name), cx),
-                    Err(error) => this.tell_problem(error, cx),
-                })
-                .ok();
-            })
-            .detach();
+            let ids = ids.clone();
+            this.keep_files(&[path], cx, move |this, names, cx| {
+                this.take_icon(&ids, names.first().map(String::as_str), cx);
+            });
         };
         self.pick_program(true, take, window, cx);
     }
@@ -1262,10 +1245,16 @@ impl Editor {
             } else {
                 "Drag an action here from the list, or press Enter to search for one."
             };
+            let picture = self.can_show_picture().then(|| {
+                let choose = keyboard(button("Show a picture…", theme), theme)
+                    .on_click(cx.listener(|this, _, _, cx| this.ask_for_look(cx)));
+                div().flex().child(choose)
+            });
             return body
                 .child(heading(text))
                 .children(self.control_line(theme, cx))
                 .child(div().text_color(theme.muted).child(hint))
+                .children(picture)
                 .children(self.background_row(theme, cx))
                 .into_any_element();
         }

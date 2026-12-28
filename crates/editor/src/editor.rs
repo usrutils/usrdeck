@@ -5,7 +5,7 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -44,6 +44,7 @@ use crate::strip::{self, Edge, Strip};
 use crate::theme;
 
 mod actions_list;
+mod ask;
 mod blocks;
 mod code;
 mod code_window;
@@ -58,6 +59,7 @@ mod hold_menu;
 mod inspector;
 mod links;
 mod menus;
+mod pictures;
 mod plugins;
 mod settings_page;
 mod slideshow;
@@ -801,6 +803,14 @@ impl Editor {
             .map_or(200, |info| info.width.max(strip::MIN_WIDTH))
     }
 
+    fn chosen_keys(&self) -> Vec<u8> {
+        let keys = self.selected.iter().filter_map(|spot| match spot {
+            Spot::Key(key) => Some(*key),
+            _ => None,
+        });
+        keys.collect()
+    }
+
     fn item(&self, spot: &Spot) -> Option<&Item> {
         spot::item(self.document.page()?, spot)
     }
@@ -1248,31 +1258,24 @@ impl Editor {
     }
 
     /// Moves what is selected: keys and dials by one place, a widget by a few pixels.
-    fn nudge(&mut self, columns: i32, rows: i32, cx: &mut Context<Self>) {
-        let keys: Vec<u8> = self
-            .selected
-            .iter()
-            .filter_map(|spot| match spot {
-                Spot::Key(key) => Some(*key),
-                _ => None,
-            })
-            .collect();
+    fn nudge(&mut self, columns: i32, rows: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let keys = self.chosen_keys();
         let shape = self.shape;
         if !keys.is_empty() && keys.len() == self.selected.len() {
-            let moved = self.document.change_page(None, |page| {
-                spot::move_keys(page, shape, &keys, (columns, rows), false)
-            });
-            if let Some(Some(keys)) = moved {
-                self.selected = keys.into_iter().map(Spot::Key).collect();
-                self.changed(cx);
-            }
-            return;
+            let step = ask::Move::Keys {
+                keys,
+                by: (columns, rows),
+                copy: false,
+            };
+            return self.ask_and_move(step, self.place_of_menu(), window, cx);
         }
         let [spot] = self.selected.as_slice() else {
             return;
         };
         let spot = spot.clone();
         match (&spot, shape.strip) {
+            (Spot::Widget(id), Some(_))
+                if rows == 0 && self.nudge_whole(id, i64::from(columns) * NUDGE, cx) => {}
             (Spot::Widget(id), Some(strip)) if rows == 0 => {
                 self.document.change_page(Some("nudge"), |page| {
                     let widget = page.strip.iter().find(|widget| widget.item.id == *id);
@@ -1290,7 +1293,12 @@ impl Editor {
             }
             (Spot::Dial(_), _) if rows == 0 => {
                 if let Some(to @ Spot::Dial(_)) = self.beside(columns, 0) {
-                    self.move_to(&spot, &to, false, cx);
+                    let step = ask::Move::One {
+                        from: spot,
+                        to,
+                        copy: false,
+                    };
+                    self.ask_and_move(step, self.place_of_menu(), window, cx);
                 }
             }
             _ => {}

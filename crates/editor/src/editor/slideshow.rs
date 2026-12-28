@@ -4,8 +4,6 @@
 //! Slideshows: making them from what is selected, going through the slides and changing them. The
 //! items of the open slide are on the deck like all others.
 
-use std::path::Path;
-
 use gpui::{Animation, AnimationExt, AnyElement, ClickEvent, Div, PathPromptOptions, div};
 use usrdeck_core::draw::{Area, Drawing, Shape as Figure};
 use usrdeck_core::show::{Change as Turn, ChangeKind, Show, Slide, Stretch};
@@ -61,7 +59,7 @@ fn name_of_kind(kind: ChangeKind) -> &'static str {
 }
 
 /// The slideshow that has all of these places.
-fn show_of<'a>(page: &'a Page, spots: &[Spot]) -> Option<&'a Show> {
+pub(super) fn show_of<'a>(page: &'a Page, spots: &[Spot]) -> Option<&'a Show> {
     let one = |spot: &Spot| match spot {
         Spot::Key(key) => page.show_on_key(*key),
         Spot::Gap(x) => page.show_at(*x),
@@ -346,38 +344,6 @@ impl Editor {
     }
 
     // Pictures
-
-    /// Keeps the files and hands over their names. Reading them can take a moment.
-    pub(super) fn keep_files(
-        &mut self,
-        paths: &[PathBuf],
-        cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Self, Vec<String>, &mut Context<Self>) + 'static,
-    ) {
-        let paths = paths.to_vec();
-        cx.spawn(async move |this, cx| {
-            let kept = cx.background_spawn(async move {
-                let store = usrdeck_pictures::Store::default();
-                let kept = paths.iter().map(|path| store.add_file(path));
-                kept.collect::<Vec<Result<String, String>>>()
-            });
-            let kept = kept.await;
-            this.update(cx, |this, cx| {
-                let mut names = Vec::new();
-                for picture in kept {
-                    match picture {
-                        Ok(name) => names.push(name),
-                        Err(error) => this.tell_problem(error, cx),
-                    }
-                }
-                if !names.is_empty() {
-                    then(this, names, cx);
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
 
     /// One slide for each file. The first takes the open slide when nothing is on it.
     pub(super) fn add_picture_slides(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {

@@ -813,7 +813,7 @@ fn block_shots() {
         shots.take("menu");
         shots.act(|this, window, cx| {
             this.close_popups(window, cx);
-            this.make_block("when/program", cx);
+            this.make_block("when/program", false, cx);
             let volume = this.actions.iter().find(|info| info.id == "builtin/open");
             let volume = Rc::new(volume.cloned().unwrap());
             this.add(&volume, Some(Spot::Key(0)), cx);
@@ -857,7 +857,7 @@ fn block_shots() {
             this.block_open = false;
             let widget = first_widget(this);
             this.select(vec![widget], cx);
-            this.make_block("when/page", cx);
+            this.make_block("when/page", false, cx);
         });
         shots.settle(40);
         shots.take("strip");
