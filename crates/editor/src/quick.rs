@@ -269,7 +269,8 @@ impl Render for Quick {
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(8.))
+                // Under the text above.
+                .gap(px(14.))
                 .text_color(theme.muted)
                 .when(!is_empty, |note| {
                     note.border_t_1().border_color(theme.border).py(px(8.))

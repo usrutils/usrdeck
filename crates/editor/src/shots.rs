@@ -1060,3 +1060,48 @@ fn place_box_shots() {
         shots.settle(20);
     }
 }
+
+/// The search for programs while names and icons are on their way.
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn programs() {
+    use crate::programs::Program;
+    for theme in ["dark", "light"] {
+        let mut shots = Shots::new(theme, 1180., 820.);
+        let (sender, senders) = std::sync::mpsc::channel();
+        let sender = std::sync::Mutex::new(sender);
+        shots.act(|this, _, _| {
+            this.programs.source = Arc::new(move |list| {
+                sender.lock().unwrap().send(list).unwrap();
+            });
+        });
+        let open = |shots: &mut Shots, with_icon: bool| {
+            shots.act(|this, window, cx| {
+                this.pick_program(with_icon, |_, _, _| {}, window, cx);
+            });
+        };
+        open(&mut shots, true);
+        shots.settle(8);
+        shots.take("programs-none");
+        let list = senders.recv().unwrap();
+        let logo = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/logo/png/usrdeck-icon-dark-64.png"
+        );
+        let names = ["Calculator", "Files", "Mail", "Music", "Photos", "Web"];
+        let some = names.iter().enumerate().map(|(ix, name)| Program {
+            name: (*name).into(),
+            command: name.to_lowercase(),
+            icon: (ix < 3).then(|| logo.into()),
+        });
+        list.try_send(some.collect()).unwrap();
+        shots.settle(20);
+        shots.take("programs-icons-follow");
+        open(&mut shots, false);
+        shots.settle(20);
+        shots.take("programs-names");
+        shots.act(|this, window, cx| {
+            this.close_popups(window, cx);
+        });
+    }
+}
