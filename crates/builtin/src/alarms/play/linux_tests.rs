@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
 use std::thread;
 
 use super::*;
@@ -31,7 +32,12 @@ const FIRST: u32 = 4000;
 const MORE: u32 = 2000;
 
 /// Asks for more every few milliseconds, like a device that plays very fast.
-fn serve(mut socket: UnixStream, answers: bool) -> Heard {
+fn serve(socket: UnixStream, answers: bool) -> Heard {
+    serve_and_tell(socket, answers, &AtomicUsize::new(0))
+}
+
+/// `count` is how many samples it has so far.
+fn serve_and_tell(mut socket: UnixStream, answers: bool, count: &AtomicUsize) -> Heard {
     let mut reader = BufReader::new(socket.try_clone().unwrap());
     let mut heard = Heard::default();
     loop {
@@ -45,6 +51,7 @@ fn serve(mut socket: UnixStream, answers: bool) -> Heard {
             heard
                 .sound
                 .extend(samples.map(|two| i16::from_le_bytes(*two)));
+            count.store(heard.sound.len(), Ordering::Relaxed);
             thread::sleep(Duration::from_millis(2));
             let request = protocol::Request {
                 channel: 5,
@@ -113,18 +120,23 @@ fn a_sound_is_played_once_and_to_its_end() {
 #[test]
 fn a_loop_goes_on_until_it_is_stopped_and_fades_out() {
     let (own, server) = UnixStream::pair().unwrap();
-    let server = thread::spawn(move || serve(server, true));
+    let count = Arc::new(AtomicUsize::new(0));
+    let told = count.clone();
+    let server = thread::spawn(move || serve_and_tell(server, true, &told));
     let flags = Arc::new(Flags::default());
     let shared = flags.clone();
     let player = thread::spawn(move || play_on(own, &samples(700, 1), &plan(true), &shared));
-    thread::sleep(Duration::from_millis(100));
-    assert!(!player.is_finished());
+    // A fixed time would be too short for a busy computer, where the stream is not even open yet.
+    while count.load(Ordering::Relaxed) <= 700 * 3 {
+        assert!(!player.is_finished());
+        thread::sleep(Duration::from_millis(1));
+    }
     flags.stopped.store(true, Ordering::Relaxed);
     let stopped = Instant::now();
     player.join().unwrap().unwrap();
     assert!(stopped.elapsed() < STOPS);
     let heard = server.join().unwrap();
-    assert!(heard.sound.len() > 700 * 3 && heard.drained);
+    assert!(heard.drained);
     let last = &heard.sound[heard.sound.len() - 960..];
     assert!(last[0] == 5000 && last[959] < 50);
     assert!(last.is_sorted_by(|one, next| one >= next));
