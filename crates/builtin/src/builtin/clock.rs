@@ -448,6 +448,16 @@ impl Clock {
                 is_below: false,
             };
         }
+        if has_seconds {
+            // They are a column of their own, also where a line below would make the rest larger.
+            let room = if half.is_empty() { COLUMN } else { SMALL };
+            let (rows, size) = rows(&text, (room, 0.0), at, 92.0);
+            return Stack {
+                rows,
+                size,
+                is_below: false,
+            };
+        }
         let (beside, size) = rows(&text, (SMALL, 0.0), at, 92.0);
         let (below, other) = rows(&text, (0.0, 0.36), at, 92.0);
         let is_below = other > size && below.len() > 1;
@@ -473,7 +483,9 @@ impl Clock {
         let longest = rows.iter().map(|row| row.chars().count()).max();
         let width = longest.unwrap_or(1) as f32 * DIGIT * large;
         let has_small = has_seconds || !half.is_empty();
+        let has_column = has_seconds && half.is_empty();
         let whole = match has_small && !is_below {
+            true if has_column => width + COLUMN * large,
             true => width + SMALL * large,
             false => width,
         };
@@ -494,17 +506,17 @@ impl Clock {
             pen.marked(line, &row, &places, style);
         }
         if is_below {
-            let seconds = if has_seconds {
-                format!("{:02} ", time.second())
-            } else {
-                String::new()
-            };
-            let text = format!("{seconds}{half}").trim().to_string();
             let letters = f32::min(large * 0.4, at.width / 5.0 / DIGIT);
             let line = area(at.x, top + height * (last + 1) as f32, at.width, under);
-            let places = if has_seconds { "Ss" } else { "" };
-            let style = size(letters).digits().center().color(MUTED);
-            pen.marked(line, &text, places, style);
+            pen.text(line, half, size(letters).digits().center().color(MUTED));
+            return;
+        }
+        if has_column {
+            let letters = large * COLUMN_LETTERS;
+            let x = x + width + COLUMN_GAP * large;
+            let line = area(x, at.y, 2.0 * DIGIT * letters + 1.0, at.height);
+            let text = format!("{:02}", time.second());
+            pen.marked(line, &text, "Ss", size(letters).digits().color(MUTED));
             return;
         }
         let letters = large * 0.4;
@@ -715,12 +727,16 @@ struct Stack {
     rows: Vec<String>,
     /// Of the letters.
     size: f32,
-    /// The seconds and AM or PM are in a line of their own, because that makes the rest larger.
+    /// AM or PM is in a line of its own, because that makes the rest larger.
     is_below: bool,
 }
 
 /// Room for two small digits behind the large ones, for a text size of 1.
 const SMALL: f32 = 2.0 * DIGIT * 0.4 + 0.08;
+/// The seconds beside hours and minutes, and the space before them, for a text size of 1.
+const COLUMN_LETTERS: f32 = 0.6;
+const COLUMN_GAP: f32 = 0.12;
+const COLUMN: f32 = 2.0 * DIGIT * COLUMN_LETTERS + COLUMN_GAP;
 /// From one line of digits to the next.
 const ROW: f32 = 0.86;
 
@@ -1113,6 +1129,38 @@ mod tests {
         assert!(text == "22" && size >= 50.0, "{text} {size}");
         let (text, size) = letters(300);
         assert!(text == "22:58" && size >= 50.0, "{text} {size}");
+    }
+
+    #[test]
+    fn seconds_are_a_column_beside_the_time() {
+        let mut clock = Clock::new();
+        let mut settings = json!({"style": "calendar", "zone": "UTC", "hours": "24"});
+        let find = |clock: &mut Clock, text: &str| {
+            let mut pen = Pen::new(200, 100);
+            clock.draw(&mut pen, at("2026-09-30T22:58:47Z"));
+            let shapes = pen.finish().shapes.into_iter();
+            let mut found = shapes.filter_map(|shape| match shape {
+                Shape::Text {
+                    text: other, area, ..
+                } if other == text => Some(area),
+                _ => None,
+            });
+            found.next()
+        };
+        clock.settings(&settings);
+        assert!(
+            find(&mut clock, "47").is_none(),
+            "only if they are switched on"
+        );
+        settings["seconds"] = json!(true);
+        clock.settings(&settings);
+        let [hours, minutes, seconds] =
+            ["22", "58", "47"].map(|text| find(&mut clock, text).unwrap());
+        assert!(hours.y < minutes.y);
+        assert!(seconds.x >= hours.x + hours.width - 1.0);
+        let middle = |area: Area| area.y + area.height / 2.0;
+        let between = f32::midpoint(middle(hours), middle(minutes));
+        assert!((middle(seconds) - between).abs() < 1.0);
     }
 
     #[test]
