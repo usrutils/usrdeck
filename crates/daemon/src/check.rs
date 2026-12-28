@@ -13,7 +13,6 @@ use usrdeck_core::deck::PictureFormat;
 use usrdeck_core::draw::{Align, Area, Drawing, Shape};
 use usrdeck_core::ipc::Input;
 use usrdeck_core::model::DeckInfo;
-use usrdeck_core::version::version;
 use usrdeck_device::{Event, Screen, reports};
 
 use crate::daemon::Painter;
@@ -73,7 +72,6 @@ pub fn run(
     is_real: bool,
 ) -> Result<(), String> {
     let mut paper = Paper::new();
-    paper.say(&format!("usrdeckd {}", version(env!("CARGO_PKG_VERSION"))));
     for (name, value) in usrdeck_core::crash::facts() {
         paper.say(&format!("{name}: {value}"));
     }
