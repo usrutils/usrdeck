@@ -163,6 +163,23 @@ pub enum ToProvider {
     Unwatch {
         id: String,
     },
+    /// Runs the script of a routine once and answers with `FromProvider::Ended`. `Granted` comes
+    /// before it, with the same id as `item`. There is one run of each routine at a time.
+    Run {
+        /// `Routine::id`
+        id: String,
+        /// Another number for each run.
+        run: u64,
+        /// The same as `Does::settings`.
+        settings: Value,
+        /// Why it runs: `when` and `trigger`, both null by hand, `deck` and `data`.
+        event: Value,
+    },
+    /// Ends the run. `Ended` comes for it as well.
+    StopRun {
+        id: String,
+        run: u64,
+    },
     /// Whether somebody has subscribed to what this plugin tells with `FromProvider::Emit`. It is
     /// off at the start. Only plugins that come with usrdeck get it.
     Listened {
@@ -204,6 +221,14 @@ pub enum FromProvider {
         /// Why it cannot be known, or what more there is to say. For people.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
+    },
+    /// To `ToProvider::Run`, exactly once, also when the script crashed or was stopped.
+    Ended {
+        id: String,
+        run: u64,
+        /// Why it failed. For people.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
     /// What the plugin itself has to set, not one of its items. Replaces the one from before.
     /// Only plugins that come with usrdeck can have it.
@@ -470,6 +495,11 @@ pub enum Command {
     /// Starts or ends the standby at once, also when the settings have it off.
     Standby {
         is_on: bool,
+    },
+    /// Runs this routine once, also when it is off.
+    Routine {
+        /// `Routine::id`
+        id: String,
     },
 }
 

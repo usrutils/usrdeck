@@ -17,6 +17,7 @@ use crate::effect::Effect;
 use crate::grant::{CodeState, Permission, SubjectKind};
 use crate::model::{DeckInfo, Profile};
 use crate::provider::{Command, Line, Options};
+use crate::routine::{Routine, RoutineState};
 use crate::signal::{DigitAnimation, TimeSignal};
 use crate::standby::Standby;
 use crate::units::Units;
@@ -79,6 +80,28 @@ pub enum Call {
         item: String,
     },
     ReloadPlugins,
+    /// `Vec<Routine>`
+    Routines,
+    /// `Vec<RoutineState>`
+    RoutineStates,
+    /// What routines can listen to, `Vec<TopicInfo>`.
+    Topics,
+    /// Adds it, or replaces the one with this id. When both have a script, the code and what it
+    /// wants stay as they are, because only `SaveCode` changes them. What the user allowed for the
+    /// same code stays allowed.
+    SaveRoutine(Routine),
+    DeleteRoutine {
+        id: String,
+    },
+    /// Runs it once, also when it is off. The reply comes at once, see `Event::Routine` for the
+    /// end.
+    RunRoutine {
+        /// Its id or its name.
+        routine: String,
+    },
+    StopRoutine {
+        id: String,
+    },
     /// All items with code of their own and all plugins that want something, `Vec<CodeState>`.
     Code,
     /// The user allowed this. Replaces what was allowed before. Fails when the code is not the one
@@ -94,9 +117,10 @@ pub enum Call {
         kind: SubjectKind,
         subject: String,
     },
-    /// Changes the settings of an item with code, because the user typed it. What the user allowed
-    /// stays allowed, as far as the new code still wants it. New wishes wait for `Grant`. `data`
-    /// stays as it is when it is not in the settings. The reply is the new `CodeState`.
+    /// Changes the settings of an item with code, or the script of a routine, because the user typed
+    /// it. `item` is the id of the one or the other. What the user allowed stays allowed, as far as
+    /// the new code still wants it. New wishes wait for `Grant`. `data` stays as it is when it is
+    /// not in the settings. The reply is the new `CodeState`.
     SaveCode {
         item: String,
         settings: Value,
@@ -369,6 +393,10 @@ pub enum Event {
     /// The code of an item or what is allowed changed. The same list as `Call::Code` gives.
     Code(Vec<CodeState>),
     Console(Line),
+    /// Somebody changed the routines. Always all of them.
+    Routines(Vec<Routine>),
+    /// A routine began or ended, or something about it changed.
+    Routine(RoutineState),
     /// A plugin came or went, or its options changed.
     Plugins(Vec<PluginInfo>),
     /// What the deck shows, as PNG in Base64.

@@ -6,12 +6,13 @@
 //! This is not `ipc::Call` on purpose: a grant cannot even be written down here.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::grant::Permission;
 use crate::ipc::{Input, Settings};
 use crate::model::Profile;
 use crate::provider::Command;
+use crate::routine::{NewItem, Spot};
 use crate::units::Units;
 
 /// Bytes of a call as JSON.
@@ -88,6 +89,26 @@ pub enum Call {
     },
     Settings,
     SaveSettings(Settings),
+    /// What is on the deck now, `Vec<ShownItem>`. This and the next ones are only for routines.
+    /// Their changes lie over the open page until another one opens.
+    Items,
+    ChangeLook {
+        spot: Spot,
+        /// The fields of `Look` to change. Null takes one away.
+        look: Map<String, Value>,
+    },
+    ClearSpot {
+        spot: Spot,
+    },
+    /// The new item can run programs, so this needs the same permission.
+    PutItem {
+        spot: Spot,
+        item: NewItem,
+    },
+    /// Takes all changes back that routines made to the open page.
+    Restore,
+    /// Saves these changes in the profile.
+    Keep,
     /// Something that another plugin offers.
     Ask {
         plugin: String,
@@ -199,7 +220,14 @@ impl Call {
             Self::Notify { .. } => Permission::Notify,
             Self::Run { .. } | Self::RunAction { .. } => Permission::Commands,
             Self::Open { .. } => Permission::Open,
+            // It starts something that the user made, like a press on a key.
+            Self::Command(Command::Routine { .. }) => Permission::Actions,
             Self::Status | Self::Decks | Self::Pages | Self::Command(_) => Permission::Deck,
+            Self::Items | Self::ChangeLook { .. } | Self::ClearSpot { .. } | Self::Restore => {
+                Permission::Deck
+            }
+            Self::PutItem { .. } => Permission::Commands,
+            Self::Keep => Permission::Profiles,
             Self::Input(_) => Permission::Actions,
             Self::Profiles
             | Self::SaveProfile(_)

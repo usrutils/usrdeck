@@ -101,7 +101,8 @@ impl Daemon {
                         self.tell_conditions();
                     }
                 }
-                FromProvider::Actions { .. }
+                FromProvider::Ended { .. }
+                | FromProvider::Actions { .. }
                 | FromProvider::Draw { .. }
                 | FromProvider::State { .. }
                 | FromProvider::Settings { .. } => {}

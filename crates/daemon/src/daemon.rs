@@ -607,6 +607,13 @@ impl Daemon {
             }
             Call::SetPluginOptions { id, values } => self.set_options(&id, values)?,
             Call::PressPluginButton { id, button } => self.press_option(&id, button)?,
+            Call::Routines
+            | Call::RoutineStates
+            | Call::Topics
+            | Call::SaveRoutine(_)
+            | Call::DeleteRoutine { .. }
+            | Call::RunRoutine { .. }
+            | Call::StopRoutine { .. } => return Err("routines are not there yet".into()),
             // `handle` looks for them.
             Call::Quit
             | Call::Fonts

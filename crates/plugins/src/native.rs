@@ -512,6 +512,7 @@ impl Native {
                 return;
             }
             FromProvider::Page { .. }
+            | FromProvider::Ended { .. }
             | FromProvider::Listed
             | FromProvider::Conditions { .. }
             | FromProvider::State { .. }

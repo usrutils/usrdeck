@@ -65,7 +65,8 @@ impl Permission {
             Self::Notify => "Show notifications",
             Self::Deck => {
                 "See the names of profiles and pages, change page, slides and brightness, and \
-                 make the whole deck flash"
+                 make the whole deck flash. A routine can also see what is on the deck, \
+                 clear places and change icons and titles"
             }
             Self::Actions => "Press keys and turn dials of the deck like you, and see when you do",
             Self::Open => "Open pages in your browser, and send data with their address",
@@ -168,12 +169,14 @@ fn is_id(id: &str) -> bool {
 pub enum SubjectKind {
     Item,
     Plugin,
+    /// A script of `core::routine`.
+    Routine,
 }
 
 /// Code that needs the word of the user, and what the user said.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodeState {
-    /// `Item::id` or `PluginInfo::id`
+    /// `Item::id`, `PluginInfo::id` or `Routine::id`
     pub subject: String,
     pub kind: SubjectKind,
     /// For people.

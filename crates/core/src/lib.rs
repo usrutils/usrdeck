@@ -20,6 +20,7 @@ pub mod model;
 pub mod paths;
 pub mod process;
 pub mod provider;
+pub mod routine;
 pub mod show;
 pub mod signal;
 pub mod standby;

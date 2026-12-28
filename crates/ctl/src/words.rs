@@ -634,6 +634,12 @@ pub fn event(event: &Event) -> Option<String> {
         Event::Settings(_) => "Settings saved".into(),
         Event::Slide { show, index } => format!("Slide {} of {show}", index + 1),
         Event::Failed { item, message } => format!("Failed: {message} ({item})"),
+        Event::Routines(all) => format!("{} routines saved", all.len()),
+        Event::Routine(state) if state.is_running => format!("Routine {} runs", state.id),
+        Event::Routine(state) => {
+            let error = state.last.as_ref().and_then(|last| last.error.as_ref())?;
+            format!("Routine {} failed: {error}", state.id)
+        }
     })
 }
 

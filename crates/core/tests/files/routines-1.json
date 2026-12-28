@@ -1,0 +1,1 @@
+{"format":1,"app":"1-rw","routines":[{"id":"a","name":"Evening","on":true,"triggers":[{"id":"t","when":"time","at":"22:00","days":[]}],"does":{"do":"actions","steps":[{"step":"wait","time":500},{"step":"action","id":"b","action":"builtin/brightness","settings":{"value":20}}]}}]}

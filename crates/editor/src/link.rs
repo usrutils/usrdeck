@@ -375,6 +375,8 @@ fn from_event(event: Event) -> Option<News> {
         Event::Conditions(conditions) => News::Conditions(conditions),
         Event::Block(block) => News::Block(block),
         Event::Failed { item, message } => News::ActionFailed { item, message },
+        // The window has no page for them yet.
+        Event::Routines(_) | Event::Routine(_) => return None,
     })
 }
 

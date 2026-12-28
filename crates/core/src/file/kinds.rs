@@ -31,6 +31,10 @@ pub const EDITOR: Kind = Kind::new(1, &[same]);
 pub const STATE: Kind = Kind::new(1, &[several_decks]);
 /// `grants.json`. It always had a format, so without one it says nothing.
 pub const GRANTS: Kind = Kind::new(1, &[|_| Err("it has no format".into())]).private();
+/// `routine-grants.json`. A file of its own, so that an older usrdeck can still read the others.
+pub const ROUTINE_GRANTS: Kind = Kind::new(1, &[|_| Err("it has no format".into())]).private();
+/// `routines.json`. The steps can have addresses and passwords in them.
+pub const ROUTINES: Kind = Kind::new(1, &[same]).private();
 /// `plugins.json`, about the plugins that come with usrdeck.
 pub const BUNDLED: Kind = Kind::new(1, &[same]);
 /// `plugin-folders.json`: what is in the folders that usrdeck wrote for them.
@@ -195,6 +199,13 @@ mod tests {
         // The page used the name `format` for itself.
         let page: Values = old(&PAGE, "page-0.json");
         assert_eq!(page.values["format"], 24);
+    }
+
+    #[test]
+    fn routines() {
+        let all: crate::routine::Routines = old(&ROUTINES, "routines-1.json");
+        assert_eq!(all.routines[0].name, "Evening");
+        assert_eq!(all.routines[0].check(), Ok(()));
     }
 
     #[test]

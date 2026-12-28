@@ -159,6 +159,8 @@ impl Api {
             | Told::Panel { .. }
             | Told::Conditions(_)
             | Told::Block(_)
+            | Told::Routines(_)
+            | Told::Routine(_)
             | Told::Failed { .. } => return,
         };
         self.hear(desk, topic, || json!(event));
@@ -347,6 +349,12 @@ impl Daemon {
                 }
                 return Ok(Value::Null);
             }
+            api::Call::Items
+            | api::Call::ChangeLook { .. }
+            | api::Call::ClearSpot { .. }
+            | api::Call::PutItem { .. }
+            | api::Call::Restore
+            | api::Call::Keep => return Err("only a routine can do this".into()),
             api::Call::System
             | api::Call::Player
             | api::Call::PlayerDo(_)

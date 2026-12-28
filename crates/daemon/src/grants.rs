@@ -8,9 +8,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use usrdeck_core::file::kinds::GRANTS;
-use usrdeck_core::file::{self, Problem};
+use usrdeck_core::file::kinds::{GRANTS, ROUTINE_GRANTS};
+use usrdeck_core::file::{self, Kind, Problem};
 use usrdeck_core::grant::{Permission, SubjectKind};
 
 /// Nobody has that many. More would only be left over from things that are gone.
@@ -30,26 +31,26 @@ struct Content {
     plugins: BTreeMap<String, Grant>,
 }
 
+/// A file of its own, because an older usrdeck would lose everything with a new kind in the other.
+#[derive(Default, Serialize, Deserialize)]
+struct Scripts {
+    routines: BTreeMap<String, Grant>,
+}
+
 pub struct Grants {
     path: PathBuf,
     content: Content,
+    scripts: Scripts,
 }
 
 impl Grants {
     /// A file that is broken, or that others could have written, means that nothing is allowed.
     pub fn load(path: PathBuf) -> Self {
-        let content = match read(&path) {
-            Ok(content) => content,
-            Err(Problem::Missing) => Content::default(),
-            Err(problem) => {
-                eprintln!(
-                    "usrdeckd: {}: {problem}. Nothing is allowed",
-                    path.display()
-                );
-                Content::default()
-            }
-        };
-        Self { path, content }
+        Self {
+            content: load(&GRANTS, &path),
+            scripts: load(&ROUTINE_GRANTS, &of_routines(&path)),
+            path,
+        }
     }
 
     /// None: the user has not allowed the code with this hash.
@@ -76,7 +77,7 @@ impl Grants {
             return Err("too much is allowed already".into());
         }
         let old = grants.insert(subject.into(), grant);
-        self.save().inspect_err(|_| {
+        self.save(kind).inspect_err(|_| {
             match old {
                 Some(old) => self.of_mut(kind).insert(subject.into(), old),
                 None => self.of_mut(kind).remove(subject),
@@ -87,7 +88,7 @@ impl Grants {
     /// It is gone at once, also when the file cannot be saved.
     pub fn remove(&mut self, kind: SubjectKind, subject: &str) -> Result<(), String> {
         match self.of_mut(kind).remove(subject) {
-            Some(_) => self.save(),
+            Some(_) => self.save(kind),
             None => Ok(()),
         }
     }
@@ -96,6 +97,7 @@ impl Grants {
         match kind {
             SubjectKind::Item => &self.content.items,
             SubjectKind::Plugin => &self.content.plugins,
+            SubjectKind::Routine => &self.scripts.routines,
         }
     }
 
@@ -103,17 +105,38 @@ impl Grants {
         match kind {
             SubjectKind::Item => &mut self.content.items,
             SubjectKind::Plugin => &mut self.content.plugins,
+            SubjectKind::Routine => &mut self.scripts.routines,
         }
     }
 
-    fn save(&self) -> Result<(), String> {
-        GRANTS
-            .save(&self.path, &self.content)
-            .map_err(|error| format!("cannot save what is allowed: {error}"))
+    fn save(&self, kind: SubjectKind) -> Result<(), String> {
+        let result = match kind {
+            SubjectKind::Routine => ROUTINE_GRANTS.save(&of_routines(&self.path), &self.scripts),
+            SubjectKind::Item | SubjectKind::Plugin => GRANTS.save(&self.path, &self.content),
+        };
+        result.map_err(|error| format!("cannot save what is allowed: {error}"))
     }
 }
 
-fn read(path: &Path) -> Result<Content, Problem> {
+fn of_routines(path: &Path) -> PathBuf {
+    path.with_file_name("routine-grants.json")
+}
+
+fn load<T: Default + DeserializeOwned>(kind: &Kind, path: &Path) -> T {
+    match read(kind, path) {
+        Ok(content) => content,
+        Err(Problem::Missing) => T::default(),
+        Err(problem) => {
+            eprintln!(
+                "usrdeckd: {}: {problem}. Nothing in it is allowed",
+                path.display()
+            );
+            T::default()
+        }
+    }
+}
+
+fn read<T: DeserializeOwned>(kind: &Kind, path: &Path) -> Result<T, Problem> {
     let is_only_ours = file::is_only_ours(path).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => Problem::Missing,
         _ => Problem::Unreadable(error.to_string()),
@@ -121,7 +144,7 @@ fn read(path: &Path) -> Result<Content, Problem> {
     if !is_only_ours {
         return Err(Problem::Unreadable("others can change it".into()));
     }
-    GRANTS.load(path)
+    kind.load(path)
 }
 
 #[cfg(test)]
@@ -153,6 +176,23 @@ mod tests {
         assert_eq!(again.get(SubjectKind::Plugin, "a", "1"), None);
         again.remove(ITEM, "a").unwrap();
         assert_eq!(Grants::load(path).get(ITEM, "a", "1"), None);
+    }
+
+    #[test]
+    fn routines_have_a_file_of_their_own() {
+        let folder = Folder::new();
+        let path = folder.0.join("grants.json");
+        let mut grants = Grants::load(path.clone());
+        grants.set(ITEM, "a", "1", []).unwrap();
+        let before = fs::read_to_string(&path).unwrap();
+        let script = SubjectKind::Routine;
+        grants.set(script, "a", "2", [Permission::Deck]).unwrap();
+        // An older usrdeck still reads everything that it knows.
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        let again = Grants::load(path);
+        assert_eq!(again.get(script, "a", "2"), Some(vec![Permission::Deck]));
+        assert_eq!(again.get(script, "a", "1"), None);
+        assert_eq!(again.get(ITEM, "a", "2"), None);
     }
 
     #[test]
