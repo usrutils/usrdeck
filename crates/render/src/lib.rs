@@ -7,6 +7,7 @@
 mod cache;
 mod canvas;
 pub mod effects;
+pub mod fall;
 mod fonts;
 mod icons;
 mod look;

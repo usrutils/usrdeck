@@ -13,6 +13,7 @@ use usrdeck_convert::Format;
 use usrdeck_core::action::Place;
 use usrdeck_core::model;
 use usrdeck_core::show::{ChangeKind, Runs};
+use usrdeck_core::sky;
 use usrdeck_core::span::WHOLE;
 
 use crate::complete;
@@ -100,6 +101,12 @@ pub enum Command {
     /// Show an example of a notification on the deck, or list the apps that sent one
     #[command(subcommand)]
     Notification(NotificationCommand),
+    /// Let it snow or rain over the deck for some seconds, to try it out. The settings "snow" say
+    /// when it snows by itself
+    ShowFall {
+        #[arg(value_enum)]
+        what: Fall,
+    },
     /// Darken the deck now, wake it, or ask whether it is in standby. The settings
     /// "standby" say what it shows then
     Standby {
@@ -1127,6 +1134,21 @@ pub enum SettingsCommand {
         #[arg(add = complete::settings())]
         name: String,
     },
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum Fall {
+    Snow,
+    Rain,
+}
+
+impl Fall {
+    pub fn kind(self) -> sky::Kind {
+        match self {
+            Self::Snow => sky::Kind::Snow,
+            Self::Rain => sky::Kind::Rain,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]

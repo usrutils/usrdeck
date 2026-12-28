@@ -146,8 +146,8 @@ impl Daemon {
             },
             // In standby too, it is the page for normal use. A clock that stands still is no help.
             ClosedShows::Last => {
-                let pictures = self.desk.pictures.iter();
-                let pictures = pictures.map(|(part, picture)| (number(*part), picture.clone()));
+                let pictures = self.pictures_without_fall().into_iter();
+                let pictures = pictures.map(|(part, picture)| (number(part), picture));
                 End::Pictures(brightness, pictures.collect())
             }
         }

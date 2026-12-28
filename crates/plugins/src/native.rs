@@ -66,6 +66,8 @@ struct First {
     /// What the plugin itself may do.
     own: Option<ToProvider>,
     options: Option<ToProvider>,
+    /// A deck is awake.
+    awake: Option<ToProvider>,
     /// Somebody listens to what it tells.
     listened: Option<ToProvider>,
     /// What the pages of items may do.
@@ -79,6 +81,7 @@ impl First {
             ToProvider::Units(_) => self.units = Some(message.clone()),
             ToProvider::Granted { item: None, .. } => self.own = Some(message.clone()),
             ToProvider::Options { .. } => self.options = Some(message.clone()),
+            ToProvider::Awake { .. } => self.awake = Some(message.clone()),
             ToProvider::Listened { is_on } => {
                 self.listened = is_on.then(|| message.clone());
             }
@@ -91,7 +94,13 @@ impl First {
     }
 
     fn of_plugin(&self) -> impl Iterator<Item = &ToProvider> {
-        let all = [&self.units, &self.own, &self.options, &self.listened];
+        let all = [
+            &self.units,
+            &self.own,
+            &self.options,
+            &self.awake,
+            &self.listened,
+        ];
         all.into_iter().flatten()
     }
 }
@@ -508,7 +517,7 @@ impl Native {
                     .map(|text| text.chars().take(MAX_TEXT).collect());
             }
             FromProvider::Draw { .. } | FromProvider::Panel { .. } if self.is_own => {}
-            FromProvider::Options(_) if self.is_own => {}
+            FromProvider::Options(_) | FromProvider::Sky { .. } if self.is_own => {}
             FromProvider::Busy { is_on } => {
                 self.is_busy = self.is_own && *is_on;
                 return self.rest();
@@ -572,6 +581,7 @@ impl Native {
             | FromProvider::Conditions { .. }
             | FromProvider::State { .. }
             | FromProvider::Options(_)
+            | FromProvider::Sky { .. }
             | FromProvider::Answer { .. }
             | FromProvider::Emit { .. }
             | FromProvider::Console(_) => return,

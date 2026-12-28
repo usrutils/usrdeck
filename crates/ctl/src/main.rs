@@ -214,6 +214,7 @@ fn answer(cli: &Cli, client: &mut Client) -> Result<(), Problem> {
             let apps: Vec<String> = client.get(Call::NoticeApps)?;
             print(cli, &json(&apps)?, &apps.join("\n"))
         }
+        Command::ShowFall { what } => done(cli, client, Call::ShowFall { kind: what.kind() }),
         Command::Standby {
             what: cli::Standby::Status,
         } => {

@@ -16,6 +16,7 @@ use usrdeck_builtin::{Apis, change, fields};
 use usrdeck_core::action::{self, Choice, Found};
 use usrdeck_core::model::Look;
 use usrdeck_core::provider::{FromProvider, Options, ToProvider};
+use usrdeck_core::sky::{Half, Weather};
 use usrdeck_core::units::{TimeStyle, Units};
 
 use crate::place::Place;
@@ -130,6 +131,13 @@ pub struct Engine {
     new_server: Option<Instant>,
     options: Options,
 
+    // For the snow and rain over the deck.
+    /// A deck is there and not in standby.
+    is_awake: bool,
+    is_busy: bool,
+    /// None: the daemon knows nothing yet.
+    sky: Option<(Option<Half>, Option<Weather>)>,
+
     // Pages and other plugins.
     listened: bool,
     waiting: Vec<(u64, String)>,
@@ -216,6 +224,9 @@ impl Engine {
             server: Server::read("", service::FORECAST),
             new_server: None,
             options: Options::default(),
+            is_awake: false,
+            is_busy: false,
+            sky: None,
             listened: false,
             waiting: Vec::new(),
             told: None,
@@ -241,6 +252,7 @@ impl Engine {
             }
             self.fetch();
             self.serve_pages();
+            self.tell_sky();
             self.tell();
         }
     }
@@ -293,10 +305,37 @@ impl Engine {
         }
     }
 
+    /// The user wants the weather on the deck, and there is a place for it.
+    fn falls(&self) -> bool {
+        self.chosen.is_some() && switch(&Value::Object(self.values.clone()), "sky", false)
+    }
+
+    /// The daemon gets the half of the earth and what falls there, but not the place.
+    fn tell_sky(&mut self) {
+        if !self.has_values {
+            return;
+        }
+        let falls = self.falls();
+        if std::mem::replace(&mut self.is_busy, falls) != falls {
+            self.out.send(FromProvider::Busy { is_on: falls });
+        }
+        let place = self.chosen.as_ref();
+        let report = place
+            .filter(|_| falls)
+            .and_then(|place| self.reports.get(&place.key()));
+        let weather = report.and_then(|report| report.falls(clock()));
+        let half = place.map(Place::half);
+        if self.sky != Some((half, weather)) {
+            self.sky = Some((half, weather));
+            self.out.send(FromProvider::Sky { half, weather });
+        }
+    }
+
     /// The places that somebody sees or listens to now.
     fn needed(&self) -> Vec<Place> {
         let shown = self.items.values().filter_map(|item| self.place_of(item));
-        let is_asked = self.listened || !self.waiting.is_empty();
+        let is_on_deck = self.is_awake && self.falls();
+        let is_asked = self.listened || !self.waiting.is_empty() || is_on_deck;
         let asked = self.chosen.clone().filter(|_| is_asked);
         shown.chain(asked).collect()
     }
@@ -518,6 +557,7 @@ impl Engine {
                 self.draw_all();
             }
             ToProvider::Options { values } => self.set(values, now),
+            ToProvider::Awake { is_on } => self.is_awake = is_on,
             ToProvider::Ask { id, name, .. } => self.waiting.push((id, name)),
             ToProvider::Listened { is_on } => {
                 self.listened = is_on;
@@ -611,6 +651,7 @@ impl Engine {
             status: status.into(),
             fields: vec![
                 view::place_field(places, None, note),
+                view::sky_field(self.setting("server").is_empty()),
                 fields::help(
                     fields::advanced(fields::note(
                         server,

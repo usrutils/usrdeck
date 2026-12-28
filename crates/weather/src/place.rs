@@ -4,6 +4,7 @@
 //! A place, as it is in the settings: `52.52 13.41 Berlin, Germany`.
 
 use usrdeck_core::action::Choice;
+use usrdeck_core::sky::Half;
 
 /// In hundredths of a degree, which is about a kilometer.
 #[derive(Clone, PartialEq, Eq)]
@@ -59,6 +60,10 @@ impl Place {
     /// What needs no search: coordinates, also with a name behind them as in the settings.
     pub fn entered(text: &str) -> Option<Self> {
         Self::typed(text).or_else(|| Self::read(text))
+    }
+
+    pub fn half(&self) -> Half {
+        Half::of_latitude(f64::from(self.latitude) / 100.0)
     }
 
     /// For the list of answers.

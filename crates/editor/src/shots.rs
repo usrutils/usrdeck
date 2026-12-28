@@ -930,6 +930,7 @@ fn plugin_shots() {
         default: serde_json::json!(""),
         advanced: false,
         help: (key == "id").then(|| "https://deck.usrutils.org/guide/discord/".into()),
+        needs: None,
         kind: FieldKind::Text {
             placeholder: String::new(),
         },
@@ -1150,6 +1151,7 @@ fn block_shots() {
                         default: "".into(),
                         advanced: false,
                         help: None,
+                        needs: None,
                         kind: usrdeck_core::action::FieldKind::Program {
                             placeholder: "firefox".into(),
                             files: false,

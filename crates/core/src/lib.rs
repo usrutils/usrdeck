@@ -24,6 +24,7 @@ pub mod provider;
 pub mod routine;
 pub mod show;
 pub mod signal;
+pub mod sky;
 pub mod soundboard;
 pub mod span;
 pub mod standby;

@@ -25,6 +25,7 @@ impl Daemon {
         due.extend(self.api.due());
         due.extend(self.look_ups.due());
         due.extend(self.routines.due());
+        due.extend(self.due_for_sky());
         self.on_all(|daemon| due.extend(daemon.due_here()));
         due.into_iter().min()
     }
@@ -117,6 +118,7 @@ impl Daemon {
         self.end_late_look_ups(now);
         self.arrange_watches();
         self.do_what_is_due_for_routines(now);
+        self.look_at_sky(now);
         self.on_all(|daemon| daemon.do_what_is_due_here(now));
     }
 

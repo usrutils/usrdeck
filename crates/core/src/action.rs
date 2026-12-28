@@ -131,6 +131,10 @@ pub struct Field {
     /// It means something only then. Editors hide it otherwise, and the value stays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only: Option<Only>,
+    /// The key of another field that must have a value before this one can be turned on. The
+    /// editor leads to that one then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<String>,
     #[serde(flatten)]
     pub kind: FieldKind,
 }
@@ -287,6 +291,7 @@ mod tests {
                 default: "".into(),
                 advanced: false,
                 help: None,
+                needs: None,
                 ask: false,
                 only: None,
                 kind: FieldKind::Switch,

@@ -69,6 +69,22 @@ pub fn place_field(used: Vec<Choice>, old_text: Option<&str>, note: &str) -> Fie
     fields::help(fields::note(field, note), "weather/#choose-a-place")
 }
 
+/// Rain and snow over the deck, in the settings of the plugin.
+pub fn sky_field(is_usual: bool) -> Field {
+    let server = if is_usual {
+        "Open-Meteo"
+    } else {
+        "your weather server"
+    };
+    let note = format!(
+        "When it rains or snows at your place, a little of it falls over the pictures. The weather \
+         is then fetched every 15 minutes from {server}, also without a weather item on the deck."
+    );
+    let field = fields::switch("sky", "Rain and snow on the deck", false);
+    let field = fields::needs(fields::note(field, &note), "place");
+    fields::help(field, "weather/#rain-and-snow")
+}
+
 /// `chosen` is the name of the place in the settings of the plugin.
 pub fn info(used: Vec<Choice>, chosen: Option<&str>, note: &str) -> ActionInfo {
     let mut show: Vec<(&str, &str)> = VIEWS.iter().map(|one| (one.id(), one.label())).collect();

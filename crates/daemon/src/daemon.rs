@@ -16,6 +16,7 @@ mod code;
 mod code_tests;
 mod desk;
 mod effects;
+mod fall;
 mod flash;
 mod input;
 mod layer;
@@ -70,6 +71,7 @@ use self::bundled::Bundle;
 pub use self::bundled::removed_plugins;
 use self::code::Pass;
 use self::desk::{Desk, named};
+use self::fall::Sky;
 use self::layer::Layer;
 use self::look_up::LookUps;
 use self::menu::OpenMenu;
@@ -297,6 +299,7 @@ pub struct Daemon {
     /// editor. Before the first deck it is a Stream Deck +.
     layout: DeckInfo,
     busy: Busy,
+    sky: Sky,
     time: TimeOfDay,
     /// What the plugins know: the first deck. Without a deck, but with the editor open, it is
     /// `layout`.
@@ -363,6 +366,7 @@ impl Daemon {
             blocked: Vec::new(),
             layout,
             busy: Busy::default(),
+            sky: Sky::default(),
             time: TimeOfDay::default(),
             plugin_deck: None,
             used: paths.pictures.clone().and_then(remember_used),
@@ -543,6 +547,7 @@ impl Daemon {
                 eprintln!("usrdeckd: {name} crashed, its actions are off until the next start");
                 self.workers.retain(|worker| worker.name != name);
                 self.scripts_stopped(&name);
+                self.forget_sky(&name);
                 self.tell_actions();
                 self.arrange_all();
                 self.tell_soundboards();
@@ -622,6 +627,8 @@ impl Daemon {
             Call::ShowClosed { closed } => self.show_closed(closed)?,
             Call::ShowNotice => self.try_notice()?,
             Call::NoticeApps => return json(self.notice_apps()),
+            Call::ShowFall { kind } => self.show_fall(kind)?,
+            Call::Winter => return json(self.winter_now()),
             Call::Settings => return json(&self.settings),
             Call::SaveSettings(settings) => self.save_settings(settings)?,
             Call::Statistics { year } => return json(self.stats.read(year)?),
@@ -706,6 +713,7 @@ impl Daemon {
                 daemon.draw_menu();
             });
         }
+        self.settings_of_sky_changed();
         self.change_standby(&old);
         self.change_notices(&old.notices);
         self.mark_closed_used();

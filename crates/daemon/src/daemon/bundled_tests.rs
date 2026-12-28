@@ -96,6 +96,23 @@ fn options(is_on: bool) -> Options {
     .unwrap()
 }
 
+/// Not a test of its own, because all plugins here share one list of what they heard.
+fn a_switch_can_need_another_setting() {
+    let folder = Folder::new();
+    let mut daemon = start(&folder);
+    let mut options = options(false);
+    options.fields[0].default = "".into();
+    options.fields[1].needs = Some("station".into());
+    daemon.options_from("radio", options);
+    let mut set = |values| daemon.set_options("radio", map(values));
+    let problem = set(json!({"loud": true})).unwrap_err();
+    assert_eq!(problem, "Loud needs a value for Station first");
+    assert!(set(json!({"loud": true, "station": ""})).is_err());
+    set(json!({"loud": false})).unwrap();
+    set(json!({"loud": true, "station": "One"})).unwrap();
+    set(json!({"loud": true})).unwrap();
+}
+
 #[test]
 fn settings_of_a_bundled_plugin_are_checked_and_kept() {
     let folder = Folder::new();
@@ -154,4 +171,6 @@ fn settings_of_a_bundled_plugin_are_checked_and_kept() {
     assert!(daemon.plugin_list()[0].removed);
     daemon.add_plugin("radio").unwrap();
     assert_eq!(heard(1), [values(json!({"station": "Two"}))]);
+    drop(daemon);
+    a_switch_can_need_another_setting();
 }

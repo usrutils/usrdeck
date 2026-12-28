@@ -16,6 +16,7 @@ use crate::draw::Drawing;
 use crate::grant::Permission;
 use crate::ipc::Outcome;
 use crate::model::Look;
+use crate::sky;
 use crate::soundboard::Board;
 use crate::units::Units;
 
@@ -108,6 +109,11 @@ pub enum ToProvider {
     /// and also when it is empty, after `FromProvider::Options` and after a change.
     Options {
         values: Map<String, Value>,
+    },
+    /// Whether a deck is connected and not in standby. Only for plugins that come with usrdeck, so
+    /// that they do nothing for a deck that nobody sees. Until it comes: no.
+    Awake {
+        is_on: bool,
     },
     /// The user pressed this button of `FromProvider::Options`.
     Button {
@@ -239,6 +245,16 @@ pub enum FromProvider {
     /// What the plugin itself has to set, not one of its items. Replaces the one from before.
     /// Only plugins that come with usrdeck can have it.
     Options(Options),
+    /// What the Weather plugin knows for the snow and rain over the deck. Replaces the one from
+    /// before. Only for plugins that come with usrdeck.
+    Sky {
+        /// Of the place that the user chose. Nothing more of it leaves the plugin.
+        #[serde(default)]
+        half: Option<sky::Half>,
+        /// None: nothing falls, or the user does not want it on the deck.
+        #[serde(default)]
+        weather: Option<sky::Weather>,
+    },
     /// It must go on running while nothing of it is shown, because its end would change something
     /// for the user. Only for plugins that come with usrdeck.
     Busy {

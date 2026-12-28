@@ -136,6 +136,7 @@ fn own_condition(
         default: "".into(),
         advanced: false,
         help: None,
+        needs: None,
         kind: FieldKind::Choice {
             options: options.collect(),
             search: None,

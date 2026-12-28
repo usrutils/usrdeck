@@ -12,6 +12,7 @@ use tempfile::TempDir;
 use usrdeck_core::action::FieldKind;
 use usrdeck_core::draw::{Drawing, Shape};
 use usrdeck_core::ipc::Outcome;
+use usrdeck_core::sky::{Amount, Kind};
 use usrdeck_core::units::{Distance, Rain, Temperature, Wind};
 
 use super::*;
@@ -58,7 +59,11 @@ fn server(refusals: Vec<u16>) -> (String, Receiver<Request>) {
                         "admin1": "New Jersey", "country": "United States"},
                 ]})
             } else {
-                answer(clock())
+                let mut answer = answer(clock());
+                if path.contains("latitude=-33.87") {
+                    answer["current"]["weather_code"] = json!(63);
+                }
+                answer
             };
             let _ = sender.send(Request {
                 path,
@@ -247,6 +252,48 @@ fn texts(drawing: &Drawing) -> Vec<String> {
 
 fn folder() -> TempDir {
     tempfile::tempdir().unwrap()
+}
+
+#[test]
+fn rain_goes_to_the_deck_only_when_somebody_wants_it_and_sees_it() {
+    let sydney = "-33.87 151.21 Sydney";
+    let (address, requests) = server(vec![]);
+    let folder = folder();
+    let mut stage = Stage::new(&address, folder.path(), sydney);
+    let sky = |message: &FromProvider| match message {
+        FromProvider::Sky { half, weather } => Some((*half, *weather)),
+        _ => None,
+    };
+    let busy = |message: &FromProvider| match message {
+        FromProvider::Busy { is_on } => Some(*is_on),
+        _ => None,
+    };
+    assert_eq!(stage.until("half", sky), (Some(Half::South), None));
+    stage.send(ToProvider::Awake { is_on: true });
+    assert!(requests.recv_timeout(QUIET).is_err());
+
+    // No item shows the weather, and there is one request for the deck.
+    stage.send(ToProvider::Awake { is_on: false });
+    stage.options(&address, json!({"place": sydney, "sky": true}));
+    assert!(stage.until("busy", busy));
+    assert!(requests.recv_timeout(QUIET).is_err());
+    stage.send(ToProvider::Awake { is_on: true });
+    let request = requests.recv_timeout(WAIT).unwrap();
+    assert!(request.path.contains("latitude=-33.87"));
+    let (_, weather) = stage.until("rain", sky);
+    let weather = weather.unwrap();
+    assert_eq!((weather.kind, weather.amount), (Kind::Rain, Amount::Medium));
+    assert!((clock() + 5000..=clock() + 5400).contains(&weather.until));
+    // An item with the same place uses the same answer.
+    stage.show("a", json!({}));
+    stage.reads("a", "Sydney");
+    assert!(requests.recv_timeout(QUIET).is_err());
+
+    stage.options(&address, json!({"place": sydney, "sky": false}));
+    assert_eq!(stage.until("end", sky), (Some(Half::South), None));
+    // Without a place, the switch does nothing.
+    stage.options(&address, json!({"place": "", "sky": true}));
+    assert_eq!(stage.until("nothing", sky), (None, None));
 }
 
 #[test]

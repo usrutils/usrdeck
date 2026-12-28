@@ -1,15 +1,16 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! What lies over the finished picture of a key or the strip for a moment: first the effects of
-//! what somebody does, and over them the time. Neither gets any input.
+//! What lies over the finished picture of a key or the strip for a moment: first snow or rain,
+//! then the effects of what somebody does, and over them the time. None of it gets any input.
 
 use super::signal::Signal;
 use super::*;
 
 impl Daemon {
     pub(super) fn due_for_overlay(&self) -> Option<Instant> {
-        self.desk.signal.as_ref().and_then(Signal::due)
+        let signal = self.desk.signal.as_ref().and_then(Signal::due);
+        signal.into_iter().chain(self.due_for_fall()).min()
     }
 
     pub(super) fn is_overlay_moving(&self, now: Instant) -> bool {
@@ -17,6 +18,7 @@ impl Daemon {
     }
 
     pub(super) fn do_what_is_due_for_overlay(&mut self, now: Instant) {
+        self.do_what_is_due_for_fall(now);
         self.do_what_is_due_for_signal(now);
         self.do_what_is_due_for_effects(now);
     }
@@ -39,6 +41,7 @@ impl Daemon {
     }
 
     pub(super) fn lay_overlay_over(&mut self, part: Part, picture: &mut RgbaImage, now: Instant) {
+        self.lay_fall_over(part, picture);
         self.lay_effects_over(part, picture, now);
         self.lay_signal_over(part, picture, now);
     }

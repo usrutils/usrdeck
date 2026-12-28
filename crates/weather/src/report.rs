@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use usrdeck_core::file::kinds::WEATHER;
+use usrdeck_core::sky::{Amount, Kind, Weather};
 
 const HOUR: i64 = 60 * 60;
 const DAY: i64 = 24 * HOUR;
@@ -78,6 +79,20 @@ fn rows<'a>(table: &'a Value) -> impl Iterator<Item = impl Fn(&str) -> &'a Value
     (0..count).map(move |row| move |name: &str| &table[name][row])
 }
 
+/// By the codes of the World Meteorological Organization, in the words of Open-Meteo.
+fn falls(code: u8) -> Option<(Kind, Amount)> {
+    Some(match code {
+        // Drizzle, light rain and light showers. 56, 57, 66 and 67 freeze on the ground.
+        51..=57 | 61 | 66 | 80 => (Kind::Rain, Amount::Little),
+        63 | 81 | 95 => (Kind::Rain, Amount::Medium),
+        65 | 67 | 82 | 96 | 99 => (Kind::Rain, Amount::Much),
+        71 | 77 | 85 => (Kind::Snow, Amount::Little),
+        73 => (Kind::Snow, Amount::Medium),
+        75 | 86 => (Kind::Snow, Amount::Much),
+        _ => return None,
+    })
+}
+
 impl Report {
     /// None when it is not what was asked for.
     pub fn read(data: &Value, at: i64) -> Option<Self> {
@@ -132,6 +147,19 @@ impl Report {
             wind: None,
             code: hour.code,
             is_day: hour.is_day,
+        })
+    }
+
+    /// What falls from the sky now. None also when the values are too old to say it.
+    pub fn falls(&self, time: i64) -> Option<Weather> {
+        if !(-HOUR..FRESH).contains(&(time - self.at)) {
+            return None;
+        }
+        let (kind, amount) = falls(self.now.code)?;
+        Some(Weather {
+            kind,
+            amount,
+            until: self.at + FRESH,
         })
     }
 
@@ -263,6 +291,24 @@ pub mod tests {
     pub const TIME: i64 = 1_781_518_800;
 
     /// As the server writes it, for a place two hours east of UTC.
+    #[test]
+    fn what_falls_ends_with_old_values() {
+        let time = 1_800_000_000;
+        let report = |code: u8| {
+            let mut data = answer(time);
+            data["current"]["weather_code"] = json!(code);
+            Report::read(&data, time).unwrap()
+        };
+        let rain = report(65).falls(time + 60).unwrap();
+        assert_eq!((rain.kind, rain.amount), (Kind::Rain, Amount::Much));
+        assert_eq!(rain.until, time + FRESH);
+        assert!(report(65).falls(time + FRESH).is_none());
+        assert_eq!(report(71).falls(time).unwrap().kind, Kind::Snow);
+        for dry in [0, 3, 45, 48] {
+            assert!(report(dry).falls(time).is_none());
+        }
+    }
+
     pub fn answer(time: i64) -> Value {
         let codes = [0, 1, 2, 3, 61, 80, 95, 71, 45, 51];
         let hour = time - time % HOUR;

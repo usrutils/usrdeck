@@ -45,6 +45,7 @@ fn field(key: &str, label: &str, default: Value, kind: FieldKind) -> Field {
         default,
         advanced: false,
         help: None,
+        needs: None,
         ask: false,
         only: None,
         kind,
@@ -121,6 +122,14 @@ pub fn search(key: &str, label: &str, options: Vec<Choice>, search: Search) -> F
 pub fn note(mut field: Field, note: &str) -> Field {
     field.note = note.into();
     field
+}
+
+/// `other` must have a value before this can be turned on.
+pub fn needs(field: Field, other: &str) -> Field {
+    Field {
+        needs: Some(other.into()),
+        ..field
+    }
 }
 
 /// For settings that few people need.

@@ -78,6 +78,12 @@ impl Daemon {
                     self.flash_from(&name, &item, is_on, color.as_deref());
                 }
                 FromProvider::Wake { item, seconds } => self.wake_from(&name, &item, seconds),
+                // Only one that comes with usrdeck may let something fall over the deck.
+                FromProvider::Sky { half, weather } => {
+                    if self.is_bundled(&name) {
+                        self.sky_from(&name, half, weather);
+                    }
+                }
                 FromProvider::Log { message } => eprintln!("usrdeckd: {name}: {message}"),
                 // The plugin host passes these on itself.
                 FromProvider::Page { .. } | FromProvider::Busy { .. } => {}

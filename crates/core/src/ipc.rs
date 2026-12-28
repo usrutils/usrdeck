@@ -20,6 +20,7 @@ use crate::notice::Notices;
 use crate::provider::{Command, Line, Options};
 use crate::routine::{Routine, RoutineState};
 use crate::signal::{DigitAnimation, TimeSignal};
+use crate::sky::{self, Snow};
 use crate::standby::Standby;
 use crate::units::Units;
 
@@ -198,6 +199,14 @@ pub enum Call {
     /// The names of the apps that sent a notification since the start, `Vec<String>`, and nothing
     /// else about them.
     NoticeApps,
+    /// Lets this fall over all decks for a few seconds, to try it out, as much as in
+    /// `Settings::snow`.
+    ShowFall {
+        kind: sky::Kind,
+    },
+    /// Which half of the earth `Settings::snow` goes by, and whether it is winter there. The reply
+    /// is a `sky::Winter`.
+    Winter,
     /// The settings of the daemon.
     Settings,
     /// Saves them and uses them at once.
@@ -303,6 +312,8 @@ pub struct Settings {
     pub dial_effect: Effect,
     /// `#rrggbb`. None: the accent color of the item.
     pub effect_color: Option<String>,
+    /// Snow that falls over the pictures.
+    pub snow: Snow,
     pub standby: Standby,
     /// What decks show while no program uses them.
     pub closed: Closed,
@@ -337,6 +348,7 @@ impl Default for Settings {
             key_effect: Effect::default(),
             dial_effect: Effect::default(),
             effect_color: None,
+            snow: Snow::default(),
             standby: Standby::default(),
             closed: Closed::default(),
             notices: Notices::default(),

@@ -160,6 +160,9 @@ impl Daemon {
                 let values = self.bundle.kept.options.get(&id).cloned();
                 let values = values.unwrap_or_default();
                 self.send_to(&id, ToProvider::Options { values });
+                if self.is_awake() {
+                    self.send_as_is(&id, ToProvider::Awake { is_on: true });
+                }
             }
         }
         // The place in the list of actions: after what is always there.
@@ -189,6 +192,7 @@ impl Daemon {
         self.bundle.options.remove(id);
         self.bundle.running.retain(|one| one != id);
         self.api.stopped(id);
+        self.forget_sky(id);
         if let Some(ix) = self.workers.iter().position(|worker| worker.name == id) {
             let worker = self.workers.remove(ix);
             self.arrange_all();
@@ -214,6 +218,11 @@ impl Daemon {
     /// Only as long as its folder is right.
     pub(super) fn is_bundled(&self, id: &str) -> bool {
         self.bundle.is_running(id)
+    }
+
+    /// Those that run.
+    pub(super) fn bundled(&self) -> Vec<String> {
+        self.bundle.running.clone()
     }
 
     fn check_bundled(&self, id: &str) -> Result<(), String> {
@@ -259,6 +268,18 @@ impl Daemon {
             let field = field.ok_or_else(|| format!("{id} has no setting {key}"))?;
             if !is_right(field, value) {
                 return Err(format!("{key} does not take this value"));
+            }
+            // Turning it off always works.
+            let Some(needs) = field.needs.as_ref().filter(|_| *value == Value::Bool(true)) else {
+                continue;
+            };
+            let old = self.bundle.values(options, id);
+            let other = new.get(needs).or_else(|| old.get(needs));
+            if other.is_none_or(|other| *other == Value::Null || other.as_str() == Some("")) {
+                let mut fields = options.fields.iter();
+                let label = fields.find(|field| field.key == *needs);
+                let label = label.map_or(needs, |field| &field.label);
+                return Err(format!("{} needs a value for {label} first", field.label));
             }
         }
         let old = self.bundle.kept.options.clone();

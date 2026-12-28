@@ -6,6 +6,7 @@
 
 use super::closed::Preview;
 use super::effects::Effects;
+use super::fall::Falling;
 use super::flash::Flash;
 use super::notice::Board;
 use super::panel::Panel;
@@ -44,6 +45,7 @@ pub(super) struct Desk {
     pub(super) flash: Flash,
     pub(super) signal: Option<Signal>,
     pub(super) effects: Effects,
+    pub(super) fall: Option<Falling>,
     pub(super) rest: Rest,
     pub(super) preview: Preview,
     pub(super) board: Board,
@@ -88,6 +90,7 @@ impl Desk {
             flash: Flash::default(),
             signal: None,
             effects: Effects::default(),
+            fall: None,
             rest: Rest::default(),
             preview: Preview::default(),
             board: Board::default(),
@@ -157,6 +160,7 @@ pub(super) fn named(desk: usize, mut message: ToProvider) -> ToProvider {
         }
         ToProvider::Units(_)
         | ToProvider::Options { .. }
+        | ToProvider::Awake { .. }
         | ToProvider::Button { .. }
         | ToProvider::Ask { .. }
         | ToProvider::Watch { .. }
@@ -171,6 +175,12 @@ pub(super) fn named(desk: usize, mut message: ToProvider) -> ToProvider {
 }
 
 impl Daemon {
+    /// Somebody can see one that is connected.
+    pub(super) fn is_a_deck_awake(&self) -> bool {
+        // In standby, another desk has the screen.
+        self.desks().any(|desk| desk.screen.is_some())
+    }
+
     /// One for each deck.
     fn desks(&self) -> impl Iterator<Item = &Desk> {
         self.all_desks().filter(|desk| !desk.is_for_standby())
