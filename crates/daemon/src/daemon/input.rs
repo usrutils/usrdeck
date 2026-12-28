@@ -42,6 +42,9 @@ impl Daemon {
     }
 
     pub(super) fn input(&mut self, input: Input, connection: Option<u64>) {
+        if self.preview_input(input) {
+            return;
+        }
         self.tell_here(&Told::Input(input));
         if self.standby_input(input, connection) {
             return;

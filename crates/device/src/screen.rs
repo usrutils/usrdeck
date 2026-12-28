@@ -41,6 +41,27 @@ struct Wanted {
     is_lost: bool,
     stop: bool,
     end: End,
+    /// Lies over everything for a while.
+    cover: Option<End>,
+    is_cover_new: bool,
+}
+
+impl Wanted {
+    /// Parts that nobody has set yet get black, so that nothing of a cover stays there.
+    fn fill(&mut self, info: &DeckInfo) {
+        for key in 0..info.keys() {
+            let size = (info.key_size, info.key_size);
+            self.keys.entry(key).or_insert_with(|| black(size));
+        }
+        if let Some(size) = info.strip {
+            self.strip.get_or_insert_with(|| black(size));
+        }
+    }
+}
+
+fn black((width, height): (u32, u32)) -> Arc<RgbaImage> {
+    let black = Rgba([0, 0, 0, 255]);
+    Arc::new(RgbaImage::from_pixel(width, height, black))
 }
 
 /// What stays on a deck when the program lets it go.
@@ -184,6 +205,16 @@ impl Screen {
         });
     }
 
+    /// The deck shows this as if it was the `end`, until None brings back everything that was set
+    /// before or in the meantime.
+    pub fn cover(&self, cover: Option<End>) {
+        self.shared.change(|wanted| {
+            wanted.cover = cover;
+            wanted.is_cover_new = true;
+            wanted.has_changed = true;
+        });
+    }
+
     /// Whether the deck did not get everything yet. An animation waits for it before its next
     /// picture, so that a slow deck shows fewer pictures and not late ones.
     pub fn is_busy(&self) -> bool {
@@ -217,6 +248,7 @@ impl Worker {
     fn run(&self, mut deck: Box<dyn Deck>) -> Closed {
         let mut shown = Shown::default();
         loop {
+            let (is_covered, cover);
             {
                 let is_idle = |wanted: &mut Wanted| {
                     let is_ready = wanted.has_begun && (wanted.has_changed || wanted.is_lost);
@@ -230,7 +262,7 @@ impl Worker {
                     let is_lost = wanted.is_lost;
                     let end = std::mem::take(&mut wanted.end);
                     drop(wanted);
-                    if !is_lost && let Err(error) = self.leave(deck.as_mut(), &mut shown, end) {
+                    if !is_lost && let Err(error) = self.show(deck.as_mut(), &mut shown, end) {
                         eprintln!("usrdeck: cannot leave the {}: {error}", deck.info().name);
                     }
                     return Closed::Left;
@@ -240,8 +272,22 @@ impl Worker {
                 }
                 wanted.has_changed = false;
                 wanted.is_sending = true;
+                is_covered = wanted.cover.is_some();
+                let is_new = std::mem::take(&mut wanted.is_cover_new);
+                cover = wanted.cover.clone().filter(|_| is_new);
+                if is_covered {
+                    // They wait for the end of the cover.
+                    wanted.waiting.clear();
+                } else if is_new {
+                    wanted.fill(deck.info());
+                }
             }
-            if let Err(error) = self.send(deck.as_mut(), &mut shown) {
+            let result = match cover {
+                Some(cover) => self.show(deck.as_mut(), &mut shown, cover),
+                None if is_covered => Ok(()),
+                None => self.send(deck.as_mut(), &mut shown),
+            };
+            if let Err(error) = result {
                 self.0.wanted().is_lost = true;
                 eprintln!("usrdeck: lost the {}: {error}", deck.info().name);
                 return Closed::Lost(Some(error));
@@ -249,66 +295,93 @@ impl Worker {
         }
     }
 
-    fn leave(&self, deck: &mut dyn Deck, shown: &mut Shown, end: End) -> Result<(), String> {
-        let End::Pictures(brightness, mut pictures) = end else {
+    /// All of the deck, whatever is wanted at the moment.
+    fn show(&self, deck: &mut dyn Deck, shown: &mut Shown, end: End) -> Result<(), String> {
+        let End::Pictures(brightness, pictures) = end else {
+            // After that, everything has to be sent again.
+            *shown = Shown::default();
             return deck.reset();
         };
         let info = deck.info().clone();
-        let mut take = |part, (width, height)| {
-            pictures.remove(&part).unwrap_or_else(|| {
-                let black = Rgba([0, 0, 0, 255]);
-                Arc::new(RgbaImage::from_pixel(width, height, black))
-            })
-        };
-        let size = (info.key_size, info.key_size);
-        {
-            let mut wanted = self.0.wanted();
-            wanted.keys = (0..info.keys())
-                .map(|key| (key, take(Some(key), size)))
-                .collect();
-            wanted.strip = info.strip.map(|size| take(None, size));
-            wanted.brightness = Some(brightness);
+        let take = |part, size| pictures.get(&part).cloned().unwrap_or_else(|| black(size));
+        self.send_brightness(deck, shown, Some(brightness))?;
+        for key in 0..info.keys() {
+            let picture = take(Some(key), (info.key_size, info.key_size));
+            self.send_key(deck, shown, key, picture)?;
         }
-        self.send(deck, shown)
+        match info.strip {
+            Some(size) => self.send_strip(deck, shown, take(None, size)),
+            None => Ok(()),
+        }
     }
 
     /// One round.
     fn send(&self, deck: &mut dyn Deck, shown: &mut Shown) -> Result<(), String> {
         let brightness = self.0.wanted().brightness;
-        if let Some(percent) = brightness.filter(|_| brightness != shown.brightness) {
-            deck.set_brightness(percent)?;
-            shown.brightness = brightness;
-        }
-        let (count, strip_size) = (deck.info().keys(), deck.info().strip);
-        for key in 0..count {
+        self.send_brightness(deck, shown, brightness)?;
+        for key in 0..deck.info().keys() {
             let picture = {
                 let mut wanted = self.0.wanted();
                 wanted.waiting.remove(&Some(key));
                 wanted.keys.get(&key).cloned()
             };
-            let Some(picture) = picture else {
-                continue;
-            };
-            if shown.keys.get(&key).is_some_and(|old| same(old, &picture)) {
-                continue;
+            if let Some(picture) = picture {
+                self.send_key(deck, shown, key, picture)?;
             }
-            self.count(|| deck.set_key(key, &picture))?;
-            shown.keys.insert(key, picture);
         }
         let strip = {
             let mut wanted = self.0.wanted();
             wanted.waiting.remove(&None);
             wanted.strip.clone()
         };
-        if let Some(strip) = strip.filter(|strip| Some(strip.dimensions()) == strip_size) {
-            for part in changes(shown.strip.as_deref(), &strip) {
-                let width = part.end - part.start;
-                let picture =
-                    imageops::crop_imm(strip.as_ref(), part.start, 0, width, strip.height());
-                self.count(|| deck.set_strip(part.start, &picture.to_image()))?;
-            }
-            shown.strip = Some(strip);
+        match strip {
+            Some(strip) => self.send_strip(deck, shown, strip),
+            None => Ok(()),
         }
+    }
+
+    fn send_brightness(
+        &self,
+        deck: &mut dyn Deck,
+        shown: &mut Shown,
+        brightness: Option<u8>,
+    ) -> Result<(), String> {
+        if let Some(percent) = brightness.filter(|_| brightness != shown.brightness) {
+            deck.set_brightness(percent)?;
+            shown.brightness = brightness;
+        }
+        Ok(())
+    }
+
+    fn send_key(
+        &self,
+        deck: &mut dyn Deck,
+        shown: &mut Shown,
+        key: u8,
+        picture: Arc<RgbaImage>,
+    ) -> Result<(), String> {
+        if !shown.keys.get(&key).is_some_and(|old| same(old, &picture)) {
+            self.count(|| deck.set_key(key, &picture))?;
+            shown.keys.insert(key, picture);
+        }
+        Ok(())
+    }
+
+    fn send_strip(
+        &self,
+        deck: &mut dyn Deck,
+        shown: &mut Shown,
+        strip: Arc<RgbaImage>,
+    ) -> Result<(), String> {
+        if Some(strip.dimensions()) != deck.info().strip {
+            return Ok(());
+        }
+        for part in changes(shown.strip.as_deref(), &strip) {
+            let width = part.end - part.start;
+            let picture = imageops::crop_imm(strip.as_ref(), part.start, 0, width, strip.height());
+            self.count(|| deck.set_strip(part.start, &picture.to_image()))?;
+        }
+        shown.strip = Some(strip);
         Ok(())
     }
 
@@ -483,6 +556,58 @@ mod tests {
             assert!(strip.pixels().all(|pixel| pixel[0] == 6), "{}", info.name);
             assert_eq!(deck.brightness(), 30);
             assert!(!deck.take_sent().contains(&Sent::Reset));
+        }
+    }
+
+    #[test]
+    fn a_cover_goes_and_everything_is_back() {
+        for deck in Simulated::several("plus,plus-xl,neo,mini,xl,mk2").unwrap() {
+            let info = deck.deck_info();
+            let size = info.key_size;
+            let (_decks, events) = start(&deck);
+            let screen = screen(&events);
+            screen.set_brightness(70);
+            // Nobody has set the last key.
+            for key in 0..info.keys() - 1 {
+                screen.set_key(key, picture(size, size, 9));
+            }
+            if let Some((width, height)) = info.strip {
+                screen.set_strip(picture(width, height, 9));
+            }
+            wait(|| !screen.is_busy());
+            let red = |key| deck.key(key).map(|key| key.get_pixel(9, 9)[0]);
+            let shows = |first, others, brightness| {
+                red(0) == Some(first)
+                    && (1..info.keys() - 1).all(|key| red(key) == Some(others))
+                    && red(info.keys() - 1) == Some(0)
+                    && deck.brightness() == brightness
+            };
+            screen.cover(Some(End::Pictures(0, BTreeMap::new())));
+            wait(|| shows(0, 0, 0));
+            deck.take_sent();
+            // They come later.
+            screen.set_key(0, picture(size, size, 5));
+            screen.set_brightness(60);
+            wait(|| !screen.is_busy());
+            assert_eq!(deck.take_sent(), []);
+            screen.cover(None);
+            wait(|| shows(5, 9, 60));
+
+            screen.cover(Some(End::Logo));
+            wait(|| deck.take_sent() == [Sent::Reset]);
+            wait(|| !screen.is_busy());
+            screen.cover(None);
+            wait(|| shows(5, 9, 60) && !screen.is_busy());
+            let strip = deck.strip();
+            assert!(strip.pixels().all(|pixel| pixel[0] == 9), "{}", info.name);
+            // The brightness is sent again too.
+            assert_eq!(deck.take_sent()[0], Sent::Brightness(60));
+
+            // The end comes also below a cover.
+            screen.cover(Some(End::Logo));
+            screen.end(End::Pictures(30, BTreeMap::new()));
+            drop(screen);
+            assert!(red(0) == Some(0) && deck.brightness() == 30);
         }
     }
 

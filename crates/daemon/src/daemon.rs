@@ -600,6 +600,7 @@ impl Daemon {
                 self.end_holds(number);
             }
             Call::ShowTime => self.show_time()?,
+            Call::ShowClosed { closed } => self.show_closed(closed)?,
             Call::Settings => return json(&self.settings),
             Call::SaveSettings(settings) => self.save_settings(settings)?,
             Call::Statistics { year } => return json(self.stats.read(year)?),

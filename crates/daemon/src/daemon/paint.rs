@@ -31,10 +31,11 @@ impl Daemon {
 
     /// On the current deck.
     fn due_here(&self) -> Option<Instant> {
+        let preview = self.desk.preview.due();
         if self.is_asleep() {
-            return None;
+            return preview;
         }
-        let mut due = Vec::new();
+        let mut due = Vec::from_iter(preview);
         for shown in self.desk.shown.values() {
             due.extend(shown.mark.map(|(_, end)| end));
             if shown.is_waiting() {
@@ -119,6 +120,7 @@ impl Daemon {
     }
 
     pub(super) fn do_what_is_due_here(&mut self, now: Instant) {
+        self.do_what_is_due_for_preview(now);
         self.do_what_is_due_for_standby(now);
         if self.is_asleep() {
             return;

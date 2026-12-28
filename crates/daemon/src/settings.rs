@@ -125,7 +125,7 @@ fn check_standby(standby: &Standby) -> Result<(), String> {
     Ok(())
 }
 
-fn check_closed(closed: &Closed) -> Result<(), String> {
+pub fn check_closed(closed: &Closed) -> Result<(), String> {
     if let Some(brightness) = closed.brightness.filter(|percent| *percent > 100) {
         return Err(format!(
             "a brightness of {brightness} % while closed is not from 0 to 100 %"

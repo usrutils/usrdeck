@@ -4,6 +4,7 @@
 //! One for each deck: what is open on it and what it shows. The daemon works on one at a time,
 //! `Daemon::desk`, and turns to another one when something is about that.
 
+use super::closed::Preview;
 use super::effects::Effects;
 use super::flash::Flash;
 use super::panel::Panel;
@@ -43,6 +44,7 @@ pub(super) struct Desk {
     pub(super) signal: Option<Signal>,
     pub(super) effects: Effects,
     pub(super) rest: Rest,
+    pub(super) preview: Preview,
     /// Some: it only stands in for another one, see `standby`.
     pub(super) night: Option<Night>,
     pub(super) shown: BTreeMap<String, Shown>,
@@ -85,6 +87,7 @@ impl Desk {
             signal: None,
             effects: Effects::default(),
             rest: Rest::default(),
+            preview: Preview::default(),
             night: None,
             shown: BTreeMap::new(),
             known: BTreeMap::new(),
@@ -348,6 +351,7 @@ impl Daemon {
         self.stats.disconnected(id);
         let deck = self.desk.deck.take();
         self.desk.screen = None;
+        self.desk.preview = Preview::default();
         if self.others.is_empty() {
             if let Some(deck) = deck {
                 self.used_last(&deck);

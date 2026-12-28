@@ -516,7 +516,7 @@ impl Daemon {
     }
 }
 
-fn has_pictures(deck: &DeckInfo) -> bool {
+pub(super) fn has_pictures(deck: &DeckInfo) -> bool {
     deck.columns > 0 && deck.key_size > 0
 }
 
