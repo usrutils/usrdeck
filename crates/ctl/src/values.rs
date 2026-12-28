@@ -14,10 +14,11 @@ use crate::cli::{New, Pair};
 use crate::spot::new_id;
 
 /// The names for `item look`.
-pub const LOOKS: [&str; 8] = [
+pub const LOOKS: [&str; 9] = [
     "title",
     "icon",
     "color",
+    "icon-color",
     "background",
     "accent",
     "font",
@@ -274,6 +275,7 @@ pub fn change_look(look: &mut Look, pairs: &[Pair], reset: &[String]) -> Result<
             "title" => look.title = None,
             "icon" => look.icon = None,
             "color" => look.color = None,
+            "icon-color" => look.icon_color = None,
             "background" => look.background = None,
             "accent" => look.accent = None,
             "font" => look.font = None,
@@ -291,6 +293,7 @@ pub fn change_look(look: &mut Look, pairs: &[Pair], reset: &[String]) -> Result<
             "title" => look.title = Some(text.replace("\\n", "\n")),
             "icon" => look.icon = Some(icon(text)?),
             "color" => look.color = color()?,
+            "icon-color" => look.icon_color = color()?,
             "background" => look.background = color()?,
             "accent" => look.accent = color()?,
             "font" => look.font = Some(text.clone()),
@@ -468,11 +471,13 @@ mod tests {
             ("title", "Two\\nlines"),
             ("icon", "ph-bold:play"),
             ("color", "#F0a"),
+            ("icon-color", "#112233"),
             ("hide-title", "on"),
         ];
         change_look(&mut look, &pairs(&good), &[]).unwrap();
         assert_eq!(look.title.as_deref(), Some("Two\nlines"));
         assert_eq!(look.color.as_deref(), Some("#ff00aa"));
+        assert_eq!(look.icon_color.as_deref(), Some("#112233"));
         for wrong in [
             ("color", "red"),
             ("icon", "play"),

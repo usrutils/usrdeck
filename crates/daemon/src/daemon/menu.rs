@@ -263,7 +263,7 @@ impl Daemon {
             title: title
                 .or_else(|| Some(info?.name.clone()))
                 .unwrap_or_default(),
-            color: item.look.color.clone(),
+            color: item.look.icon_color.clone().or(item.look.color.clone()),
         }
     }
 

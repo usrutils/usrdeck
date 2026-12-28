@@ -23,7 +23,7 @@ use usrdeck_core::draw::{Area, Drawing, Shape};
 
 use cache::Cache;
 use canvas::{Canvas, Color, Rounded};
-pub use icons::{PackInfo, icon_names, icon_packs, icon_svg, reload_icon_packs};
+pub use icons::{PackInfo, colorful_icon, icon_names, icon_packs, icon_svg, reload_icon_packs};
 pub use look::apply_look;
 pub use morph::{Morph, Scene, ease};
 use picture::Pictures;

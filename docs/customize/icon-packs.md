@@ -27,7 +27,7 @@ usrdeck comes with these icon families. All of their styles are in the icon sear
 | [Pixelarticons](https://pixelarticons.com) | Pixel | 1036 | MIT |
 | [Simple Icons](https://simpleicons.org) | Logos | 3476 | CC0-1.0 |
 
-Bundled icons have one color, and the setting Color changes it.
+Bundled icons have one color, and the settings Color and Icon color change it.
 
 ## Add your own pack
 

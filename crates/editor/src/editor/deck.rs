@@ -170,6 +170,7 @@ impl Editor {
         }
         let color = item.look.color.as_deref().and_then(theme::color);
         let color = color.unwrap_or(rgb(0xf2f2f2));
+        let icon_color = item.look.icon_color.as_deref().and_then(theme::color);
         let title = item.look.title.clone().filter(|_| !item.look.hide_title);
         let size = f32::from(scale.of(height)) * if title.is_some() { 0.38 } else { 0.46 };
         div()
@@ -184,7 +185,7 @@ impl Editor {
                 item.look.background.as_deref().and_then(theme::color),
                 |face, color| face.bg(color),
             )
-            .child(self.icon_of(item)(size, color))
+            .child(self.icon_of(item)(size, icon_color.unwrap_or(color)))
             .children(title.map(|title| {
                 div()
                     .max_w_full()
@@ -865,7 +866,8 @@ impl Editor {
                 .bg(rgb(0x191919));
             let knob = match item {
                 Some(item) => {
-                    let color = item.look.color.as_deref().and_then(theme::color);
+                    let color = item.look.icon_color.as_ref().or(item.look.color.as_ref());
+                    let color = color.and_then(|color| theme::color(color));
                     let ghost = self.ghost(self.icon_of(item), None, (size, size));
                     knob.child(self.icon_of(item)(inner, color.unwrap_or(rgb(0xf2f2f2))))
                         .on_drag(Dragged::Item(Spot::Dial(dial)), ghost)

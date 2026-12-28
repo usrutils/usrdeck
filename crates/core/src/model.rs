@@ -192,6 +192,9 @@ pub struct Look {
     pub icon: Option<String>,
     /// `#rrggbb`
     pub color: Option<String>,
+    /// Only of icons, which have `color` without it. Those with colors of their own keep them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon_color: Option<String>,
     pub background: Option<String>,
     /// Takes the place of the color `accent` in the drawing. Without it the one of the settings.
     #[serde(skip_serializing_if = "Option::is_none")]

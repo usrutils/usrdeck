@@ -18,7 +18,16 @@ const MAX_LINES: usize = 3;
 /// On a key the icon is in the middle with the title below it. A title alone is in the middle
 /// and may have three lines. On the strip the title replaces the first text of the widget, and
 /// the icon replaces its icon.
-pub fn apply_look(mut drawing: Drawing, look: &Look, width: u32, height: u32) -> Drawing {
+pub fn apply_look(drawing: Drawing, look: &Look, width: u32, height: u32) -> Drawing {
+    let mut drawing = apply_most(drawing, look, width, height);
+    if let Some(color) = &look.icon_color {
+        let shapes = drawing.shapes.iter_mut();
+        shapes.for_each(|shape| tint_icons(shape, color));
+    }
+    drawing
+}
+
+fn apply_most(mut drawing: Drawing, look: &Look, width: u32, height: u32) -> Drawing {
     if width == 0 || height == 0 {
         return drawing;
     }
@@ -87,6 +96,16 @@ fn tint(shape: &mut Shape, new: &str) {
     };
     let alpha = color.get(7..9).filter(|_| new.len() == 7);
     *color = format!("{new}{}", alpha.unwrap_or_default());
+}
+
+fn tint_icons(shape: &mut Shape, new: &str) {
+    match shape {
+        Shape::Icon { .. } => tint(shape, new),
+        Shape::Group { shapes, .. } => {
+            shapes.iter_mut().for_each(|shape| tint_icons(shape, new));
+        }
+        _ => {}
+    }
 }
 
 fn icon_shape(icon: &str, area: Area, color: &str) -> Shape {
@@ -663,6 +682,37 @@ mod tests {
                 look.color = None;
                 let new = apply_look(drawing(vec![]), &look, width, height);
                 assert_eq!(color(&new), WHITE);
+            }
+        }
+    }
+
+    #[test]
+    fn icons_can_have_another_color_than_the_text() {
+        let group = Shape::Group {
+            area: centered(120., 100.),
+            shapes: vec![text("7", 0., true), icon(20.)],
+            stretch: 1.,
+            middle: 0.,
+        };
+        for has_look in [false, true] {
+            for color in [None, Some("#00ff00".to_string())] {
+                let mut look = look("Title", "ph:heart");
+                (look.color, look.icon_color) = (color.clone(), Some("#ff0000".into()));
+                let mut old = drawing(vec![group.clone(), icon(30.)]);
+                old.has_look = has_look;
+                let mut colors = Vec::new();
+                for mut shape in apply_look(old, &look, 200, 100).shapes {
+                    let is_group = matches!(shape, Shape::Group { .. });
+                    let is_icon = matches!(shape, Shape::Icon { .. });
+                    shape.each_color(&mut |color| colors.push((is_group, is_icon, color.clone())));
+                }
+                let red = |one: &&(bool, bool, String)| one.2 == "#ff0000";
+                assert_eq!(colors.iter().filter(red).count(), 2, "{colors:?}");
+                assert!(colors.iter().filter(red).all(|one| one.0 || one.1));
+                if color.is_some() {
+                    // The text keeps its transparency.
+                    assert!(colors.iter().any(|one| one.2.starts_with("#00ff00")));
+                }
             }
         }
     }

@@ -511,8 +511,8 @@ pub enum ItemCommand {
     },
     /// Change the title, the icon and the colors, such as title=Hello
     ///
-    /// The names are title, icon, color, background, accent, font, effect and hide-title. An icon
-    /// is pack:name, such as ph-bold:play, or a picture file. Colors are #rrggbb. Effects are off,
+    /// The names are title, icon, color, icon-color, background, accent, font, effect and
+    /// hide-title. An icon is pack:name, such as ph-bold:play, or a picture file. Colors are #rrggbb. Effects are off,
     /// ripple, glow, push and sparks.
     Look {
         /// Such as key3, dial2, strip200, background or an id

@@ -17,13 +17,14 @@ You can also select an empty key and press ++enter++ to search for an action. Th
 
 ## Change how it looks
 
-Every key has the same four settings, whatever action is on it:
+Every key has the same settings, whatever action is on it:
 
 | Setting | |
 |---|---|
 | Title | A text of your own. The button next to it hides the title |
 | Icon | From the [icon packs](../customize/icon-packs.md), or a picture from a file |
 | Color | Of the icon and the text |
+| Icon color | Only of the icon, if it should have another color than the text |
 | Background | |
 
 You can drop a PNG, JPEG, WebP or SVG file from your file manager onto a key that has an action. It becomes the icon.

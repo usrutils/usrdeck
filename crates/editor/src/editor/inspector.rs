@@ -33,6 +33,7 @@ pub(super) enum Key {
     ButtonTitle(String),
     Accent,
     Color,
+    IconColor,
     Background,
     X,
     Width,
@@ -72,6 +73,7 @@ impl Key {
             Self::ButtonTitle(id) => format!("title of {id}"),
             Self::Accent => "accent".into(),
             Self::Color => "color".into(),
+            Self::IconColor => "icon color".into(),
             Self::Background => "background".into(),
             Self::X => "x".into(),
             Self::Width => "width".into(),
@@ -354,6 +356,7 @@ impl Editor {
             Key::Title => look(|look| &look.title),
             Key::Accent => look(|look| &look.accent),
             Key::Color => look(|look| &look.color),
+            Key::IconColor => look(|look| &look.icon_color),
             Key::Background => look(|look| &look.background),
             Key::X => self
                 .chosen_widget()
@@ -397,7 +400,7 @@ impl Editor {
     fn means_the_same(&self, key: &Key, one: &str, other: &str) -> bool {
         let is_number = match key {
             Key::X | Key::Width | Key::Every | Key::Stay => true,
-            Key::Accent | Key::Color | Key::Background => {
+            Key::Accent | Key::Color | Key::IconColor | Key::Background => {
                 return read_color(one) == read_color(other);
             }
             Key::Title | Key::ButtonTitle(_) | Key::ShowName | Key::FolderName => false,
@@ -425,7 +428,7 @@ impl Editor {
             keys.extend(info.flat_map(|info| text_keys(&info.fields, Some(test.id.clone()))));
         }
         if self.items().next().is_some() {
-            keys.extend([Key::Accent, Key::Color, Key::Background]);
+            keys.extend([Key::Accent, Key::Color, Key::IconColor, Key::Background]);
         }
         let show = self.chosen_show().map(|show| show.id.clone());
         if show.is_some() {
@@ -490,7 +493,7 @@ impl Editor {
                 .owner(Some(id))
                 .map_or_else(String::new, |item| self.name_of(item))
                 .into(),
-            Key::Accent | Key::Color | Key::Background => "Automatic".into(),
+            Key::Accent | Key::Color | Key::IconColor | Key::Background => "Automatic".into(),
             Key::Setting(key) => match self.field_of(key) {
                 Some(field) => match &field.kind {
                     FieldKind::Text { placeholder } | FieldKind::Program { placeholder, .. } => {
@@ -543,6 +546,7 @@ impl Editor {
             Key::Title => changed(|look| look.title.is_some()).then(|| self.own_name()),
             Key::Accent => automatic(changed(|look| look.accent.is_some())),
             Key::Color => automatic(changed(|look| look.color.is_some())),
+            Key::IconColor => automatic(changed(|look| look.icon_color.is_some())),
             Key::Background => automatic(changed(|look| look.background.is_some())),
             Key::ButtonTitle(id) => {
                 let button = self.owner(Some(id))?;
@@ -602,6 +606,7 @@ impl Editor {
             Key::Title => self.change_item(&name, |item| item.look.title = None, cx),
             Key::Accent => self.change_item(&name, |item| item.look.accent = None, cx),
             Key::Color => self.change_item(&name, |item| item.look.color = None, cx),
+            Key::IconColor => self.change_item(&name, |item| item.look.icon_color = None, cx),
             Key::Background => self.change_item(&name, |item| item.look.background = None, cx),
             Key::ButtonTitle(id) => self.change_button(&name, id, |look| look.title = None, cx),
             Key::Stay => self.set_stay(&name, None, cx),
@@ -641,7 +646,7 @@ impl Editor {
     }
 
     fn advanced_keys(&self) -> Vec<Key> {
-        let mut keys = vec![Key::Accent, Key::Color, Key::Background];
+        let mut keys = vec![Key::Accent, Key::Color, Key::IconColor, Key::Background];
         let info = self.only_item().and_then(|item| self.info(&item.action));
         let fields = info.map_or(&[][..], |info| &info.fields);
         keys.extend(fields.iter().filter(|field| field.advanced).map(|field| {
@@ -661,6 +666,7 @@ impl Editor {
             |item| {
                 item.look.accent = None;
                 item.look.color = None;
+                item.look.icon_color = None;
                 item.look.background = None;
                 item.look.font = None;
                 item.look.effect = None;
@@ -717,7 +723,7 @@ impl Editor {
                 let title = (!text.is_empty()).then(|| text.to_string());
                 self.change_item(&name, |item| item.look.title.clone_from(&title), cx);
             }
-            Key::Accent | Key::Color | Key::Background => {
+            Key::Accent | Key::Color | Key::IconColor | Key::Background => {
                 let Some(color) = read_color(text) else {
                     return false;
                 };
@@ -727,6 +733,7 @@ impl Editor {
                         let part = match key {
                             Key::Accent => &mut item.look.accent,
                             Key::Color => &mut item.look.color,
+                            Key::IconColor => &mut item.look.icon_color,
                             _ => &mut item.look.background,
                         };
                         part.clone_from(&color);
@@ -1441,6 +1448,11 @@ impl Editor {
                 "Automatic: the one of the settings page",
             ),
             (Key::Color, "Color", "Of the title and the icon"),
+            (
+                Key::IconColor,
+                "Icon color",
+                "Automatic: the same as the title",
+            ),
             (Key::Background, "Background", ""),
         ];
         let colors = colors.map(|(key, name, note)| {

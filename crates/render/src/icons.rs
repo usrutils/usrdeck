@@ -352,6 +352,22 @@ pub fn icon_svg(id: &str) -> Option<String> {
     ))
 }
 
+/// The icon with its colors, not multiplied by alpha, if it has more than one. Others are drawn in
+/// the color that is wanted.
+pub fn colorful_icon(id: &str, side: u32) -> Option<image::RgbaImage> {
+    // The bundled ones all have one.
+    if !matches!(find(id)?, Found::Own(_)) {
+        return None;
+    }
+    let icon = draw(id, side.clamp(1, MAX_PNG_SIDE))?;
+    if icon.one_color {
+        return None;
+    }
+    let (width, height) = (icon.picture.width, icon.picture.height);
+    let pixels = picture::divide(icon.picture.pixels.clone());
+    image::RgbaImage::from_raw(width, height, pixels)
+}
+
 fn is_png(path: &Path) -> bool {
     path.extension()
         .is_some_and(|kind| kind.eq_ignore_ascii_case("png"))

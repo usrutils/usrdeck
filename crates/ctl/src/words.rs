@@ -378,6 +378,7 @@ fn about(item: &Item, actions: &[ActionInfo], lines: &mut Vec<String>) {
         ("Title", &look.title),
         ("Icon", &look.icon),
         ("Color", &look.color),
+        ("Icon color", &look.icon_color),
         ("Background", &look.background),
         ("Accent", &look.accent),
         ("Font", &look.font),

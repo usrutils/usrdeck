@@ -9,14 +9,38 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AnyElement, Context, Rgba, div, img, prelude::*, px, svg};
+use gpui::{AnyElement, Context, RenderImage, Rgba, div, img, prelude::*, px, svg};
+use image::Frame;
 
 /// An icon that is drawn in a size and a color.
 pub type Drawn = Rc<dyn Fn(f32, Rgba) -> AnyElement>;
 
+/// Sharp enough for the largest place on a screen with large pixels.
+const SIDE: u32 = 128;
+
+#[derive(Clone)]
+enum Known {
+    /// An SVG that takes any color.
+    Plain(Arc<str>),
+    /// With colors of its own.
+    Colorful(Arc<RenderImage>),
+}
+
+impl Known {
+    fn read(name: &str) -> Option<Self> {
+        if let Some(mut picture) = usrdeck_render::colorful_icon(name, SIDE) {
+            // GPUI wants blue first.
+            picture.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
+            let image = RenderImage::new(vec![Frame::new(picture)]);
+            return Some(Self::Colorful(Arc::new(image)));
+        }
+        Some(Self::Plain(usrdeck_render::icon_svg(name)?.into()))
+    }
+}
+
 /// None: it is being read, or there is no such icon.
 #[derive(Default)]
-pub struct Icons(HashMap<String, Option<Arc<str>>>);
+pub struct Icons(HashMap<String, Option<Known>>);
 
 impl Icons {
     /// Reads those that are not known yet.
@@ -38,8 +62,8 @@ impl Icons {
         cx.spawn(async move |this, cx| {
             let read = cx.background_spawn(async move {
                 let icons = new.into_iter().filter_map(|name| {
-                    let svg = usrdeck_render::icon_svg(&name)?;
-                    Some((name, Some(Arc::from(svg))))
+                    let icon = Known::read(&name)?;
+                    Some((name, Some(icon)))
                 });
                 icons.collect::<Vec<_>>()
             });
@@ -64,9 +88,13 @@ impl Icons {
                 None => div().size(px(size)).flex_none().into_any_element(),
             });
         }
-        let svg_text = self.0.get(name).cloned().flatten();
-        Rc::new(move |size, color| match &svg_text {
-            Some(text) => svg()
+        let icon = self.0.get(name).cloned().flatten();
+        Rc::new(move |size, color| match &icon {
+            Some(Known::Colorful(image)) => img(Arc::clone(image))
+                .size(px(size))
+                .flex_none()
+                .into_any_element(),
+            Some(Known::Plain(text)) => svg()
                 .data(text.as_bytes())
                 .size(px(size))
                 .flex_none()
