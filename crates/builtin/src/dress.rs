@@ -220,7 +220,7 @@ impl Pen {
         self.drawing.has_look = true;
         match self.dress.icon.clone() {
             None => self.icon(at, icon, color),
-            Some(own) if own.starts_with('/') || own.starts_with("data:") => {
+            Some(own) if usrdeck_core::paths::is_path(&own) || own.starts_with("data:") => {
                 self.image(at, own, 0.0);
             }
             Some(name) => self.drawing.shapes.push(Shape::Icon {

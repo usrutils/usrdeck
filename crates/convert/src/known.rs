@@ -7,6 +7,7 @@
 //! back to where it came from without a loss.
 
 use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
 
 use serde_json::{Value, json};
 use usrdeck_core::model::{Item, Profile};
@@ -67,10 +68,10 @@ pub fn from_elgato(id: &str, settings: &Value) -> Option<(String, Value)> {
             "open",
             json!({ "target": settings["path"].as_str().filter(|path| path.contains("://"))? }),
         ),
-        // Paths of Windows are no use here.
+        // Paths of the other system are no use here.
         ELGATO_OPEN => (
             "open",
-            json!({ "target": settings["path"].as_str().filter(|path| path.starts_with('/'))? }),
+            json!({ "target": settings["path"].as_str().filter(|path| Path::new(path).is_absolute())? }),
         ),
         ELGATO_TEXT => (
             "text",
@@ -115,7 +116,7 @@ pub fn to_elgato(
             ELGATO_WEBSITE,
             json!({ "openInBrowser": true, "path": text("target") }),
         ),
-        "open" if text("target").starts_with('/') => {
+        "open" if Path::new(text("target")).is_absolute() => {
             (ELGATO_OPEN, ELGATO_OPEN, json!({ "path": text("target") }))
         }
         "text" => (

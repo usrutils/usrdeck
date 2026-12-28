@@ -666,7 +666,7 @@ impl Clock {
         let Some(icon) = pen.dress.icon.clone() else {
             return;
         };
-        if icon.starts_with('/') || icon.starts_with("data:") {
+        if usrdeck_core::paths::is_path(&icon) || icon.starts_with("data:") {
             pen.fading_image(area(0.0, 0.0, pen.width, pen.height), icon, 0.0, 0.4);
             return;
         }

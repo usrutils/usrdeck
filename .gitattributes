@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Arne K.
 # SPDX-License-Identifier: EUPL-1.2
 
-# Auto detect text files and perform LF normalization
-* text=auto
+# Text has the line ends of Linux everywhere, also in a checkout on Windows. Some tests compare it.
+* text=auto eol=lf

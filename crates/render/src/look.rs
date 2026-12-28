@@ -106,7 +106,7 @@ fn icon_shape(icon: &str, area: Area, color: &str) -> Shape {
 }
 
 fn is_picture(icon: &str) -> bool {
-    icon.starts_with('/') || icon.starts_with("data:") || icon.starts_with("image:")
+    usrdeck_core::paths::is_path(icon) || icon.starts_with("data:") || icon.starts_with("image:")
 }
 
 fn text_shape(text: &str, area: Area, size: f32, color: &str, align: Align) -> Shape {

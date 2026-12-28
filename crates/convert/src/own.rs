@@ -115,7 +115,7 @@ fn picture(icon: String, pictures: &mut Pictures) -> Option<String> {
     } else if pictures.store.path(&icon).is_some() {
         // The same picture is here already.
         Some(icon)
-    } else if Path::new(&icon).is_absolute() || usrdeck_core::paths::picture(&icon).is_some() {
+    } else if usrdeck_core::paths::is_path(&icon) || usrdeck_core::paths::picture(&icon).is_some() {
         // It was missing during the export, and must not show another file here.
         pictures.note("Left out a picture that is not in the file.");
         None

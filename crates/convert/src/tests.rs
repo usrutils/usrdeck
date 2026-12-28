@@ -129,7 +129,7 @@ fn comparable(place: &Place, profile: &Profile) -> Value {
                     object.remove("id");
                 }
                 if let Some(Value::String(icon)) = object.get("icon")
-                    && icon.starts_with('/')
+                    && usrdeck_core::paths::is_path(icon)
                 {
                     assert_eq!(std::fs::read(icon).unwrap(), PICTURE);
                     object.insert("icon".into(), picture.clone());

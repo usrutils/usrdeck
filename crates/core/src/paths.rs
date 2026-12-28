@@ -46,6 +46,16 @@ pub fn picture(name: &str) -> Option<PathBuf> {
     is_hash.then(|| data().join("pictures").join(format!("{hash}.webp")))
 }
 
+/// Whether this names a file by its whole path, on Linux or on Windows. A profile can come from the
+/// other system, so both count everywhere. An address and the name of an icon are no such path.
+pub fn is_path(name: &str) -> bool {
+    let is_drive = matches!(
+        name.as_bytes(),
+        [letter, b':', b'/' | b'\\', ..] if letter.is_ascii_alphabetic()
+    );
+    is_drive || name.starts_with(['/', '\\'])
+}
+
 /// Logs and what was open last.
 pub fn state() -> PathBuf {
     place("state", system::state)
@@ -78,6 +88,30 @@ fn address(name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paths_of_both_systems_are_paths() {
+        for name in [
+            "/a/b.png",
+            "C:\\a\\b.png",
+            "d:/b.png",
+            "\\\\pc\\b.png",
+            "//pc/b.png",
+        ] {
+            assert!(is_path(name), "{name}");
+        }
+        for name in [
+            "",
+            "ph-bold:play",
+            "image:ab",
+            "data:image/png",
+            "https://a.b/",
+            "c:",
+            "b.png",
+        ] {
+            assert!(!is_path(name), "{name}");
+        }
+    }
 
     #[test]
     fn only_right_names_are_pictures() {
