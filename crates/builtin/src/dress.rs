@@ -243,6 +243,16 @@ impl Pen {
         });
     }
 
+    /// More color on a pie that is there already.
+    pub fn pie_over(&mut self, at: Area, part: f32, color: &str) {
+        self.drawing.shapes.push(Shape::Pie {
+            area: at,
+            part: part.clamp(0.0, 1.0),
+            color: color.into(),
+            track: "#00000000".into(),
+        });
+    }
+
     pub fn pie(&mut self, at: Area, part: f32, color: &str) {
         let color = self.dress.tone(color);
         self.drawing.shapes.push(Shape::Pie {

@@ -7,6 +7,7 @@
 use std::time::{Duration, Instant};
 
 use super::dj;
+use super::pausing::Pausing;
 use super::state::Player;
 
 /// About what the daemon draws at most.
@@ -97,6 +98,8 @@ pub struct Change {
     pub back: bool,
     /// The cover of the DJ moves.
     pub drift: bool,
+    /// Play and pause are to be seen.
+    pub pauses: bool,
 }
 
 /// Paths. None is the placeholder.
@@ -135,43 +138,19 @@ pub struct Scene {
     waits: bool,
     /// The place in the track, from 0 to 1.
     progress: f32,
-    drift: Drift,
-}
-
-/// The time of the moving cover, see `dj`. It stands still while the player pauses.
-#[derive(Default)]
-struct Drift {
-    is_on: bool,
-    passed: Duration,
-    /// It moves since then.
-    since: Option<Instant>,
+    /// The cover of the DJ moves while the player plays, see `dj`.
+    drifts: bool,
+    pub pausing: Pausing,
 }
 
 impl Scene {
     /// Which picture of the moving cover is due. None when the cover of the DJ stands still.
     pub fn moment(&self, now: Instant) -> Option<u32> {
-        let drift = &self.drift;
-        let more = drift
-            .since
-            .map(|since| now.saturating_duration_since(since));
-        let passed = drift.passed + more.unwrap_or_default();
-        drift.is_on.then(|| dj::moment(passed))
+        self.drifts.then(|| dj::moment(self.pausing.passed(now)))
     }
 
     pub fn drifts(&self) -> bool {
-        self.drift.is_on && self.drift.since.is_some()
-    }
-
-    fn drift(&mut self, moves: bool, now: Instant) {
-        let drift = &mut self.drift;
-        match drift.since {
-            None if moves => drift.since = Some(now),
-            Some(since) if !moves => {
-                drift.passed += now.saturating_duration_since(since);
-                drift.since = None;
-            }
-            _ => {}
-        }
+        self.drifts && self.pausing.plays()
     }
 
     pub fn turn(&mut self, what: Shown, now: Instant) {
@@ -207,8 +186,8 @@ impl Scene {
             self.turn = None;
         }
         self.scroll = how.scroll;
-        self.drift.is_on = how.drift;
-        self.drift(player.plays(), now);
+        self.drifts = how.drift;
+        self.pausing.update(player, how.pauses, now);
         let track = &player.track;
         let is_new = match &self.song {
             Some(song) => song.id != track.id || song.title != track.title,
@@ -305,11 +284,18 @@ impl Scene {
         (self.waits && now < until).then_some(until)
     }
 
-    /// When the next picture is due, as far as this is about the volume, the change and covers.
+    /// When the next picture is due, as far as this is about the volume, the
+    /// change, a pause and covers.
     pub fn next(&self, now: Instant) -> Option<Duration> {
         if self.change(now).is_some() || self.old_cover(now).is_some() {
             return Some(FRAME);
         }
+        let pausing = self.pausing.next(now);
+        let turning = self.turning(now);
+        pausing.into_iter().chain(turning).min()
+    }
+
+    fn turning(&self, now: Instant) -> Option<Duration> {
         let turn = self.turn.as_ref()?;
         let end = turn.at + turn.what.stay();
         match self.shown(now).1 {

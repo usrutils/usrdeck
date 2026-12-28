@@ -237,13 +237,18 @@ pub fn draw(
             part = new;
         }
         cover_now(pen, place, scene, radius, part, now);
-        if !player.plays() {
-            pen.fill(place, "#00000099", radius);
+        let shade = 0.6 * (1.0 - scene.pausing.speed(now));
+        if shade > 0.0 {
+            pen.fill(place, &faded("#000000", shade), radius);
+        }
+        let rests = scene.pausing.resting(now);
+        if rests > 0.0 {
             let side = place.width * 0.45;
             let away = (place.width - side) / 2.0;
             let icon = area(place.x + away, place.y + away, side, side);
-            pen.icon(icon, "pause", TEXT);
+            pen.icon(icon, "pause", &faded(TEXT, rests));
         }
+        scene.pausing.draw(pen, place, now);
     }
     // The smallest widgets have no line for it.
     if !plan.has_numbers(pen.width)
@@ -253,7 +258,15 @@ pub fn draw(
     }
     if let Some([previous, play, after]) = plan.buttons {
         pen.icon(previous, "skip-back", TEXT);
-        pen.icon(play, if player.plays() { "pause" } else { "play" }, TEXT);
+        pen.icon(
+            play,
+            if scene.pausing.plays() {
+                "pause"
+            } else {
+                "play"
+            },
+            TEXT,
+        );
         pen.icon(after, "skip-forward", TEXT);
     }
     progress_line(pen, player, scene, &plan, (left, what, seen), now);
@@ -489,11 +502,18 @@ fn progress_line(
     let mut bar = plan.bar;
     let end = plan.bar.x + plan.bar.width;
     let has_words = plan.title.width > 0.0;
-    let color = if player.plays() { ACCENT } else { MUTED };
+    // From the accent color to gray and back.
+    let speed = scene.pausing.speed(now);
+    let color = if speed >= 1.0 { ACCENT } else { MUTED };
+    let over = (speed > 0.0 && speed < 1.0).then(|| faded(&pen.dress.tone(ACCENT), speed));
     if let Some(pie) = plan.pie {
         pen.pie(pie, part, color);
+        if let Some(over) = over {
+            pen.pie_over(pie, part, &over);
+        }
     } else if pen.dress.progress == Progress::Background {
-        pen.flood(part, color);
+        // This has room for one color only.
+        pen.flood(part, if speed > 0.5 { ACCENT } else { MUTED });
         if !mark.is_empty() {
             let x = (pen.width * part).clamp(1.0, pen.width - 1.0);
             pen.fill(area(x - 1.0, 0.0, 2.0, pen.height), &mark, 0.0);
@@ -512,6 +532,9 @@ fn progress_line(
         }
         let color = pen.dress.tone(color);
         pen.bar(bar, part, &color);
+        if let Some(over) = over {
+            pen.bar_over(bar, part, &over);
+        }
         if !mark.is_empty() {
             let x = bar.x + bar.width * part.clamp(0.0, 1.0);
             let line = area(x - 1.5, bar.y - 4.0, 3.0, bar.height + 8.0);
@@ -687,6 +710,7 @@ mod tests {
         scroll: true,
         back: false,
         drift: true,
+        pauses: false,
     };
 
     /// A picture `after` the last change of the scene.

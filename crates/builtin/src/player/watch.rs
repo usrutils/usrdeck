@@ -76,6 +76,7 @@ impl Watch {
             scroll: false,
             back: false,
             drift,
+            pauses: false,
         };
         scene.update(player, art, &how, now);
     }

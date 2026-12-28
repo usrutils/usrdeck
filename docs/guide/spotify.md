@@ -47,6 +47,7 @@ If you give the widget an action of your own for turning it while pressed, that 
 | Turning it while pressed | Under Advanced. Moves in the track, or does the same as without pressing |
 | Seconds for each step | Under Advanced, for moving in the track. 5 at first |
 | Animate song changes | The next title slides in and the covers fade into each other. When you go back, it comes from the other side. Off unless you turn it on |
+| Animate play and pause | On at first. See [Play and pause](#play-and-pause) |
 | Long names | Scroll moves titles that are too long from right to left. Shorten cuts them, and Smaller makes the letters smaller |
 | Progress | A bar, the background, a pie or nothing |
 | Show time left | At the end of the bar, from 150 pixels on. In wide widgets it takes the place of the length |
@@ -68,6 +69,12 @@ Only the bar can be tapped to go to a place in the track. With the background, a
 | Repeat | From off to all tracks to one track |
 | Volume of the player | The volume in Spotify, not the one of the system |
 | Cover | Only the cover. A press plays or pauses. A dial linked to it changes the volume, and moves in the track while you hold it down. The new place is on the cover then |
+
+## Play and pause
+
+When the player pauses or goes on, a pause or play sign comes up over the cover for less than a second. It does not matter where you did that: on the deck, with a key of your keyboard, with your headphones or in the app. In the widget, the visualizer and the colors of the DJ background run down and start again softly, and the progress fades between its color and gray.
+
+The widget and the actions "Play or pause" and "Cover" have the setting **Animate play and pause**, which turns this off. A pause of less than a quarter of a second, as some players make it between two songs, shows no sign.
 
 ## Other players
 
@@ -100,6 +107,6 @@ usrdeck is connected to Spotify only while something is shown, a page listens, o
 
 Players often give a web address for the cover. usrdeck loads that picture from the internet over HTTPS and keeps the last 200 in `~/.local/state/usrutils/usrdeck/covers/`. This happens only while an action from this page is on the deck, or when a page asks for the cover.
 
-When Spotify's DJ speaks between the songs ("Up Next" or DJ Ben), usrdeck shows a cover of its own and loads nothing. Its colors move slowly, on the cover and behind the widget, and stand still while Spotify pauses. **Move the DJ background** under Advanced turns that off.
+When Spotify's DJ speaks between the songs ("Up Next" or DJ Ben), usrdeck shows a cover of its own and loads nothing. Its colors move slowly, on the cover and behind the widget, and come to a stop while Spotify pauses. **Move the DJ background** under Advanced turns that off.
 
 usrdeck is not made, approved or supported by Spotify.

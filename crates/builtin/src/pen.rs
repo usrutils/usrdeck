@@ -226,6 +226,16 @@ impl Pen {
         });
     }
 
+    /// More color on a bar that is there already.
+    pub fn bar_over(&mut self, area: Area, part: f32, color: &str) {
+        self.drawing.shapes.push(Shape::Bar {
+            area,
+            part: rounded(part),
+            color: color.into(),
+            track: "#00000000".into(),
+        });
+    }
+
     pub fn ring(&mut self, area: Area, part: f32, width: f32, color: &str) {
         self.drawing.shapes.push(Shape::Ring {
             area,

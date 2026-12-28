@@ -71,6 +71,15 @@ impl Paint {
         }
     }
 
+    /// Bars that come or go, from 0 to 1.
+    pub fn weaker(self, part: f32, behind: bool) -> Self {
+        let usual = if behind { BEHIND } else { ALONE };
+        Self {
+            strength: Some(self.strength.unwrap_or(usual) * part.clamp(0.0, 1.0)),
+            ..self
+        }
+    }
+
     /// Low bars stay when it is quiet, so there is always something to see.
     pub fn draw(&self, pen: &mut Pen, at: Area, bands: &Bands, color: &str, behind: bool) {
         let usual = if behind { BEHIND } else { ALONE };

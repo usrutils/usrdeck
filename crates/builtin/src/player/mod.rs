@@ -7,6 +7,7 @@ pub mod bus;
 pub mod cover;
 mod dj;
 mod page;
+mod pausing;
 mod scene;
 pub mod state;
 mod view;
@@ -49,7 +50,7 @@ const AGAIN: Duration = Duration::from_secs(5);
 /// A shorter swipe was meant as a tap.
 const SWIPE: u32 = 30;
 /// Bars of a player that pauses need no more time to fall.
-const FALLS: Duration = Duration::from_millis(700);
+const FALLS: Duration = Duration::from_millis(900);
 
 pub enum Own {
     News(Number, News),
@@ -85,6 +86,7 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
     let mut settings = dial_fields();
     settings.extend([
         fields::switch("animate", "Animate song changes", false),
+        pauses(),
         fields::switch("left", "Show time left", false),
         dress::scrolling_field(),
     ]);
@@ -124,7 +126,7 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
         is_on: true,
     });
     let mut cover_fields = dial_fields();
-    cover_fields.push(drift());
+    cover_fields.extend([pauses(), drift()]);
     let mut cover = action(
         "cover",
         "Cover",
@@ -145,6 +147,7 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
             "Starts Spotify when it is not running",
             vec![
                 fields::switch("cover", "Cover behind the icon", true),
+                pauses(),
                 drift(),
             ],
         ),
@@ -277,6 +280,11 @@ impl Item {
 /// While Spotify's DJ speaks.
 pub fn drift() -> Field {
     fields::advanced(fields::switch("dj", "Move the DJ background", true))
+}
+
+/// For the actions that show whether it plays.
+fn pauses() -> Field {
+    fields::switch("pauses", "Animate play and pause", true)
 }
 
 /// The sound of a player, for the bars behind its widget.
@@ -707,6 +715,14 @@ impl Engine {
             Order::Next => self.back = None,
             _ => {}
         }
+        if order == Order::PlayPause {
+            for item in self.items.values_mut() {
+                let player = self.players.find(item.player());
+                if player.is_some_and(|player| player.name == name) {
+                    item.scene.pausing.ask(now);
+                }
+            }
+        }
         bus.order(&name, order);
         self.tell_pages(now);
         self.draw_all(now);
@@ -765,6 +781,8 @@ impl Engine {
                 scroll: is_now && pen.dress.long == Long::Scroll,
                 back,
                 drift: switch(&item.settings, "dj", true),
+                pauses: matches!(item.action.as_str(), "now" | "play" | "cover")
+                    && switch(&item.settings, "pauses", true),
             };
             item.scene.update(player, art, &how, now);
             if item.shows_cover() {
@@ -794,16 +812,26 @@ impl Engine {
                     .min();
             }
             ("now", None) => view::away(&mut pen, &label(item.player())),
-            ("play", player) => {
-                let plays = player.is_some_and(Player::plays);
+            ("play", _) => {
+                let pausing = &scene.pausing;
+                let side = pen.height.min(pen.width);
+                // The cover is square, and a widget on the strip may be wider.
+                let place = crate::pen::area((pen.width - side) / 2.0, 0.0, side, side);
                 if scene.cover.now.is_some() && switch(&item.settings, "cover", true) {
-                    // The cover is square, and a widget on the strip may be wider.
-                    let side = pen.height.min(pen.width);
-                    let place = crate::pen::area((pen.width - side) / 2.0, 0.0, side, side);
                     view::cover_now(&mut pen, place, scene, 0.0, 1.0, now);
                     pen.fill(place, "#00000080", 0.0);
                 }
-                pen.button(if plays { "pause" } else { "play" }, color, "");
+                let (plays, beside) = pausing.beside(now);
+                let icon = if plays { "pause" } else { "play" };
+                if beside < 1.0 {
+                    pen.button(icon, &crate::pen::faded(color, beside), "");
+                } else {
+                    pen.button(icon, color, "");
+                }
+                pausing.draw(&mut pen, place, now);
+                if let Some(after) = pausing.next(now) {
+                    pen.wake(after);
+                }
             }
             ("shuffle", player) => {
                 let on = player.is_some_and(|player| player.shuffle);
@@ -835,6 +863,10 @@ impl Engine {
                 let side = pen.height.min(pen.width);
                 let place = crate::pen::area((pen.width - side) / 2.0, 0.0, side, side);
                 view::cover_now(&mut pen, place, scene, 0.0, 1.0, now);
+                scene.pausing.draw(&mut pen, place, now);
+                if let Some(after) = scene.pausing.next(now) {
+                    pen.wake(after);
+                }
                 if let Some(player) = player {
                     view::on_cover(&mut pen, place, player, scene, now);
                 }
@@ -927,7 +959,13 @@ fn behind<W: Fn() + Send + 'static>(
     if let Some(bands) = bands {
         let at = crate::pen::area(0.0, 0.0, pen.width, pen.height);
         let color = pen.dress.tone(ACCENT);
-        Paint::new(&item.settings).draw(pen, at, &bands, &color, true);
+        // They rise and fall softly, and are gone when they are low.
+        let speed = item.scene.pausing.speed(now);
+        let mut paint = Paint::new(&item.settings);
+        if speed < 1.0 {
+            paint = paint.weaker(speed * 3.0, true);
+        }
+        paint.draw(pen, at, &bands.map(|band| band * speed), &color, true);
         pen.wake(equalizer::FRAME);
     } else if !player.plays() {
         item.ear = None;
@@ -1381,6 +1419,116 @@ mod tests {
             let due = stage.engine.items["a"].due.unwrap();
             assert_eq!(due <= later + Duration::from_millis(40), moves);
         }
+    }
+
+    fn status(status: Status) -> News {
+        let change = Change {
+            status: Some(status),
+            ..Change::default()
+        };
+        News::Changed("spotify".into(), change)
+    }
+
+    /// The signs are in a group, so nothing else counts here.
+    fn says(drawing: &Option<Drawing>, icon: &str) -> bool {
+        let shapes = drawing.iter().flat_map(|drawing| &drawing.shapes);
+        shapes.into_iter().any(|shape| {
+            matches!(shape, Shape::Group { .. }) && format!("{shape:?}").contains(icon)
+        })
+    }
+
+    #[test]
+    fn a_sign_when_the_player_pauses_and_goes_on() {
+        let cover = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/logo/png/usrdeck-icon-light-1024.png"
+        );
+        for (action, place, size) in [
+            ("now", Place::Strip, (100, 100)),
+            ("now", Place::Strip, (200, 100)),
+            ("now", Place::Strip, (400, 100)),
+            ("now", Place::Strip, (800, 100)),
+            ("play", Place::Key, (120, 120)),
+            ("play", Place::Strip, (200, 100)),
+            ("cover", Place::Key, (120, 120)),
+        ] {
+            let mut stage = Stage::new(action, place, size);
+            let address = "https://example.com/one".to_string();
+            stage
+                .engine
+                .covers
+                .insert(address, Cover::Ready(cover.into()));
+            stage.engine.hear(track("one"), stage.now);
+            let first = stage.last_drawing();
+            assert!(!says(&first, "play") && !says(&first, "pause"), "{action}");
+            let mut start = stage.now;
+            for (to, icon) in [(Status::Paused, "pause"), (Status::Plays, "play")] {
+                start += Duration::from_secs(5);
+                stage.engine.hear(status(to), start);
+                assert!(!says(&stage.last_drawing(), icon));
+                for after in [250, 283, 350, 500, 800, 950, 1050, 1200] {
+                    stage.engine.out.forget("a");
+                    stage.engine.draw_all(start + Duration::from_millis(after));
+                    let drawing = stage.last_drawing();
+                    let is_there = (283..=1050).contains(&after);
+                    if after != 250 {
+                        assert_eq!(says(&drawing, icon), is_there, "{action} {after}");
+                    }
+                    let drawing = drawing.unwrap();
+                    check(&drawing, size.0, size.1);
+                    let name = format!("pausing-{action}-{icon}-{after:04}");
+                    crate::pen::tests::save(&drawing, &name, size.0, size.1);
+                }
+                // Nothing is drawn for it any more.
+                let due = stage.engine.items["a"].due;
+                let soon = start + Duration::from_millis(1240);
+                assert!(due.is_none_or(|due| due > soon), "{action} {icon}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_sign_can_be_switched_off() {
+        for action in ["now", "play", "cover"] {
+            let mut stage = Stage::new(action, Place::Strip, (400, 100));
+            stage.does(ToProvider::Settings {
+                item: item(),
+                settings: json!({"pauses": false}),
+            });
+            stage.engine.hear(status(Status::Paused), stage.now);
+            for after in [0, 250, 400] {
+                stage
+                    .engine
+                    .draw_all(stage.now + Duration::from_millis(after));
+                assert!(!says(&stage.last_drawing(), "pause"), "{action}");
+            }
+            let due = stage.engine.items["a"].due;
+            let soon = stage.now + Duration::from_secs(2);
+            assert!(due.is_none_or(|due| due > soon), "{action}");
+        }
+    }
+
+    #[test]
+    fn the_sign_waits_for_the_player_after_a_press() {
+        let mut stage = Stage::new("cover", Place::Key, (120, 120));
+        stage.last_drawing();
+        let press = ToProvider::KeyDown { item: item() };
+        assert_eq!(stage.does(press), [Order::PlayPause]);
+        assert!(stage.last_drawing().is_none());
+        let at = stage.now + Duration::from_millis(30);
+        stage.engine.hear(status(Status::Paused), at);
+        stage.engine.draw_all(at + Duration::from_millis(40));
+        assert!(says(&stage.last_drawing(), "pause"));
+        stage.engine.draw_all(at + Duration::from_secs(1));
+        assert!(!says(&stage.last_drawing(), "pause"));
+        // A page that opens now starts with what is there.
+        stage.engine.items.get_mut("a").unwrap().scene = Scene::default();
+        stage.engine.draw_all(at + Duration::from_secs(2));
+        assert_eq!(stage.engine.items["a"].due, None);
+        // The player goes and comes back.
+        stage.engine.hear(News::Gone("spotify".into()), at);
+        stage.engine.hear(status(Status::Plays), at);
+        assert_eq!(stage.engine.items["a"].due, None);
     }
 
     #[test]
