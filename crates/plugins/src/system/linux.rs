@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: EUPL-1.2
 
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
@@ -13,7 +14,9 @@ use crate::log::Log;
 /// Waits until usrdeckd closes the pipe, which also happens when it crashes. Then it ends the
 /// group of the plugin. PR_SET_PDEATHSIG alone does not reach what a plugin started. There is no
 /// `--` before the number, because dash, the shell of Debian and Ubuntu, ends with an error there.
-const GUARD: &str = r#"read -r _; kill -TERM "-$1"; sleep 1; kill -KILL "-$1""#;
+/// The number comes from the program itself, before anything of the plugin runs.
+const GUARD: &str =
+    r#"read -r id && { read -r _; kill -TERM "-$id"; sleep 1; kill -KILL "-$id"; }"#;
 
 /// A program and all that it starts: a process group with the number of the program.
 pub struct Family {
@@ -23,24 +26,44 @@ pub struct Family {
 impl Family {
     pub fn start(command: &mut Command, is_own: bool, log: &Log) -> io::Result<(Child, Self)> {
         command.process_group(0);
-        // SAFETY: only calls prctl, which is fine between fork and exec. The thread that starts a
-        // program lives as long as the program, so the signal means that usrdeckd is gone.
-        unsafe {
-            command.pre_exec(|| {
-                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) == 0 {
-                    Ok(())
-                } else {
-                    Err(io::Error::last_os_error())
-                }
-            });
-        }
-        let child = command.spawn()?;
-        let guard = (!is_own).then(|| guard(child.id()));
+        let guard = (!is_own).then(guard);
         if let Some(Err(error)) = &guard {
             log.add(&format!("usrdeck: nobody looks after the plugin: {error}"));
         }
-        let guard = guard.and_then(Result::ok);
-        Ok((child, Self { guard }))
+        let mut guard = guard.and_then(Result::ok);
+        let pipe = guard.as_ref().and_then(|guard| guard.stdin.as_ref());
+        let pipe = pipe.map(AsRawFd::as_raw_fd);
+        // SAFETY: only calls prctl, getpid and write, and allocates nothing, which is fine between
+        // fork and exec. The thread that starts a program lives as long as the program, so the
+        // signal means that usrdeckd is gone. The guard keeps the pipe open until after the start.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                if let Some(pipe) = pipe {
+                    let mut line = [0; 12];
+                    let mut rest = &mut line[..];
+                    writeln!(rest, "{}", libc::getpid())?;
+                    let left = rest.len();
+                    let count = line.len() - left;
+                    if libc::write(pipe, line.as_ptr().cast(), count) != count as isize {
+                        return Err(io::Error::last_os_error());
+                    }
+                }
+                Ok(())
+            });
+        }
+        match command.spawn() {
+            Ok(child) => Ok((child, Self { guard })),
+            Err(error) => {
+                if let Some(guard) = &mut guard {
+                    let _ = guard.kill();
+                    let _ = guard.wait();
+                }
+                Err(error)
+            }
+        }
     }
 
     /// Asks all of them to end.
@@ -62,9 +85,9 @@ impl Family {
     }
 }
 
-fn guard(group: u32) -> io::Result<Child> {
+fn guard() -> io::Result<Child> {
     let mut command = Command::new("/bin/sh");
-    command.args(["-c", GUARD, "sh", &group.to_string()]);
+    command.args(["-c", GUARD]);
     // The other end of the pipe closes with this process. Other programs do not get it.
     command.stdin(Stdio::piped()).stdout(Stdio::null());
     command.stderr(Stdio::null()).process_group(0).spawn()
