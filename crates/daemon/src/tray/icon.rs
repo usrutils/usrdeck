@@ -9,7 +9,6 @@
 /// Width, height and ARGB in network byte order.
 pub type Pixmap = (i32, i32, Vec<u8>);
 
-const SIZES: [usize; 7] = [16, 22, 24, 32, 44, 48, 64];
 const GREEN: [u8; 4] = [0xff, 0x3f, 0xd1, 0x5f];
 const GROUND: [u8; 4] = [0xff, 0x0c, 0x0c, 0x0c];
 /// assets/logo/usrdeck-mark-on-dark.svg in units of 16.
@@ -25,10 +24,6 @@ const MARK: [&[u8; 10]; 10] = [
     b"#..#..#..#",
     b"##########",
 ];
-
-pub fn all() -> Vec<Pixmap> {
-    SIZES.map(draw).into()
-}
 
 pub fn draw(size: usize) -> Pixmap {
     let unit = size / MARK.len();
@@ -52,7 +47,7 @@ mod tests {
 
     #[test]
     fn the_mark_is_in_the_middle() {
-        for (width, height, pixels) in all() {
+        for (width, height, pixels) in [16, 22, 24, 32, 44, 48, 64].map(draw) {
             let size = usize::try_from(width).unwrap();
             assert_eq!((height, pixels.len()), (width, size * size * 4));
             // The same from the left and from the right.

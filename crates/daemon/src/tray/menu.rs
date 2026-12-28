@@ -97,11 +97,6 @@ impl Menu {
     pub fn what(&self, id: i32) -> Option<&What> {
         self.known.get(usize::try_from(id).ok()?.checked_sub(1)?)
     }
-
-    pub fn all<'a>(&'a self) -> impl Iterator<Item = &'a Entry> {
-        let with_children = |entry: &'a Entry| std::iter::once(entry).chain(&entry.children);
-        self.entries.iter().flat_map(with_children)
-    }
 }
 
 impl What {

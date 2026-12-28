@@ -257,7 +257,7 @@ impl Item {
 
     #[zbus(property)]
     fn icon_pixmap(&self) -> Vec<icon::Pixmap> {
-        icon::all()
+        [16, 22, 24, 32, 44, 48, 64].map(icon::draw).into()
     }
 
     /// Icon name, pictures, title and text.

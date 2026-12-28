@@ -13,6 +13,11 @@ use zbus::{OwnedVariant, Type, Variant, fdo, interface};
 use super::Desk;
 use crate::tray::menu::{Entry, Menu, What};
 
+fn all<'a>(menu: &'a Menu) -> impl Iterator<Item = &'a Entry> {
+    let with_children = |entry: &'a Entry| std::iter::once(entry).chain(&entry.children);
+    menu.entries.iter().flat_map(with_children)
+}
+
 type Properties = HashMap<&'static str, OwnedVariant>;
 
 /// The layout of an entry and its children, which are variants with a layout again.
@@ -24,7 +29,7 @@ fn layout_of(menu: &Menu, parent: i32, depth: i32) -> Option<Layout> {
         let root = Properties::from([("children-display", text("submenu"))]);
         return Some(Layout(0, root, below(&menu.entries, depth)));
     }
-    let entry = menu.all().find(|entry| entry.id == parent)?;
+    let entry = all(menu).find(|entry| entry.id == parent)?;
     Some(entry.layout(depth))
 }
 
@@ -139,7 +144,7 @@ impl Object {
     ) -> Vec<(i32, Properties)> {
         let state = self.0.state();
         let is_wanted = |entry: &&Entry| ids.is_empty() || ids.contains(&entry.id);
-        let entries = state.menu.all().filter(is_wanted);
+        let entries = all(&state.menu).filter(is_wanted);
         entries
             .map(|entry| (entry.id, entry.properties()))
             .collect()
@@ -147,7 +152,7 @@ impl Object {
 
     fn get_property(&self, id: i32, name: &str) -> fdo::Result<OwnedVariant> {
         let state = self.0.state();
-        let entry = state.menu.all().find(|entry| entry.id == id);
+        let entry = all(&state.menu).find(|entry| entry.id == id);
         let mut properties = entry.ok_or_else(|| unknown(id))?.properties();
         properties
             .remove(name)
