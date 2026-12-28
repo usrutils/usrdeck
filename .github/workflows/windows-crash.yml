@@ -93,5 +93,8 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: windows-crash
-          path: out
+          # Everybody can download this, so without the dumps: they hold memory of the process.
+          path: |
+            out
+            !out/dumps
           retention-days: 3
