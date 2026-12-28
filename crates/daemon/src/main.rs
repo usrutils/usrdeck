@@ -90,22 +90,23 @@ fn start_decks(
 }
 
 fn check(simulate: Option<&str>) -> Result<(), String> {
+    // On Windows both would paint on the same deck.
+    let _lock = match simulate {
+        Some(_) => None,
+        None => Some(single()?),
+    };
     let (sender, events) = channel();
     let decks = start_decks(simulate, move |event| {
         let _ = sender.send(event);
     })?;
-    let result = check::run(&events, &mut parts::Pixels::new());
+    let result = check::run(&events, &mut parts::Pixels::new(), simulate.is_none());
     drop(decks);
     result
 }
 
 fn run(simulate: Option<String>) -> Result<(), String> {
     let socket = paths::socket();
-    let folder = paths::run();
-    file::private_folder(&folder)
-        .map_err(|error| format!("cannot use {}: {error}", folder.display()))?;
-    // Held until the end. It is gone when the program is, also after a crash.
-    let _lock = lock(&folder.join("usrdeckd.lock"))?;
+    let _lock = single()?;
 
     // Bounded, so that programs on the socket have to wait when the daemon is busy.
     let (sender, events) = sync_channel(256);
@@ -164,6 +165,14 @@ fn run(simulate: Option<String>) -> Result<(), String> {
     daemon.run(events);
     local::remove(&socket);
     Ok(())
+}
+
+/// To be held until the end. It is gone when the program is, also after a crash.
+fn single() -> Result<File, String> {
+    let folder = paths::run();
+    file::private_folder(&folder)
+        .map_err(|error| format!("cannot use {}: {error}", folder.display()))?;
+    lock(&folder.join("usrdeckd.lock"))
 }
 
 fn lock(path: &Path) -> Result<File, String> {

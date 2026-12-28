@@ -550,3 +550,12 @@ fn plugins_have_settings_and_buttons() {
     ];
     assert_eq!(orders, expected);
 }
+
+#[test]
+fn a_deck_in_use_is_not_checked() {
+    let daemon = Daemon::start("check");
+    let output = daemon.output("check-deck");
+    assert_eq!(output.status.code(), Some(1));
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(text.contains("usrdeckctl quit"), "{text}");
+}

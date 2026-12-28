@@ -173,6 +173,12 @@ pub enum Command {
     Crashes,
     /// Stop the daemon
     Quit,
+    /// Try the deck for 20 seconds and print what helps with a problem, without anything private
+    CheckDeck {
+        /// Also save it in this file
+        #[arg(long, value_name = "FILE", value_hint = clap::ValueHint::FilePath)]
+        output: Option<std::path::PathBuf>,
+    },
     /// Print the completions for a shell
     Completions {
         #[arg(value_enum)]

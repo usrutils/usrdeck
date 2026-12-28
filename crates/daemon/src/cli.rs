@@ -18,7 +18,8 @@ Usage: usrdeckd [OPTIONS]
 Options:
       --simulate[=MODELS]  Use decks in memory instead of real ones, such as plus,xl.
                            Models: plus, plus-xl, neo, mini, mk2, xl, pedal. Default: plus
-      --check-deck         Show a test picture for 20 seconds and print what is pressed
+      --check-deck         Show a test picture for 20 seconds, and print what is pressed and
+                           what helps with a problem, without anything private
   -h, --help               Show this help
   -V, --version            Show the version
 

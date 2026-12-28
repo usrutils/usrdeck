@@ -8,6 +8,7 @@
 
 mod decks;
 mod models;
+pub mod reports;
 mod screen;
 mod simulated;
 mod system;

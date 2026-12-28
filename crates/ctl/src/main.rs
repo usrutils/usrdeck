@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
+mod check;
 mod cli;
 mod client;
 mod complete;
@@ -107,6 +108,7 @@ fn run(cli: &Cli) -> Result<(), Problem> {
     match &cli.command {
         Command::Completions { shell } => return completions(*shell),
         Command::Crashes => return crashes(cli),
+        Command::CheckDeck { output } => return check::run(output.as_deref()),
         Command::Picture(command) => return pictures::picture(cli, command),
         Command::Icons(command) => {
             if pictures::icons(cli, command)? {
@@ -247,6 +249,7 @@ fn answer(cli: &Cli, client: &mut Client) -> Result<(), Problem> {
         Command::Watch { pictures } => watch(cli, client, *pictures),
         Command::Quit => done(cli, client, Call::Quit),
         Command::Crashes
+        | Command::CheckDeck { .. }
         | Command::Picture(_)
         | Command::Icons(_)
         | Command::Completions { .. } => Ok(()),
