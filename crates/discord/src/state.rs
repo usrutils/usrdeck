@@ -145,12 +145,23 @@ impl Channel {
     }
 }
 
+/// The screen share or the camera of the user.
+#[derive(Clone, Default, PartialEq)]
+pub struct Shared {
+    /// The user has turned it on, and Discord has granted it.
+    pub is_allowed: bool,
+    /// None until Discord has said it in an event. There is no way to ask.
+    pub active: Option<bool>,
+}
+
 #[derive(Default)]
 pub struct State {
     pub voice: Option<Voice>,
     pub channel: Option<Channel>,
     /// The id of this user.
     pub own: String,
+    /// In the order of `SHARED`.
+    pub shared: [Shared; 2],
 }
 
 #[cfg(test)]

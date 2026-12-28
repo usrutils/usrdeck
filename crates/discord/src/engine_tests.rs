@@ -83,7 +83,11 @@ struct Fake {
     requests: Receiver<Value>,
     /// The end of the last connection, for events.
     stream: Arc<Mutex<Option<Stream>>>,
+    /// The error codes for some commands.
+    errors: Errors,
 }
+
+type Errors = Arc<Mutex<HashMap<&'static str, i64>>>;
 
 impl Fake {
     fn start(folder: &std::path::Path) -> Self {
@@ -91,6 +95,8 @@ impl Fake {
         let (sender, requests) = channel();
         let stream = Arc::new(Mutex::new(None));
         let shared = stream.clone();
+        let errors = Errors::default();
+        let failing = errors.clone();
         thread::spawn(move || {
             loop {
                 let mut one = listener.accept().unwrap();
@@ -109,21 +115,45 @@ impl Fake {
                     &json!({"cmd": "DISPATCH", "evt": "READY", "data": {"v": 1}}),
                 );
                 *shared.lock().unwrap() = Some(one.try_clone().unwrap());
-                Self::serve(&mut one, &sender);
+                Self::serve(&mut one, &sender, &failing);
                 if sender.send(json!({"cmd": "GONE"})).is_err() {
                     return;
                 }
             }
         });
-        Self { requests, stream }
+        Self {
+            requests,
+            stream,
+            errors,
+        }
     }
 
-    fn serve(stream: &mut Stream, requests: &Sender<Value>) {
+    /// More than the old scopes, or their events.
+    fn is_more(request: &Value) -> bool {
+        let text = request.to_string();
+        ["rpc.video", "SCREENSHARE", "VIDEO"]
+            .iter()
+            .any(|one| text.contains(one))
+    }
+
+    fn fail(&self, command: &'static str, code: i64) {
+        self.errors.lock().unwrap().insert(command, code);
+    }
+
+    fn serve(stream: &mut Stream, requests: &Sender<Value>, errors: &Errors) {
         let mut settings = voice(false, false);
         while let Some((_, request)) = hear(stream) {
             let args = &request["args"];
             let mut evt = Value::Null;
-            let data = match request["cmd"].as_str().unwrap() {
+            let command = request["cmd"].as_str().unwrap();
+            let error = errors.lock().unwrap().get(command).copied();
+            let data = match command {
+                "AUTHORIZE" | "SUBSCRIBE" | "TOGGLE_SCREENSHARE" | "TOGGLE_VIDEO"
+                    if error.is_some() && Self::is_more(&request) =>
+                {
+                    evt = json!("ERROR");
+                    json!({"code": error, "message": "x"})
+                }
                 "AUTHORIZE" => json!({"code": "code-1"}),
                 "AUTHENTICATE" if args["access_token"] == "access-bad" => {
                     evt = json!("ERROR");
@@ -222,6 +252,12 @@ impl Stage {
             folder,
             said: String::new(),
         }
+    }
+
+    fn sharing(&mut self, is_on: bool) {
+        let values = json!({"application_id": APP, "sharing": is_on});
+        let values = values.as_object().unwrap().clone();
+        self.provider.handle(ToProvider::Options { values });
     }
 
     fn show(&mut self, item: &str, settings: Value) {
@@ -626,5 +662,211 @@ fn questions_end_with_the_connection() {
     assert_eq!(stage.answer(), Err(AWAY.into()));
     stage.ask("state", Value::Null);
     assert_eq!(stage.answer().unwrap()["problem"], AWAY);
+    stage.provider.stop();
+}
+
+const OLD: [&str; 3] = ["rpc", "rpc.voice.read", "rpc.voice.write"];
+const SCREEN: &str = "SCREENSHARE_STATE_UPDATE";
+const VIDEO: &str = "VIDEO_STATE_UPDATE";
+const OFF: &str = "Turn on in the settings of Discord";
+
+fn granted(name: &str, more: &[&str]) -> Value {
+    let mut answer = fresh(name);
+    answer["scope"] = json!([&OLD, more].concat().join(" "));
+    answer
+}
+
+impl Fake {
+    /// Until this event was asked for, or no longer.
+    fn subscribes(&self, command: &str, event: &str) {
+        loop {
+            let request = self.requests.recv_timeout(SOON).expect(event);
+            if request["cmd"] == command && request["evt"] == event {
+                return;
+            }
+        }
+    }
+}
+
+impl Stage {
+    /// Until the item reads so, on one line or on two.
+    fn says(&mut self, item: &str, wanted: &str) {
+        self.until(wanted, |message| match message {
+            FromProvider::Draw { item: id, drawing } if id == item => {
+                texts(&drawing).join(" ").contains(wanted).then_some(())
+            }
+            _ => None,
+        });
+    }
+}
+
+#[test]
+fn an_old_sign_in_gets_the_screen_share_only_after_the_switch_and_connect() {
+    let (server, forms) = token_server(vec![(200, granted("two", &MORE_SCOPES))]);
+    let mut stage = Stage::new(&server, Some(("one", 604_800)));
+    let fake = Fake::start(stage.folder.path());
+    stage.show("screen", Value::Null);
+    stage.show("camera", Value::Null);
+    stage.says("camera", OFF);
+    stage.press("screen");
+    assert!(stage.fails().starts_with("Turn on"));
+
+    stage.sharing(true);
+    stage.status("Connected. Press Connect for screen share and camera.");
+    stage.press("screen");
+    assert!(stage.fails().starts_with("Turn on"));
+    // Nothing has been asked for by itself.
+    let is_new = |request: &Value| request["cmd"] == "AUTHORIZE" || Fake::is_more(request);
+    assert!(!fake.requests.try_iter().any(|request| is_new(&request)));
+
+    stage.button("connect");
+    let asked = fake.next("AUTHORIZE");
+    assert_eq!(asked["scopes"], json!([&OLD[..], &MORE_SCOPES].concat()));
+    assert_eq!(fake.next("AUTHENTICATE")["access_token"], "access-two");
+    fake.subscribes("SUBSCRIBE", SCREEN);
+    fake.subscribes("SUBSCRIBE", VIDEO);
+    stage.status("Connected");
+    stage.says("screen", "State unknown");
+    assert!(
+        stage.file().unwrap()["scopes"]
+            .to_string()
+            .contains("rpc.video.write")
+    );
+    // The old one was not ended, because that could end the new one too.
+    assert_eq!(forms.lock().unwrap().len(), 1);
+
+    // A press works without a known state, and changes nothing on the picture by itself.
+    stage.press("screen");
+    assert_eq!(fake.next("TOGGLE_SCREENSHARE"), json!({}));
+    fake.event(VIDEO, json!({"active": false}));
+    stage.says("camera", "Off");
+    let window = json!({"active": true, "pid": 5, "application": {"name": "Private notes"}});
+    fake.event(SCREEN, window);
+    stage.says("screen", "On");
+    fake.event(
+        SCREEN,
+        json!({"active": false, "pid": null, "application": null}),
+    );
+    stage.says("screen", "Off");
+    fake.event(SCREEN, json!({}));
+    stage.says("screen", "State unknown");
+    stage.press("camera");
+    assert_eq!(fake.next("TOGGLE_VIDEO"), json!({}));
+
+    // The call ends.
+    fake.event(VIDEO, json!({"active": true}));
+    stage.says("camera", "On");
+    fake.event("VOICE_CHANNEL_SELECT", json!({"channel_id": null}));
+    stage.says("camera", "No call");
+    stage.press("camera");
+    assert_eq!(stage.fails(), "You are in no voice channel");
+
+    stage.sharing(false);
+    fake.subscribes("UNSUBSCRIBE", VIDEO);
+    stage.says("screen", OFF);
+    stage.provider.stop();
+    assert!(!stage.said.contains("Private notes"));
+}
+
+#[test]
+fn a_refused_screen_share_keeps_the_old_sign_in() {
+    let refused = json!({"error": "invalid_scope"});
+    let old_is_missing = json!({
+        "access_token": "access-less", "refresh_token": "r", "scope": "rpc.video.write",
+    });
+    // At first in Discord itself, then at its server, then with a token that is worth less.
+    for answer in [None, Some((400, refused)), Some((200, old_is_missing))] {
+        let is_in_window = answer.is_none();
+        let (server, _) = token_server(answer.into_iter().collect());
+        let mut stage = Stage::new(&server, Some(("one", 604_800)));
+        let fake = Fake::start(stage.folder.path());
+        if is_in_window {
+            fake.fail("AUTHORIZE", 5000);
+        }
+        stage.show("mute", Value::Null);
+        stage.reads("mute", "On");
+        stage.sharing(true);
+        stage.button("connect");
+        fake.next("AUTHORIZE");
+        assert_eq!(fake.next("AUTHENTICATE")["access_token"], "access-one");
+        stage.status(LESS);
+        stage.press("mute");
+        stage.reads("mute", "Muted");
+        assert_eq!(stage.file().unwrap()["refresh"], "refresh-one");
+        stage.provider.stop();
+    }
+}
+
+#[test]
+fn a_part_of_the_permissions_is_enough_for_that_part() {
+    let camera = granted("one", &["rpc.video.write"]);
+    let (server, _) = token_server(vec![(200, camera)]);
+    let mut stage = Stage::new(&server, None);
+    let fake = Fake::start(stage.folder.path());
+    stage.sharing(true);
+    stage.show("camera", Value::Null);
+    stage.button("connect");
+    stage.status(LESS);
+    stage.show("screen", Value::Null);
+    stage.says("screen", OFF);
+    stage.press("camera");
+    fake.next("TOGGLE_VIDEO");
+    stage.provider.stop();
+}
+
+#[test]
+fn errors_of_the_screen_share_do_not_disturb_the_rest() {
+    let (server, _) = token_server(vec![(200, fresh("one"))]);
+    let mut stage = Stage::new(&server, None);
+    let fake = Fake::start(stage.folder.path());
+    fake.fail("SUBSCRIBE", 4004);
+    stage.sharing(true);
+    stage.show("screen", Value::Null);
+    stage.button("connect");
+    stage.says("screen", "State unknown");
+    stage.show("mute", Value::Null);
+    stage.reads("mute", "On");
+    stage.show("camera", Value::Null);
+    for (code, wanted) in [
+        (4002, "This version of Discord"),
+        (4006, "Discord does not allow"),
+        (1000, "Discord refused this (1000)"),
+    ] {
+        fake.fail("TOGGLE_VIDEO", code);
+        fake.fail("TOGGLE_SCREENSHARE", code);
+        for item in ["camera", "screen"] {
+            stage.press(item);
+            assert!(stage.fails().starts_with(wanted));
+        }
+    }
+    stage.press("mute");
+    stage.reads("mute", "Muted");
+    stage.provider.stop();
+}
+
+#[test]
+fn a_new_token_of_a_refresh_keeps_its_scopes() {
+    let (server, _) = token_server(vec![(200, fresh("two"))]);
+    let mut stage = Stage::new(&server, Some(("one", 60)));
+    let file = stage.folder.path().join("discord.json");
+    let mut saved = stage.file().unwrap();
+    saved["scopes"] = json!([&OLD[..], &MORE_SCOPES].concat());
+    std::fs::write(&file, saved.to_string()).unwrap();
+    // The first one has read the file already.
+    stage.provider.stop();
+    let (outbox, inbox) = channel();
+    let places = Places {
+        folders: vec![place(stage.folder.path())],
+        server,
+        state: stage.folder.path().into(),
+    };
+    stage.provider = crate::start_with(outbox, places);
+    stage.inbox = inbox;
+    let fake = Fake::start(stage.folder.path());
+    stage.sharing(true);
+    stage.show("screen", Value::Null);
+    assert_eq!(fake.next("AUTHENTICATE")["access_token"], "access-two");
+    fake.subscribes("SUBSCRIBE", SCREEN);
+    stage.says("screen", "State unknown");
     stage.provider.stop();
 }

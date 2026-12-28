@@ -52,7 +52,7 @@ Stop the daemon first with `usrdeckctl quit` if you want to delete something her
 | `stats/*.json` | [Statistics](../guide/statistics.md) of one year each, if you turned them on | 1 | They are lost for good |
 | `web/*.json` | What widgets with a page keep for themselves | 1 | The widgets start from the beginning |
 | `plugin-folders.json` | Which folders of plugins usrdeck wrote, and a checksum of each, to see whether somebody changed them | 1 | Safe |
-| `discord.json` | The sign-in of the [Discord plugin](../guide/discord.md#what-is-saved). Do not share it | 1 | You have to sign in again. Sign out instead, so that the sign-in ends at Discord too |
+| `discord.json` | The sign-in of the [Discord plugin](../guide/discord.md#what-is-saved). Do not share it | 2 | You have to sign in again. Sign out instead, so that the sign-in ends at Discord too |
 | `discord-names.json` | Names of the channels and people that you chose for an item | 1 | Safe |
 | `weather.json` | The last [weather](../guide/weather.md#source) of up to 20 places, with their coordinates. Only you can read it | 1 | Safe. It is asked for again |
 | `apps.json`, `players.json`, `openxlr-*.json` | Names of apps, players and OpenXLR channels, for the choices in the settings | 1 | Safe. The lists fill again |

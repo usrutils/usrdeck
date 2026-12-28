@@ -35,11 +35,18 @@ pub struct Token {
     refresh: String,
     /// Seconds since 1970.
     expires: u64,
+    /// What Discord has granted. Empty in files from before this was kept.
+    #[serde(default)]
+    scopes: Vec<String>,
 }
 
 impl Token {
     pub fn is_old(&self) -> bool {
         self.expires < now() + SPARE
+    }
+
+    pub fn has(&self, scope: &str) -> bool {
+        self.scopes.iter().any(|one| one == scope)
     }
 }
 
@@ -111,7 +118,9 @@ fn refusal(status: u16, body: &Value) -> Refusal {
     }
 }
 
-fn token(application: &str, body: &Value) -> Result<Token, Refusal> {
+/// `asked` counts when the answer names no scopes, which by the standard means that all of them
+/// are granted.
+fn token(application: &str, body: &Value, asked: &[String]) -> Result<Token, Refusal> {
     let get = |key: &str| {
         let text = body[key].as_str().filter(|text| !text.is_empty());
         text.map(String::from).ok_or(Refusal::Other)
@@ -121,6 +130,10 @@ fn token(application: &str, body: &Value) -> Result<Token, Refusal> {
         access: get("access_token")?,
         refresh: get("refresh_token")?,
         expires: now().saturating_add(body["expires_in"].as_u64().unwrap_or(0)),
+        scopes: match body["scope"].as_str() {
+            Some(scopes) => scopes.split_whitespace().map(String::from).collect(),
+            None => asked.to_vec(),
+        },
     })
 }
 
@@ -132,6 +145,7 @@ pub fn exchange(
     application: &str,
     code: &str,
     verifier: &str,
+    scopes: &[String],
 ) -> Result<Token, Refusal> {
     let address = format!("{server}/token");
     let mut form = vec![
@@ -148,7 +162,7 @@ pub fn exchange(
     if status != 200 {
         return Err(refusal(status, &body));
     }
-    token(application, &body)
+    token(application, &body, scopes)
 }
 
 pub fn refresh(server: &str, old: &Token) -> Result<Token, Refusal> {
@@ -161,7 +175,7 @@ pub fn refresh(server: &str, old: &Token) -> Result<Token, Refusal> {
     if status != 200 {
         return Err(refusal(status, &body));
     }
-    token(&old.application, &body)
+    token(&old.application, &body, &old.scopes)
 }
 
 /// Ends the sign-in at Discord, for all tokens of it.
@@ -233,7 +247,7 @@ mod tests {
         let mut safe = Safe::open(file.clone());
         assert!(safe.token.is_none());
         let body = json!({"access_token": "a", "refresh_token": "r", "expires_in": 604_800});
-        let new = token("1", &body).ok().unwrap();
+        let new = token("1", &body, &[]).ok().unwrap();
         assert!(!new.is_old());
         safe.put(new.clone()).unwrap();
         #[cfg(unix)]
@@ -260,10 +274,21 @@ mod tests {
         assert!(safe.token.is_none());
         assert!(safe.problem.take().unwrap().contains("newer version"));
         let body = json!({"access_token": "a", "refresh_token": "r", "expires_in": 604_800});
-        let new = token("1", &body).ok().unwrap();
+        let new = token("1", &body, &[]).ok().unwrap();
         assert!(safe.put(new).unwrap_err().contains("newer version"));
         safe.take();
         assert_eq!(fs::read_to_string(&file).unwrap(), newer);
+    }
+
+    #[test]
+    fn scopes_are_the_granted_ones() {
+        let asked = ["rpc".to_string(), "rpc.video.write".to_string()];
+        let mut body = json!({"access_token": "a", "refresh_token": "r"});
+        let all = token("1", &body, &asked).ok().unwrap();
+        assert!(all.has("rpc") && all.has("rpc.video.write"));
+        body["scope"] = json!("rpc rpc.voice.read");
+        let less = token("1", &body, &asked).ok().unwrap();
+        assert!(less.has("rpc.voice.read") && !less.has("rpc.video.write"));
     }
 
     #[test]
@@ -273,6 +298,6 @@ mod tests {
         assert_eq!(of(401, "invalid_client"), Refusal::NotPublic);
         assert_eq!(of(503, "invalid_grant"), Refusal::Offline);
         assert_eq!(refusal(302, &Value::Null), Refusal::Other);
-        assert!(token("1", &json!({"access_token": "a"})).is_err());
+        assert!(token("1", &json!({"access_token": "a"}), &[]).is_err());
     }
 }

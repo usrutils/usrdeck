@@ -39,7 +39,7 @@ pub const PLUGIN: Kind = Kind::new(1, &[into_values]).with_free_names().private(
 /// What the page of a widget keeps for itself, see `Values`.
 pub const PAGE: Kind = Kind::new(1, &[into_values]).with_free_names().compact();
 /// The sign-in of Discord.
-pub const SIGN_IN: Kind = Kind::new(1, &[same]).private();
+pub const SIGN_IN: Kind = Kind::new(2, &[same, same]).private();
 /// Names for the choices in the settings, see `List`.
 pub const NAMES: Kind = Kind::new(1, &[into_list]);
 /// The same with names of people.
@@ -195,6 +195,7 @@ mod tests {
     fn sign_in() {
         let token: Value = old(&SIGN_IN, "sign-in-0.json");
         assert_eq!(token["application"], "123");
+        assert_eq!(token, old::<Value>(&SIGN_IN, "sign-in-1.json"));
     }
 
     #[test]

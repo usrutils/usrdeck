@@ -6,19 +6,37 @@
 use serde_json::{Value, json};
 use usrdeck_builtin::dress::{self, Level, Shows};
 use usrdeck_builtin::fields;
-use usrdeck_builtin::pen::{DANGER, FAINT, MUTED, Pen, Style, TEXT, YELLOW, area, measure, size};
+use usrdeck_builtin::pen::{
+    ACCENT, DANGER, FAINT, MUTED, Pen, Style, TEXT, YELLOW, area, measure, size,
+};
 use usrdeck_builtin::worker::{number, switch, text};
 use usrdeck_builtin::{PRESSES, level_fields, stepped};
 use usrdeck_core::action::{ActionInfo, Field, MenuHint, Place, Suggestion};
 
 use crate::NAME;
 use crate::call;
-use crate::state::State;
+use crate::state::{Shared, State};
 
 const HELP: &str = "discord/";
+/// A press on a key, where this has no room, says more.
+const TURN_ON: &str = "Turn on in the settings of Discord";
+const NO_CALL: &str = "You are in no voice channel";
 /// Discord allows this much for what one hears, and 100 % for the microphone.
 const LOUDEST: f32 = 2.0;
 const MISSING: &str = "Not connected";
+const SWITCHED_OFF: &str = "Turn on \"Screen share and camera\" in the settings of the Discord \
+    plugin, then press Connect there";
+
+/// The command, the event and the scope of the screen share and the camera. Discord does not
+/// document them, so each can be missing or change.
+pub const SHARED: [(&str, &str, &str); 2] = [
+    (
+        "TOGGLE_SCREENSHARE",
+        "SCREENSHARE_STATE_UPDATE",
+        "rpc.screenshare.write",
+    ),
+    ("TOGGLE_VIDEO", "VIDEO_STATE_UPDATE", "rpc.video.write"),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -31,6 +49,8 @@ pub enum Kind {
     Leave,
     Person,
     Call,
+    Screen,
+    Camera,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,6 +207,22 @@ pub fn infos(channels: &Choices, people: &Choices) -> Vec<ActionInfo> {
             "Ends the call for you",
             looks(),
         ),
+        action(
+            "screen",
+            "Share screen",
+            "screencast",
+            fields::ALL,
+            "Starts and stops your screen share. Turn it on in the settings of the plugin first.",
+            looks(),
+        ),
+        action(
+            "camera",
+            "Camera",
+            "video-camera",
+            fields::ALL,
+            "Turns your camera off and on. Turn it on in the settings of the plugin first.",
+            looks(),
+        ),
     ]
 }
 
@@ -208,6 +244,8 @@ impl Kind {
             "leave" => Self::Leave,
             "person" => Self::Person,
             "call" => Self::Call,
+            "screen" => Self::Screen,
+            "camera" => Self::Camera,
             _ => return None,
         })
     }
@@ -222,6 +260,15 @@ impl Kind {
         Some(text(settings, key, "")).filter(|id| !id.is_empty())
     }
 
+    /// The place in `SHARED`.
+    pub fn shared(self) -> Option<usize> {
+        match self {
+            Self::Screen => Some(0),
+            Self::Camera => Some(1),
+            _ => None,
+        }
+    }
+
     /// `wanted` is a volume that Discord has not confirmed yet. None: there is nothing to do.
     pub fn act(
         self,
@@ -231,6 +278,19 @@ impl Kind {
         state: &State,
         wanted: Option<f32>,
     ) -> Result<Option<Order>, String> {
+        if let Some(place) = self.shared() {
+            if matches!(press, Press::Turn(_)) {
+                return Ok(None);
+            }
+            if !state.shared[place].is_allowed {
+                return Err(SWITCHED_OFF.into());
+            }
+            if state.channel.is_none() {
+                return Err(NO_CALL.into());
+            }
+            // Discord turns it around itself, so this also works while the state is unknown.
+            return Ok(Some(order(SHARED[place].0, json!({}))));
+        }
         let now = state.voice.as_ref();
         let now = now.ok_or("Discord has not told its settings yet")?;
         let mute = || voice(now.microphone(now.is_silent()));
@@ -295,7 +355,7 @@ impl Kind {
             }
             (Self::Leave, _) => {
                 if state.channel.is_none() {
-                    return Err("You are in no voice channel".into());
+                    return Err(NO_CALL.into());
                 }
                 order("SELECT_VOICE_CHANNEL", json!({"channel_id": null}))
             }
@@ -330,6 +390,7 @@ impl Kind {
                     None => return Ok(None),
                 },
             },
+            (Self::Screen | Self::Camera, _) => return Ok(None),
         };
         Ok(Some(order))
     }
@@ -362,7 +423,17 @@ impl Kind {
                 ("user", name.unwrap_or("Person"))
             }
             Self::Call => ("headset", "Discord"),
+            Self::Screen => ("screencast", "Screen share"),
+            Self::Camera => ("video-camera", "Camera"),
         };
+        if let Some((place, state)) = self.shared().zip(state) {
+            let is_in_call = state.channel.is_some();
+            let (color, below, tone) = shared(&state.shared[place], is_in_call);
+            let is_long = below == TURN_ON && pen.width < 150.0;
+            let below = if is_long { "Not turned on" } else { below };
+            pen.state(icon, color, name, below, tone);
+            return;
+        }
         let connected = state.and_then(|state| Some((state, state.voice.as_ref()?)));
         let Some((state, now)) = connected else {
             pen.state(icon, FAINT, name, MISSING, YELLOW);
@@ -417,7 +488,19 @@ impl Kind {
                 }
             }
             Self::Call => call::draw(pen, switch(settings, "people", true), state, now),
+            Self::Screen | Self::Camera => {}
         }
+    }
+}
+
+/// The color of the icon, a word for how it is, and the color of the word.
+fn shared(shared: &Shared, is_in_call: bool) -> (&'static str, &'static str, &'static str) {
+    match shared.active {
+        _ if !shared.is_allowed => (FAINT, TURN_ON, YELLOW),
+        Some(true) => (ACCENT, "On", ACCENT),
+        _ if !is_in_call => (FAINT, "No call", MUTED),
+        Some(false) => (TEXT, "Off", MUTED),
+        None => (TEXT, "State unknown", MUTED),
     }
 }
 
@@ -509,6 +592,10 @@ mod tests {
                 channel
             }),
             own: "1".into(),
+            shared: [Some(mute), None].map(|active| Shared {
+                is_allowed: true,
+                active,
+            }),
         }
     }
 
@@ -580,6 +667,37 @@ mod tests {
         assert_eq!(left, json!({"channel_id": null}));
     }
 
+    #[test]
+    fn the_screen_share_is_never_a_guess() {
+        let of = |is_allowed, active| Shared { is_allowed, active };
+        let word = |one: Shared, is_in_call| shared(&one, is_in_call).1;
+        assert_eq!(word(of(true, Some(true)), true), "On");
+        assert_eq!(word(of(true, Some(false)), true), "Off");
+        assert_eq!(word(of(true, None), true), "State unknown");
+        assert_eq!(word(of(true, None), false), "No call");
+        assert!(word(of(false, None), true).starts_with("Turn on"));
+
+        let mut state = state(false, false);
+        let press =
+            |state: &State, kind: Kind, press| kind.act(&Value::Null, press, 0, state, None);
+        for (kind, command) in [
+            (Kind::Screen, "TOGGLE_SCREENSHARE"),
+            (Kind::Camera, "TOGGLE_VIDEO"),
+        ] {
+            let sent = press(&state, kind, Press::Tap(1, 1)).unwrap().unwrap();
+            assert_eq!((sent.command, sent.arguments), (command, json!({})));
+            assert_eq!(press(&state, kind, Press::Turn(1)), Ok(None));
+        }
+        state.channel = None;
+        assert_eq!(
+            press(&state, Kind::Screen, Press::Down),
+            Err(NO_CALL.into())
+        );
+        state.shared = Default::default();
+        let off = press(&state, Kind::Camera, Press::Down);
+        assert_eq!(off, Err(SWITCHED_OFF.into()));
+    }
+
     /// For looking at the pictures: with `USRDECK_PREVIEW` set to a folder they are saved there.
     fn save(drawing: &usrdeck_core::draw::Drawing, name: &str, width: u32, height: u32) {
         let Some(folder) = std::env::var_os("USRDECK_PREVIEW") else {
@@ -606,11 +724,14 @@ mod tests {
         for info in infos(&known, &known) {
             let kind = Kind::from_id(&info.id).unwrap();
             for (width, height) in [(120, 120), (100, 100), (200, 100), (400, 100), (800, 100)] {
-                for state in [None, Some(state(false, false)), Some(state(true, true))] {
+                let mut without = state(false, false);
+                without.shared = Default::default();
+                let known_states = [Some(state(false, false)), Some(state(true, true))];
+                for state in [None, Some(without)].into_iter().chain(known_states) {
                     let mut pen = Pen::new(width, height);
                     kind.draw(&mut pen, &settings, state.as_ref(), &known, &known);
                     let drawing = pen.finish();
-                    save(&drawing, &format!("{kind:?}-{}", count % 3), width, height);
+                    save(&drawing, &format!("{kind:?}-{}", count % 4), width, height);
                     count += 1;
                     let mut says = false;
                     for shape in &drawing.shapes {
@@ -635,7 +756,10 @@ mod tests {
                         let yellow = |color: &str| color == YELLOW;
                         says |= matches!(shape, Shape::Text { color, .. } if yellow(color));
                     }
-                    assert_eq!(says, state.is_none(), "{} {width}", info.id);
+                    let place = kind.shared();
+                    let is_off = |state: &State| place.is_some_and(|p| !state.shared[p].is_allowed);
+                    let expected = state.as_ref().is_none_or(is_off);
+                    assert_eq!(says, expected, "{} {width}", info.id);
                 }
             }
         }

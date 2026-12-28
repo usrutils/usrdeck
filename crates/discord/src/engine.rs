@@ -17,10 +17,10 @@ use usrdeck_core::action::Place;
 use usrdeck_core::model::Look;
 use usrdeck_core::provider::{Button, FromProvider, Options, ToProvider};
 
-use crate::actions::{self, Choices, Kind, Order, Press};
+use crate::actions::{self, Choices, Kind, Order, Press, SHARED};
 use crate::link::{self, Closed, Link, News};
 use crate::names::Names;
-use crate::state::{Channel, State, Voice, line};
+use crate::state::{Channel, Shared, State, Voice, line};
 use crate::token::{self, Refusal, Safe, Token};
 
 #[path = "page.rs"]
@@ -31,6 +31,15 @@ use page::Pages;
 
 const APPLICATION: &str = "application_id";
 const SCOPES: [&str; 3] = ["rpc", "rpc.voice.read", "rpc.voice.write"];
+/// Whether the user wants the screen share and the camera.
+const SHARING: &str = "sharing";
+/// Asked for only then. A sign-in without them stays as it always was.
+const MORE_SCOPES: [&str; 4] = [
+    "rpc.screenshare.read",
+    "rpc.screenshare.write",
+    "rpc.video.read",
+    "rpc.video.write",
+];
 /// Until the next try, from the first to all later ones.
 const AGAIN: [Duration; 3] = [
     Duration::from_secs(3),
@@ -53,6 +62,9 @@ const WARNING: &str = "Discord puts your voice settings back when usrdeck discon
 /// Discord's code for somebody who is in another voice channel already.
 const ELSEWHERE: i64 = 5003;
 
+const UNKNOWN_COMMAND: i64 = 4002;
+const NOT_ALLOWED: i64 = 4006;
+
 const AWAY: &str = "Discord is not running";
 const SILENT: &str = "Discord does not answer";
 const UNKNOWN: &str = "Discord does not know this Application ID";
@@ -61,6 +73,9 @@ const OVER: &str = "The sign-in has ended. Press Connect.";
 const NOT_PUBLIC: &str = "Switch on Public Client for your application, then press Connect";
 const REFUSED: &str = "Discord did not accept the sign-in. Press Connect.";
 const DECLINED: &str = "The sign-in was not confirmed in Discord";
+const DECLINED_MORE: &str = "The sign-in was not confirmed in Discord. If Discord refuses it, \
+    turn off \"Screen share and camera\" and press Connect.";
+const LESS: &str = "Discord did not allow screen share and camera. The rest works as before.";
 const HALF_OUT: &str = "Signed out here, but Discord did not confirm it. Remove the application \
     in the settings of Discord, under Authorized Apps.";
 
@@ -108,6 +123,10 @@ enum What {
     Level(String),
     /// Something else that an item asked for.
     Item(String),
+    /// The screen share or the camera of an item.
+    Shared(String),
+    /// The events for them.
+    SharedEvents,
     /// The question of a page with this number.
     Page(u64),
     Servers,
@@ -156,6 +175,12 @@ pub struct Engine {
     /// This connection has a new token already, so another one would not help.
     refreshed: bool,
     problem: Option<&'static str>,
+    /// The switch for the screen share and the camera.
+    wants_more: bool,
+    /// The sign-in that runs is for more scopes, and the old token still works.
+    adding: bool,
+    /// What did not work although the connection does.
+    notice: Option<&'static str>,
     /// Trying again does not help, the user has to do something.
     stuck: bool,
     tries: usize,
@@ -210,6 +235,9 @@ impl Engine {
             exchanging: false,
             refreshed: false,
             problem: None,
+            wants_more: false,
+            adding: false,
+            notice: None,
             stuck: false,
             tries: 0,
             retry: None,
@@ -279,6 +307,9 @@ impl Engine {
                 Some((What::Authorize(_), _)) => self.give_up(DECLINED),
                 // One server that is slow does not matter.
                 Some((What::Servers | What::Channels(_), _)) => self.next_server(now),
+                // Discord may answer only after its own window, or not at all. The end of the
+                // connection would turn on a microphone.
+                Some((What::Shared(_) | What::SharedEvents, _)) => {}
                 Some(_) => self.lost(SILENT, now),
                 None => {}
             }
@@ -291,6 +322,20 @@ impl Engine {
         token.is_some_and(|token| Some(&token.application) == self.application.as_ref())
     }
 
+    fn has_scopes(&self, scopes: &[&str]) -> bool {
+        let token = self.safe.token.as_ref();
+        token.is_some_and(|token| scopes.iter().all(|scope| token.has(scope)))
+    }
+
+    /// Another sign-in could get the screen share and the camera.
+    fn can_add(&self) -> bool {
+        self.wants_more
+            && matches!(self.phase, Phase::Off | Phase::Ready)
+            && !self.exchanging
+            && self.has_token()
+            && !self.has_scopes(&MORE_SCOPES)
+    }
+
     // The connection.
 
     fn connect(&mut self, sign_in: bool) {
@@ -300,6 +345,10 @@ impl Engine {
         };
         if !sign_in && !self.has_token() {
             return;
+        }
+        // The answer to an earlier exchange still has to know what it was for.
+        if sign_in || !self.exchanging {
+            self.adding = sign_in && !self.stuck && self.has_token();
         }
         self.sign_in = sign_in;
         self.stuck = false;
@@ -337,6 +386,9 @@ impl Engine {
     }
 
     fn lost(&mut self, problem: &'static str, now: Instant) {
+        if self.adding && self.sign_in && self.phase != Phase::Opening {
+            self.notice = Some(LESS);
+        }
         self.close();
         self.sign_in = false;
         self.problem = Some(problem);
@@ -348,6 +400,11 @@ impl Engine {
     }
 
     fn give_up(&mut self, problem: &'static str) {
+        if self.adding && self.sign_in {
+            self.notice = Some(LESS);
+            self.connect(false);
+            return;
+        }
         self.close();
         self.sign_in = false;
         self.problem = Some(problem);
@@ -359,7 +416,8 @@ impl Engine {
         let mut message = message;
         message["nonce"] = json!(self.requests.to_string());
         let wait = match what {
-            What::Authorize(_) => READING,
+            // Without a program to share, Discord asks the user for one first.
+            What::Authorize(_) | What::Shared(_) => READING,
             _ => PATIENCE,
         };
         let sent = self.link.as_mut().map(|link| link.send(&message));
@@ -414,7 +472,7 @@ impl Engine {
             self.phase = Phase::Asking;
             let arguments = json!({
                 "client_id": self.application,
-                "scopes": SCOPES,
+                "scopes": self.scopes(),
                 "response_type": "code",
                 "code_challenge": challenge,
                 "code_challenge_method": "S256",
@@ -434,6 +492,15 @@ impl Engine {
         self.phase = Phase::Proving;
         let message = json!({"cmd": "AUTHENTICATE", "args": {"access_token": token.access}});
         self.ask(message, What::Authenticate, now);
+    }
+
+    fn scopes(&self) -> Vec<String> {
+        let more: &[&str] = if self.wants_more { &MORE_SCOPES } else { &[] };
+        SCOPES
+            .iter()
+            .chain(more)
+            .map(|one| one.to_string())
+            .collect()
     }
 
     fn refresh(&mut self, old: Token) {
@@ -472,6 +539,17 @@ impl Engine {
         }
         self.exchanging = false;
         let waits = self.phase == Phase::Exchanging;
+        let adding = std::mem::take(&mut self.adding);
+        // The new token has to be good for everything that the old one is for.
+        let is_less = |token: &Token| !SCOPES.iter().all(|scope| token.has(scope));
+        if adding && result.as_ref().map_or(true, is_less) {
+            self.notice = Some(LESS);
+            if waits {
+                self.connect(false);
+            }
+            self.draw_all();
+            return;
+        }
         match result {
             Ok(token) => {
                 let old = self.safe.token.take();
@@ -482,6 +560,9 @@ impl Engine {
                 if let Err(error) = self.safe.put(token) {
                     self.out
                         .log(format!("Cannot save the sign-in of Discord: {error}"));
+                }
+                if self.sign_in && self.wants_more && !self.has_scopes(&MORE_SCOPES) {
+                    self.notice = Some(LESS);
                 }
                 self.sign_in = false;
                 if waits && self.has_token() {
@@ -506,9 +587,11 @@ impl Engine {
         // A token that is still on its way is taken back when it comes.
         self.job += 1;
         self.exchanging = false;
+        self.adding = false;
         self.sign_in = false;
         self.stuck = false;
         self.problem = None;
+        self.notice = None;
         self.channels.clear();
         self.names.clear();
         if let Some(token) = self.safe.take() {
@@ -542,7 +625,10 @@ impl Engine {
                 };
                 self.phase = Phase::Exchanging;
                 let server = self.places.server.clone();
-                self.fetch(move || token::exchange(&server, &application, &code, &verifier));
+                let scopes = self.scopes();
+                self.fetch(move || {
+                    token::exchange(&server, &application, &code, &verifier, &scopes)
+                });
             }
             What::Authenticate => {
                 self.phase = Phase::Ready;
@@ -555,6 +641,7 @@ impl Engine {
                 }
                 let message = json!({"cmd": "GET_VOICE_SETTINGS", "args": {}});
                 self.ask(message, What::Voice, now);
+                self.share(now);
                 self.look(now);
                 self.list(now);
             }
@@ -601,12 +688,14 @@ impl Engine {
                 }
                 self.next_server(now);
             }
-            What::Subscribe => {}
+            // How it is now comes in an event.
+            What::Subscribe | What::Shared(_) | What::SharedEvents => {}
         }
     }
 
     fn refused(&mut self, what: What, code: i64, now: Instant) {
         match what {
+            What::Authorize(_) if self.wants_more => self.give_up(DECLINED_MORE),
             What::Authorize(_) => self.give_up(DECLINED),
             What::Authenticate => match self.safe.token.clone() {
                 // It may have ended early.
@@ -633,7 +722,15 @@ impl Engine {
                 self.out.answer(id, Err(problem));
             }
             What::Servers | What::Channels(_) => self.next_server(now),
-            What::Voice | What::Channel | What::Subscribe => {
+            What::Shared(item) => {
+                let problem = match code {
+                    UNKNOWN_COMMAND => "This version of Discord does not offer this".into(),
+                    NOT_ALLOWED => "Discord does not allow this for your application".into(),
+                    _ => format!("Discord refused this ({code})"),
+                };
+                self.out.failed(&item, problem);
+            }
+            What::Voice | What::Channel | What::Subscribe | What::SharedEvents => {
                 self.out.log(format!("Discord refused a request ({code})"));
             }
         }
@@ -645,11 +742,19 @@ impl Engine {
             "VOICE_CHANNEL_SELECT" => {
                 self.place = data["channel_id"].as_str().map(String::from);
                 self.state.channel = None;
+                // It ends with the call. If not, Discord has not said so.
+                for shared in &mut self.state.shared {
+                    shared.active = shared.active.filter(|active| !active);
+                }
                 // First the events and then the people, so nobody is missed.
                 self.listen(now);
                 if self.place.is_some() {
                     self.look(now);
                 }
+            }
+            _ if let Some(place) = SHARED.iter().position(|(_, one, _)| *one == event) => {
+                let shared = &mut self.state.shared[place];
+                shared.active = data["active"].as_bool().filter(|_| shared.is_allowed);
             }
             _ => {
                 self.is_quiet = EVENTS[1].contains(&event);
@@ -717,6 +822,28 @@ impl Engine {
                     .iter_mut()
                     .for_each(|person| person.speaks = false);
             }
+        }
+    }
+
+    /// Asks for the events of the screen share and the camera, if both the user and Discord
+    /// allow them.
+    fn share(&mut self, now: Instant) {
+        for (place, (_, event, scope)) in SHARED.into_iter().enumerate() {
+            let is_allowed = self.wants_more && self.has_scopes(&[scope]);
+            if self.phase != Phase::Ready || self.state.shared[place].is_allowed == is_allowed {
+                continue;
+            }
+            self.state.shared[place] = Shared {
+                is_allowed,
+                active: None,
+            };
+            let command = if is_allowed {
+                "SUBSCRIBE"
+            } else {
+                "UNSUBSCRIBE"
+            };
+            let message = json!({"cmd": command, "evt": event, "args": {}});
+            self.ask(message, What::SharedEvents, now);
         }
     }
 
@@ -801,12 +928,13 @@ impl Engine {
             }
             ToProvider::Tap { item, x, y, .. } => self.act(&item, Press::Tap(x, y), now),
             ToProvider::DialTurn { item, steps, .. } => self.act(&item, Press::Turn(steps), now),
-            ToProvider::Options { values } => self.set(&values),
+            ToProvider::Options { values } => self.set(&values, now),
             ToProvider::Button { id } => match id.as_str() {
-                "connect" if self.phase == Phase::Off => {
+                "connect" if self.phase == Phase::Off || self.can_add() => {
                     self.problem = None;
+                    self.notice = None;
                     self.tries = 0;
-                    self.connect(self.stuck || !self.has_token());
+                    self.connect(self.stuck || !self.has_token() || self.can_add());
                 }
                 "sign-out" => self.sign_out(),
                 _ => {}
@@ -827,7 +955,14 @@ impl Engine {
         self.list(now);
     }
 
-    fn set(&mut self, values: &Map<String, Value>) {
+    fn set(&mut self, values: &Map<String, Value>, now: Instant) {
+        let wants_more = values.get(SHARING).and_then(Value::as_bool) == Some(true);
+        if wants_more != self.wants_more {
+            self.wants_more = wants_more;
+            self.notice = None;
+            self.share(now);
+            self.draw_all();
+        }
         let id = values.get(APPLICATION).and_then(Value::as_str);
         let id = id.map(str::trim).unwrap_or_default();
         let is_id = (15..=22).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_digit());
@@ -841,6 +976,7 @@ impl Engine {
         self.sign_in = false;
         self.stuck = false;
         self.problem = None;
+        self.notice = None;
         if self.is_used() {
             self.connect(false);
         }
@@ -886,6 +1022,9 @@ impl Engine {
                 }
                 item.busy = true;
                 What::Level(id.into())
+            }
+            _ if SHARED.iter().any(|(command, ..)| *command == order.command) => {
+                What::Shared(id.into())
             }
             _ => What::Item(id.into()),
         };
@@ -971,26 +1110,44 @@ impl Engine {
             Phase::Opening => "Looking for Discord",
             Phase::Asking => "Confirm the window in Discord",
             Phase::Exchanging | Phase::Proving => "Signing in",
+            Phase::Ready if self.notice.is_some() => self.notice.unwrap_or_default(),
+            Phase::Ready if self.can_add() => {
+                "Connected. Press Connect for screen share and camera."
+            }
             Phase::Ready => "Connected",
         };
         let field = fields::text(APPLICATION, "Application ID", "");
         let field = fields::note(field, "A number. The guide says how to get one.");
+        let sharing = fields::switch(SHARING, "Screen share and camera", false);
+        let sharing = fields::note(
+            sharing,
+            "Needs more permissions, so press Connect once more. Discord does not document this, \
+             and it may stop working.",
+        );
         let button = |id: &str, label: &str, note: &str, is_on| Button {
             id: id.into(),
             label: label.into(),
             note: note.into(),
             is_on,
         };
-        let can_connect = is_off && self.application.is_some();
+        let can_connect = (is_off || self.can_add()) && self.application.is_some();
         let has_any = self.safe.token.is_some() || self.exchanging;
         Options {
             status: status.into(),
-            fields: vec![fields::help(field, "discord/#application")],
+            fields: vec![
+                fields::help(field, "discord/#application"),
+                fields::help(sharing, "discord/#sharing"),
+            ],
             buttons: vec![
                 button(
                     "connect",
                     "Connect",
-                    "The first time, Discord opens a window that you have to confirm",
+                    if self.can_add() {
+                        "Discord opens a window that you have to confirm. A mute from the deck \
+                         ends with this."
+                    } else {
+                        "The first time, Discord opens a window that you have to confirm"
+                    },
                     can_connect,
                 ),
                 button(
