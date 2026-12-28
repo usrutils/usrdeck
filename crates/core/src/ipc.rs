@@ -132,6 +132,19 @@ pub enum Call {
         #[serde(default)]
         settings: Value,
     },
+    /// Searches for the options of a `Choice` with `Search`. The reply is a `Found` and comes when
+    /// the provider has an answer. It changes nothing.
+    LookUp {
+        /// Of an action or a condition, or the id of a plugin for its own settings.
+        action: String,
+        /// Of the field.
+        key: String,
+        /// Empty: what the provider suggests, and the names of the values in `known`.
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        known: Vec<Value>,
+    },
     /// Announces the time now on all decks, to try it out, see `Settings::time_signal`. After a few
     /// seconds it changes to the next mark, or to the next hour when that is off.
     ShowTime,

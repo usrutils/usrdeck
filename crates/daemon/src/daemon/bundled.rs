@@ -89,7 +89,11 @@ fn is_right(field: &Field, value: &Value) -> bool {
         FieldKind::Number { min, max, .. } => value
             .as_f64()
             .is_some_and(|value| (*min..=*max).contains(&value)),
-        FieldKind::Choice { options } => options.iter().any(|option| option.value == *value),
+        FieldKind::Choice {
+            options,
+            search: None,
+        } => options.iter().any(|option| option.value == *value),
+        // With a search, there are more than those in the list.
         _ => value
             .as_str()
             .is_some_and(|text| text.chars().count() <= MOST_LETTERS),

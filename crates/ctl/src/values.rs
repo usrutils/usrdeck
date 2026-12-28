@@ -110,7 +110,7 @@ pub fn allowed(field: &Field) -> String {
             format!("{} to {}", number(*min), number(*max))
         }
         FieldKind::Switch => "on or off".into(),
-        FieldKind::Choice { options } => {
+        FieldKind::Choice { options, .. } => {
             let shown = options.iter().take(MOST_OPTIONS).map(|option| {
                 let value = plain(&option.value);
                 if value.is_empty() {
@@ -149,7 +149,7 @@ pub fn value(field: &Field, text: &str) -> Result<Value, String> {
             is_inside.then(|| number(value)).ok_or_else(wrong)
         }
         FieldKind::Switch => switch(text).map(Value::Bool).ok_or_else(wrong),
-        FieldKind::Choice { options } => {
+        FieldKind::Choice { options, .. } => {
             let by_value = options.iter().find(|option| plain(&option.value) == text);
             let by_label = || {
                 let is_it = |label: &str| label.to_lowercase() == text.to_lowercase();

@@ -44,6 +44,7 @@ pub fn actions() -> Vec<ActionInfo> {
     let choice = |name: &str| Choice {
         value: json!(name),
         label: name.into(),
+        note: String::new(),
     };
     let mut clock = action(
         "clock",
@@ -69,6 +70,7 @@ pub fn actions() -> Vec<ActionInfo> {
             json!("Digital"),
             FieldKind::Choice {
                 options: vec![choice("Digital"), choice("Analog")],
+                search: None,
             },
         ),
     ];
@@ -399,6 +401,7 @@ fn sounds_of_a_list_play_quietly(cx: &mut TestAppContext) {
     let choice = |name: &str| Choice {
         value: json!(name.to_lowercase()),
         label: name.into(),
+        note: String::new(),
     };
     let mut none = choice("None");
     none.value = json!("");
@@ -410,7 +413,14 @@ fn sounds_of_a_list_play_quietly(cx: &mut TestAppContext) {
     };
     let mut clock = actions().remove(0);
     clock.fields = vec![
-        field("sound", json!(""), FieldKind::Choice { options }),
+        field(
+            "sound",
+            json!(""),
+            FieldKind::Choice {
+                options,
+                search: None,
+            },
+        ),
         field("sound_volume", json!(80), volume),
     ];
     test.tell(News::Actions(vec![clock]));

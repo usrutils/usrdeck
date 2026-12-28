@@ -129,7 +129,7 @@ usrdeck shows the settings, so they look the same everywhere. Every field has a 
 | `text` | `placeholder` | Text |
 | `number` | `min`, `max`, `step` | Number |
 | `switch` | | `true` or `false` |
-| `choice` | `options`, a list of `{ value = …, label = "…" }` | The value of the option |
+| `choice` | `options`, a list of `{ value = …, label = "…", note = "…" }`. `note` is optional. With `search`, your plugin [looks for the options](#search) | The value of the option |
 | `color` | | `"#rrggbb"` |
 | `file` | `extensions`, such as `["wav", "ogg"]` | Path |
 | `folder` | | Path |
@@ -137,6 +137,45 @@ usrdeck shows the settings, so they look the same everywhere. Every field has a 
 | `shortcut` | | Text such as `"ctrl+shift+m"` |
 
 The plugin gets only what the user has changed. Use your own default when a key is missing. Settings can be `null` when nothing was changed yet.
+
+### Options to search for { #search }
+
+If there are too many options for a list, or if they come from somewhere else, give a `choice` a `search`. The user then gets a box to type into, with what your plugin finds below it:
+
+```toml
+[[actions.fields]]
+type = "choice"
+key = "station"
+label = "Station"
+note = "Names from the list of the station"
+options = []
+search = { placeholder = "Search for a station…", icon = "ph-bold:radio", help_label = "Where the names come from" }
+```
+
+All keys of `search` are optional. `note` stands on one line with the results, so keep it below 45 characters. The link in `help` is there until somebody types, and when nothing was found. If the field had a text setting for the search before, name its key in `old_text`. The box starts with that text as long as nothing is chosen.
+
+When the user has paused, your plugin gets `look-up`, also for an item that is not on the deck. If it does not run, this starts it:
+
+```json
+{"type": "look-up", "id": 7, "action": "radio/play", "key": "station", "text": "jazz", "known": []}
+```
+
+For a field in the settings of a condition, `action` is the id of the condition. Answer with the same `id`, within 20 seconds:
+
+```json
+{"type": "found", "id": 7, "options": [{"value": "j1", "label": "Jazz 1", "note": "Berlin"}]}
+```
+
+| Key of `found` | |
+|---|---|
+| `options` | The best ones first, 50 at most |
+| `note` | What to do when there are none, such as "No station has this name. Try a part of it" |
+| `problem` | Why there is no answer, such as "The server cannot be reached". The user can try again |
+| `is_clear` | `true` if the first option is surely what was meant. Then ++enter++ and `usrdeckctl` take it, even if there are others |
+
+With an empty `text` the user has only opened the box, or usrdeck wants to know what values are called. Answer with options that are likely, or with none. `known` has the values that are chosen in this or in other items. Add an option for each of them, so that people read a name and not the value.
+
+`label` is the name in the box. `note` is what tells options with the same name apart.
 
 ## Messages to the plugin
 
@@ -157,6 +196,7 @@ Every message has a `type` and an `item`. An item is one action on one key, dial
 | `away` | `is_deleted` | Comes once after `hide` when the item does not come back with its page. With `true` it is in no profile any more, with `false` another profile is open |
 | `watch` | `id`, `condition`, `settings` | See [Conditions](#conditions) |
 | `unwatch` | `id` | Nothing needs this condition any more |
+| `look-up` | `id`, `action`, `key`, `text`, `known` | See [Options to search for](#search). There is no `item` |
 | `units` | `temperature`, `distance`, `data`, `wind`, `rain` | Which units to show: `"celsius"` or `"fahrenheit"`, `"km"` or `"miles"`, `"gb"` or `"gib"`, `"kmh"`, `"mph"`, `"ms"` or `"knots"`, `"mm"` or `"inch"`. Comes before the first `show` and again after a change. There is no `item` |
 
 `action` is written as `plugin/action`, such as `counter/count`. An item on a dial has no picture, so its width and height are 0. Ignore types that you do not know, because there can be new ones.
@@ -174,6 +214,7 @@ Every message has a `type` and an `item`. An item is one action on one key, dial
 | `flash` | `item`, `is_on`, `color` | The whole deck pulses, in red or in a color such as `"#3080ff"`. Needs the permission `deck` |
 | `conditions` | `conditions` | Replaces the list of [conditions](#conditions) |
 | `state` | `id`, `value`, `message` | The answer to `watch` |
+| `found` | `id`, `options`, `note`, `problem`, `is_clear` | The answer to `look-up` |
 | `command` | `command` | Does something with the deck, see below |
 | `log` | `message` | Writes a line into the log |
 

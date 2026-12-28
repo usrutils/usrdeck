@@ -9,7 +9,7 @@ use std::sync::mpsc::Sender;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::action::{ActionInfo, Field, Place};
+use crate::action::{ActionInfo, Field, Found, Place};
 use crate::api::Topic;
 use crate::block::ConditionInfo;
 use crate::draw::Drawing;
@@ -167,6 +167,20 @@ pub enum ToProvider {
     LookedAt {
         is_on: bool,
     },
+    /// Somebody types into a `Choice` with `Search`. It answers with `FromProvider::Found`, in
+    /// seconds at most. The item does not have to be on the deck.
+    LookUp {
+        id: u64,
+        /// Of an action or a condition, or the id of the plugin for its own settings.
+        action: String,
+        /// Of the field.
+        key: String,
+        /// Empty: nobody has typed yet, so it can suggest something.
+        text: String,
+        /// Values that are in use. With an empty text, the answer has their names.
+        #[serde(default)]
+        known: Vec<Value>,
+    },
 }
 
 /// From a provider.
@@ -267,6 +281,12 @@ pub enum FromProvider {
     Answer {
         id: u64,
         result: Outcome,
+    },
+    /// To `ToProvider::LookUp`.
+    Found {
+        id: u64,
+        #[serde(flatten)]
+        found: Found,
     },
     /// For those who subscribed to this plugin.
     Emit {

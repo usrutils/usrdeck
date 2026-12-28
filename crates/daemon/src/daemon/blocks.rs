@@ -127,6 +127,7 @@ fn own_condition(
     let options = options.into_iter().map(|(value, label)| Choice {
         value: value.into(),
         label,
+        note: String::new(),
     });
     let field = Field {
         key: id.trim_start_matches("when/").into(),
@@ -137,6 +138,7 @@ fn own_condition(
         help: None,
         kind: FieldKind::Choice {
             options: options.collect(),
+            search: None,
         },
     };
     ConditionInfo {

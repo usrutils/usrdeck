@@ -211,7 +211,7 @@ pub fn fields() -> ArgValueCompleter {
                     value("on", "");
                     value("off", "");
                 }
-                FieldKind::Choice { options } => {
+                FieldKind::Choice { options, .. } => {
                     let options = options.iter();
                     for option in options.filter(|option| option.value != "") {
                         value(&plain(&option.value), &option.label);

@@ -41,6 +41,9 @@ for line in sys.stdin:
     if message["type"] == "button" and message["id"] == "crash":
         os._exit(1)
     send(type="log", message="heard " + json.dumps(message))
+    if message["type"] == "look-up":
+        option = {"value": "1", "label": message["text"], "note": "Berlin"}
+        send(type="found", id=message["id"], options=[option])
     if message["type"] == "show":
         send(type="draw", item=message["item"], drawing={"shapes": []})
 print("a clean end", file=sys.stderr, flush=True)
@@ -162,14 +165,26 @@ fn own_plugins() {
     until("the start for the settings", || {
         info(&bench, "radio").running
     });
-    let hears = |bench: &Bench, is_on: &str| {
-        let line = format!(r#"{{"type": "looked-at", "is_on": {is_on}}}"#);
-        until("the look at its settings", || {
-            bench.log("radio").contains(&line)
-        });
-    };
-    hears(&bench, "true");
     bench.host.look_at(BTreeSet::new());
-    hears(&bench, "false");
+
+    bench.host.remove("radio").unwrap();
+    bench.host.restore("radio").unwrap();
+    bench.providers = bench.host.take_providers();
+    until("another start", || info(&bench, "radio").running);
+    until("the end", || !info(&bench, "radio").running);
+    // A search starts it as well, although nothing of it is shown.
+    let search = ToProvider::LookUp {
+        id: 4,
+        action: "radio/play".into(),
+        key: "station".into(),
+        text: "Jazz".into(),
+        known: Vec::new(),
+    };
+    bench.tell("radio", search);
+    let found = bench.wait("what was found", |_, message| match message {
+        FromProvider::Found { id: 4, found } => Some(found),
+        _ => None,
+    });
+    assert_eq!(found.only().unwrap().full_name(), "Jazz, Berlin");
     assert!(fs::read_dir(&plugins).unwrap().count() >= 4);
 }

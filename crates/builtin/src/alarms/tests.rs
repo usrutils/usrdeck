@@ -75,7 +75,7 @@ fn settings_name_the_sound() {
 #[test]
 fn the_settings_have_all_sounds() {
     let fields = fields();
-    let FieldKind::Choice { options } = &fields[0].kind else {
+    let FieldKind::Choice { options, .. } = &fields[0].kind else {
         panic!("no choice");
     };
     assert_eq!(options.len(), SOUNDS.len() + 1);

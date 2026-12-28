@@ -4,7 +4,7 @@
 //! Short ways to describe settings and actions.
 
 use serde_json::{Value, json};
-use usrdeck_core::action::{ActionInfo, Choice, Field, FieldKind, Place};
+use usrdeck_core::action::{ActionInfo, Choice, Field, FieldKind, Place, Search};
 
 pub const ALL: &[Place] = &[Place::Key, Place::Dial, Place::Strip];
 pub const PICTURES: &[Place] = &[Place::Key, Place::Strip];
@@ -91,12 +91,27 @@ pub fn choice<V: AsRef<str>, L: AsRef<str>>(key: &str, label: &str, options: &[(
         .map(|(value, label)| Choice {
             value: json!(value.as_ref()),
             label: label.as_ref().into(),
+            note: String::new(),
         })
         .collect();
     let default = options
         .first()
         .map_or(json!(""), |option| option.value.clone());
-    field(key, label, default, FieldKind::Choice { options })
+    field(
+        key,
+        label,
+        default,
+        FieldKind::Choice {
+            options,
+            search: None,
+        },
+    )
+}
+
+/// Its options come from `ToProvider::LookUp`. Those in `options` are only the usual ones.
+pub fn search(key: &str, label: &str, options: Vec<Choice>, search: Search) -> Field {
+    let search = Some(search);
+    field(key, label, json!(""), FieldKind::Choice { options, search })
 }
 
 pub fn note(mut field: Field, note: &str) -> Field {

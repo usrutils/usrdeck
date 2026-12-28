@@ -9,6 +9,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use usrdeck_core::action::Found;
 use usrdeck_core::draw::{Drawing, Shape};
 use usrdeck_core::ipc::Outcome;
 use usrdeck_core::provider::{FromProvider, PanelChange, ToProvider};
@@ -26,6 +27,8 @@ const MAX_TEXT: usize = 300;
 /// Letters in one line of a console.
 const MAX_LINE: usize = 4000;
 const MAX_WAITING: usize = 64;
+/// Of one answer to a search.
+const MAX_OPTIONS: usize = 200;
 
 pub fn start(plugin: Plugin, shared: Shared) -> (Handle, Sender<Event>) {
     let (events, inbox) = channel();
@@ -311,6 +314,24 @@ impl Native {
                     return;
                 }
             }
+            ToProvider::LookUp { id, .. } => {
+                if !self.is_needed() {
+                    self.idle_at = Some(Instant::now() + IDLE);
+                }
+                if self.program.is_none() {
+                    if self.waiting.len() < MAX_WAITING {
+                        self.waiting.push(message);
+                        self.wake();
+                    } else {
+                        let found = Found {
+                            problem: Some("The plugin does not answer".into()),
+                            ..Found::default()
+                        };
+                        self.shared.send(FromProvider::Found { id: *id, found });
+                    }
+                    return;
+                }
+            }
             ToProvider::Show { item, .. } => {
                 self.shown.insert(item.clone(), message.clone());
                 self.idle_at = None;
@@ -469,6 +490,16 @@ impl Native {
             }
             FromProvider::Log { message } => return self.shared.log.add(message),
             FromProvider::Call { .. } => {}
+            FromProvider::Found { found, .. } => {
+                let cut = |text: &mut String| *text = text.chars().take(MAX_TEXT).collect();
+                found.options.truncate(MAX_OPTIONS);
+                for option in &mut found.options {
+                    cut(&mut option.label);
+                    cut(&mut option.note);
+                }
+                cut(&mut found.note);
+                found.problem.iter_mut().for_each(cut);
+            }
             FromProvider::Answer { .. } | FromProvider::Emit { .. } if self.has_api => {}
             FromProvider::Console(line) if self.is_web => {
                 line.text = line.text.chars().take(MAX_LINE).collect();

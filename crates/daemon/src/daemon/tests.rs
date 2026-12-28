@@ -8,6 +8,7 @@ mod decks;
 mod effects;
 mod flash;
 mod links;
+mod look_up;
 mod panel;
 mod signal;
 mod standby;

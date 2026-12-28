@@ -1166,7 +1166,7 @@ impl Editor {
 
 fn words_of_value(field: &Field, value: &Value) -> String {
     let text = match &field.kind {
-        FieldKind::Choice { options } => {
+        FieldKind::Choice { options, .. } => {
             let mut options = options.iter();
             let option = options.find(|option| option.value == *value);
             option.map_or_else(|| value_text(value), |option| option.label.clone())

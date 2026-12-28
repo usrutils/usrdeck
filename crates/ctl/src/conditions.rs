@@ -207,7 +207,7 @@ fn in_words(field: &Field, value: &Value) -> String {
         return format!("({} is not set)", field.label);
     }
     let label = match &field.kind {
-        FieldKind::Choice { options } => options
+        FieldKind::Choice { options, .. } => options
             .iter()
             .find(|option| option.value == *value)
             .map(|option| option.label.clone()),

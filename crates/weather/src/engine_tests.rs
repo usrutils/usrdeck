@@ -180,7 +180,7 @@ impl Stage {
                 return None;
             };
             let field = actions[0].fields.iter().find(|field| field.key == "place");
-            let FieldKind::Choice { options } = &field?.kind else {
+            let FieldKind::Choice { options, .. } = &field?.kind else {
                 return None;
             };
             let pair = |one: &action::Choice| {

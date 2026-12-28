@@ -79,7 +79,7 @@ pub fn long_field() -> Field {
 /// For titles of songs, which are often too long.
 pub fn scrolling_field() -> Field {
     let mut field = long_field();
-    if let usrdeck_core::action::FieldKind::Choice { options } = &mut field.kind {
+    if let usrdeck_core::action::FieldKind::Choice { options, .. } = &mut field.kind {
         options.swap(0, 1);
         field.default = options[0].value.clone();
     }

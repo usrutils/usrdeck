@@ -84,6 +84,7 @@ impl Daemon {
                 FromProvider::Options(options) => self.options_from(&name, options),
                 FromProvider::Call { id, item, call } => self.page_calls(&name, id, item, call),
                 FromProvider::Answer { id, result } => self.plugin_answers(&name, id, result),
+                FromProvider::Found { id, found } => self.has_found(&name, id, found),
                 FromProvider::Emit { name: event, with } => {
                     self.plugin_emits(&name, &event, &with);
                 }

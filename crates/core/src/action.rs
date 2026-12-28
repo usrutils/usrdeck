@@ -111,6 +111,10 @@ pub enum FieldKind {
     Switch,
     Choice {
         options: Vec<Choice>,
+        /// There are more options than these. The provider looks for them when somebody types, see
+        /// `ToProvider::LookUp`. A program that does not know this shows the options alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        search: Option<Search>,
     },
     Color,
     File {
@@ -140,6 +144,63 @@ pub enum FieldKind {
 pub struct Choice {
     pub value: Value,
     pub label: String,
+    /// Tells it from others with the same label, such as the country of a town.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
+impl Choice {
+    /// On one line, for programs that do not show the note in another way.
+    pub fn full_name(&self) -> String {
+        if self.note.is_empty() {
+            self.label.clone()
+        } else {
+            format!("{}, {}", self.label, self.note)
+        }
+    }
+}
+
+/// For a choice whose options somebody searches for by typing.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Search {
+    /// Stands there as long as nothing is chosen, such as "Search for a town…".
+    pub placeholder: String,
+    /// `pack:name`, in front of what is chosen.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+    /// The words for the link to `Field::help`, which stands below the options.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub help_label: String,
+    /// Another setting, with a text that somebody typed before there was this field. It is the
+    /// first text to search for as long as nothing is chosen, and goes away with a choice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_text: Option<String>,
+}
+
+/// What a provider found for a `Search`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Found {
+    /// The best one first.
+    pub options: Vec<Choice>,
+    /// For people, such as what to do when there are none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    /// Why it could not look. It may work later.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    /// Most people mean the first one with this text, although there are others.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_clear: bool,
+}
+
+impl Found {
+    /// The one that can be taken without a question.
+    pub fn only(&self) -> Option<&Choice> {
+        let is_one = self.is_clear || self.options.len() == 1;
+        self.options.first().filter(|_| is_one)
+    }
 }
 
 #[cfg(test)]
@@ -156,5 +217,37 @@ mod tests {
         field.help = Some("https://example.org".into());
         let text = serde_json::to_string(&field).unwrap();
         assert_eq!(serde_json::from_str::<Field>(&text).unwrap(), field);
+    }
+
+    #[test]
+    fn a_choice_with_a_search_is_still_a_choice() {
+        let text = r#"{"type":"choice","options":[{"value":"a","label":"A"}]}"#;
+        let mut kind: FieldKind = serde_json::from_str(text).unwrap();
+        assert_eq!(serde_json::to_string(&kind).unwrap(), text);
+        let FieldKind::Choice { search, .. } = &mut kind else {
+            panic!("it is a choice");
+        };
+        *search = Some(Search::default());
+        let value = serde_json::to_value(&kind).unwrap();
+        assert_eq!(value["type"], "choice");
+        assert_eq!(value["options"][0]["label"], "A");
+        assert_eq!(serde_json::from_value::<FieldKind>(value).unwrap(), kind);
+    }
+
+    #[test]
+    fn one_or_a_clear_one_needs_no_question() {
+        let choice = |label: &str| Choice {
+            value: label.into(),
+            label: label.into(),
+            note: String::new(),
+        };
+        let mut found = Found::default();
+        assert!(found.only().is_none());
+        found.options.push(choice("a"));
+        assert!(found.only().is_some());
+        found.options.push(choice("b"));
+        assert!(found.only().is_none());
+        found.is_clear = true;
+        assert_eq!(found.only().unwrap().label, "a");
     }
 }

@@ -571,7 +571,7 @@ impl Editor {
         match &field.kind {
             FieldKind::Switch if field.default == true => "on".into(),
             FieldKind::Switch => "off".into(),
-            FieldKind::Choice { options } => {
+            FieldKind::Choice { options, .. } => {
                 let mut options = options.iter();
                 let option = options.find(|option| option.value == field.default);
                 option.map_or(text, |option| option.label.clone())
@@ -1753,7 +1753,7 @@ impl Editor {
                     }))
                     .into_any_element()
             }
-            FieldKind::Choice { options } => self.choice(key, options, &value, theme, cx),
+            FieldKind::Choice { options, .. } => self.choice(key, options, &value, theme, cx),
             FieldKind::Color => self
                 .color_box(text_key, theme, window, cx)
                 .into_any_element(),

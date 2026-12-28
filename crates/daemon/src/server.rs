@@ -57,11 +57,7 @@ fn accept(listener: &Listener, events: &SyncSender<Event>) {
 }
 
 fn serve(number: u64, stream: Stream, events: SyncSender<Event>, open: Arc<()>) -> io::Result<()> {
-    let output = Output::new(stream.try_clone()?);
-    let writer = output.clone();
-    thread::Builder::new()
-        .name("socket-write".into())
-        .spawn(move || writer.write())?;
+    let output = Output::start(stream.try_clone()?)?;
     thread::Builder::new()
         .name("socket-read".into())
         .spawn(move || {
@@ -133,12 +129,17 @@ struct Shared {
 pub struct Output(Arc<Shared>);
 
 impl Output {
-    fn new(stream: Stream) -> Self {
-        Self(Arc::new(Shared {
+    pub fn start(stream: Stream) -> io::Result<Self> {
+        let output = Self(Arc::new(Shared {
             stream,
             queue: Mutex::default(),
             wake: Condvar::new(),
-        }))
+        }));
+        let writer = output.clone();
+        thread::Builder::new()
+            .name("socket-write".into())
+            .spawn(move || writer.write())?;
+        Ok(output)
     }
 
     fn queue(&self) -> MutexGuard<'_, Queue> {

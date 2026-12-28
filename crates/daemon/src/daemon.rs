@@ -17,6 +17,7 @@ mod desk;
 mod effects;
 mod flash;
 mod input;
+mod look_up;
 mod mail;
 mod menu;
 mod overlay;
@@ -61,6 +62,7 @@ use self::bundled::Bundle;
 pub use self::bundled::removed_plugins;
 use self::code::Pass;
 use self::desk::{Desk, named};
+use self::look_up::LookUps;
 use self::menu::OpenMenu;
 use self::paint::{blank, line, size};
 use self::shows::Shows;
@@ -253,6 +255,7 @@ pub struct Daemon {
     watches: BTreeMap<String, Watch>,
     are_watches_outdated: bool,
     api: Api,
+    look_ups: LookUps,
 
     /// The deck that everything is about at this moment, see `Desk`.
     desk: Desk,
@@ -313,6 +316,7 @@ impl Daemon {
             watches: BTreeMap::new(),
             are_watches_outdated: false,
             api: Api::new(Box::new(Nothing)),
+            look_ups: LookUps::default(),
             desk,
             others: Vec::new(),
             finder: Some(finder),
@@ -435,6 +439,16 @@ impl Daemon {
                 }
                 if let Call::TrySound { settings } = &request.call {
                     self.try_sound(number, request.id, settings);
+                    return false;
+                }
+                if let Call::LookUp {
+                    action,
+                    key,
+                    text,
+                    known,
+                } = request.call
+                {
+                    self.look_up((number, request.id), action, key, text, known);
                     return false;
                 }
                 let is_quit = request.call == Call::Quit;
@@ -564,7 +578,11 @@ impl Daemon {
             Call::SetPluginOptions { id, values } => self.set_options(&id, values)?,
             Call::PressPluginButton { id, button } => self.press_option(&id, button)?,
             // `handle` looks for them.
-            Call::Quit | Call::Fonts | Call::ReloadIcons | Call::TrySound { .. } => {}
+            Call::Quit
+            | Call::Fonts
+            | Call::ReloadIcons
+            | Call::TrySound { .. }
+            | Call::LookUp { .. } => {}
         }
         Ok(Value::Null)
     }
