@@ -8,7 +8,7 @@ use jiff::tz::{Offset, TimeZone};
 use usrdeck_builtin::dress::{self, Shows};
 use usrdeck_builtin::pen::{ACCENT, MUTED, Pen, Style, TEXT, YELLOW, area, measure, size};
 use usrdeck_builtin::{change, fields};
-use usrdeck_core::action::ActionInfo;
+use usrdeck_core::action::{ActionInfo, Field};
 use usrdeck_core::draw::Area;
 use usrdeck_core::units::{Rain, Temperature, Units, Wind};
 
@@ -47,6 +47,12 @@ impl View {
     }
 }
 
+/// The same in a widget and in the settings of the plugin.
+pub fn search_field(note: &str) -> Field {
+    let field = fields::text("search", "Find a place", "Berlin, or 52.52, 13.41");
+    fields::help(fields::note(field, note), "weather/#choose-a-place")
+}
+
 /// `places` are values and names. `note` says what came out of the last search.
 pub fn info(places: &[(String, String)], note: &str) -> ActionInfo {
     let mut show: Vec<(&str, &str)> = VIEWS.iter().map(|one| (one.id(), one.label())).collect();
@@ -62,10 +68,7 @@ pub fn info(places: &[(String, String)], note: &str) -> ActionInfo {
         ("12", "12 hours"),
     ];
     let mut settings = vec![
-        fields::note(
-            fields::text("search", "Find a place", "Name or coordinates"),
-            "Then choose it below. The name goes to the weather server.",
-        ),
+        search_field("Then choose it below. The name goes to the weather server."),
         fields::note(fields::choice("place", "Place", &choices), note),
         fields::note(
             fields::choice("show", "Show", &show),

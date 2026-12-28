@@ -716,7 +716,6 @@ impl Engine {
         };
         let mut choices = vec![(String::new(), "None".to_string())];
         choices.extend_from_slice(places);
-        let search = fields::text("search", "Find a place", "Name or coordinates");
         let place = fields::choice("place", "Place", &choices);
         let about = if self.note.is_empty() {
             "For all widgets without a place of their own, and for pages"
@@ -734,7 +733,7 @@ impl Engine {
             status: status.into(),
             is_searching: !self.wanted.is_empty(),
             fields: vec![
-                fields::help(fields::note(search, &credit), "weather/#source"),
+                view::search_field(&credit),
                 fields::note(place, about),
                 fields::help(
                     fields::advanced(fields::note(

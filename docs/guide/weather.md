@@ -19,10 +19,10 @@ The wider the widget, the more hours and days fit. A widget of 600 pixels or mor
 
 ## Choose a place
 
-1. Enter a name under **Find a place** in the settings of the widget. For places that share a name, add the country, such as `Berlin, Germany`.
-2. Choose one of the places under **Place**.
+1. Enter the name of your town or village under **Find a place** in the settings of the widget, such as `Berlin`. For places that share a name, add the country, such as `Berlin, Germany`.
+2. Wait a moment, and then choose one of the places under **Place**. The widget shows nothing before that.
 
-You can also enter coordinates, such as `52.52, 13.41`. Then nothing is searched for on the internet.
+If your place is not in the list, enter a larger one nearby, or coordinates: first the latitude, then the longitude, such as `52.52, 13.41`. Maps on the internet show them for every point. With coordinates, nothing is searched for on the internet.
 
 With [`usrdeckctl`](../reference/usrdeckctl.md), search for a name first and then choose one of the places:
 
