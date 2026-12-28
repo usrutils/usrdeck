@@ -274,9 +274,12 @@ fn items_share_an_answer_and_it_is_kept() {
     stage.reads("a", "21°");
     assert!(requests.recv_timeout(QUIET).is_err());
 
-    use std::os::unix::fs::PermissionsExt;
-    let file = std::fs::metadata(folder.path().join("weather.json")).unwrap();
-    assert_eq!(file.permissions().mode() & 0o777, 0o600);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let file = std::fs::metadata(folder.path().join("weather.json")).unwrap();
+        assert_eq!(file.permissions().mode() & 0o777, 0o600);
+    }
 }
 
 #[test]
