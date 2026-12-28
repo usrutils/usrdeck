@@ -168,7 +168,9 @@ fn without_a_strip_the_clock_is_on_the_keys_in_the_middle() {
     let row = |still: &Still| (0..15).map(|key| still.key(key)[0]).collect::<Vec<_>>();
     still.until(MINUTE + 100, |still| {
         let row = row(still);
-        row[5..10] == [DIGITS; 5] && row[..5] == [0; 5] && row[10..] == [0; 5]
+        // With AM and PM, hours like 7 leave the first key empty.
+        let first = [DIGITS, 0].contains(&row[5]);
+        first && row[6..10] == [DIGITS; 4] && row[..5] == [0; 5] && row[10..] == [0; 5]
     });
 }
 

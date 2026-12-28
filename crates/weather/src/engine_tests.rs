@@ -12,6 +12,7 @@ use tempfile::TempDir;
 use usrdeck_core::action::FieldKind;
 use usrdeck_core::draw::{Drawing, Shape};
 use usrdeck_core::ipc::Outcome;
+use usrdeck_core::units::{Distance, Rain, Temperature, Wind};
 
 use super::*;
 use crate::report::tests::answer;
@@ -110,6 +111,14 @@ impl Stage {
             thread: Some(thread),
             said: Vec::new(),
         };
+        // The same on every computer.
+        stage.send(ToProvider::Units(Units {
+            temperature: Temperature::Celsius,
+            distance: Distance::Km,
+            wind: Wind::Kmh,
+            rain: Rain::Mm,
+            ..Units::default()
+        }));
         stage.options(server, json!({"place": place}));
         stage
     }
@@ -445,7 +454,7 @@ fn the_dial_goes_through_the_views_and_it_comes_back() {
     // With an animation, which ends.
     stage.show(
         "a",
-        json!({"show": "turns", "turn-now": false, "seconds": 0}),
+        json!({"show": "turns", "turn-now": false, "seconds": 0, "clock": "24"}),
     );
     stage.reads("a", ":00");
     stage.send(ToProvider::KeyDown { item: "a".into() });

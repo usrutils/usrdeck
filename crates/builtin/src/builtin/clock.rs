@@ -1270,7 +1270,7 @@ mod tests {
             digits(&clock, "2026-01-01T23:05:00Z"),
             ("11:05".into(), "PM".into())
         );
-        clock.settings(&json!({}));
+        clock.settings(&json!({"hours": "24"}));
         assert_eq!(
             digits(&clock, "2026-01-01T03:05:00Z"),
             ("03:05".into(), "".into())

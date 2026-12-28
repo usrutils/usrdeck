@@ -718,8 +718,13 @@ fn units_come_first_and_after_a_change() {
     let hear = || running.heard.recv_timeout(PATIENCE).unwrap();
     assert_eq!(hear(), ToProvider::Units(Units::default().resolve()));
     shows(&hear(), "a");
+    // Another one than this computer has.
+    let temperature = match Units::default().resolve().temperature {
+        Temperature::Fahrenheit => Temperature::Celsius,
+        _ => Temperature::Fahrenheit,
+    };
     let units = Units {
-        temperature: Temperature::Fahrenheit,
+        temperature,
         ..Units::default()
     };
     running.call(Call::SaveSettings(Settings {
