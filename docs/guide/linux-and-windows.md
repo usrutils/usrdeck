@@ -30,7 +30,7 @@ Profiles are the same on both. You can [export](import-and-export.md) one on Lin
 | Volume | Up to 150 % | Up to 100 % |
 | Volume of an app | | The app is in the list as soon as it plays something |
 | Music | Players with MPRIS, with their own volume | Players that Windows shows in its own media controls. The volume is the one of the app |
-| [Equalizer](equalizer.md) of a single app | Yes | From Windows 10 version 2004 on. Before that it shows all sound |
+| [Visualizer](visualizer.md) of a single app | Yes | From Windows 10 version 2004 on. Before that it shows all sound |
 | System monitor: temperature of the processor | Yes | No, because Windows tells it only to drivers |
 | System monitor: temperature of the graphics card | Yes | If its driver tells it |
 | [Native plugins](../customize/plugins.md) | A program or a script | A program that ends in `.exe` |

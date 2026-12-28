@@ -36,7 +36,7 @@ pub fn info(apps: &Known) -> ActionInfo {
     settings.push(player::drift());
     let mut info = fields::action(
         "builtin/equalizer",
-        "Equalizer",
+        "Visualizer",
         "Sound",
         "waveform",
         fields::PICTURES,
@@ -45,7 +45,7 @@ pub fn info(apps: &Known) -> ActionInfo {
     );
     info.width = 400;
     info.ignores_press = true;
-    info.help = Some("https://deck.usrutils.org/guide/equalizer/".into());
+    info.help = Some("https://deck.usrutils.org/guide/visualizer/".into());
     info
 }
 

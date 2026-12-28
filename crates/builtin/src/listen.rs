@@ -244,7 +244,7 @@ fn is_app(props: &Props, app: &str) -> bool {
 /// something else, which could be a microphone.
 fn request(aim: Aim) -> Command {
     let mut props = Props::new();
-    props.set(Prop::MediaName, c"Equalizer");
+    props.set(Prop::MediaName, c"Visualizer");
     for (key, value) in [
         (c"stream.capture.sink", &b"true\0"[..]),
         (c"node.dont-fallback", b"true\0"),

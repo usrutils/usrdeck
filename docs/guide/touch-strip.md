@@ -75,4 +75,4 @@ Fast flashing, above all in red, can trigger seizures. So the deck pulses only o
 
 ## Background
 
-An item can lie behind the whole strip. To put one there, right-click a free part of the strip and choose **Behind the touch strip…**, or click a free part and use the button in its settings. It shows through widgets without a background color of their own. It has no touch and takes no place, so the strip above it stays free. An [equalizer](equalizer.md) is made for this place. To take it away again, right-click the strip or a widget and choose **Remove what is behind the strip**.
+An item can lie behind the whole strip. To put one there, right-click a free part of the strip and choose **Behind the touch strip…**, or click a free part and use the button in its settings. It shows through widgets without a background color of their own. It has no touch and takes no place, so the strip above it stays free. A [visualizer](visualizer.md) is made for this place. To take it away again, right-click the strip or a widget and choose **Remove what is behind the strip**.

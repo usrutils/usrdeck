@@ -91,12 +91,12 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
     let behind = [
         ("none", "None"),
         ("cover", "Cover"),
-        ("equalizer", "Equalizer"),
-        ("both", "Cover and equalizer"),
+        ("equalizer", "Visualizer"),
+        ("both", "Cover and visualizer"),
     ];
     settings.push(fields::note(
         fields::choice("behind", "Background", &behind),
-        "The equalizer moves with the sound of this player",
+        "The visualizer moves with the sound of this player",
     ));
     settings.extend(dress::progress_fields());
     settings.extend(equalizer::fields().map(fields::advanced));

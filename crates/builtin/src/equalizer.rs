@@ -48,7 +48,7 @@ pub fn fields() -> [Field; 2] {
     ];
     let strength = fields::number("eq_strength", "Strength", 0, (0, 100, 5));
     [
-        fields::choice("eq_style", "Shape of the equalizer", &styles),
+        fields::choice("eq_style", "Shape of the visualizer", &styles),
         fields::note(
             strength,
             "In percent. 0 chooses it: weak behind something else, strong as a widget of its own",
