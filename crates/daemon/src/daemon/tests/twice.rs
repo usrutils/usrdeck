@@ -21,7 +21,14 @@ fn twice(id: &str) -> Vec<Extra> {
 /// Key 0, dial 1 and the widget with dial 3 have something for a double press. Key 1 and dial 0
 /// have nothing, and key 5 is linked to the widget.
 fn start(pages: Vec<Page>) -> Running {
+    let items = pages[0].keys.len() + pages[0].dials.len() + pages[0].strip.len();
     let running = Running::start(&profile(pages));
+    // Silence alone does not say that all of them are there, when the computer is busy.
+    let mut shown = 0;
+    while shown < items {
+        let message = running.heard.recv_timeout(Duration::from_secs(20));
+        shown += usize::from(matches!(message.unwrap(), ToProvider::Show { .. }));
+    }
     while running.heard.recv_timeout(SOON).is_ok() {}
     running
 }
