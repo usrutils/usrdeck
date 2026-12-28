@@ -62,7 +62,10 @@ function Test-Deck([string]$In) {
 
 function Install-Setup([string[]]$More) {
     $options = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/CURRENTUSER') + $More
-    $process = Start-Process "$Dist\$name-setup.exe" -ArgumentList $options -Wait -PassThru
+    # Not with -Wait. That also waits for usrdeckd, which an update starts again and which stays.
+    $process = Start-Process "$Dist\$name-setup.exe" -ArgumentList $options -PassThru
+    $null = $process.Handle # Without this, PowerShell does not know the exit code later.
+    if (-not $process.WaitForExit(180000)) { throw 'Wrong: the installer takes longer than 3 minutes' }
     Confirm-That ($process.ExitCode -eq 0) 'the installer ends without an error'
 }
 
