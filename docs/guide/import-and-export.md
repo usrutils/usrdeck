@@ -21,6 +21,36 @@ A `.usrdeckprofile` file has your own pictures inside. An import copies them to 
 !!! warning "Look at what you import"
     A profile can have keys that run commands. Look at the keys of a profile from somebody else before you press them.
 
+## Share a part of a page
+
+One key, dial or widget can go into a file of its own, with the ending `.usrdeckitem`:
+
+```sh
+usrdeckctl item export key3 slides.usrdeckitem
+usrdeckctl item import slides.usrdeckitem key6
+```
+
+The file has everything that belongs to the item:
+
+- its look, settings, own actions for gestures and menu
+- a slideshow with all slides, or conditions with everything they show
+- a folder with the pages inside
+- your own pictures, but of icon packs only the names of the icons
+
+Several places in one file keep their arrangement: `item export key1 key2 key5 keys.usrdeckitem`. The first key then goes on the place that you choose.
+
+An import never replaces anything unless you add `--replace`. It says if the item does not fit there, for example because the touch strip is too narrow, and which plugins are missing.
+
+### Before you share it
+
+`item export` lists what others can read in the file: commands, code, paths, web addresses, places and texts, also titles and the names of folders. Look for names and passwords there.
+
+Not in the file are the names of your profile and page, passwords that a plugin keeps for itself, what you allowed code to do, and what the page of a [Custom widget](../customize/html-widgets.md) has saved.
+
+### Before you use it
+
+`item import` lists the same. Nothing in the file runs because of the import. Code [has to ask you](../customize/permissions.md) first, but a command runs as soon as you use its key, dial or widget.
+
 ## OpenDeck and mandoDeck
 
 Their profiles are in `~/.config/opendeck/profiles`. Choose that folder to import all of them at once:
