@@ -278,12 +278,11 @@ impl Editor {
         theme::choose(&settings);
         keymap::apply(&settings.keys, cx);
         let shortcuts = cx.new(|cx| KeymapPage::new(settings.keys.clone(), window, cx));
-        let listen = cx.spawn_in(window, async move |this, cx| {
+        // Not with the window. GPUI takes the last one that drew something of the editor, which can
+        // be the window for code. Once that is closed, this would end and never hear the deck again.
+        let listen = cx.spawn(async move |this, cx| {
             while let Ok(item) = news.recv().await {
-                if this
-                    .update_in(cx, |this, _, cx| this.hear(item, cx))
-                    .is_err()
-                {
+                if this.update(cx, |this, cx| this.hear(item, cx)).is_err() {
                     return;
                 }
             }

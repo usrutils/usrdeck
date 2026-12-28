@@ -356,3 +356,21 @@ fn takes_changes_of_another_editor(cx: &mut TestAppContext) {
     code.cx.simulate_input("x");
     assert_eq!(code.texts()[0], "xhtml example");
 }
+
+/// The window for code draws parts of the editor. GPUI took it for the window of the editor, and
+/// after it was closed, nothing from the deck was heard any more.
+#[gpui::test]
+fn the_deck_is_still_heard_after_the_window_is_closed(cx: &mut TestAppContext) {
+    let (mut test, mut code) = start(cx);
+    code.click("choice Permissions");
+    code.window
+        .update(&mut code.cx, |_, window, _| window.remove_window())
+        .unwrap();
+    code.cx.run_until_parked();
+    let count = |test: &mut Test| test.editor.read_with(test.cx, |this, _| this.fonts.len());
+    assert_eq!(count(&mut test), 0);
+    test.tell(News::Fonts(vec!["One".into()]));
+    assert_eq!(count(&mut test), 1);
+    test.tell(News::Fonts(vec!["One".into(), "Two".into()]));
+    assert_eq!(count(&mut test), 2);
+}
