@@ -244,3 +244,120 @@ fn runs_stops_and_brings_back(cx: &mut TestAppContext) {
     test.cx.run_until_parked();
     assert!(!test.is_drawn("button New routine"));
 }
+
+/// Through the window to a real daemon with a simulated deck, see shots.rs. `USRDECKCTL` names the
+/// program that is asked whether the daemon really did it.
+#[gpui::test]
+#[ignore = "needs a simulated deck, see shots.rs"]
+fn routines_work_with_the_daemon(cx: &mut TestAppContext) {
+    // Without it, this could be the daemon that has the real deck.
+    assert!(std::env::var_os("USRDECK_HOME").is_some());
+    let ctl = std::env::var_os("USRDECKCTL").expect("the program is given");
+    let ask = |words: &[&str]| {
+        let output = std::process::Command::new(&ctl)
+            .args(words)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        format!("{text}{}", String::from_utf8_lossy(&output.stderr))
+    };
+    cx.executor().allow_parking();
+    cx.update(|cx| crate::keymap::apply(&Default::default(), cx));
+    let file = std::env::temp_dir()
+        .join(format!("usrdeck-editor-{}", spot::new_id()))
+        .join("editor.toml");
+    let link = crate::link::Link::open(usrdeck_core::paths::socket());
+    let settings = file.clone();
+    let (editor, cx) = cx.add_window_view(|window, cx| Editor::new(link, settings, window, cx));
+    cx.simulate_resize(size(px(1180.), px(1500.)));
+    let mut test = Test {
+        editor,
+        news: async_channel::unbounded().0,
+        calls: Box::new(Vec::new),
+        file,
+        cx,
+    };
+    let settle = |test: &mut Test<'_>| {
+        for _ in 0..60 {
+            std::thread::sleep(Duration::from_millis(25));
+            test.cx.run_until_parked();
+            test.cx.executor().advance_clock(Duration::from_millis(25));
+        }
+    };
+    let news = |test: &mut Test<'_>| {
+        test.editor.read_with(test.cx, |this, _| {
+            let id = this.routines.open.clone().unwrap();
+            let notice = this.notice.as_ref().map(|notice| notice.text.to_string());
+            format!("{:?} notice {notice:?}", this.routines.state(&id))
+        })
+    };
+    settle(&mut test);
+    println!("first list: {}", ask(&["routine", "list"]));
+    test.click("settings");
+    test.click("settings Routines");
+    test.click("button New routine");
+    settle(&mut test);
+    println!("made: {}", ask(&["routine", "list"]));
+    let run = format!("run {}", test.routines().last().unwrap().id);
+    let name = test.routines().last().unwrap().name.clone();
+
+    test.click("button Add an action…");
+    test.cx.simulate_input("brightness");
+    test.keys("enter");
+    test.trigger("Every few minutes");
+    settle(&mut test);
+    println!("filled: {}", ask(&["routine", "show", &name]));
+    println!("before: {}", news(&mut test));
+    test.click(&run);
+    settle(&mut test);
+    println!("ran: {}", news(&mut test));
+    println!("ran, as ctl says: {}", ask(&["routine", "list"]));
+
+    test.click("routine on");
+    settle(&mut test);
+    println!("off: {}", ask(&["routine", "list"]));
+    test.click("choice Script");
+    settle(&mut test);
+    println!("script: {}", news(&mut test));
+    test.click(&run);
+    settle(&mut test);
+    println!("script ran: {}", news(&mut test));
+    test.click("button Allow");
+    settle(&mut test);
+    println!("allowed: {}", news(&mut test));
+    test.click(&run);
+    settle(&mut test);
+    settle(&mut test);
+    println!("allowed script ran: {}", news(&mut test));
+    test.editor.update(test.cx, |this, cx| {
+        let id = this.routines.open.clone().unwrap();
+        this.document.change_item(None, &id, |item| {
+            item.settings["js"] = "await usrdeck.deck.brightness(35);".into();
+            item.settings["wants"] = json!(["deck"]);
+        });
+        this.changed(cx);
+    });
+    settle(&mut test);
+    println!("new code: {}", news(&mut test));
+    // What new code asks for in addition is off at first.
+    test.click("allow deck");
+    test.click("button Save");
+    settle(&mut test);
+    test.click(&run);
+    settle(&mut test);
+    settle(&mut test);
+    println!("new code ran: {}", news(&mut test));
+    println!("35 is expected: {}", ask(&["status"]));
+    test.keys("ctrl-z ctrl-z");
+    settle(&mut test);
+    println!("undone: {}", ask(&["routine", "show", &name]));
+    println!("undone state: {}", news(&mut test));
+
+    test.click("menu of routine");
+    test.click("menu Delete");
+    settle(&mut test);
+    println!("deleted: {}", ask(&["routine", "list"]));
+    test.keys("ctrl-z");
+    settle(&mut test);
+    println!("back: {}", ask(&["routine", "list"]));
+}
