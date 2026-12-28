@@ -59,6 +59,7 @@ On Linux, your user needs the right to open the deck. The packages take care of 
 | [Touch strip and dials](https://deck.usrutils.org/guide/touch-strip/) | Place widgets and link dials |
 | [Import and export](https://deck.usrutils.org/guide/import-and-export/) | Profiles from other programs |
 | [Icon packs](https://deck.usrutils.org/customize/icon-packs/) | What is included, and how to add your own |
+| [Plugin browser](https://deck.usrutils.org/customize/plugin-browser/) | Find and install plugins, widgets and icon packs. Off at first |
 | [Native plugins](https://deck.usrutils.org/customize/plugins/) and [HTML widgets](https://deck.usrutils.org/customize/html-widgets/) | Write your own |
 | [Plugins for other apps](https://deck.usrutils.org/customize/other-plugins/) | What works and what does not |
 | [usrdeckctl](https://deck.usrutils.org/reference/usrdeckctl/) | The command line |

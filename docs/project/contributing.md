@@ -38,6 +38,7 @@ In a second terminal with the same variable, `cargo run -p usrdeck` opens the wi
 | `crates/daemon` | `usrdeckd`, which runs in the background |
 | `crates/builtin` | The actions that come with usrdeck |
 | `crates/discord` | The Discord plugin that comes with usrdeck |
+| `crates/catalog` | The plugin browser: loads and checks the list and the files |
 | `crates/weather` | The Weather plugin that comes with usrdeck |
 | `crates/plugins` | Plugins and widgets |
 | `crates/web` | `usrdeck-web`, which shows HTML: with WebKitGTK on Linux, and with WebView2 on Windows |

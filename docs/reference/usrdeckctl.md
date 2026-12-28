@@ -249,8 +249,14 @@ usrdeckctl settings set closed.shows black
 |---|---|
 | `plugin list`, `plugin reload` | |
 | `plugin show PLUGIN` | Its settings, its buttons, what it offers and what it may do |
-| `plugin install FILE` | Install a [plugin made for another app](../customize/other-plugins.md) from a `.streamDeckPlugin` file. `--yes` does not ask |
-| `plugin remove PLUGIN`, `plugin add PLUGIN` | Take away a plugin that comes with usrdeck, and bring it back. `remove` also deletes a plugin made for another app. `add` also restores one whose files were changed |
+| `plugin install FILE` | Install a plugin [from a folder, a ZIP file or a `.streamDeckPlugin` file](../customize/plugin-browser.md#file). It shows what is in it and asks. `--yes` does not ask. A program needs `--trust` too |
+| `plugin remove PLUGIN`, `plugin add PLUGIN` | Take away a plugin with its folder. `add` brings back one that comes with usrdeck, also when its files were changed |
+| `plugin browser [on\|off]` | Whether the [plugin browser](../customize/plugin-browser.md) is on. It is off at first, and the commands below need it |
+| `plugin browse` | The list. `--search`, `--category` and `--kind` make it shorter |
+| `plugin info ID` | Everything about one of them |
+| `plugin get ID` | Install it, or a newer version. It asks like `plugin install`, and another source needs `--trust` too. `--out FOLDER` is for code for the widget Custom |
+| `plugin updates` | What has a newer version. It installs nothing |
+| `plugin source show`, `plugin source set URL`, `plugin source reset` | [Another list](../customize/plugin-browser.md#source) |
 | `plugin set PLUGIN NAME=VALUE` | Change settings of the plugin itself |
 | `plugin press PLUGIN BUTTON` | Press one of its buttons, such as `connect` |
 | `plugin allow PLUGIN [PERMISSION]`, `plugin forbid PLUGIN` | [What it may do](../customize/permissions.md). Without a permission, everything that it asks for |

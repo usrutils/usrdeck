@@ -30,6 +30,7 @@ You can type a name from the right column into the address bar of the Explorer. 
 | `routines.json` | Your [routines](../customize/routines.md) | 1 | The routines are gone |
 | `editor.toml` | Settings of the window | 1 | The same |
 | `plugins.json` | Which plugins that come with usrdeck you removed, and their settings | 1 | You have to set these plugins up again |
+| `plugin-browser.json` | Whether the [plugin browser](../customize/plugin-browser.md) is on, and its source | 1 | It is off again |
 | `plugins/*.json` | What plugins made for other apps keep for themselves. Only you can read it, because there can be passwords in it | 1 | You have to set the plugin up again |
 
 ### In `~/.local/share/usrutils/usrdeck/`
@@ -37,6 +38,7 @@ You can type a name from the right column into the address bar of the Explorer. 
 | File | What is in it | Format | If you delete it |
 |---|---|---|---|
 | `plugins/` | Plugins and HTML widgets, also [those that come with usrdeck](../customize/plugins.md#plugins-that-come-with-usrdeck) | Their own | The plugins are gone. You can add back those that come with usrdeck |
+| `drafts/` | Plugins that wait for your answer before they are installed | | Safe, while the daemon does not run |
 | `icons/` | Your [icon packs](../customize/icon-packs.md). `pack.json` in each says its name and license | 1 | Their icons are missing on the deck. Without `pack.json` only the names are lost |
 | `pictures/*.webp` | Copies of [your own pictures](../customize/icon-packs.md#use-a-single-picture) | | The pictures are missing on the deck |
 | `pictures/index.sqlite` | A list of them with their old names | 1 | Safe. usrdeck makes a new one, without the old names |
@@ -53,6 +55,8 @@ Stop the daemon first with `usrdeckctl quit` if you want to delete something her
 | `routine-grants.json` | The same for the scripts of [routines](../customize/routines.md) | 1 | Safe. You are asked again |
 | `stats/*.json` | [Statistics](../guide/statistics.md) of one year each, if you turned them on | 1 | They are lost for good |
 | `web/*.json` | What widgets with a page keep for themselves | 1 | The widgets start from the beginning |
+| `plugin-origins.json` | What came from the [plugin browser](../customize/plugin-browser.md), with its version and source | 1 | usrdeck does not tell you about updates of these any more |
+| `plugin-list.json` | The last list of the plugin browser | 1 | Safe |
 | `plugin-folders.json` | Which folders of plugins usrdeck wrote, and a checksum of each, to see whether somebody changed them | 1 | Safe |
 | `discord.json` | The sign-in of the [Discord plugin](../guide/discord.md#what-is-saved). Do not share it | 2 | You have to sign in again. Sign out instead, so that the sign-in ends at Discord too |
 | `discord-names.json` | Names of the channels and people that you chose for an item | 1 | Safe |
@@ -107,4 +111,4 @@ journalctl --user -u usrdeckd
 
 ## Privacy
 
-usrdeck has no account and no telemetry, and it does not look for updates. [Statistics](../guide/statistics.md) are off at first and stay on your computer. The daemon itself uses the internet for three things: [covers](../guide/spotify.md#covers), only while a music action is on the deck, the sign-in to [Discord](../guide/discord.md), only after you have pressed Connect, and the [weather](../guide/weather.md#source), only after you have searched for a place or chosen one. Plugins are programs of their own and can use the network. HTML widgets can only reach the servers that their `widget.toml` names.
+usrdeck has no account and no telemetry, and it does not look for updates. [Statistics](../guide/statistics.md) are off at first and stay on your computer. The daemon itself uses the internet for four things: [covers](../guide/spotify.md#covers), only while a music action is on the deck, the sign-in to [Discord](../guide/discord.md), only after you have pressed Connect, the [weather](../guide/weather.md#source), only after you have searched for a place or chosen one, and the [plugin browser](../customize/plugin-browser.md#privacy), only after you have turned it on and when you use it. Plugins are programs of their own and can use the network. HTML widgets can only reach the servers that their `widget.toml` names.

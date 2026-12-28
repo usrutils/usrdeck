@@ -48,6 +48,7 @@ nav = [
     { "Keys" = "customize/keys.md" },
     { "Icon packs" = "customize/icon-packs.md" },
     { "Routines" = "customize/routines.md" },
+    { "Plugin browser" = "customize/plugin-browser.md" },
     { "Native plugins" = "customize/plugins.md" },
     { "Plugins for other apps" = "customize/other-plugins.md" },
     { "HTML widgets" = "customize/html-widgets.md" },

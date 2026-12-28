@@ -21,7 +21,7 @@ usrdeckctl plugin install NAME.streamDeckPlugin
 
 If the plugin needs something that your computer does not have, such as Node.js, the question already says it.
 
-usrdeck puts the plugin into the [plugin folder](../reference/settings.md#folders). If another program on your computer has the plugin already, you can also copy its folder there. The name of the folder has to end in `.sdPlugin`. Then press **Reload**. **Open folder** beside it opens the plugin folder. **Remove…** next to a plugin deletes it with its folder. Its keys stay, but do nothing until you install it again.
+usrdeck puts the plugin into the [plugin folder](../reference/settings.md#folders). `usrdeckctl plugin install` also takes the folder of a plugin that another program on your computer has already. The name of the folder has to end in `.sdPlugin`. If you copy a folder there yourself, press **Reload**. **Open folder** beside it opens the plugin folder. **Remove…** next to a plugin deletes it with its folder. Its keys stay, but do nothing until you install it again.
 
 The license of a plugin decides whether you may use it outside of the Stream Deck app. Some licenses do not allow it. usrdeck cannot check that for you.
 
