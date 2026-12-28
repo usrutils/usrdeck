@@ -158,12 +158,17 @@ mod tests {
 
     #[test]
     fn files_stay_in_the_folder() {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/linux");
+        let place = std::env::temp_dir().join(format!("usrdeck-web-files-{}", std::process::id()));
+        let folder = place.join("widget");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("widget.js"), "1").unwrap();
+        std::fs::write(place.join("Cargo.toml"), "secret").unwrap();
         assert_eq!(read(&folder, "/widget.js").unwrap().1, "text/javascript");
         assert!(read(&folder, "/../Cargo.toml").is_none());
         assert!(read(&folder, "/%2e%2e/Cargo.toml").is_none());
         assert!(read(&folder, "//etc/hostname").is_none());
         assert!(read(&folder, "/").is_none());
+        std::fs::remove_dir_all(&place).unwrap();
         assert_eq!(decoded("/a%20b%C3%A4").as_deref(), Some("/a bä"));
         for bad in ["%", "%0", "%zz", "%ff", "%00"] {
             assert_eq!(decoded(bad), None, "{bad}");
