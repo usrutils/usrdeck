@@ -46,6 +46,9 @@ pub struct Profile {
     /// Shown on every page where the page itself has nothing. Its id and name do not matter.
     #[serde(default, skip_serializing_if = "Page::is_empty")]
     pub pinned: Page,
+    /// How the soundboards in it were made. The items on the pages are what counts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub soundboards: Vec<crate::soundboard::Made>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

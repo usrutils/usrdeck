@@ -18,8 +18,10 @@ mod opendeck;
 mod own;
 mod pictures;
 pub mod share;
+mod sounds;
 
 use pictures::Pictures;
+pub use sounds::{Used as UsedSounds, used as used_sounds};
 
 /// A profile with its pictures has a few MB. This is the limit for a file that is read at once.
 const LARGEST_FILE: u64 = 256 * 1024 * 1024;
@@ -146,6 +148,13 @@ pub fn export(profile: &Profile, format: Format, path: &Path) -> Result<Report, 
     export_from(profile, format, path, &Store::default())
 }
 
+/// Like `export` for `Format::Usrdeck`, with the sound files inside, see `used_sounds`.
+pub fn export_with_sounds(profile: &Profile, path: &Path) -> Result<Report, String> {
+    let mut report = own::write(profile, path, &Store::default(), true)?;
+    report.notes = without_repeats(report.notes);
+    Ok(report)
+}
+
 fn export_from(
     profile: &Profile,
     format: Format,
@@ -153,7 +162,7 @@ fn export_from(
     store: &Store,
 ) -> Result<Report, String> {
     let mut report = match format {
-        Format::Usrdeck => own::write(profile, path, store),
+        Format::Usrdeck => own::write(profile, path, store, false),
         // Both read the same files.
         Format::OpenDeck | Format::MandoDeck => opendeck::write(profile, path, store),
         Format::Elgato => elgato::write(profile, path, store),

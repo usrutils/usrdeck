@@ -86,6 +86,7 @@ pub fn new_profile(name: String) -> Profile {
         name,
         pages: vec![new_page("Page 1".into())],
         pinned: Page::default(),
+        soundboards: Vec::new(),
     }
 }
 
@@ -130,6 +131,7 @@ pub fn renew_blocks(blocks: &mut [Block]) {
 }
 
 fn make_fresh(profile: &mut Profile) {
+    let before = profile.ids();
     profile.pages = fresh_pages(&profile.pages);
     for item in profile.pinned.items_mut() {
         *item = copy_of(item);
@@ -138,6 +140,7 @@ fn make_fresh(profile: &mut Profile) {
         show.id = new_id();
     }
     renew_blocks(&mut profile.pinned.blocks);
+    profile.follow_ids(&before);
 }
 
 /// Also for extras and the buttons of menus, like `items`.

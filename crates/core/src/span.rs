@@ -232,6 +232,7 @@ mod tests {
             name: String::new(),
             pages: vec![page(&[(0, item("wide", 3, 1))])],
             pinned: page(pinned),
+            soundboards: Vec::new(),
         };
         let small = profile(&[(2, item("x", 1, 1)), (3, item("y", 1, 1))]);
         let shown = small.as_shown(&small.pages[0], PLUS, |_| 0);

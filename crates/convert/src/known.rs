@@ -469,6 +469,7 @@ mod tests {
                 ..Default::default()
             }],
             pinned: Default::default(),
+            soundboards: Vec::new(),
         };
         let mut profiles = [
             profile("1", "One", switch("Two")),

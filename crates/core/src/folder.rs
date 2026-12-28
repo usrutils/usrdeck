@@ -146,7 +146,7 @@ impl Page {
         page
     }
 
-    fn is_key_free(&self, key: u8) -> bool {
+    pub fn is_key_free(&self, key: u8) -> bool {
         !self.keys.contains_key(&key)
             && self.show_on_key(key).is_none()
             && self.block_on_key(key).is_none()
@@ -188,6 +188,7 @@ mod tests {
             name: "Test".into(),
             pages,
             pinned: Page::default(),
+            soundboards: Vec::new(),
         }
     }
 

@@ -3,7 +3,7 @@
 
 //! Pictures of keys. They come from files of other people, so `usrdeck-pictures` checks them.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -13,6 +13,8 @@ pub const LARGEST: u64 = 16 * 1024 * 1024;
 
 pub struct Pictures<'a> {
     pub store: &'a Store,
+    /// Where sound files of an import go.
+    pub sounds: PathBuf,
     pub notes: Vec<String>,
 }
 
@@ -20,6 +22,7 @@ impl<'a> Pictures<'a> {
     pub fn new(store: &'a Store) -> Self {
         Self {
             store,
+            sounds: usrdeck_core::paths::data().join("sounds"),
             notes: Vec::new(),
         }
     }

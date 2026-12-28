@@ -161,6 +161,7 @@ pub(super) fn named(desk: usize, mut message: ToProvider) -> ToProvider {
         | ToProvider::Run { .. }
         | ToProvider::StopRun { .. }
         | ToProvider::Listened { .. }
+        | ToProvider::Soundboards { .. }
         | ToProvider::LookUp { .. } => {}
     }
     message

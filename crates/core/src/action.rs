@@ -124,8 +124,34 @@ pub struct Field {
     /// The address of a page that explains more than the note can. The editor links to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub help: Option<String>,
+    /// Of a `Choice`: somebody who adds the action is asked which one, if there are several options
+    /// without a `Choice::note`. With only one it is taken.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ask: bool,
+    /// It means something only then. Editors hide it otherwise, and the value stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Only>,
     #[serde(flatten)]
     pub kind: FieldKind,
+}
+
+/// While another setting, or its default, has one of these values.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Only {
+    pub key: String,
+    pub values: Vec<Value>,
+}
+
+impl Field {
+    /// Whether it means something with these settings. `fields` are all of the action.
+    pub fn counts(&self, settings: &Value, fields: &[Self]) -> bool {
+        self.only.as_ref().is_none_or(|only| {
+            let default = || fields.iter().find(|field| field.key == only.key);
+            let value = settings.get(&only.key).filter(|value| !value.is_null());
+            let value = value.or_else(|| default().map(|field| &field.default));
+            only.values.contains(value.unwrap_or(&Value::Null))
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -249,6 +275,31 @@ mod tests {
         field.help = Some("https://example.org".into());
         let text = serde_json::to_string(&field).unwrap();
         assert_eq!(serde_json::from_str::<Field>(&text).unwrap(), field);
+    }
+
+    #[test]
+    fn a_field_can_depend_on_another() {
+        let mut fields: Vec<Field> = ["a", "b"]
+            .map(|key| Field {
+                key: key.into(),
+                label: String::new(),
+                note: String::new(),
+                default: "".into(),
+                advanced: false,
+                help: None,
+                ask: false,
+                only: None,
+                kind: FieldKind::Switch,
+            })
+            .into();
+        fields[1].only = Some(Only {
+            key: "a".into(),
+            values: vec!["".into(), "x".into()],
+        });
+        let counts = |settings| fields[1].counts(&settings, &fields);
+        assert!(counts(Value::Null) && counts(serde_json::json!({"a": "x"})));
+        assert!(!counts(serde_json::json!({"a": "y"})));
+        assert!(fields[0].counts(&Value::Null, &fields));
     }
 
     #[test]

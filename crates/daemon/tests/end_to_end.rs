@@ -226,6 +226,7 @@ fn profile() -> Profile {
         name: "Games".into(),
         pages: vec![first, second],
         pinned: Page::default(),
+        soundboards: Vec::new(),
     }
 }
 

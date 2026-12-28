@@ -96,11 +96,11 @@ struct Heard {
 }
 
 /// Who asks, as the daemon sees it.
-struct Caller {
-    subject: String,
-    name: String,
-    hash: String,
-    granted: Vec<Permission>,
+pub(super) struct Caller {
+    pub(super) subject: String,
+    pub(super) name: String,
+    pub(super) hash: String,
+    pub(super) granted: Vec<Permission>,
 }
 
 pub(super) struct Api {
@@ -272,6 +272,9 @@ impl Daemon {
                     granted: granted.unwrap_or_default(),
                 });
             }
+        }
+        if provider == usrdeck_core::soundboard::PROVIDER {
+            return Ok(self.soundboard_caller());
         }
         // The page belongs to a plugin, and so does its code.
         let mut list = self.plugin_list().into_iter();
@@ -626,6 +629,10 @@ impl Daemon {
 
     /// A plugin can only answer what it was asked itself.
     pub(super) fn plugin_answers(&mut self, provider: &str, ticket: u64, result: Outcome) {
+        if look_up::is_own(ticket) {
+            self.has_told_sounds(provider, ticket, result);
+            return;
+        }
         let waiting = self.api.waiting.get(&ticket);
         if waiting.is_some_and(|waiting| waiting.plugin.as_deref() == Some(provider)) {
             let result = match result {

@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use usrdeck_core::file::Problem;
 use usrdeck_core::file::kinds::{EXPORT, PROFILE};
@@ -13,6 +13,7 @@ use usrdeck_core::model::{Profile, Widget};
 use usrdeck_pictures::Store;
 
 use crate::pictures::{self, Pictures};
+use crate::sounds::{self, Files};
 use crate::{Imported, Report, each_item, new_id, write_file};
 
 const NEWER: &str = "this profile was made with a newer usrdeck";
@@ -22,6 +23,8 @@ struct File {
     /// Says what this is. The same as `format`, for versions that do not know that yet.
     usrdeck: u32,
     profile: Profile,
+    #[serde(skip_serializing_if = "Files::is_empty")]
+    sounds: Files,
 }
 
 pub fn read(value: Value, pictures: &mut Pictures) -> Result<Imported, String> {
@@ -41,6 +44,12 @@ pub fn read(value: Value, pictures: &mut Pictures) -> Result<Imported, String> {
         return Err("this profile has no pages".into());
     }
     check(&mut profile, pictures);
+    if let Some(sounds) = file.get("sounds") {
+        let words = |error| format!("this profile is damaged: {error}");
+        let sounds = Files::deserialize(sounds).map_err(words)?;
+        let folder = pictures.sounds.clone();
+        sounds::unpack(&mut profile, sounds, &folder, &mut pictures.notes);
+    }
     Ok(Imported {
         profiles: vec![profile],
         notes: Vec::new(),
@@ -103,6 +112,7 @@ pub fn check(profile: &mut Profile, pictures: &mut Pictures) {
     }
     check_folders(profile, pictures);
     profile.id = new_id();
+    let before = profile.ids();
     each_item(profile, |item| {
         item.id = new_id();
         item.look.icon = item.look.icon.take().and_then(|it| picture(it, pictures));
@@ -112,6 +122,7 @@ pub fn check(profile: &mut Profile, pictures: &mut Pictures) {
             part.menu = None;
         }
     });
+    profile.follow_ids(&before);
 }
 
 /// The picture in the file, or the name of an icon.
@@ -160,12 +171,22 @@ fn check_folders(profile: &mut Profile, pictures: &mut Pictures) {
     }
 }
 
-pub fn write(profile: &Profile, path: &Path, store: &Store) -> Result<Report, String> {
+pub fn write(
+    profile: &Profile,
+    path: &Path,
+    store: &Store,
+    with_sounds: bool,
+) -> Result<Report, String> {
     let mut profile = profile.clone();
-    let notes = embed(&mut profile, store);
+    let mut notes = embed(&mut profile, store);
+    let sounds = match with_sounds {
+        true => sounds::embed(&mut profile, &mut notes)?,
+        false => Files::new(),
+    };
     let file = File {
         usrdeck: EXPORT.format,
         profile,
+        sounds,
     };
     let text = EXPORT.to_text(&file)?;
     write_file(path, text.as_bytes())?;

@@ -22,6 +22,7 @@ mod player;
 pub mod services;
 pub mod signal;
 pub mod slider;
+mod soundboard;
 mod spectrum;
 pub mod standby;
 mod system;
@@ -72,6 +73,11 @@ pub const OPENXLR: Bundled = Bundled {
 /// The actions that are always there.
 pub fn start_system(outbox: Outbox) -> Box<dyn Provider> {
     builtin::start(outbox)
+}
+
+/// The actions for soundboards, of usrdeck itself and of plugins.
+pub fn start_soundboard(outbox: Outbox) -> Box<dyn Provider> {
+    soundboard::start(outbox)
 }
 
 /// The conditions for if blocks that are always there.

@@ -114,6 +114,7 @@ impl Daemon {
             }
         }
         if are_plugins_new {
+            self.tell_soundboards();
             self.tell_plugins();
         }
         for ((name, id), (value, message)) in mail.states {

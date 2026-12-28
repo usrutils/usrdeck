@@ -50,7 +50,6 @@ impl Known {
     }
 
     /// For lists that are always complete, as OpenXLR has them. True when something changed.
-    #[cfg(target_os = "linux")]
     pub fn replace(&mut self, list: Vec<(String, String)>) -> bool {
         if list == self.list {
             return false;

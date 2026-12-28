@@ -82,6 +82,7 @@ impl Store {
             name: "Default".into(),
             pages: vec![first_page()],
             pinned: Page::default(),
+            soundboards: Vec::new(),
         };
         if let Err(error) = self.write(&profile) {
             eprintln!("usrdeckd: {error}");
@@ -519,6 +520,7 @@ mod tests {
             name: id.into(),
             pages: vec![first_page()],
             pinned: Page::default(),
+            soundboards: Vec::new(),
         }
     }
 

@@ -909,6 +909,8 @@ fn plugin_shots() {
         kind: FieldKind::Text {
             placeholder: String::new(),
         },
+        ask: false,
+        only: None,
     };
     let mut discord = plugin("discord", "Discord", PluginKind::BuiltIn);
     discord.options = Some(Options {
@@ -1128,6 +1130,8 @@ fn block_shots() {
                             placeholder: "firefox".into(),
                             files: false,
                         },
+                        ask: false,
+                        only: None,
                     }],
                     help: None,
                 });

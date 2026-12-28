@@ -140,6 +140,8 @@ fn own_condition(
             options: options.collect(),
             search: None,
         },
+        ask: false,
+        only: None,
     };
     ConditionInfo {
         id: id.into(),

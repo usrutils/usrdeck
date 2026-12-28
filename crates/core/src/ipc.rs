@@ -175,6 +175,12 @@ pub enum Call {
         #[serde(default)]
         known: Vec<Value>,
     },
+    /// All sounds of a plugin that offers a soundboard, as `soundboard::SoundInfo`. The reply comes
+    /// when the plugin has answered.
+    Sounds {
+        /// The id of the plugin.
+        board: String,
+    },
     /// Announces the time now on all decks, to try it out, see `Settings::time_signal`. After a few
     /// seconds it changes to the next mark, or to the next hour when that is off.
     ShowTime,

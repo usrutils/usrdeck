@@ -159,8 +159,9 @@ fn run(simulate: Option<String>) -> Result<(), String> {
     })));
     // After `Daemon::new`, which creates the folder of the profiles. An action watches it.
     let system = usrdeck_builtin::start_system(outbox.clone());
-    let conditions = usrdeck_builtin::start_conditions(outbox);
-    daemon.add_providers(vec![system, conditions], false);
+    let conditions = usrdeck_builtin::start_conditions(outbox.clone());
+    let soundboard = usrdeck_builtin::start_soundboard(outbox);
+    daemon.add_providers(vec![system, soundboard, conditions], false);
     daemon.keep_options(kept);
     server::start(&socket, sender)?;
     daemon.run(events);

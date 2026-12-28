@@ -4,19 +4,18 @@
 //! The sound server asks for more when it has played some. PipeWire and PulseAudio understand the
 //! same messages.
 
+use std::ffi::CString;
 use std::io::{BufRead, BufReader, Cursor, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use pulseaudio::protocol::{
     self, ChannelMap, Command, CreatePlaybackStreamReply, PlaybackStreamParams, Prop, Props,
-    ProtocolError, SampleFormat, SampleSpec, TagStructRead, TagStructReader,
+    ProtocolError, PulseError, SampleFormat, SampleSpec, TagStructRead, TagStructReader,
 };
 
-use super::{FAREWELL, Reader, STOPS};
-use crate::alarms::decode::Samples;
-use crate::alarms::{Flags, Plan};
+use super::{FAREWELL, How, Sound};
 use crate::audio::{LONGEST, VERSION, greet};
 
 /// A server that takes longer for an answer hangs.
@@ -31,29 +30,37 @@ const CREATE: u32 = 10;
 const DRAIN: u32 = 11;
 
 /// Until the sound is over or stopped.
-pub fn play(samples: &Samples, plan: &Plan, flags: &Flags) -> Result<(), String> {
+pub fn play(sound: &mut dyn Sound, how: &How, stopped: &AtomicBool) -> Result<(), String> {
     let path = pulseaudio::socket_path_from_env().ok_or(AWAY)?;
     let socket = UnixStream::connect(path).map_err(|_| AWAY)?;
-    play_on(socket, samples, plan, flags)
-        .map_err(|error| format!("The sound server cannot play this: {error}"))
+    play_on(socket, sound, how, stopped).map_err(|error| match error {
+        ProtocolError::ServerError(PulseError::NoEntity) if how.device.is_some() => {
+            "The output of this sound is not there".into()
+        }
+        error => format!("The sound server cannot play this: {error}"),
+    })
 }
 
-fn request(samples: &Samples) -> Command {
+fn request(sound: &dyn Sound, how: &How) -> Command {
     let mut props = Props::new();
-    props.set(Prop::MediaName, c"Alarm");
+    props.set(Prop::MediaName, how.name);
     // Mixers can treat it in another way than music.
-    props.set(Prop::MediaRole, c"alarm");
-    let bytes = samples.rate * u32::from(samples.channels) * 2;
+    props.set(
+        Prop::MediaRole,
+        if how.is_alarm { c"alarm" } else { c"game" },
+    );
+    let bytes = sound.rate() * u32::from(sound.channels()) * 2;
     let mut params = PlaybackStreamParams {
         sample_spec: SampleSpec {
             format: SampleFormat::S16Le,
-            channels: samples.channels,
-            sample_rate: samples.rate,
+            channels: sound.channels(),
+            sample_rate: sound.rate(),
         },
-        channel_map: match samples.channels {
+        channel_map: match sound.channels() {
             1 => ChannelMap::mono(),
             _ => ChannelMap::stereo(),
         },
+        sink_name: how.device_name().and_then(|name| CString::new(name).ok()),
         props,
         ..PlaybackStreamParams::default()
     };
@@ -68,19 +75,18 @@ fn request(samples: &Samples) -> Command {
 
 fn play_on(
     mut socket: UnixStream,
-    samples: &Samples,
-    plan: &Plan,
-    flags: &Flags,
+    sound: &mut dyn Sound,
+    how: &How,
+    stopped: &AtomicBool,
 ) -> Result<(), ProtocolError> {
     socket.set_read_timeout(Some(PATIENCE))?;
     socket.set_write_timeout(Some(PATIENCE))?;
     let mut reader = BufReader::new(socket.try_clone()?);
     greet(&mut socket, &mut reader)?;
-    protocol::write_command_message(&mut socket, CREATE, &request(samples), VERSION)?;
+    protocol::write_command_message(&mut socket, CREATE, &request(sound, how), VERSION)?;
 
     let start = Instant::now();
-    let mut sound = Reader::new(samples, plan);
-    let frame = u64::from(samples.channels) * 2;
+    let frame = u64::from(sound.channels()) * 2;
     let mut channel = None;
     // Bytes that the server wants and that it got no sound for yet.
     let mut wanted = 0;
@@ -90,17 +96,17 @@ fn play_on(
     let mut end: Option<Instant> = None;
     let mut body = Vec::new();
     loop {
-        if flags.stopped.load(Ordering::Relaxed) {
+        if stopped.load(Ordering::Relaxed) {
             if channel.is_none() {
                 return Ok(());
             }
             sound.stop();
             // The end goes out with the next request, which a device that sleeps never sends.
-            end = end.or(Some(Instant::now() + STOPS));
+            end = end.or(Some(Instant::now() + how.stops));
         }
         // A device that sleeps asks for nothing.
         let is_late = channel.is_none() && start.elapsed() > PATIENCE
-            || start.elapsed() > plan.longest + FAREWELL
+            || start.elapsed() > how.longest.saturating_add(FAREWELL)
             || end.is_some_and(|end| Instant::now() > end);
         if is_late {
             return Ok(());

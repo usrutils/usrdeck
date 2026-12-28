@@ -87,6 +87,7 @@ pub fn clock_profile(id: String, item: String, page: String, deck: &DeckInfo) ->
         name: "Standby".into(),
         pages: vec![page],
         pinned: Page::default(),
+        soundboards: Vec::new(),
     }
 }
 

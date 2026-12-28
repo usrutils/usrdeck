@@ -25,6 +25,7 @@ usrdeck-convert = { path = "crates/convert" }
 usrdeck-discord = { path = "crates/discord" }
 usrdeck-pictures = { path = "crates/pictures" }
 usrdeck-weather = { path = "crates/weather" }
+usrdeck-soundboard = { path = "crates/soundboard" }
 base64 = "0.22"
 dirs = "7.0.0"
 serde = { version = "1.0.230", features = ["derive"] }

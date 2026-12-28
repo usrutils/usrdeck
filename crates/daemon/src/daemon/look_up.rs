@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use usrdeck_core::action::{Field, FieldKind, Found};
+use usrdeck_core::ipc::Outcome;
 use usrdeck_core::provider::ToProvider;
+use usrdeck_core::soundboard::PROVIDER;
 
 use super::{Daemon, provider_of};
 
@@ -20,6 +22,14 @@ const MOST_KNOWN: usize = 50;
 const MOST_OPTIONS: usize = 50;
 /// Nobody types so fast, and nothing piles up in a plugin that does not answer.
 const MOST_OPEN: usize = 32;
+
+/// Tickets for lists of sounds start here, so they are never those of `api`. JSON still has them
+/// exactly.
+const SOUNDS: u64 = 1 << 52;
+
+pub(super) fn is_own(ticket: u64) -> bool {
+    ticket >= SOUNDS
+}
 
 struct Waiting {
     connection: u64,
@@ -119,6 +129,48 @@ impl Daemon {
         };
         self.send_to(&provider, message);
         Ok(())
+    }
+
+    pub(super) fn look_for_sounds(&mut self, asker: (u64, u64), board: String) {
+        let problem = if !self.has_soundboard(&board) {
+            Some(format!("{board} is no soundboard that is there now"))
+        } else if self.look_ups.waiting.len() >= MOST_OPEN {
+            Some("too many searches are open".into())
+        } else {
+            None
+        };
+        if let Some(problem) = problem {
+            self.reply(asker.0, asker.1, Err(problem));
+            return;
+        }
+        self.look_ups.last += 1;
+        let ticket = SOUNDS + self.look_ups.last;
+        let waiting = Waiting {
+            connection: asker.0,
+            id: asker.1,
+            provider: board.clone(),
+            until: Instant::now() + PATIENCE,
+        };
+        self.look_ups.waiting.insert(ticket, waiting);
+        let message = ToProvider::Ask {
+            id: ticket,
+            from: PROVIDER.into(),
+            from_name: "Soundboard".into(),
+            name: "sounds".into(),
+            with: Value::Null,
+        };
+        self.send_to(&board, message);
+    }
+
+    pub(super) fn has_told_sounds(&mut self, provider: &str, ticket: u64, result: Outcome) {
+        let waiting = self.look_ups.waiting.get(&ticket);
+        if waiting.is_some_and(|waiting| waiting.provider == provider) {
+            let result = match result {
+                Outcome::Ok(value) => Ok(value),
+                Outcome::Error(error) => Err(error),
+            };
+            self.end_look_up(ticket, result);
+        }
     }
 
     /// A provider can only answer what it was asked itself.

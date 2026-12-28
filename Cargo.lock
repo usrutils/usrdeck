@@ -6654,10 +6654,12 @@ dependencies = [
  "rustls",
  "serde_json",
  "symphonia",
+ "tempfile",
  "ttf-parser",
  "ureq",
  "usrdeck-core",
  "usrdeck-render",
+ "usrdeck-soundboard",
  "wayland-client",
  "wayland-protocols-wlr",
  "windows 0.62.2",
@@ -6678,6 +6680,7 @@ dependencies = [
  "tempfile",
  "usrdeck-core",
  "usrdeck-pictures",
+ "usrdeck-soundboard",
  "uuid",
  "zip",
 ]
@@ -6772,6 +6775,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "usrdeck-soundboard"
+version = "1.0.0-r"
+dependencies = [
+ "serde",
+ "serde_json",
+ "symphonia",
+ "tempfile",
+ "usrdeck-core",
+ "usrdeck-pictures",
+ "uuid",
+]
+
+[[package]]
 name = "usrdeck-weather"
 version = "1.0.0-r"
 dependencies = [
@@ -6819,6 +6835,7 @@ dependencies = [
  "usrdeck-pictures",
  "usrdeck-plugins",
  "usrdeck-render",
+ "usrdeck-soundboard",
 ]
 
 [[package]]

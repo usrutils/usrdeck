@@ -197,6 +197,7 @@ impl Daemon {
             }
         }
         self.tell_actions();
+        self.tell_soundboards();
         self.tell_plugins();
         Ok(())
     }
@@ -205,6 +206,7 @@ impl Daemon {
         self.plugins.restore(id)?;
         self.add_plugins();
         self.arrange_all();
+        self.tell_soundboards();
         self.tell_plugins();
         Ok(())
     }
@@ -243,6 +245,7 @@ impl Daemon {
             self.send_to(id, ToProvider::Options { values });
         }
         if old.as_ref() != self.bundle.options.get(id) {
+            self.tell_soundboards();
             self.tell_plugins();
         }
     }
@@ -267,6 +270,7 @@ impl Daemon {
         }
         let values = self.bundle.values(&self.bundle.options[id], id);
         self.send_to(id, ToProvider::Options { values });
+        self.tell_soundboards();
         self.tell_plugins();
         Ok(())
     }

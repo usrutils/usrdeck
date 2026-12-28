@@ -476,6 +476,7 @@ mod tests {
                 ..Page::default()
             }],
             pinned: Page::default(),
+            soundboards: Vec::new(),
         };
         profile.find_mut("b-dial").unwrap().look.title = Some("x".into());
         assert!(profile.find("b-dial").unwrap().look.title.is_some());

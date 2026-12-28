@@ -23,6 +23,7 @@ pub mod provider;
 pub mod routine;
 pub mod show;
 pub mod signal;
+pub mod soundboard;
 pub mod span;
 pub mod standby;
 pub mod stats;

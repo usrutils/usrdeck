@@ -295,6 +295,7 @@ pub fn pick(
         name: contents::clean(name),
         pages: with_folders(profile, source, content),
         pinned: Page::default(),
+        soundboards: Vec::new(),
     };
     let mut names = BTreeMap::new();
     let mut prepare = |id: &str, settings: &mut Value| {

@@ -4,7 +4,7 @@
 //! Short ways to describe settings and actions.
 
 use serde_json::{Value, json};
-use usrdeck_core::action::{ActionInfo, Choice, Field, FieldKind, Place, Search};
+use usrdeck_core::action::{ActionInfo, Choice, Field, FieldKind, Only, Place, Search};
 
 pub const ALL: &[Place] = &[Place::Key, Place::Dial, Place::Strip];
 pub const PICTURES: &[Place] = &[Place::Key, Place::Strip];
@@ -45,6 +45,8 @@ fn field(key: &str, label: &str, default: Value, kind: FieldKind) -> Field {
         default,
         advanced: false,
         help: None,
+        ask: false,
+        only: None,
         kind,
     }
 }
@@ -127,6 +129,15 @@ pub fn advanced(field: Field) -> Field {
         advanced: true,
         ..field
     }
+}
+
+/// Means something only while the setting `key` has this value.
+pub fn only(field: Field, key: &str, value: &str) -> Field {
+    let only = Some(Only {
+        key: key.into(),
+        values: vec![value.into()],
+    });
+    Field { only, ..field }
 }
 
 /// `page` is an address below the guide, such as `clock/#formats`.

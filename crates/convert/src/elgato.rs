@@ -237,6 +237,7 @@ fn profile(
         name: foreign::text(&manifest["Name"]).unwrap_or_else(|| "Imported profile".into()),
         pages,
         pinned: Page::default(),
+        soundboards: Vec::new(),
     };
     known::make_folders(&mut profile, &listed);
     Ok(profile)

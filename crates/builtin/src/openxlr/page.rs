@@ -8,6 +8,7 @@ use serde_json::{Map, json};
 
 use super::*;
 use crate::Apis;
+use usrdeck_core::soundboard::{APIS as SOUNDBOARD, CHANGED, STATE};
 
 pub const APIS: Apis = &[
     (
@@ -31,6 +32,13 @@ pub const APIS: Apis = &[
     ),
     ("stop_clips", "Stops all clips"),
     ("change", "Event: something has changed. It has the state"),
+    // The same clips for the actions of the soundboard, see `core::soundboard`.
+    SOUNDBOARD[0],
+    SOUNDBOARD[1],
+    SOUNDBOARD[2],
+    SOUNDBOARD[3],
+    SOUNDBOARD[4],
+    SOUNDBOARD[5],
 ];
 
 /// OpenXLR sends the levels this long after a question, so the next answer comes at once.
@@ -64,6 +72,8 @@ pub(super) struct Pages {
     /// OpenXLR was away. Until then no question starts the program again.
     pub(super) pause: Option<Instant>,
     told: Option<Value>,
+    /// The clips that were told: id, name, whether it is ready, and whether it plays.
+    clips: Option<Vec<(String, String, bool, bool)>>,
 }
 
 /// 0.7, not 0.699999988079071.
@@ -116,6 +126,18 @@ fn describe(state: &State) -> Value {
         },
         "clips": clips.collect::<Vec<_>>(),
     })
+}
+
+fn describe_sounds(state: &State) -> Value {
+    let clips = state.clips.iter().map(|clip| {
+        json!({
+            "id": clip.id,
+            "name": clip.name,
+            "is_ready": clip.ready,
+            "is_playing": clip.plays,
+        })
+    });
+    clips.collect()
 }
 
 fn describe_levels(levels: &Levels) -> Value {
@@ -236,6 +258,19 @@ fn commands(state: &State, name: &str, with: &Value) -> Result<Vec<Value>, Strin
             output_commands(state, with)?,
             &["volume", "muted", "devices"],
         ),
+        "play_sound" | "release_sound" => {
+            let clip = with["id"].as_str().and_then(|id| state.clip(id));
+            let clip = clip.ok_or("There is no such clip")?;
+            Ok(match name {
+                "play_sound" => vec![json!({"cmd": "playClip", "clip": clip.id})],
+                // For all others, it is only the end of a press.
+                _ if clip.holds => vec![json!({"cmd": "releaseClip", "clip": clip.id})],
+                _ => Vec::new(),
+            })
+        }
+        "stop_sounds" => Ok(vec![json!({"cmd": "stopClips"})]),
+        "stop_sound" => Err("OpenXLR can only stop all clips".into()),
+        "sound_volume" => Err("OpenXLR has no volume for all clips together".into()),
         "play_clip" => clip("playClip"),
         "release_clip" => clip("releaseClip"),
         "stop_clips" => Ok(vec![json!({"cmd": "stopClips"})]),
@@ -259,6 +294,7 @@ impl Engine {
     pub(super) fn listened(&mut self, is_on: bool, now: Instant) {
         self.pages.listened = is_on;
         self.pages.told = None;
+        self.pages.clips = None;
         if !is_on {
             self.rest(now);
             return;
@@ -304,6 +340,10 @@ impl Engine {
         match name {
             "state" => {
                 self.out.answer(id, Ok(describe(state)));
+                return;
+            }
+            "sounds" => {
+                self.out.answer(id, Ok(describe_sounds(state)));
                 return;
             }
             "levels" => {
@@ -391,11 +431,41 @@ impl Engine {
         self.tell_pages();
     }
 
+    fn tell_clips(&mut self) {
+        let clips = self.state.as_ref().map(|state| {
+            let clips = state.clips.iter();
+            let clip =
+                clips.map(|clip| (clip.id.clone(), clip.name.clone(), clip.ready, clip.plays));
+            clip.collect::<Vec<_>>()
+        });
+        let old = std::mem::replace(&mut self.pages.clips, clips.clone());
+        let (Some(old), Some(new)) = (&old, &clips) else {
+            if old != clips {
+                self.out.emit(CHANGED, Value::Null);
+            }
+            return;
+        };
+        let is_same = old.len() == new.len()
+            && old
+                .iter()
+                .zip(new)
+                .all(|(old, new)| (&old.0, &old.1, old.2) == (&new.0, &new.1, new.2));
+        if !is_same {
+            self.out.emit(CHANGED, Value::Null);
+            return;
+        }
+        for (_, (id, _, _, plays)) in old.iter().zip(new).filter(|(old, new)| old.3 != new.3) {
+            let state = json!({"id": id, "is_playing": plays});
+            self.out.emit(STATE, state);
+        }
+    }
+
     pub(super) fn tell_pages(&mut self) {
         // Before the first state there is nothing to tell.
         if !self.pages.listened || self.state.is_none() && self.link.is_some() {
             return;
         }
+        self.tell_clips();
         let state = self.state.as_ref().map_or(Value::Null, describe);
         if self.pages.told.as_ref() != Some(&state) {
             self.out.emit("change", state.clone());

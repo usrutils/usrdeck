@@ -94,10 +94,13 @@ impl Plugins for Four {
             apis: Vec::new(),
         };
         let lights = PluginInfo {
-            apis: vec![Offer {
-                name: "color".into(),
-                note: String::new(),
-            }],
+            apis: std::iter::once("color")
+                .chain(usrdeck_core::soundboard::APIS.map(|(name, _)| name))
+                .map(|name| Offer {
+                    name: name.into(),
+                    note: String::new(),
+                })
+                .collect(),
             ..info("lights")
         };
         let greedy = PluginInfo {
@@ -228,6 +231,7 @@ impl Stage {
         let new: Vec<Box<dyn Provider>> = ["web", "lights", "greedy"]
             .map(|name| Box::new(Ear(name, ear.clone())) as Box<dyn Provider>)
             .into();
+        let board: Box<dyn Provider> = Box::new(Ear("soundboard", ear.clone()));
         let own = events.clone();
         let file = folder.0.join("plugins.json");
         let thread = std::thread::spawn(move || {
@@ -239,6 +243,7 @@ impl Stage {
                 Daemon::new(paths, own, mailbox, finder, painter, plugins, None).unwrap();
             daemon.set_services(Box::new(services));
             daemon.keep_options(file);
+            daemon.add_providers(vec![board], false);
             daemon.run(inbox);
         });
         let path = paths::socket_in(&folder.0);
@@ -874,4 +879,51 @@ fn code_in_a_condition_waits_for_the_user_too() {
     let heard = stage.hear("web");
     assert!(matches!(heard[..], [ToProvider::Unwatch { .. }]));
     assert!(stage.page("t", json!({"call": "system"})).is_err());
+}
+
+#[test]
+fn soundboards_are_only_what_the_actions_for_them_can_use() {
+    let mut stage = Stage::ready(&[]);
+    let boards = vec![usrdeck_core::soundboard::Board {
+        id: "lights".into(),
+        name: "LIGHTS".into(),
+    }];
+    let told = ToProvider::Soundboards { boards };
+    assert!(stage.hear("soundboard").contains(&told));
+    let ask =
+        |plugin: &str, name: &str| json!({"call": "ask", "with": {"plugin": plugin, "name": name}});
+    stage.asks("soundboard", None, 1, ask("lights", "sounds"));
+    let asked = |stage: &Stage| {
+        let mut heard = stage.hear("lights").into_iter();
+        heard.find_map(|message| match message {
+            ToProvider::Ask { id, name, .. } => Some((id, name)),
+            _ => None,
+        })
+    };
+    assert_eq!(asked(&stage).unwrap().1, "sounds");
+    stage.asks("soundboard", None, 2, ask("radio", "tune"));
+    assert!(stage.reply("soundboard", 2).is_err());
+
+    // The same for the window and the command line.
+    let none = stage.call(Call::Sounds {
+        board: "radio".into(),
+    });
+    assert!(none.unwrap_err().contains("no soundboard"));
+    let request = Request {
+        id: 9,
+        call: Call::Sounds {
+            board: "lights".into(),
+        },
+    };
+    let text = serde_json::to_string(&request).unwrap();
+    writeln!(stage.socket.get_mut(), "{text}").unwrap();
+    let (id, _) = asked(&stage).unwrap();
+    let result = Outcome::Ok(json!([{"id": "a", "name": "A"}]));
+    // Somebody else cannot answer.
+    let forged = Outcome::Ok(json!("forged"));
+    stage.send("greedy", FromProvider::Answer { id, result: forged });
+    stage.send("lights", FromProvider::Answer { id, result });
+    let mut line = String::new();
+    stage.socket.read_line(&mut line).unwrap();
+    assert!(line.contains("\"name\":\"A\""), "{line}");
 }

@@ -3,6 +3,7 @@
 
 //! Gives samples to the sound device.
 
+use std::ffi::CStr;
 use std::time::Duration;
 
 #[cfg(target_os = "linux")]
@@ -12,8 +13,8 @@ mod system;
 #[path = "windows.rs"]
 mod system;
 
-use super::Plan;
 use super::decode::Samples;
+use super::{Flags, Plan};
 pub use system::play;
 
 /// Without these, starting and stopping would click.
@@ -23,6 +24,61 @@ const FALL: Duration = Duration::from_millis(20);
 const FAREWELL: Duration = Duration::from_secs(2);
 /// The same for a sound that somebody has stopped.
 const STOPS: Duration = Duration::from_millis(400);
+
+/// Something that can be heard.
+pub trait Sound {
+    fn rate(&self) -> u32;
+    /// 1 or 2.
+    fn channels(&self) -> u8;
+    /// The next frames as bytes, `i16` with the low byte first. Fewer than asked for only at the
+    /// end.
+    fn next(&mut self, most: u64) -> Vec<u8>;
+    /// Fades out from here.
+    fn stop(&mut self);
+    fn is_over(&self) -> bool;
+}
+
+/// How the system sees a sound.
+pub struct How<'a> {
+    /// In mixers. Windows shows the name of the program there.
+    #[cfg_attr(windows, expect(dead_code))]
+    pub name: &'static CStr,
+    pub is_alarm: bool,
+    /// The output, as in `audio::Device::id`. None: the usual one.
+    pub device: Option<&'a str>,
+    /// Whatever happens, it ends then.
+    pub longest: Duration,
+    /// How long it may go on after a stop.
+    pub stops: Duration,
+}
+
+impl How<'_> {
+    /// Without the kind in front.
+    fn device_name(&self) -> Option<&str> {
+        let id = self.device?;
+        Some(id.strip_prefix("output:").unwrap_or(id))
+    }
+}
+
+/// Until the sound is over or stopped.
+pub(in crate::alarms) fn play_alarm(
+    samples: &Samples,
+    plan: &Plan,
+    flags: &Flags,
+) -> Result<(), String> {
+    let mut reader = Reader::new(samples, plan);
+    play(&mut reader, &alarm(plan), &flags.stopped)
+}
+
+fn alarm(plan: &Plan) -> How<'static> {
+    How {
+        name: c"Alarm",
+        is_alarm: true,
+        device: None,
+        longest: plan.longest,
+        stops: STOPS,
+    }
+}
 
 /// Where it is in the sound.
 struct Reader<'a> {
@@ -63,8 +119,17 @@ impl<'a> Reader<'a> {
     fn frames(&self, time: Duration) -> u64 {
         (time.as_secs_f64() * f64::from(self.samples.rate)) as u64
     }
+}
 
-    /// Fades out from here.
+impl Sound for Reader<'_> {
+    fn rate(&self) -> u32 {
+        self.samples.rate
+    }
+
+    fn channels(&self) -> u8 {
+        self.samples.channels
+    }
+
     fn stop(&mut self) {
         self.falls = self.falls.min(self.passed);
         self.end = self.end.min(self.falls + self.frames(FALL));
@@ -74,7 +139,6 @@ impl<'a> Reader<'a> {
         self.passed >= self.end
     }
 
-    /// The next frames as bytes. Fewer than asked for at the end.
     fn next(&mut self, most: u64) -> Vec<u8> {
         let channels = usize::from(self.samples.channels);
         let count = most.min(self.end.saturating_sub(self.passed));

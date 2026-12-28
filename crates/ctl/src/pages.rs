@@ -63,6 +63,7 @@ pub fn profile(cli: &Cli, client: &mut Client, command: &ProfileCommand) -> Resu
                 name: name(text)?,
                 pages: vec![new_page("Page 1".into(), None)],
                 pinned: Page::default(),
+                soundboards: Vec::new(),
             };
             add(cli, &mut session, profile)
         }
@@ -87,9 +88,11 @@ pub fn profile(cli: &Cli, client: &mut Client, command: &ProfileCommand) -> Resu
             };
             // Pages keep their ids, since they need to be unique only in here. So actions that
             // open a page still find it, and folders their page.
+            let before = profile.ids();
             for item in profile.all_pages_mut().flat_map(Page::items_mut) {
                 renew(item);
             }
+            profile.follow_ids(&before);
             // What one condition may do, its copy may not.
             for page in profile.all_pages_mut() {
                 let tests = page.blocks.iter_mut().flat_map(Block::tests_mut);
@@ -323,6 +326,7 @@ mod tests {
             name: "P".into(),
             pages: pages.iter().map(page).collect(),
             pinned: Page::default(),
+            soundboards: Vec::new(),
         }
     }
 

@@ -113,6 +113,7 @@ fn profile(place: &Place) -> Profile {
             ..Page::default()
         }],
         pinned: Page::default(),
+        soundboards: Vec::new(),
     }
 }
 

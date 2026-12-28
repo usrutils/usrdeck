@@ -16,6 +16,7 @@ use crate::draw::Drawing;
 use crate::grant::Permission;
 use crate::ipc::Outcome;
 use crate::model::Look;
+use crate::soundboard::Board;
 use crate::units::Units;
 
 /// To a provider. `item` is `Item::id`.
@@ -116,6 +117,11 @@ pub enum ToProvider {
     Page {
         item: String,
         message: Value,
+    },
+    /// All plugins that offer a soundboard now, see `soundboard`. Only for the provider
+    /// `soundboard`.
+    Soundboards {
+        boards: Vec<Board>,
     },
     /// Which units to use, never `system`. Comes before the first `Show` and after a change.
     Units(Units),

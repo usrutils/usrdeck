@@ -47,6 +47,7 @@ pub fn read(value: &Value, path: &Path, pictures: &mut Pictures) -> Result<Impor
             name: name.into_owned(),
             pages: vec![page],
             pinned: Page::default(),
+            soundboards: Vec::new(),
         }],
         notes: Vec::new(),
     })

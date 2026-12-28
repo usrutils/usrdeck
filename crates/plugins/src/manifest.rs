@@ -14,6 +14,7 @@ use usrdeck_core::action::{ActionInfo, Field, Place, PressesTwice};
 use usrdeck_core::api::Api;
 use usrdeck_core::block::ConditionInfo;
 use usrdeck_core::grant::Permission;
+use usrdeck_core::soundboard;
 
 use crate::folder::check_id;
 use crate::plugin::{inside, installed, own_program, web_helper};
@@ -67,6 +68,9 @@ struct PluginFile {
     /// What it offers to pages and other plugins.
     #[serde(default, rename = "api")]
     apis: Vec<Api>,
+    /// It offers the functions in `core::soundboard`.
+    #[serde(default)]
+    soundboard: bool,
 }
 
 #[derive(Default, PartialEq, Deserialize)]
@@ -235,7 +239,7 @@ pub fn plugin(folder: &Path, id: &str) -> Result<Plugin, String> {
         is_always_on: file.start == Start::Always,
         is_web: false,
         wants: in_order(file.wants),
-        apis: check_apis(file.apis)?,
+        apis: with_soundboard(check_apis(file.apis)?, file.soundboard),
     })
 }
 
@@ -243,6 +247,19 @@ fn in_order(mut wants: Vec<Permission>) -> Vec<Permission> {
     wants.sort();
     wants.dedup();
     wants
+}
+
+/// A plugin may list some of the functions itself, for a better note.
+fn with_soundboard(mut apis: Vec<Api>, is_one: bool) -> Vec<Api> {
+    for (name, note) in soundboard::APIS.iter().filter(|_| is_one) {
+        if !apis.iter().any(|api| api.name == *name) {
+            apis.push(Api {
+                name: (*name).into(),
+                note: (*note).into(),
+            });
+        }
+    }
+    apis
 }
 
 fn check_apis(apis: Vec<Api>) -> Result<Vec<Api>, String> {
@@ -457,6 +474,18 @@ mod tests {
     fn action(id: &str) -> ActionInfo {
         let action = json!({"id": id, "name": "A", "category": "", "icon": "", "places": ["key"]});
         serde_json::from_value(action).unwrap()
+    }
+
+    #[test]
+    fn a_soundboard_offers_all_functions_once() {
+        let own = Api {
+            name: "sounds".into(),
+            note: "My horns".into(),
+        };
+        let all = with_soundboard(vec![own.clone()], true);
+        assert_eq!((all.len(), &all[0]), (soundboard::APIS.len(), &own));
+        assert!(soundboard::is_offered(&all));
+        assert_eq!(with_soundboard(vec![own.clone()], false), [own]);
     }
 
     #[test]

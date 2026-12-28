@@ -21,6 +21,8 @@ pub(super) fn field(key: &str, default: serde_json::Value, kind: FieldKind) -> F
         advanced: false,
         help: None,
         kind,
+        ask: false,
+        only: None,
     }
 }
 
@@ -130,6 +132,7 @@ pub(super) fn profile() -> Profile {
         name: "One".into(),
         pages: vec![page, second],
         pinned: Page::default(),
+        soundboards: Vec::new(),
     }
 }
 

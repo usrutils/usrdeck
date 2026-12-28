@@ -286,7 +286,39 @@ fn everything_that_is_offered_is_known() {
         let error = commands(&state, name, &Value::Null)
             .err()
             .unwrap_or_default();
-        let is_own = matches!(*name, "state" | "levels" | "change");
+        let is_own = matches!(*name, "state" | "levels" | "change" | "sounds");
         assert_eq!(error.contains("does not offer"), is_own, "{name}");
     }
+}
+
+#[test]
+fn clips_are_sounds_of_a_soundboard() {
+    let mut stage = Stage::ready();
+    stage.ask(1, "sounds", Value::Null);
+    let (_, sounds) = stage.answers().remove(0);
+    let sounds: Vec<usrdeck_core::soundboard::SoundInfo> =
+        serde_json::from_value(sounds.unwrap()).unwrap();
+    assert_eq!(sounds[0].id, "horn");
+    stage.ask(2, "play_sound", json!({"id": "horn", "volume": 1.0}));
+    stage.ask(3, "release_sound", json!({"id": "horn"}));
+    let sent = stage.sent();
+    assert_eq!(sent[0], json!({"cmd": "playClip", "clip": "horn"}));
+    assert_eq!(sent[1], json!({"cmd": "releaseClip", "clip": "horn"}));
+
+    stage.engine.listened(true, stage.now);
+    let told = |stage: &Stage| -> Vec<(String, Value)> {
+        let event = |(_, message)| match message {
+            FromProvider::Emit { name, with } if name != "change" => Some((name, with)),
+            _ => None,
+        };
+        stage.inbox.try_iter().filter_map(event).collect()
+    };
+    assert_eq!(told(&stage), [("sounds_changed".into(), Value::Null)]);
+    let mut state = state::tests::example();
+    let plays = &mut state["mixer"]["soundboard"]["clips"][0]["playing"];
+    let is_playing = plays != &json!(true);
+    *plays = json!(is_playing);
+    stage.hears(&state);
+    let event = json!({"id": "horn", "is_playing": is_playing});
+    assert_eq!(told(&stage), [("sound_state".into(), event)]);
 }

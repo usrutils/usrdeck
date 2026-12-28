@@ -13,7 +13,7 @@ use crate::own::Own;
 
 const MAX_ID: usize = 100;
 /// Names of the providers that belong to usrdeck, besides the plugins that come with it.
-pub const TAKEN: [&str; 3] = ["builtin", "usrdeck", "web"];
+pub const TAKEN: [&str; 4] = ["builtin", "soundboard", "usrdeck", "web"];
 
 pub struct Found {
     pub id: String,

@@ -21,6 +21,7 @@ serde_json.workspace = true
 symphonia = { version = "0.6.1", default-features = false, features = ["all-meta", "flac", "mp3", "ogg", "pcm", "vorbis", "wav"] }
 ureq = { version = "3.6.1", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 usrdeck-core.workspace = true
+usrdeck-soundboard.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 evdev = "0.13.2"
@@ -85,5 +86,6 @@ windows-core = "0.62.2"
 windows-future = "0.3.2"
 
 [dev-dependencies]
+tempfile = "3.27.0"
 ttf-parser = { version = "0.25.1", default-features = false, features = ["std"] }
 usrdeck-render.workspace = true

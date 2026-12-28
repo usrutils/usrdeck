@@ -325,6 +325,7 @@ fn profile(pages: Vec<Page>) -> Profile {
         name: "Test".into(),
         pages: pages.collect(),
         pinned: Page::default(),
+        soundboards: Vec::new(),
     }
 }
 

@@ -6,6 +6,18 @@ use std::thread;
 
 use super::*;
 use crate::alarms::play::tests::{plan, samples};
+use crate::alarms::play::{Reader, STOPS, alarm};
+use crate::alarms::{Flags, Plan, decode::Samples};
+
+fn play_on(
+    socket: UnixStream,
+    samples: &Samples,
+    plan: &Plan,
+    flags: &Flags,
+) -> Result<(), ProtocolError> {
+    let mut reader = Reader::new(samples, plan);
+    super::play_on(socket, &mut reader, &alarm(plan), &flags.stopped)
+}
 
 /// What the made-up server got.
 #[derive(Default)]

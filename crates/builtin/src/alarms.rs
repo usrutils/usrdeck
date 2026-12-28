@@ -8,7 +8,7 @@
 //! server stops the sound when the connection ends, so nothing plays on after a crash.
 
 mod decode;
-mod play;
+pub(crate) mod play;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -232,7 +232,7 @@ fn start_for(settings: &Value, longest: Duration, end: End) -> Option<Alarm> {
     let flags = end.flags.clone();
     spawn("alarm", move || {
         let samples = source.load();
-        let played = samples.and_then(|samples| play::play(&samples, &plan, &end.flags));
+        let played = samples.and_then(|samples| play::play_alarm(&samples, &plan, &end.flags));
         end.tell(played);
     });
     Some(Alarm(flags))

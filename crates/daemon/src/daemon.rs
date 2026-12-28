@@ -30,6 +30,7 @@ mod routines;
 mod show;
 mod shows;
 mod signal;
+mod soundboard;
 mod standby;
 mod tell;
 #[cfg(test)]
@@ -273,6 +274,8 @@ pub struct Daemon {
     are_watches_outdated: bool,
     api: Api,
     look_ups: LookUps,
+    /// As the actions for them know it.
+    soundboards: Vec<usrdeck_core::soundboard::Board>,
     routines: Routines,
 
     /// The deck that everything is about at this moment, see `Desk`.
@@ -345,6 +348,7 @@ impl Daemon {
             are_watches_outdated: false,
             api: Api::new(Box::new(Nothing)),
             look_ups: LookUps::default(),
+            soundboards: Vec::new(),
             desk,
             others: Vec::new(),
             finder: Some(finder),
@@ -391,6 +395,7 @@ impl Daemon {
 
     pub fn run(mut self, events: Receiver<Event>) {
         self.add_plugins();
+        self.tell_soundboards();
         self.arrange_all();
         self.show_tray();
         self.wait_for_mark();
@@ -478,6 +483,10 @@ impl Daemon {
                     self.try_sound(number, request.id, settings);
                     return false;
                 }
+                if let Call::Sounds { board } = request.call {
+                    self.look_for_sounds((number, request.id), board);
+                    return false;
+                }
                 if let Call::LookUp {
                     action,
                     key,
@@ -527,6 +536,7 @@ impl Daemon {
                 self.scripts_stopped(&name);
                 self.tell_actions();
                 self.arrange_all();
+                self.tell_soundboards();
                 self.tell_plugins();
             }
             Event::Stop => return true,
@@ -641,6 +651,7 @@ impl Daemon {
             | Call::Fonts
             | Call::ReloadIcons
             | Call::TrySound { .. }
+            | Call::Sounds { .. }
             | Call::LookUp { .. } => {}
         }
         Ok(Value::Null)
@@ -769,6 +780,7 @@ impl Daemon {
         self.add_plugins();
         self.tell_actions();
         self.arrange_all();
+        self.tell_soundboards();
         self.tell_plugins();
         result
     }

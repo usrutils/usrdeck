@@ -92,6 +92,7 @@ fn profile(pages: Vec<Page>) -> Profile {
         name: "Private name".into(),
         pages,
         pinned: Page::default(),
+        soundboards: Vec::new(),
     }
 }
 

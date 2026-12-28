@@ -55,6 +55,8 @@ pub(super) static SCRIPT_INFO: LazyLock<ActionInfo> = LazyLock::new(|| ActionInf
         kind: FieldKind::Code {
             language: "js".into(),
         },
+        ask: false,
+        only: None,
     }],
     settings_page: None,
     help: None,
