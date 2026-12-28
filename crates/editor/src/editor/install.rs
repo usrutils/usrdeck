@@ -56,7 +56,7 @@ pub(super) enum Adds {
     },
 }
 
-fn megabytes(bytes: u64) -> String {
+pub(super) fn megabytes(bytes: u64) -> String {
     let bytes = bytes as f64;
     if bytes < 1e6 {
         format!("{:.0} kB", (bytes / 1e3).max(1.))

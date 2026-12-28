@@ -1667,6 +1667,7 @@ impl Editor {
             .fields
             .iter()
             .filter(|field| field.advanced == advanced)
+            .filter(|field| field.counts(&item.settings, &info.fields))
             // The page of a folder comes and goes with the item.
             .filter(|field| item.action != crate::folders::FOLDER || field.key != "page")
             // It has a window of its own.

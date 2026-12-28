@@ -6,6 +6,7 @@
 use gpui::{Div, MouseButton, Stateful, div};
 
 use super::drag::{Dragged, Ghost};
+use super::which::Goes;
 use super::*;
 use crate::icon::Icon;
 use crate::theme::Theme;
@@ -95,7 +96,7 @@ impl Editor {
             InputEvent::Submit => {
                 if let Some((_, action)) = choices.get(self.list_cursor) {
                     let info = self.actions[*action].clone();
-                    self.add(&info, None, cx);
+                    self.add_and_ask(&info, Goes::Spot(None), self.place_of_menu(), window, cx);
                 }
                 return;
             }
@@ -286,12 +287,15 @@ impl Editor {
                 window.prevent_default();
                 cx.stop_propagation();
             })
-            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                // The first click of two may only be the start of a drag.
-                if event.click_count() == 2 || event.is_keyboard() {
-                    this.add(&added, None, cx);
-                }
-            }))
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    // The first click of two may only be the start of a drag.
+                    if event.click_count() == 2 || event.is_keyboard() {
+                        let at = event.position();
+                        this.add_and_ask(&added, Goes::Spot(None), at, window, cx);
+                    }
+                }),
+            )
             .on_drag(Dragged::Action(info), move |_, at, _, cx| {
                 this.update(cx, |this, cx| {
                     this.menu = None;

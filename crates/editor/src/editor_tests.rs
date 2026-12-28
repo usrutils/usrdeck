@@ -3074,7 +3074,7 @@ fn an_exported_profile_can_be_shown_in_its_folder(cx: &mut TestAppContext) {
     let folder = test.file.parent().unwrap().to_path_buf();
     std::fs::create_dir_all(&folder).unwrap();
     test.editor.update(test.cx, |editor, cx| {
-        editor.export(usrdeck_convert::Format::Usrdeck, cx);
+        editor.export(usrdeck_convert::Format::Usrdeck, false, cx);
     });
     let path = folder.join("mine.usrdeck");
     let answer = path.clone();
@@ -3104,5 +3104,7 @@ mod finder;
 
 #[path = "editor_routine_tests.rs"]
 mod routines;
+#[path = "editor_sound_tests.rs"]
+mod sounds;
 #[path = "editor_span_tests.rs"]
 mod span_tests;

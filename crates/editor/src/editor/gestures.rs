@@ -98,7 +98,7 @@ impl Editor {
             };
             return self.tell_problem(text, cx);
         }
-        let item = new_item(action);
+        let item = self.answered(action, new_item(action));
         if !action.fields.is_empty() {
             self.open_extra = Some(item.id.clone());
         }

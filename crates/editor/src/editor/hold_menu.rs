@@ -70,7 +70,7 @@ impl Editor {
             let text = format!("{} does not fit on a button of the menu.", action.name);
             return self.tell_problem(text, cx);
         }
-        let item = Box::new(new_item(action));
+        let item = Box::new(self.answered(action, new_item(action)));
         if !action.fields.is_empty() {
             self.open_extra = Some(item.id.clone());
         }

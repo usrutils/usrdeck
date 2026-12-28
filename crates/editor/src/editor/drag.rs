@@ -7,6 +7,7 @@ use gpui::{AnyElement, DragMoveEvent, ExternalPaths, div};
 
 use super::ask::Move;
 use super::slideshow::is_picture;
+use super::which::Goes;
 use super::*;
 use crate::theme::Theme;
 
@@ -134,6 +135,8 @@ impl Editor {
         let at = window.mouse_position().x;
         let hint = self.find_hint(dragged, at, window.modifiers());
         self.hint = None;
+        // Before a menu that asks opens, or it would lose the keyboard.
+        window.focus(&self.deck_focus, cx);
         let copy = window.modifiers().control;
         match (hint, dragged) {
             (Some(Hint::Widget(id)), _) => self.drop_on(Spot::Widget(id), dragged, window, cx),
@@ -147,7 +150,10 @@ impl Editor {
                 };
                 self.ask_and_move(step, window.mouse_position(), window, cx);
             }
-            (Some(Hint::Room { x, width }), _) => self.drop_in_gap(dragged, (x, width), copy, cx),
+            (Some(Hint::Room { x, width }), Dragged::Action(info)) => {
+                let at = window.mouse_position();
+                self.add_and_ask(info, Goes::Room(x, width), at, window, cx);
+            }
             (None, Dragged::Action(info)) if !info.places.contains(&Place::Strip) => {
                 self.tell_problem(
                     format!("{} does not fit on the touch strip.", info.name),
@@ -156,7 +162,6 @@ impl Editor {
             }
             (None, _) => self.tell_problem("There is no room for it on the touch strip.", cx),
         }
-        window.focus(&self.deck_focus, cx);
         cx.notify();
     }
 
@@ -170,7 +175,7 @@ impl Editor {
     ) {
         let Some(strip) = self.strip() else { return };
         let (item, from) = match dragged {
-            Dragged::Action(info) => (hold_menu::new_widget(info), None),
+            Dragged::Action(info) => (self.answered(info, hold_menu::new_widget(info)), None),
             Dragged::Item(spot) => match self.item(spot) {
                 Some(item) if copy => (spot::copy_beside(item), None),
                 Some(item) => (item.clone(), Some(spot.clone())),
@@ -214,7 +219,10 @@ impl Editor {
         let is_own = matches!(dragged, Dragged::Item(from) if *from == owner);
         let spot = if is_own { spot } else { owner };
         match dragged {
-            Dragged::Action(info) => self.add(&Rc::clone(info), Some(spot), cx),
+            Dragged::Action(info) => {
+                let (goes, at) = (Goes::Spot(Some(spot)), window.mouse_position());
+                self.add_and_ask(info, goes, at, window, cx);
+            }
             Dragged::Item(from) => {
                 // A key of a selection takes the others along.
                 let keys = self.chosen_keys();
@@ -251,6 +259,9 @@ impl Editor {
             self.select(vec![spot], cx);
             return self.read_item_file(file.clone(), cx);
         }
+        if self.drop_sounds(&spot, paths.paths(), cx) {
+            return;
+        }
         let pictures = paths.paths().iter();
         let pictures = pictures.filter(|path| is_picture(path)).cloned();
         let pictures: Vec<PathBuf> = pictures.collect();
@@ -266,7 +277,7 @@ impl Editor {
             return self.add_picture_slides(&pictures, cx);
         }
         let Some(picture) = pictures.first() else {
-            return self.tell_problem("Only pictures can be dropped here.", cx);
+            return self.tell_problem("Only pictures and sounds can be dropped here.", cx);
         };
         self.select(vec![spot.clone()], cx);
         if !has_item {

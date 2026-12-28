@@ -49,7 +49,7 @@ impl Editor {
     }
 
     /// The connected deck, or one in the shape that the window shows.
-    fn deck_for_files(&self) -> DeckInfo {
+    pub(super) fn deck_for_files(&self) -> DeckInfo {
         let deck = self.status.as_ref().and_then(|status| status.deck.clone());
         deck.unwrap_or_else(|| DeckInfo {
             id: String::new(),

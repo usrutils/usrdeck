@@ -73,6 +73,7 @@ mod settings_page;
 mod share;
 mod slideshow;
 mod snow;
+mod soundboard;
 mod span;
 mod standby;
 mod statistics;
@@ -80,6 +81,7 @@ mod toggles;
 mod turns;
 mod unused;
 mod view;
+mod which;
 
 pub use code_window::CodeWindow;
 pub(crate) use inspector::{value_text, web_link};
@@ -235,6 +237,8 @@ pub struct Editor {
     test_items: Vec<Item>,
     block_states: HashMap<String, usrdeck_core::block::BlockState>,
     routines: routines::Routines,
+    /// The page that makes or changes one.
+    soundboard: Option<soundboard::Soundboard>,
     /// The block whose branch the deck shows because it is open here.
     held: Option<String>,
     /// Plays the preview of a change again.
@@ -273,6 +277,8 @@ pub struct Editor {
     /// The open box of a setting that a plugin searches for.
     finder: Option<Entity<Finder>>,
     look_ups: look_up::LookUps,
+    /// What was chosen last for a setting that is asked for, see `Field::ask`.
+    answers: HashMap<String, serde_json::Value>,
     renaming: Option<Rename>,
     popup: Vec<Subscription>,
     notice: Option<Notice>,
@@ -474,6 +480,8 @@ impl Editor {
             quick: None,
             finder: None,
             look_ups: look_up::LookUps::default(),
+            answers: HashMap::new(),
+            soundboard: None,
             renaming: None,
             popup: Vec::new(),
             notice: None,
@@ -558,6 +566,7 @@ impl Editor {
             News::Fonts(fonts) => self.fonts = fonts,
             News::NoticeApps(apps) => self.notice_apps = apps,
             News::Winter(winter) => self.winter = Some(winter),
+            News::Sounds(board, sounds) => self.hear_sounds(board, sounds, cx),
             News::Decks(decks) => self.decks = decks,
             News::Details(details) => self.details = details,
             News::Statistics(all) => self.statistics = Some(all),
@@ -760,6 +769,7 @@ impl Editor {
             icons.collect()
         });
         self.icons.want(icons.iter().map(String::as_str), cx);
+        self.plan_soundboard(cx);
         if self.connection == Connection::Online {
             let place = Some(self.open_ids());
             let waits = self.asked.is_some_and(|at| at.elapsed() < PAGE_SETTLES);
@@ -1074,6 +1084,7 @@ impl Editor {
         } else {
             new_item(action)
         };
+        let item = self.answered(action, item);
         let strip = self.shape.strip;
         let width = action.width.max(strip::MIN_WIDTH);
         let new = self
@@ -1260,7 +1271,10 @@ impl Editor {
             || self.close_popups(window, cx)
             || self.settings_open.is_none() && self.end_sharing(cx)
         {
-        } else if self.settings_open.take().is_some() || !self.deck_focus.is_focused(window) {
+        } else if self.settings_open.is_none() && self.leave_soundboard(cx)
+            || self.settings_open.take().is_some()
+            || !self.deck_focus.is_focused(window)
+        {
             window.focus(&self.deck_focus, cx);
         } else {
             // First only the one with the keyboard stays, then none.

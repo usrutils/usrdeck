@@ -28,6 +28,7 @@ usrdeck-core.workspace = true
 usrdeck-pictures.workspace = true
 usrdeck-plugins.workspace = true
 usrdeck-render.workspace = true
+usrdeck-soundboard.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform_linux = { version = "0.3.0", features = ["wayland"] }

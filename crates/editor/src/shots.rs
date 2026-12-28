@@ -648,6 +648,32 @@ fn snow_shots() {
     }
 }
 
+/// The page that makes a soundboard. `USRDECK_SOUNDS` is a folder with sounds in folders.
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn soundboard_shots() {
+    let folder = std::env::var_os("USRDECK_SOUNDS").expect("there are sounds");
+    let folder = PathBuf::from(folder);
+    for (theme, width) in [("dark", 1180.), ("light", 1180.), ("light", 760.)] {
+        let mut shots = Shots::new(theme, width, 1500.);
+        shots.act(|this, _, cx| {
+            this.new_soundboard(soundboard::Goes::NewProfile, Vec::new(), cx);
+        });
+        shots.settle(20);
+        shots.take("board-empty");
+        let paths = vec![folder.clone()];
+        shots.act(|this, _, cx| this.collect_sounds(paths, cx));
+        shots.settle(120);
+        shots.take("board-new");
+        shots.act(|this, _, cx| this.try_soundboard_for_tests(cx));
+        shots.settle(40);
+        shots.take("board-colors");
+        shots.act(|this, _, cx| {
+            this.leave_soundboard(cx);
+        });
+    }
+}
+
 /// Notifications on the deck.
 #[test]
 #[ignore = "needs a simulated deck, see above"]

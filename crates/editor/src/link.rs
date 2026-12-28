@@ -100,6 +100,11 @@ pub enum News {
     Fonts(Vec<String>),
     NoticeApps(Vec<String>),
     Winter(usrdeck_core::sky::Winter),
+    /// Of this plugin.
+    Sounds(
+        String,
+        Result<Vec<usrdeck_core::soundboard::SoundInfo>, String>,
+    ),
     Decks(Vec<DeckStatus>),
     /// None: there is no deck.
     Details(Option<Box<DeckDetails>>),
@@ -157,6 +162,7 @@ enum Asked {
     Fonts,
     NoticeApps,
     Winter,
+    Sounds(String),
     Code,
     Details,
     Sound,
@@ -364,6 +370,7 @@ fn talk(
             Call::Fonts => Asked::Fonts,
             Call::NoticeApps => Asked::NoticeApps,
             Call::Winter => Asked::Winter,
+            Call::Sounds { board } => Asked::Sounds(board.clone()),
             Call::Code => Asked::Code,
             Call::DeckDetails => Asked::Details,
             Call::Statistics { .. } => Asked::Statistics,
@@ -502,6 +509,7 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
     }
     let asked = match asked {
         Asked::Catalog => return Some(News::Catalog(answer(result))),
+        Asked::Sounds(board) => return Some(News::Sounds(board, answer(result))),
         Asked::Question(number) => return Some(News::Question(number, answer(result))),
         Asked::Installed(number) => return Some(News::Installed(number, answer(result))),
         Asked::Preview(id) => {
@@ -567,6 +575,7 @@ fn from_reply(asked: Asked, result: Outcome) -> Option<News> {
         Asked::Hold
         | Asked::LookUp(_)
         | Asked::Catalog
+        | Asked::Sounds(_)
         | Asked::Preview(_)
         | Asked::Question(_)
         | Asked::Installed(_)

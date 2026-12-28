@@ -33,7 +33,7 @@ const EDGE: f32 = 30.;
 pub(super) const MARK: f32 = 12.;
 
 /// Keys that are off are black on the real deck, in both themes.
-const OFF: u32 = 0x0c0c0c;
+pub(super) const OFF: u32 = 0x0c0c0c;
 
 /// Lengths of the drawing for one window size.
 #[derive(Clone, Copy)]
@@ -47,6 +47,11 @@ impl Scale {
         let scale = (width / wide).min(height / high).clamp(0.3, 0.95);
         // So that columns have whole pixels too, and lie below each other everywhere.
         Self((scale * 100.).floor() / 100.)
+    }
+
+    /// Keys that are this large.
+    pub(super) fn of_keys(shape: Shape, size: f32) -> Self {
+        Self(size / (KEY * pitch(shape)))
     }
 
     pub(super) fn width(self, shape: Shape) -> f32 {
@@ -165,7 +170,7 @@ impl Editor {
     }
 
     /// The picture from the deck, or the icon until there is one.
-    fn face(&self, item: &Item, scale: Scale, height: f32) -> AnyElement {
+    pub(super) fn face(&self, item: &Item, scale: Scale, height: f32) -> AnyElement {
         if let Some(picture) = self.pictures.get(&item.id) {
             let size = picture.image.size(0);
             // As wide as it was drawn, also while the widget is being resized.
@@ -185,6 +190,7 @@ impl Editor {
         let size = f32::from(scale.of(height)) * if title.is_some() { 0.38 } else { 0.46 };
         div()
             .size_full()
+            .rounded(px(7.))
             .flex()
             .flex_col()
             .items_center()

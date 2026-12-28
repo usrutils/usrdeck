@@ -11,6 +11,7 @@ use gpui::{
 use super::deck::Scale;
 use super::inspector::tool;
 use super::settings_page::usrdeck_logo;
+use super::which::Goes;
 use super::*;
 use crate::frame::{frame, rounding, window_buttons};
 use crate::icon::Icon;
@@ -77,6 +78,7 @@ impl Render for Editor {
             self.hint = None;
         }
         self.tell_crashes(theme, window);
+        self.focus_soundboard(window, cx);
         self.keep_focus_on_question(window, cx);
         let shadow = if rounding(window) > px(0.) { 26. } else { 0. };
         let size = window.viewport_size();
@@ -84,6 +86,8 @@ impl Render for Editor {
         let height = f32::from(size.height) - shadow - TITLE_BAR - MARGIN;
         let body = if let Some(open) = self.settings_open {
             self.settings_page(open, theme, window, cx)
+        } else if let Some(open) = &self.soundboard {
+            self.soundboard_page(open, theme, window, cx)
         } else {
             div()
                 .flex_1()
@@ -840,7 +844,8 @@ impl Editor {
                     Some(Goal::Settings) => this.open_settings(Category::Appearance, cx),
                     Some(Goal::Action { info, .. }) => {
                         this.settings_open = None;
-                        this.add(&Rc::clone(info), None, cx);
+                        let at = this.place_of_menu();
+                        this.add_and_ask(info, Goes::Spot(None), at, window, cx);
                     }
                     Some(Goal::Font(_) | Goal::Program(_)) | None => {}
                 }

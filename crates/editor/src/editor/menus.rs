@@ -431,7 +431,9 @@ impl Editor {
         let formats = Format::ALL.map(|format| {
             Entry::action(
                 format.name(),
-                with(&this, move |this, _, cx| this.export(format, cx)),
+                with(&this, move |this, window, cx| {
+                    this.ask_and_export(format, window, cx)
+                }),
             )
         });
         items.extend([
@@ -452,6 +454,28 @@ impl Editor {
                 }),
             )
             .icon(Icon::Copy),
+            Entry::Separator,
+            Entry::action(
+                "New soundboard…",
+                with(&this, |this, _, cx| {
+                    this.new_soundboard(soundboard::Goes::NewProfile, Vec::new(), cx);
+                }),
+            )
+            .icon(Icon::Plus),
+        ]);
+        let boards = self.document.profile().into_iter();
+        let boards = boards.flat_map(|profile| &profile.soundboards).map(|made| {
+            let id = made.id.clone();
+            Entry::action(
+                made.name.clone(),
+                with(&this, move |this, _, cx| this.change_soundboard(&id, cx)),
+            )
+        });
+        let boards: Vec<_> = boards.collect();
+        if !boards.is_empty() {
+            items.push(Entry::submenu("Change soundboard", boards).icon(Icon::PencilSimple));
+        }
+        items.extend([
             Entry::Separator,
             Entry::action("Import…", with(&this, |this, _, cx| this.import(cx)))
                 .icon(Icon::DownloadSimple),
@@ -616,7 +640,46 @@ impl Editor {
         self.tell(lines.join("\n"), is_problem, cx);
     }
 
-    pub(super) fn export(&mut self, format: Format, cx: &mut Context<Self>) {
+    /// Sounds can make the file large, so they only go along if somebody says so.
+    pub(super) fn ask_and_export(
+        &mut self,
+        format: Format,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(profile) = self.document.profile().cloned() else {
+            return;
+        };
+        if format != Format::Usrdeck {
+            return self.export(format, false, cx);
+        }
+        let look = cx.background_spawn(async move { usrdeck_convert::used_sounds(&profile) });
+        cx.spawn_in(window, async move |this, cx| {
+            let used = look.await;
+            this.update_in(cx, |this, window, cx| {
+                if used.files.is_empty() {
+                    return this.export(format, false, cx);
+                }
+                let size = install::megabytes(used.size());
+                let entity = cx.entity();
+                let entry = |name: String, sounds: bool| {
+                    Entry::action(
+                        name,
+                        with(&entity, move |this, _, cx| this.export(format, sounds, cx)),
+                    )
+                };
+                let entries = vec![
+                    entry("Without the sound files".into(), false),
+                    entry(format!("With the sound files, {size}"), true).enabled(used.fits()),
+                ];
+                this.show_menu(entries, this.place_of_menu(), window, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn export(&mut self, format: Format, sounds: bool, cx: &mut Context<Self>) {
         let Some(profile) = self.document.profile().cloned() else {
             return;
         };
@@ -636,8 +699,13 @@ impl Editor {
                 }
                 _ => return,
             };
-            let write = cx
-                .background_spawn(async move { usrdeck_convert::export(&profile, format, &path) });
+            let write = cx.background_spawn(async move {
+                if sounds {
+                    usrdeck_convert::export_with_sounds(&profile, &path)
+                } else {
+                    usrdeck_convert::export(&profile, format, &path)
+                }
+            });
             let done = write.await;
             this.update(cx, |this, cx| match done {
                 Ok(report) => {

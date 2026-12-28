@@ -6632,6 +6632,7 @@ dependencies = [
  "usrdeck-pictures",
  "usrdeck-plugins",
  "usrdeck-render",
+ "usrdeck-soundboard",
  "windows 0.62.2",
  "windows-registry",
 ]

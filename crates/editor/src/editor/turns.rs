@@ -64,7 +64,7 @@ impl Editor {
         let mut slide = Slide::default();
         match spot {
             Spot::Key(key) => {
-                let mut item = new_item(info);
+                let mut item = self.answered(info, new_item(info));
                 if info.spans_keys {
                     item.size = first.size;
                 }
@@ -76,7 +76,7 @@ impl Editor {
                     return;
                 };
                 slide.strip.push(Widget {
-                    item: hold_menu::new_widget(info),
+                    item: self.answered(info, hold_menu::new_widget(info)),
                     ..old.clone()
                 });
             }

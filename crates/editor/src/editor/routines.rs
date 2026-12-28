@@ -664,7 +664,7 @@ impl Editor {
         let fits = |info: &ActionInfo| !is_code(info) && info.id != ACTION && !info.id.is_empty();
         let title = "What the routine does";
         self.find_some(Place::Key, title, fits, window, cx, |this, info, cx| {
-            let item = new_item(info);
+            let item = this.answered(info, new_item(info));
             this.push_step(Step::Action { item }, cx);
         });
     }
