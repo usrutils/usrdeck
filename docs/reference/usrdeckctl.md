@@ -182,6 +182,7 @@ Conditions and the items under them are changed in the window. `item` commands s
 | `watch` | Print what happens until ++ctrl+c++ |
 | `crashes` | The [crash reports](crash-reports.md) of all usrdeck programs |
 | `quit` | Stop the daemon |
+| `check-deck` | [Try the deck](../guide/decks.md#check) for 20 seconds and print what helps with a problem. Stop the daemon first. `--output FILE` also saves it |
 | `completions SHELL` | Completions for `bash`, `zsh` or `fish` |
 
 ```sh

@@ -98,7 +98,7 @@ journalctl --user -u usrdeckd
 
 | Option | |
 |---|---|
-| `--check-deck` | Shows a test picture for 20 seconds and prints what you press. Stop the running daemon first |
+| `--check-deck` | Shows a test picture for 20 seconds and prints what you press. Stop the running daemon first. `usrdeckctl check-deck` does [the same](../guide/decks.md#check) and can save it |
 | `--simulate[=MODELS]` | Uses decks in memory instead of real ones, such as `--simulate=plus,xl` |
 
 `USRDECK_HOME` puts all files into one folder, on Linux the socket too. That is handy for trying something without touching your own profiles.

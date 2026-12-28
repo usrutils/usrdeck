@@ -26,7 +26,16 @@ The touch keys of the Neo have no screen. They light up in the average color of 
 
 Not supported: Stream Deck Studio, Network Dock and the Corsair Galleon 100.
 
-If you have one of the untested models, `usrdeckd --check-deck` shows a test picture on it for 20 seconds and prints what you press. Stop the running daemon first with `usrdeckctl quit`. Please [tell us](https://github.com/usrutils/usrdeck/issues) what you see.
+## Check a deck { #check }
+
+If you have one of the untested models, or a deck that does not work, this shows a test picture on it for 20 seconds and prints what you press. Close the window of usrdeck first:
+
+```sh
+usrdeckctl quit
+usrdeckctl check-deck --output deck.txt
+```
+
+`--output` also saves the text in a file. Please send it with [an issue](https://github.com/usrutils/usrdeck/issues) and write what you saw on the deck. usrdeck leaves out the serial number, your user name, the name of the computer and your home folder. Names of one or two letters stay, so read the file before you send it.
 
 ## Several decks
 
