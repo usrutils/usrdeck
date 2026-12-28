@@ -3,14 +3,43 @@
 
 //! Items that cover several keys with one picture, such as a visualizer over a whole row.
 
-use gpui::{Div, Stateful, div};
+use gpui::{CursorStyle, Div, MouseButton, Stateful, div};
 use usrdeck_core::span::{KeySize, Spread, WHOLE};
 
+use super::deck::{KEY, ROW, Scale, pitch};
 use super::inspector::row;
 use super::links::CELL;
 use super::*;
 use crate::theme::Theme;
 use crate::widgets::{button, keyboard, reset_slot, tip};
+
+/// The edges that somebody can drag. The first key stays where it is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Right,
+    Bottom,
+    Corner,
+}
+
+impl Side {
+    const ALL: [Self; 3] = [Self::Right, Self::Bottom, Self::Corner];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Right => "right",
+            Self::Bottom => "bottom",
+            Self::Corner => "corner",
+        }
+    }
+}
+
+/// An item whose edge is held.
+pub(super) struct Held {
+    first: u8,
+    side: Side,
+    from: KeySize,
+    size: KeySize,
+}
 
 fn number(key: u8) -> u32 {
     u32::from(key) + 1
@@ -65,14 +94,197 @@ impl Editor {
         self.change_item("keys", |item| item.size = size, cx);
     }
 
+    fn can_span(&self, first: u8) -> bool {
+        self.item(&Spot::Key(first)).is_some_and(|item| {
+            let can = self.info(&item.action).is_some_and(|info| info.spans_keys);
+            first < self.shape.keys() && (can || !item.size.is_one())
+        })
+    }
+
+    /// Whether the held item would cover this key. None: nothing is held, or it is about neither
+    /// what the item covers now nor what it would cover.
+    pub(super) fn would_cover(&self, key: u8) -> Option<bool> {
+        let held = self.spanning.as_ref()?;
+        let covers = |size| self.shape.grid().keys(held.first, size).contains(&key);
+        (covers(held.size) || covers(held.from)).then(|| covers(held.size))
+    }
+
+    /// In the space beside a key, when it is at the right or at the bottom of an item that can
+    /// cover several.
+    pub(super) fn span_handles(
+        &self,
+        key: u8,
+        spread: &Spread,
+        scale: Scale,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> Vec<Stateful<Div>> {
+        let (first, size) = match &self.spanning {
+            Some(held) if self.would_cover(key) == Some(true) => (held.first, held.size),
+            _ => {
+                let first = spread.owner(key);
+                (first, spread.size(first))
+            }
+        };
+        let (column, row) = self.shape.distance(first, key);
+        let is_right = column + 1 == i32::from(size.columns);
+        let is_bottom = row + 1 == i32::from(size.rows);
+        if !(is_right || is_bottom) || !self.can_span(first) {
+            return Vec::new();
+        }
+        let is_selected = self.selected.contains(&Spot::Key(first));
+        let pitch = pitch(self.shape);
+        let side_gap = (1. - KEY) / 2. * pitch;
+        let (left, right) = (scale.of(side_gap), scale.of(side_gap + KEY * pitch));
+        let (tile, below) = (scale.of(KEY * pitch), scale.of((ROW - KEY) * pitch));
+        let here = |side: &Side| match side {
+            Side::Right => is_right,
+            Side::Bottom => is_bottom,
+            Side::Corner => is_right && is_bottom,
+        };
+        let handles = Side::ALL.into_iter().filter(here).map(|side| {
+            let bar = match side {
+                Side::Right => div().w(px(4.)).h(px(22.)).rounded(px(2.)),
+                Side::Bottom => div().w(px(22.)).h(px(4.)).rounded(px(2.)),
+                Side::Corner => div().size(px(7.)).rounded(px(2.)),
+            };
+            let bar = bar.flex_none().bg(theme.accent).when(!is_selected, |bar| {
+                bar.invisible()
+                    .group_hover(format!("around key {key}"), |bar| bar.visible())
+            });
+            let handle = div()
+                .id((side.name(), usize::from(key)))
+                .debug_selector(|| format!("{} edge of key {key}", side.name()))
+                .absolute()
+                .flex()
+                .items_center()
+                .justify_center();
+            let handle = match side {
+                Side::Right => handle.left(right).top_0().w(left).h(tile),
+                Side::Bottom => handle.left(left).top(tile).w(tile).h(below),
+                Side::Corner => handle.left(right).top(tile).w(left).h(below),
+            };
+            handle
+                .cursor(match side {
+                    Side::Right => CursorStyle::ResizeLeftRight,
+                    Side::Bottom => CursorStyle::ResizeUpDown,
+                    Side::Corner => CursorStyle::ResizeUpLeftDownRight,
+                })
+                .child(bar)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        window.focus(&this.deck_focus, cx);
+                        this.grab_span(first, side, cx);
+                    }),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.end_span(cx);
+                }))
+        });
+        handles.collect()
+    }
+
+    fn grab_span(&mut self, first: u8, side: Side, cx: &mut Context<Self>) {
+        let from = self.spread().size(first);
+        self.select(vec![Spot::Key(first)], cx);
+        self.spanning = Some(Held {
+            first,
+            side,
+            from,
+            size: from,
+        });
+    }
+
+    /// The first key is held, and would cover this much.
+    #[cfg(test)]
+    pub(super) fn hold_span(&mut self, size: KeySize, cx: &mut Context<Self>) {
+        self.grab_span(0, Side::Corner, cx);
+        if let Some(held) = &mut self.spanning {
+            held.size = size;
+        }
+    }
+
+    pub(super) fn drag_span(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let bounds = self.keys_bounds.get();
+        let Some(held) = &self.spanning else { return };
+        if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) {
+            return;
+        }
+        let shape = self.shape;
+        let first = held.first;
+        // A key belongs to it from a little before its middle on. `middle` is a part of the space
+        // that a key has, which is all below it and on both sides.
+        let up_to = |at: f32, before: u8, count: u8, middle: f32| {
+            let keys = (at * f32::from(count) + 0.55 - middle).round() - f32::from(before);
+            keys.clamp(1., f32::from((count - before).max(1))) as u8
+        };
+        let columns = up_to(
+            (at.x - bounds.left()) / bounds.size.width,
+            first % shape.columns,
+            shape.columns,
+            0.5,
+        );
+        let rows = up_to(
+            (at.y - bounds.top()) / bounds.size.height,
+            first / shape.columns,
+            shape.rows,
+            KEY / 2. / ROW,
+        );
+        // It stops at the first key that has something else.
+        let most = |most: u8, size: &dyn Fn(u8) -> KeySize| {
+            let free = |count: &u8| self.span_blocker(first, size(*count)).is_none();
+            (1..=most).take_while(free).last().unwrap_or(1)
+        };
+        let mut size = held.from;
+        if held.side == Side::Corner {
+            size.rows = 1;
+        }
+        if held.side != Side::Bottom {
+            let rows = size.rows;
+            size.columns = most(columns, &|columns| KeySize { columns, rows });
+        }
+        if held.side != Side::Right {
+            let columns = size.columns;
+            size.rows = most(rows, &|rows| KeySize { columns, rows });
+        }
+        if size != held.size
+            && let Some(held) = &mut self.spanning
+        {
+            held.size = size;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn end_span(&mut self, cx: &mut Context<Self>) {
+        let Some(held) = self.spanning.take() else {
+            return;
+        };
+        cx.notify();
+        let is_there = self.selected == [Spot::Key(held.first)];
+        let wanted = self.only_item().map(|item| item.size);
+        let Some(mut size) = wanted.filter(|_| is_there && held.size != held.from) else {
+            return;
+        };
+        // What nobody has dragged stays, also when it is more than this deck has.
+        if held.size.columns != held.from.columns {
+            size.columns = held.size.columns;
+        }
+        if held.size.rows != held.from.rows {
+            size.rows = held.size.rows;
+        }
+        self.set_span(size, cx);
+    }
+
     /// How many keys the chosen item covers: a small deck to click on.
     pub(super) fn span_row(&self, theme: Theme, cx: &mut Context<Self>) -> Option<Div> {
         let [Spot::Key(first)] = *self.selected.as_slice() else {
             return None;
         };
         let item = self.only_item()?;
-        let can = self.info(&item.action).is_some_and(|info| info.spans_keys);
-        if first >= self.shape.keys() || !can && item.size.is_one() {
+        if !self.can_span(first) {
             return None;
         }
         let shape = self.shape;

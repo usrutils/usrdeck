@@ -1478,17 +1478,47 @@ fn programs() {
 #[test]
 #[ignore = "needs a simulated deck, see above"]
 fn span_shots() {
-    let mut shots = Shots::new("dark", 1180., 820.);
-    shots.act(|this, _, cx| {
-        let info = this.info("builtin/equalizer").unwrap().clone();
-        this.document.change_raw_page(|page| {
-            page.keys.clear();
-            let mut item = new_item(&info);
-            item.size.columns = usrdeck_core::span::WHOLE;
-            page.keys.insert(0, item);
+    use usrdeck_core::span::{KeySize, WHOLE};
+    let row = KeySize {
+        columns: WHOLE,
+        rows: 1,
+    };
+    for (theme, width) in [("dark", 1180.), ("light", 1180.), ("light", 760.)] {
+        let mut shots = Shots::new(theme, width, 1000.);
+        for (name, size, has_other) in [
+            ("one", KeySize::default(), true),
+            (
+                "three",
+                KeySize {
+                    columns: 3,
+                    rows: 2,
+                },
+                false,
+            ),
+            ("row", row, false),
+        ] {
+            shots.act(|this, _, cx| {
+                let info = this.info("builtin/equalizer").unwrap().clone();
+                let other = this.info("builtin/mute").or(this.info("builtin/open"));
+                let other = other.unwrap().clone();
+                this.document.change_raw_page(|page| {
+                    page.keys.clear();
+                    let mut item = new_item(&info);
+                    item.size = size;
+                    page.keys.insert(0, item);
+                    if has_other {
+                        page.keys.insert(4, new_item(&other));
+                    }
+                });
+                this.changed(cx);
+                this.select(vec![Spot::Key(0)], cx);
+            });
+            shots.settle(40);
+            shots.take(&format!("span-{name}"));
+        }
+        shots.act(|this, _, cx| {
+            this.hold_span(KeySize::default(), cx);
         });
-        this.changed(cx);
-        this.select(vec![Spot::Key(0)], cx);
-    });
-    shots.take("span");
+        shots.take("span-held");
+    }
 }

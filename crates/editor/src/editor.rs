@@ -214,6 +214,9 @@ pub struct Editor {
     grab: f32,
     resizing: Option<Resize>,
     strip_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// An item over several keys whose edge is held.
+    spanning: Option<span::Held>,
+    keys_bounds: Rc<Cell<Bounds<Pixels>>>,
 
     fields: Fields,
     /// The extra whose settings are shown.
@@ -410,6 +413,8 @@ impl Editor {
             grab: 0.,
             resizing: None,
             strip_bounds: Rc::default(),
+            spanning: None,
+            keys_bounds: Rc::default(),
             fields: Fields::default(),
             open_extra: None,
             show_open: false,
@@ -779,6 +784,7 @@ impl Editor {
         let first = vec![Spot::Key(0)];
         self.selected = first;
         self.resizing = None;
+        self.spanning = None;
         self.changed(cx);
     }
 
@@ -1215,6 +1221,7 @@ impl Editor {
         } else if self.renaming.is_some() {
             self.end_rename(false, window, cx);
         } else if self.resizing.take().is_some()
+            || self.spanning.take().is_some()
             || self.close_popups(window, cx)
             || self.settings_open.is_none() && self.end_sharing(cx)
         {
@@ -1612,6 +1619,13 @@ impl Editor {
                 self.end_resize(cx);
             }
         }
+        if self.spanning.is_some() {
+            if event.dragging() {
+                self.drag_span(event.position, cx);
+            } else {
+                self.end_span(cx);
+            }
+        }
         if self.brightness_held {
             if event.dragging() {
                 self.drag_brightness(event.position, cx);
@@ -1637,6 +1651,7 @@ impl Editor {
         self.moving = false;
         self.brightness_held = false;
         self.end_resize(cx);
+        self.end_span(cx);
     }
 
     fn strip(&self) -> Option<Strip> {

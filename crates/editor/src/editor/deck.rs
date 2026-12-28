@@ -20,8 +20,8 @@ use crate::widgets::tip;
 /// above the strip.
 const PITCH: f32 = 200.;
 /// Parts of that.
-const KEY: f32 = 0.68;
-const ROW: f32 = 0.82;
+pub(super) const KEY: f32 = 0.68;
+pub(super) const ROW: f32 = 0.82;
 const LANE: f32 = 48.;
 /// The icon at the bottom of the lane.
 const LINK: f32 = 20.;
@@ -54,7 +54,7 @@ impl Scale {
         f32::from(self.of(width_of(shape)) + self.of(EDGE) * 2.) + 2.
     }
 
-    fn of(self, length: f32) -> Pixels {
+    pub(super) fn of(self, length: f32) -> Pixels {
         // Whole pixels, so all gaps look the same.
         px((length * self.0).round())
     }
@@ -66,7 +66,7 @@ fn width_of(shape: Shape) -> f32 {
         .map_or(PITCH * f32::from(shape.columns), |strip| strip.width as f32)
 }
 
-fn pitch(shape: Shape) -> f32 {
+pub(super) fn pitch(shape: Shape) -> f32 {
     width_of(shape) / f32::from(shape.columns)
 }
 
@@ -96,7 +96,9 @@ impl Editor {
                     .relative()
                     .flex()
                     .justify_center()
+                    .group(SharedString::from(format!("around key {key}")))
                     .child(self.key(key, spread.owner(key), scale, theme, cx))
+                    .children(self.span_handles(key, &spread, scale, theme, cx))
                     .children(self.key_mark(page, key, theme).map(|mark| {
                         // In the space between two keys.
                         let edge = scale.of((1. - KEY) * pitch / 2.) - px(MARK + 7.);
@@ -107,6 +109,13 @@ impl Editor {
             div().h(scale.of(ROW * pitch)).flex().children(keys)
         });
         let rows: Vec<_> = rows.collect();
+        let bounds = self.keys_bounds.clone();
+        let area = canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {});
+        let rows = div()
+            .relative()
+            .flex_none()
+            .child(area.absolute().size_full())
+            .children(rows);
         div()
             .id("deck")
             .debug_selector(|| "deck".into())
@@ -144,7 +153,7 @@ impl Editor {
             .on_action(cx.listener(|this, _: &Wider, _, cx| this.resize_by(NUDGE, cx)))
             .on_action(cx.listener(Self::edit_item))
             .on_action(cx.listener(Self::menu_by_key))
-            .children(rows)
+            .child(rows)
             .when(shape.strip.is_some(), |deck| {
                 deck.child(self.touch_strip(page, scale, theme, cx))
             })
@@ -338,7 +347,12 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let owner = self.owner_spot(&target_spot);
-        let is_selected = self.selected.contains(&owner);
+        // While somebody drags the edge of an item, the ring shows what it would cover.
+        let held = match target_spot {
+            Spot::Key(key) => self.would_cover(key),
+            _ => None,
+        };
+        let is_selected = held.unwrap_or_else(|| self.selected.contains(&owner));
         let is_end = !is_selected && self.is_other_end(&owner);
         let (menu_spot, file_spot) = (spot.clone(), spot.clone());
         let border = if theme.dark { theme.border } else { rgb(OFF) };

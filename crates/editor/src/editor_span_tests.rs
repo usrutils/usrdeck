@@ -138,3 +138,63 @@ fn what_is_pinned_waits_below(cx: &mut TestAppContext) {
     test.click("span to key 6");
     assert_eq!(test.size(), size(1, 1));
 }
+
+#[gpui::test]
+fn its_edges_can_be_dragged(cx: &mut TestAppContext) {
+    let mut test = with_bars(cx);
+    assert!(!test.is_drawn("right edge of key 0"), "a clock has one key");
+    test.drag_to("right edge of key 4", "key 6", NONE);
+    assert_eq!((test.size(), test.covered()), (size(3, 1), vec![4, 5, 6]));
+    assert_eq!(test.selected(), [Spot::Key(4)]);
+    // The next edge is where the item ends now. All of a drag is one step.
+    test.drag_to("right edge of key 6", "key 7", NONE);
+    assert_eq!(test.size(), size(4, 1));
+    test.keys("ctrl-z");
+    assert_eq!(test.size(), size(3, 1));
+    test.drag_to("right edge of key 6", "key 0", NONE);
+    assert_eq!(test.size(), size(1, 1), "never less than its first key");
+
+    // It stops at a key that has something, also when the mouse goes on.
+    test.drag_to("key 1", "key 6", NONE);
+    test.drag_to("right edge of key 4", "key 7", NONE);
+    assert_eq!(test.size(), size(2, 1));
+}
+
+#[gpui::test]
+fn the_corner_changes_both(cx: &mut TestAppContext) {
+    let mut test = with_bars(cx);
+    test.drag_to("key 4", "key 2", NONE);
+    test.drag_to("corner edge of key 2", "key 7", NONE);
+    assert_eq!(
+        (test.size(), test.covered()),
+        (size(2, 2), vec![2, 3, 6, 7])
+    );
+    test.drag_to("bottom edge of key 6", "key 2", NONE);
+    assert_eq!(test.size(), size(2, 1));
+    // Without a change there is nothing to undo.
+    test.drag_to("right edge of key 3", "key 3", NONE);
+    test.keys("ctrl-z");
+    assert_eq!(test.size(), size(2, 2));
+}
+
+#[gpui::test]
+fn a_dragged_edge_shows_what_comes(cx: &mut TestAppContext) {
+    let mut test = with_bars(cx);
+    let from = test.at("right edge of key 4");
+    let to = test.at("key 6");
+    test.cx.simulate_mouse_down(from, MouseButton::Left, NONE);
+    test.cx.simulate_mouse_move(to, MouseButton::Left, NONE);
+    let covers = |test: &mut Test| {
+        test.editor.read_with(test.cx, |this, _| {
+            let keys = (0..8).filter(|key| this.would_cover(*key) == Some(true));
+            keys.collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(covers(&mut test), [4, 5, 6]);
+    assert!(test.is_drawn("right edge of key 6"));
+    assert_eq!(test.size(), size(1, 1), "nothing is saved before the end");
+    test.keys("escape");
+    assert!(covers(&mut test).is_empty());
+    test.cx.simulate_mouse_up(to, MouseButton::Left, NONE);
+    assert_eq!(test.size(), size(1, 1));
+}
