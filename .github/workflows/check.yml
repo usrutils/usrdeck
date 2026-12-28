@@ -48,6 +48,14 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --locked --workspace --no-fail-fast
+      # The release would stop at a new library without a license that somebody has read.
+      - name: Licenses of the libraries
+        if: ${{ !cancelled() }}
+        run: |
+          cargo fetch --locked
+          for target in {x86_64,aarch64}-unknown-linux-gnu x86_64-pc-windows-msvc; do
+            tools/license-notices "$RUNNER_TEMP/$target.txt" "$target"
+          done
 
   # The version for Windows is new, so it may fail without failing the whole check. Remove
   # continue-on-error, and "(may fail)" in the name, as soon as this job has passed on main and

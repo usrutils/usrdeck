@@ -82,7 +82,10 @@ jobs:
           rustup default stable
       # No cache here: a release is built from nothing but the source.
       - name: Build
-        run: cargo build --release --locked --workspace
+        run: |
+          cargo build --release --locked --workspace
+          # license-notices uses no network, and cargo also wants what only the tests need.
+          cargo fetch --locked
       - name: Pack
         env:
           ARCH: ${{ matrix.arch }}
@@ -146,7 +149,10 @@ jobs:
       - name: Build
         env:
           RUSTFLAGS: -C target-feature=+crt-static
-        run: cargo build --release --locked --workspace
+        run: |
+          cargo build --release --locked --workspace
+          # license-notices uses no network, and cargo also wants what only the tests need.
+          cargo fetch --locked
       - name: Pack
         run: |
           packaging/archive.sh target/release windows x86_64 dist
