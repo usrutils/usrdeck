@@ -21,7 +21,7 @@ use usrdeck_core::provider::{Outbox, Provider, ToProvider};
 use crate::dress::Dress;
 use crate::known::Known;
 use crate::pen::Pen;
-use crate::worker::{Event, Out, Worker};
+use crate::worker::{Event, Number, Out, Worker};
 use actions::{Kind, Press};
 use link::{Levels, Link, News};
 use page::{For, Pages};
@@ -115,7 +115,7 @@ impl Lists {
 
 struct Engine {
     out: Out,
-    own: Sender<Event<News>>,
+    own: Sender<Event<(Number, News)>>,
     items: HashMap<String, Item>,
     lists: Lists,
     link: Option<Link>,
@@ -146,7 +146,7 @@ pub fn start(outbox: Outbox) -> Box<dyn Provider> {
 }
 
 impl Engine {
-    fn new(out: Out, own: Sender<Event<News>>, lists: Lists) -> Self {
+    fn new(out: Out, own: Sender<Event<(Number, News)>>, lists: Lists) -> Self {
         Self {
             out,
             own,
@@ -169,7 +169,7 @@ impl Engine {
         actions::infos(&self.lists)
     }
 
-    fn run(mut self, inbox: Receiver<Event<News>>) {
+    fn run(mut self, inbox: Receiver<Event<(Number, News)>>) {
         self.out.actions(self.infos());
         loop {
             let event = match self.next() {
@@ -179,7 +179,7 @@ impl Engine {
             let now = Instant::now();
             match event {
                 Ok(Event::Host(message)) => self.host(*message, now),
-                Ok(Event::Own(news)) => self.hear(news, now),
+                Ok(Event::Own((number, news))) => self.told(number, news, now),
                 Err(RecvTimeoutError::Timeout) => self.wake(now),
                 Ok(Event::Stop) | Err(RecvTimeoutError::Disconnected) => return,
             }
@@ -216,7 +216,7 @@ impl Engine {
 
     fn connect(&mut self, now: Instant) {
         let own = self.own.clone();
-        match Link::start(move |news| own.send(Event::Own(news)).is_ok()) {
+        match Link::start(move |number, news| own.send(Event::Own((number, news))).is_ok()) {
             Ok(link) => self.link = Some(link),
             Err(problem) => self.lost(Some(problem), now),
         }
@@ -260,10 +260,17 @@ impl Engine {
         }
     }
 
+    fn told(&mut self, number: Number, news: News, now: Instant) {
+        // Otherwise these are the last words of a program that was given up. The answers of each
+        // program are counted from 1, so they would be taken for others, too.
+        let mut link = self.link.iter();
+        if link.any(|link| link.connection == number) {
+            self.hear(news, now);
+        }
+    }
+
     fn hear(&mut self, news: News, now: Instant) {
         match news {
-            // The last words of a program that was given up.
-            _ if self.link.is_none() => return,
             News::State(state) => {
                 self.tries = 0;
                 self.problem = None;
@@ -728,6 +735,23 @@ mod tests {
         stage.engine.wake(stage.now + LINGER);
         assert!(stage.engine.link.is_none());
         assert_eq!(stage.engine.next(), None);
+    }
+
+    #[test]
+    fn the_last_words_of_an_old_program_do_not_count() {
+        let mut stage = Stage::new("mix", json!({"mix": "stream"}));
+        let link = || Link::over(Box::new(Paper::default()));
+        let old = stage.engine.link.replace(link()).unwrap().connection;
+        stage.engine.asked.insert(1, For::Item("a".into()));
+        let late = [News::Result(1, Some("no".into())), News::Closed(None)];
+        for news in late {
+            stage.engine.told(old, news, stage.now);
+        }
+        assert!(stage.engine.link.is_some() && stage.engine.state.is_some());
+        assert!(stage.engine.asked.contains_key(&1) && stage.problems().is_empty());
+        let new = stage.engine.link.as_ref().unwrap().connection;
+        stage.engine.told(new, News::Closed(None), stage.now);
+        assert!(stage.engine.link.is_none());
     }
 
     #[test]

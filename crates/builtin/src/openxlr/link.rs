@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::{Value, json};
 
 use super::state::State;
-use crate::worker::spawn;
+use crate::worker::{Number, spawn};
 
 const PROGRAM: &str = "openxlr-control";
 /// What OpenXLR takes and sends at most.
@@ -34,6 +34,8 @@ pub enum News {
 
 /// The running program. It ends by itself when this is dropped and its input closes.
 pub struct Link {
+    /// Every news comes with it.
+    pub connection: Number,
     input: Box<dyn Write + Send>,
     /// Levels come 15 times a second. They are thrown away unread while nothing shows them.
     listens: Arc<AtomicBool>,
@@ -48,7 +50,7 @@ impl Drop for Link {
 }
 
 impl Link {
-    pub fn start(tell: impl Fn(News) -> bool + Send + 'static) -> Result<Self, String> {
+    pub fn start(tell: impl Fn(Number, News) -> bool + Send + 'static) -> Result<Self, String> {
         let child = Command::new(PROGRAM)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -59,8 +61,10 @@ impl Link {
         let (input, output): (ChildStdin, _) =
             pipes.ok_or_else(|| "OpenXLR cannot be reached".to_string())?;
         let link = Self::over(Box::new(input));
+        let connection = link.connection;
         let (listens, stopped) = (link.listens.clone(), link.stopped.clone());
         spawn("openxlr", move || {
+            let tell = |news| tell(connection, news);
             let problem = read(BufReader::new(output), &listens, &stopped, &tell);
             let _ = child.wait();
             if !stopped.load(Ordering::Relaxed) {
@@ -72,6 +76,7 @@ impl Link {
 
     pub fn over(input: Box<dyn Write + Send>) -> Self {
         Self {
+            connection: Number::next(),
             input,
             listens: Arc::default(),
             stopped: Arc::default(),
