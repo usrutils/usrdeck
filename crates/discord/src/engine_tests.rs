@@ -69,6 +69,15 @@ fn fresh(name: &str) -> Value {
     })
 }
 
+/// Where the made-up Discord is. On Windows, pipes are not in folders of the disk.
+fn place(folder: &std::path::Path) -> std::path::PathBuf {
+    if cfg!(windows) {
+        std::path::Path::new(r"\\.\pipe").join(folder.file_name().unwrap())
+    } else {
+        folder.into()
+    }
+}
+
 /// A Discord for one connection at a time. It answers like the real one and keeps the requests.
 struct Fake {
     requests: Receiver<Value>,
@@ -78,7 +87,7 @@ struct Fake {
 
 impl Fake {
     fn start(folder: &std::path::Path) -> Self {
-        let listener = Listener::bind(&folder.join("discord-ipc-0")).unwrap();
+        let listener = Listener::bind(&place(folder).join("discord-ipc-0")).unwrap();
         let (sender, requests) = channel();
         let stream = Arc::new(Mutex::new(None));
         let shared = stream.clone();
@@ -200,7 +209,7 @@ impl Stage {
         }
         let (outbox, inbox) = channel();
         let places = Places {
-            folders: vec![folder.path().into()],
+            folders: vec![place(folder.path())],
             server: server.into(),
             state: folder.path().into(),
         };
