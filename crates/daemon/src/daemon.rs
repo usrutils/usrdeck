@@ -627,7 +627,8 @@ impl Daemon {
             .collect();
         self.stats.turn(self.settings.statistics, &decks);
         self.watch_processor();
-        if self.settings.time_signal != old.time_signal {
+        let marks = |settings: &Settings| (settings.time_signal, settings.time_signal_before);
+        if marks(&self.settings) != marks(&old) {
             self.wait_for_mark();
         }
         let units = self.settings.units.resolve();

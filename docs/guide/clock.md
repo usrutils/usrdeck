@@ -93,9 +93,9 @@ A change takes a third of a second. Between the changes the clock draws nothing.
 
 usrdeck can show the time large on the deck shortly before an hour, as on television. Choose **Announce the time** in the settings under Deck: every hour, every half hour or every quarter. At first it is off.
 
-Seven seconds before, the touch strip gets dark and shows the time. At the hour the digits change, and two seconds later everything is as before. A deck without a strip shows it on the key at the top right.
+Seven seconds before, the touch strip gets dark and shows the time. At the hour the digits change, and two seconds later everything is as before. **Seconds before** and **Seconds after** change that, and in a terminal each can have any number from 1 to 60, such as `usrdeckctl settings set time_signal_before 20`. A deck without a strip shows it on the key at the top right.
 
-Keys, dials and the strip work as usual meanwhile. The announcement is left out while a menu, the bar of a timer or a flash covers the deck, while the brightness is 0, and in a black [standby](decks.md#standby). It goes by the clock of your computer, also when the clocks change. If the computer wakes up in the last seconds before the hour, there is no announcement.
+Keys, dials and the strip work as usual meanwhile. The announcement is left out while a menu, the bar of a timer or a flash covers the deck, while the brightness is 0, and in a black [standby](decks.md#standby). It goes by the clock of your computer, also when the clocks change. If the computer wakes up after the announcement should have begun, there is no announcement.
 
 The time looks as your system writes it, in the accent color and the font of the deck. The digits can change like those of the [clock](#animation). **Show it now** plays it once, and so does `usrdeckctl show-time`.
 

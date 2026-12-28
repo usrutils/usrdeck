@@ -7,8 +7,6 @@ use std::time::{Duration, SystemTime};
 
 use jiff::{Timestamp, ZonedDateTime};
 
-/// How long before a mark its announcement begins.
-pub const LEAD: Duration = Duration::from_secs(7);
 /// How late it may begin, because the computer was busy. After that it is left out.
 const LATE: Duration = Duration::from_secs(1);
 /// All marks are quarters. Looking at each of them also notices a change of the time zone.
@@ -38,19 +36,19 @@ pub fn until(from: &ZonedDateTime, to: &ZonedDateTime) -> Duration {
     u64::try_from(left).map_or(Duration::ZERO, Duration::from_nanos)
 }
 
-/// The mark whose announcement begins now, if there is one.
-pub fn begins(now: &ZonedDateTime, minutes: u8) -> Option<ZonedDateTime> {
+/// The mark whose announcement begins now, if there is one. It begins `lead` before the mark.
+pub fn begins(now: &ZonedDateTime, minutes: u8, lead: Duration) -> Option<ZonedDateTime> {
     let mark = next(now, minutes)?;
     let left = until(now, &mark);
-    (left <= LEAD && left > LEAD - LATE).then_some(mark)
+    (left <= lead && left + LATE > lead).then_some(mark)
 }
 
 /// When to look again. What has begun already is left out.
-pub fn wake(now: &ZonedDateTime) -> Option<SystemTime> {
-    let earliest = now.timestamp().checked_add(LEAD).ok()?;
+pub fn wake(now: &ZonedDateTime, lead: Duration) -> Option<SystemTime> {
+    let earliest = now.timestamp().checked_add(lead).ok()?;
     let earliest = ZonedDateTime::new(earliest, now.time_zone().clone());
     let mark = next(&earliest, QUARTER)?.timestamp().as_second();
-    SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(mark.try_into().ok()?) - LEAD)
+    SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(mark.try_into().ok()?) - lead)
 }
 
 /// When the clock shows something else.
@@ -62,6 +60,8 @@ pub fn next_minute(now: &ZonedDateTime) -> Option<SystemTime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LEAD: Duration = Duration::from_secs(7);
 
     fn at(time: &str) -> ZonedDateTime {
         time.parse().unwrap()
@@ -139,7 +139,7 @@ mod tests {
     fn it_begins_only_at_the_start() {
         let begins = |time: &str, minutes| {
             let now = at(&format!("2026-05-04T{time}+02[Europe/Berlin]"));
-            begins(&now, minutes).map(|mark| mark.strftime("%H:%M").to_string())
+            begins(&now, minutes, LEAD).map(|mark| mark.strftime("%H:%M").to_string())
         };
         assert_eq!(begins("14:59:53", 60).as_deref(), Some("15:00"));
         assert_eq!(begins("14:59:53.9", 60).as_deref(), Some("15:00"));
@@ -149,6 +149,12 @@ mod tests {
         assert_eq!(begins("15:00:00", 60), None);
         assert_eq!(begins("14:44:53", 30), None);
         assert_eq!(begins("14:44:53", 15).as_deref(), Some("14:45"));
+        let early = |time: &str, lead| {
+            let now = at(&format!("2026-05-04T{time}+02[Europe/Berlin]"));
+            super::begins(&now, 60, Duration::from_secs(lead)).is_some()
+        };
+        assert!(early("14:59:00", 60) && early("14:59:59.5", 1));
+        assert!(!early("14:59:53", 60) && !early("14:59:53", 1) && !early("15:00:00", 1));
     }
 
     #[test]
@@ -156,7 +162,7 @@ mod tests {
         let wake = |time: &str| {
             let now = at(&format!("2026-05-04T{time}+05:45[Asia/Kathmandu]"));
             let then = ZonedDateTime::new(
-                Timestamp::try_from(wake(&now).unwrap()).unwrap(),
+                Timestamp::try_from(wake(&now, LEAD).unwrap()).unwrap(),
                 now.time_zone().clone(),
             );
             then.strftime("%H:%M:%S").to_string()

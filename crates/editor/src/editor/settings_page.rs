@@ -131,10 +131,23 @@ pub(super) fn choice_row<T: Clone + std::marker::Copy + PartialEq + 'static, con
     options: [(&'static str, T); N],
     current: T,
     set: fn(&mut DaemonSettings, T),
+    place: (bool, Theme),
+    cx: &mut Context<Editor>,
+) -> AnyElement {
+    choice_row_of(title, (note, 0), options, current, set, place, cx)
+}
+
+/// `usual` is the place of the default in `options`.
+fn choice_row_of<T: Clone + std::marker::Copy + PartialEq + 'static, const N: usize>(
+    title: &'static str,
+    (note, usual): (&'static str, usize),
+    options: [(&'static str, T); N],
+    current: T,
+    set: fn(&mut DaemonSettings, T),
     (narrow, theme): (bool, Theme),
     cx: &mut Context<Editor>,
 ) -> AnyElement {
-    let (usual, first) = options[0];
+    let (usual, first) = options[usual];
     let control = segments(title, theme).children(options.map(|(name, value)| {
         segment(name, value == current, theme)
             .debug_selector(|| format!("{title} {name}"))
@@ -841,7 +854,7 @@ impl Editor {
     ) -> AnyElement {
         let mut rows = vec![choice_row(
             "Announce the time",
-            "Large on the deck, from 7 seconds before to 2 seconds after",
+            "Large on the deck, shortly before it changes",
             [
                 ("Off", TimeSignal::Off),
                 ("Hour", TimeSignal::Hour),
@@ -854,6 +867,40 @@ impl Editor {
             cx,
         )];
         if daemon.time_signal != TimeSignal::Off {
+            rows.push(choice_row_of(
+                "Seconds before",
+                ("How early the time shows", 2),
+                [
+                    ("3", 3),
+                    ("5", 5),
+                    ("7", 7),
+                    ("10", 10),
+                    ("15", 15),
+                    ("30", 30),
+                    ("60", 60),
+                ],
+                daemon.time_signal_before,
+                |settings, value| settings.time_signal_before = value,
+                (narrow, theme),
+                cx,
+            ));
+            rows.push(choice_row_of(
+                "Seconds after",
+                ("How long the new time stays", 1),
+                [
+                    ("1", 1),
+                    ("2", 2),
+                    ("3", 3),
+                    ("5", 5),
+                    ("10", 10),
+                    ("30", 30),
+                    ("60", 60),
+                ],
+                daemon.time_signal_after,
+                |settings, value| settings.time_signal_after = value,
+                (narrow, theme),
+                cx,
+            ));
             rows.push(choice_row(
                 "Change of the digits",
                 "As on the clock",
@@ -873,9 +920,13 @@ impl Editor {
         let show = keyboard(button("Show it now", theme), theme)
             .on_click(cx.listener(|this, _, _, _| this.link.send(Call::ShowTime)));
         rows.push(
-            setting("Try it", "For five seconds, on all decks", theme)
-                .child(show)
-                .into_any_element(),
+            setting(
+                "Try it",
+                "On all decks, with at most 3 seconds before the change",
+                theme,
+            )
+            .child(show)
+            .into_any_element(),
         );
         settings_panel(rows, theme).into_any_element()
     }

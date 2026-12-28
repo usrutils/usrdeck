@@ -10,6 +10,7 @@ use usrdeck_core::file::Problem;
 use usrdeck_core::file::kinds::SETTINGS;
 use usrdeck_core::ipc::{RATES, SLOW_RATES, Settings};
 use usrdeck_core::paths;
+use usrdeck_core::signal::SECONDS;
 use usrdeck_core::standby::{LONGEST, Standby};
 
 use crate::store::keep_aside;
@@ -72,6 +73,15 @@ pub fn check(settings: &Settings) -> Result<(), String> {
         return Err(format!(
             "{slow} pictures per second when busy is not one of {rates}"
         ));
+    }
+    for seconds in [settings.time_signal_before, settings.time_signal_after] {
+        if !SECONDS.contains(&seconds) {
+            return Err(format!(
+                "{seconds} seconds for the time is not from {} to {}",
+                SECONDS.start(),
+                SECONDS.end()
+            ));
+        }
     }
     if !LIMITS.contains(&settings.busy_limit) {
         return Err(format!(
@@ -143,6 +153,12 @@ fn repair(settings: &mut Settings) {
     if !SLOW_RATES.contains(&settings.slow_rate) {
         settings.slow_rate = good.slow_rate;
     }
+    for seconds in [
+        &mut settings.time_signal_before,
+        &mut settings.time_signal_after,
+    ] {
+        *seconds = (*seconds).clamp(*SECONDS.start(), *SECONDS.end());
+    }
     let own = settings.decks.values_mut();
     let own = own.filter_map(|deck| deck.standby.as_mut());
     for standby in own.chain([&mut settings.standby]) {
@@ -211,12 +227,13 @@ mod tests {
     fn a_wrong_value_does_not_cost_the_others() {
         let folder = Folder::new();
         let path = folder.0.join("daemon.json");
-        let text = r#"{"tray":false,"pictures_per_second":25,"busy_limit":5,"slow_rate":0,"font":"Hack",
+        let text = r#"{"tray":false,"pictures_per_second":25,"busy_limit":5,"slow_rate":0,"time_signal_before":90,"font":"Hack",
             "closed":{"shows":"last","brightness":200,"picture":"/etc/passwd"}}"#;
         fs::write(&path, text).unwrap();
         let expected = Settings {
             tray: false,
             font: Some("Hack".into()),
+            time_signal_before: 60,
             closed: Closed {
                 shows: ClosedShows::Last,
                 picture: None,
@@ -233,6 +250,7 @@ mod tests {
         assert!(wrong(|settings| settings.pictures_per_second = 0));
         assert!(wrong(|settings| settings.busy_limit = 101));
         assert!(wrong(|settings| settings.slow_rate = 0));
+        assert!(wrong(|settings| settings.time_signal_after = 0));
         assert!(!wrong(|settings| settings.slow_rate = 20));
         assert!(wrong(|settings| settings.font = Some(" ".into())));
         assert!(!wrong(|settings| settings.busy_limit = 20));

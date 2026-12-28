@@ -151,6 +151,23 @@ fn the_time_comes_before_the_hour_and_goes_after_it() {
 }
 
 #[test]
+fn it_can_come_earlier_and_stay_longer() {
+    let mut still = hourly("plus");
+    still.daemon.settings.time_signal_before = 30;
+    still.daemon.settings.time_signal_after = 10;
+    still.until(0, |still| still.strip() == 255);
+    still.announce("14:59:53", 0);
+    assert!(!still.has_signal());
+    still.announce("14:59:30", 0);
+    still.until(1000, |still| still.strip() < 40);
+    still.until(1000, |still| !still.is_moving(1000));
+    assert!(!still.is_moving(29_999) && still.is_moving(30_000));
+    still.until(39_900, |still| still.strip() < 40);
+    still.until(40_600, |still| still.strip() == 255);
+    assert!(!still.has_signal());
+}
+
+#[test]
 fn it_is_left_out_or_goes_when_it_would_disturb() {
     let mut still = hourly("plus");
     still.until(0, |still| still.strip() == 255);

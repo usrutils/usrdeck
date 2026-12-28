@@ -249,6 +249,10 @@ pub struct Settings {
     /// Shows the time from shortly before each of these marks until shortly after it.
     pub time_signal: TimeSignal,
     pub time_signal_animation: DigitAnimation,
+    /// Seconds from the start of the announcement to the mark, in `signal::SECONDS`.
+    pub time_signal_before: u8,
+    /// And from the mark until it leaves.
+    pub time_signal_after: u8,
     /// What a pressed key shows, if its item has no `Look::effect`.
     pub key_effect: Effect,
     /// The same for dials, on the strip above them, and for a finger on the strip.
@@ -282,6 +286,8 @@ impl Default for Settings {
             slow_rate: 5,
             time_signal: TimeSignal::default(),
             time_signal_animation: DigitAnimation::default(),
+            time_signal_before: 7,
+            time_signal_after: 2,
             key_effect: Effect::default(),
             dial_effect: Effect::default(),
             effect_color: None,

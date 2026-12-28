@@ -3,7 +3,12 @@
 
 //! When the deck announces the time, as TV stations do before the hour.
 
+use std::ops::RangeInclusive;
+
 use serde::{Deserialize, Serialize};
+
+/// How many seconds before a mark and after it the time can show.
+pub const SECONDS: RangeInclusive<u8> = 1..=60;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]

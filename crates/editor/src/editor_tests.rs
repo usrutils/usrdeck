@@ -1033,10 +1033,13 @@ fn advanced_stays_open(cx: &mut TestAppContext) {
     test.click("advanced");
     test.click("field accent");
     test.cx.simulate_input("ff8800");
+    test.click("field icon color");
+    test.cx.simulate_input("00aaff");
     test.click("key 1");
     assert!(test.is_drawn("field accent"));
     let page = test.page();
     assert_eq!(page.keys[&0].look.accent.as_deref(), Some("#ff8800"));
+    assert_eq!(page.keys[&0].look.icon_color.as_deref(), Some("#00aaff"));
     assert_eq!(page.keys[&1].look.accent, None);
 }
 
@@ -1507,15 +1510,21 @@ fn the_time_is_announced_and_shown_at_once(cx: &mut TestAppContext) {
     assert!(!test.is_drawn("Change of the digits Fade"));
     test.click("Announce the time Quarter");
     test.click("Change of the digits Fade");
+    test.click("Seconds before 15");
+    test.click("Seconds after 5");
     let expected = DaemonSettings {
         time_signal: TimeSignal::Quarter,
         time_signal_animation: DigitAnimation::Fade,
+        time_signal_before: 15,
+        time_signal_after: 5,
         ..DaemonSettings::default()
     };
     assert_eq!(saved(&mut test).last(), Some(&expected));
     test.click("button Show it now");
     assert_eq!((test.calls)(), [Call::ShowTime]);
     test.click("reset Change of the digits");
+    test.click("reset Seconds before");
+    test.click("reset Seconds after");
     test.click("reset Announce the time");
     assert_eq!(saved(&mut test).pop(), Some(DaemonSettings::default()));
 }

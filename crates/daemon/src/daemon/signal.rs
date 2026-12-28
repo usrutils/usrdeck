@@ -14,9 +14,7 @@ use super::*;
 use crate::marks;
 
 const FADE: Duration = Duration::from_millis(600);
-/// How long the new time stays.
-const STAY: Duration = Duration::from_secs(2);
-/// In place of `marks::LEAD`, for somebody who tries it out.
+/// The most before the change for somebody who tries it out.
 const SHORT_LEAD: Duration = Duration::from_secs(3);
 /// When the clock and the announcement are further apart, somebody set the clock or the computer
 /// slept.
@@ -48,6 +46,8 @@ pub(super) struct Signal {
     starts: Instant,
     /// When the digits change.
     change: Instant,
+    /// How long the new time stays.
+    stay: Duration,
     /// What the deck shows of it. None: nothing yet.
     stage: Option<Stage>,
     /// The digits, for the time since the change.
@@ -63,7 +63,13 @@ struct Stage {
 }
 
 impl Signal {
-    fn new(part: Part, mark: ZonedDateTime, now: Instant, left: Duration, is_trial: bool) -> Self {
+    fn new(
+        part: Part,
+        mark: ZonedDateTime,
+        now: Instant,
+        [left, stay]: [Duration; 2],
+        is_trial: bool,
+    ) -> Self {
         let before = mark.timestamp() - Duration::from_secs(1);
         let before = ZonedDateTime::new(before, mark.time_zone().clone());
         Self {
@@ -72,13 +78,14 @@ impl Signal {
             is_trial,
             starts: now,
             change: now + left,
+            stay,
             stage: None,
             digits: None,
         }
     }
 
     fn leaves(&self) -> Instant {
-        self.change + STAY
+        self.change + self.stay
     }
 
     fn end(&self) -> Instant {
@@ -122,6 +129,10 @@ impl Signal {
 }
 
 impl Daemon {
+    fn lead(&self) -> Duration {
+        Duration::from_secs(self.settings.time_signal_before.into())
+    }
+
     /// Sets the alarm for the next announcement.
     pub(super) fn wait_for_mark(&mut self) {
         let is_wanted = self.settings.time_signal.minutes().is_some();
@@ -134,7 +145,7 @@ impl Daemon {
         let zone = self.time.local.zone();
         if let Some(alarm) = &self.time.alarm {
             let now = ZonedDateTime::now().with_time_zone(zone);
-            let wake = is_wanted.then(|| marks::wake(&now)).flatten();
+            let wake = is_wanted.then(|| marks::wake(&now, self.lead())).flatten();
             let minute = has_clock.then(|| marks::next_minute(&now)).flatten();
             alarm.set(wake.into_iter().chain(minute).min());
         }
@@ -151,7 +162,7 @@ impl Daemon {
     /// `clock` and `now` are the same moment.
     pub(super) fn announce(&mut self, clock: &ZonedDateTime, now: Instant) {
         let minutes = self.settings.time_signal.minutes();
-        let mark = minutes.and_then(|minutes| marks::begins(clock, minutes));
+        let mark = minutes.and_then(|minutes| marks::begins(clock, minutes, self.lead()));
         self.on_all(|daemon| {
             let running = daemon.desk.signal.as_ref();
             if running.is_some_and(|one| !one.is_trial && !one.is_exact(clock.timestamp(), now)) {
@@ -172,10 +183,11 @@ impl Daemon {
         let clock = ZonedDateTime::now().with_time_zone(self.time.local.zone());
         let minutes = self.settings.time_signal.minutes().unwrap_or(60);
         let mark = marks::next(&clock, minutes).ok_or("there is no next hour")?;
+        let lead = SHORT_LEAD.min(self.lead());
         let mut result = Err("no deck is connected".to_owned());
         self.on_all(|daemon| {
             if daemon.is_visible() {
-                let one = daemon.begin_signal(mark.clone(), Instant::now(), SHORT_LEAD, true);
+                let one = daemon.begin_signal(mark.clone(), Instant::now(), lead, true);
                 if result.is_err() {
                     result = one.map_err(Into::into);
                 }
@@ -216,7 +228,8 @@ impl Daemon {
             }
             None => Part::Key(deck.columns - 1),
         };
-        self.desk.signal = Some(Signal::new(part, mark, now, left, is_trial));
+        let stay = Duration::from_secs(self.settings.time_signal_after.into());
+        self.desk.signal = Some(Signal::new(part, mark, now, [left, stay], is_trial));
         Ok(())
     }
 
@@ -326,11 +339,16 @@ fn lay_part_over(ground: &mut RgbaImage, picture: &RgbaImage, level: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::marks::LEAD;
 
     fn begin(now: Instant) -> Signal {
         let mark = "2026-05-04T15:00+02[Europe/Berlin]".parse().unwrap();
-        Signal::new(Part::Strip, mark, now, LEAD, false)
+        Signal::new(
+            Part::Strip,
+            mark,
+            now,
+            [7, 2].map(Duration::from_secs),
+            false,
+        )
     }
 
     #[test]

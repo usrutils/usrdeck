@@ -9,6 +9,7 @@ use std::path::Path;
 use serde_json::{Map, Value};
 use usrdeck_core::ipc::{Call, RATES, SLOW_RATES, Settings};
 use usrdeck_core::model::Profile;
+use usrdeck_core::signal::SECONDS;
 use usrdeck_core::standby::LONGEST;
 use usrdeck_pictures::Store;
 
@@ -81,6 +82,14 @@ fn check(settings: &Settings) -> Result<(), String> {
     }
     if !(20..=100).contains(&settings.busy_limit) {
         return Err("busy_limit takes 20 to 100".into());
+    }
+    for (name, seconds) in [
+        ("time_signal_before", settings.time_signal_before),
+        ("time_signal_after", settings.time_signal_after),
+    ] {
+        if !SECONDS.contains(&seconds) {
+            return Err(format!("{name} takes 1 to {} seconds", SECONDS.end()));
+        }
     }
     let own = settings.decks.values();
     let own = own.filter_map(|deck| deck.standby.as_ref());
@@ -288,6 +297,10 @@ mod tests {
         assert!(set("slow_rate", "0").is_err());
         let changed = set("time_signal", "quarter").unwrap();
         assert_eq!(changed.time_signal.minutes(), Some(15));
+        let changed = set("time-signal-before", "20").unwrap();
+        assert_eq!(changed.time_signal_before, 20);
+        assert!(set("time_signal_after", "0").is_err());
+        assert!(set("time_signal_after", "61").is_err());
         let changed = set("dial-effect", "glow").unwrap();
         assert_eq!(changed.dial_effect, Effect::Glow);
         assert!(set("effect_color", "red").is_err());
