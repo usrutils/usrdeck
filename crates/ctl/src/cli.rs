@@ -91,6 +91,9 @@ pub enum Command {
     Settings(SettingsCommand),
     /// Show the time over the deck now, as the setting "time_signal" does before an hour
     ShowTime,
+    /// Show on the deck for 5 seconds what it shows while usrdeck is closed, as the
+    /// settings "closed" say. A press, turn or touch ends it earlier
+    ShowClosed,
     /// Darken the deck now, wake it, or ask whether it is in standby. The settings
     /// "standby" say what it shows then
     Standby {

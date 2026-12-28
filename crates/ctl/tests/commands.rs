@@ -587,10 +587,12 @@ fn standby_has_orders_and_settings() {
     assert_eq!(daemon.run("standby").trim(), "off");
     daemon.run("standby on");
     daemon.run("standby off");
+    daemon.run("show-closed");
     let order =
         |is_on: bool| json!({"call": "command", "with": {"name": "standby", "is_on": is_on}});
     let orders = daemon.store.lock().unwrap().orders.clone();
-    assert_eq!(orders, [order(true), order(false)]);
+    let show = json!({"call": "show-closed", "with": {"closed": null}});
+    assert_eq!(orders, [order(true), order(false), show]);
     daemon.run("settings set standby.shows profile");
     daemon.run("settings set standby.profile main");
     assert!(

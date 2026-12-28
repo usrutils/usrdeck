@@ -186,6 +186,7 @@ fn answer(cli: &Cli, client: &mut Client) -> Result<(), Problem> {
         Command::Condition(command) => conditions::condition(cli, client, command),
         Command::Settings(command) => settings::settings(cli, client, command),
         Command::ShowTime => done(cli, client, Call::ShowTime),
+        Command::ShowClosed => done(cli, client, Call::ShowClosed { closed: None }),
         Command::Standby {
             what: cli::Standby::Status,
         } => {
