@@ -18,6 +18,8 @@ pub const PROFILE: Kind =
     Kind::new(model::FORMAT, &[same, same, same, same, same]).with_own_format();
 /// `.usrdeckprofile`, a profile to pass on.
 pub const EXPORT: Kind = Kind::new(1, &[same]);
+/// `.usrdeckitem`, a part of a page to pass on. It has had a format from the beginning.
+pub const ITEM: Kind = Kind::new(1, &[|_| Err("it has no format".into())]);
 /// One year.
 pub const STATISTICS: Kind = Kind::new(stats::FORMAT, &[same])
     .with_own_format()
@@ -132,6 +134,14 @@ mod tests {
             profile.pages[0].keys[&0].look.title.as_deref(),
             Some("Hello")
         );
+    }
+
+    #[test]
+    fn items() {
+        let shared: Value = old(&ITEM, "item-1.usrdeckitem");
+        let profile: model::Profile = PROFILE.open(shared["profile"].clone()).unwrap();
+        assert_eq!(profile.pages[0].shows[0].slides.len(), 2);
+        assert!(ITEM.parse::<Value>(br#"{"kind":"usrdeck-item"}"#).is_err());
     }
 
     #[test]

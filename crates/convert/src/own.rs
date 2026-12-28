@@ -40,6 +40,16 @@ pub fn read(value: Value, pictures: &mut Pictures) -> Result<Imported, String> {
     if profile.pages.is_empty() {
         return Err("this profile has no pages".into());
     }
+    check(&mut profile, pictures);
+    Ok(Imported {
+        profiles: vec![profile],
+        notes: Vec::new(),
+    })
+}
+
+/// Takes away what would lie on top of something else, keeps the pictures, and gives new ids to
+/// what the user allows code by.
+pub fn check(profile: &mut Profile, pictures: &mut Pictures) {
     for page in profile.all_pages_mut() {
         page.strip = without_overlaps(std::mem::take(&mut page.strip), pictures);
         for show in &mut page.shows {
@@ -91,9 +101,9 @@ pub fn read(value: Value, pictures: &mut Pictures) -> Result<Imported, String> {
             page.blocks.push(block);
         }
     }
-    check_folders(&mut profile, pictures);
+    check_folders(profile, pictures);
     profile.id = new_id();
-    each_item(&mut profile, |item| {
+    each_item(profile, |item| {
         item.id = new_id();
         item.look.icon = item.look.icon.take().and_then(|it| picture(it, pictures));
         // Only one level of these is ever used.
@@ -102,10 +112,6 @@ pub fn read(value: Value, pictures: &mut Pictures) -> Result<Imported, String> {
             part.menu = None;
         }
     });
-    Ok(Imported {
-        profiles: vec![profile],
-        notes: Vec::new(),
-    })
 }
 
 /// The picture in the file, or the name of an icon.
@@ -156,6 +162,21 @@ fn check_folders(profile: &mut Profile, pictures: &mut Pictures) {
 
 pub fn write(profile: &Profile, path: &Path, store: &Store) -> Result<Report, String> {
     let mut profile = profile.clone();
+    let notes = embed(&mut profile, store);
+    let file = File {
+        usrdeck: EXPORT.format,
+        profile,
+    };
+    let text = EXPORT.to_text(&file)?;
+    write_file(path, text.as_bytes())?;
+    Ok(Report {
+        files: vec![path.to_path_buf()],
+        notes,
+    })
+}
+
+/// Puts the pictures themselves in place of their names. Says which ones are missing.
+pub fn embed(profile: &mut Profile, store: &Store) -> Vec<String> {
     let mut notes = Vec::new();
     let mut embed = |icon: &mut Option<String>| match icon
         .as_deref()
@@ -168,19 +189,10 @@ pub fn write(profile: &Profile, path: &Path, store: &Store) -> Result<Report, St
             *icon = None;
         }
     };
-    each_item(&mut profile, |item| embed(&mut item.look.icon));
+    each_item(profile, |item| embed(&mut item.look.icon));
     let shows = profile.all_pages_mut().flat_map(|page| &mut page.shows);
     for slide in shows.flat_map(|show| &mut show.slides) {
         embed(&mut slide.picture);
     }
-    let file = File {
-        usrdeck: EXPORT.format,
-        profile,
-    };
-    let text = EXPORT.to_text(&file)?;
-    write_file(path, text.as_bytes())?;
-    Ok(Report {
-        files: vec![path.to_path_buf()],
-        notes,
-    })
+    notes
 }

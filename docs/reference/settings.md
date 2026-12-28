@@ -62,7 +62,7 @@ Stop the daemon first with `usrdeckctl quit` if you want to delete something her
 
 ### Formats
 
-`format` in a file says which form it has, and `app` which version of usrdeck wrote it. A `.usrdeckprofile` file has both too, and its format is 1. In `index.sqlite` the format is the `user_version`.
+`format` in a file says which form it has, and `app` which version of usrdeck wrote it. `.usrdeckprofile` and `.usrdeckitem` files have both too, and their format is 1. In `index.sqlite` the format is the `user_version`.
 
 A newer usrdeck reads files of an older one, and writes them in the new form when it saves them the next time. An older usrdeck never replaces a file that has a newer format. It says so in its messages and goes on without the file. If it is about profiles, settings, grants or the sign-in to Discord, you cannot change them until you install the newer version again.
 

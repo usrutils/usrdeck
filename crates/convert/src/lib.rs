@@ -17,6 +17,7 @@ mod known;
 mod opendeck;
 mod own;
 mod pictures;
+pub mod share;
 
 use pictures::Pictures;
 
@@ -129,7 +130,9 @@ fn read(path: &Path, pictures: &mut Pictures) -> Result<Imported, String> {
     }
     let value: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|error| format!("this is not a profile that usrdeck knows: {error}"))?;
-    if value.get("usrdeck").is_some() {
+    if share::is_item(&value) {
+        Err("this is a part of a page and no profile, so it needs a place on a page".into())
+    } else if value.get("usrdeck").is_some() {
         own::read(value, pictures)
     } else if value.get("keys").is_some() || value.get("sliders").is_some() {
         opendeck::read(&value, path, pictures)

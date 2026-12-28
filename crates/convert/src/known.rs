@@ -10,6 +10,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use serde_json::{Value, json};
+use usrdeck_core::block::Block;
 use usrdeck_core::model::{Item, Profile};
 use uuid::Uuid;
 
@@ -31,7 +32,7 @@ const ELGATO_NEXT: &str = "com.elgato.streamdeck.page.next";
 const ELGATO_PREVIOUS: &str = "com.elgato.streamdeck.page.previous";
 
 /// Opens a page that is a folder on this one.
-const FOLDER: &str = "builtin/folder";
+pub const FOLDER: &str = "builtin/folder";
 /// Opens the page that the folder is on.
 const BACK: &str = "builtin/folder-back";
 
@@ -288,6 +289,19 @@ pub fn link_pages(profile: &mut Profile) {
             }
         }
     });
+    let blocks = profile.all_pages_mut().flat_map(|page| &mut page.blocks);
+    for test in blocks.flat_map(Block::tests_mut) {
+        // One page or a list of them.
+        let pages: Vec<&mut Value> = match test.settings.get_mut("page") {
+            Some(Value::Array(pages)) => pages.iter_mut().collect(),
+            page => page.into_iter().collect(),
+        };
+        for page in pages {
+            if let Some(id) = page.as_str().and_then(|page| ids.get(page)) {
+                *page = id.as_str().into();
+            }
+        }
+    }
     for page in &mut profile.pages {
         for id in [Some(&mut page.id), page.parent.as_mut()]
             .into_iter()

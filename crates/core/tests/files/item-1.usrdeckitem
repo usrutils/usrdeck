@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "app": "1-r",
+  "kind": "usrdeck-item",
+  "deck": { "columns": 4, "rows": 2, "dials": 4, "strip": 800 },
+  "names": { "builtin/clock": "Clock" },
+  "profile": {
+    "format": 4,
+    "id": "item",
+    "name": "Two clocks",
+    "pages": [
+      {
+        "id": "page",
+        "shows": [
+          {
+            "id": "show",
+            "name": "",
+            "keys": [2],
+            "strip": null,
+            "every": 10,
+            "change": { "kind": "fade", "ms": 300 },
+            "slides": [
+              { "keys": { "2": { "id": "a", "action": "builtin/clock" } } },
+              { "keys": { "2": { "id": "b", "action": "builtin/clock" } } }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

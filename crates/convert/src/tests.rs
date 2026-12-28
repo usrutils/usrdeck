@@ -689,3 +689,27 @@ fn missing_pictures_are_reported() {
         assert!(report.notes.iter().any(|note| note.contains("missing")));
     }
 }
+
+#[test]
+fn conditions_follow_the_new_pages() {
+    let place = Place::new();
+    let mut profile = profile(&place);
+    let old = profile.pages[0].id.clone();
+    let test =
+        |id: &str, page: Value| json!({"id": id, "kind": "when/page", "settings": {"page": page}});
+    let any = json!({"any": [test("a", json!(old)), test("b", json!([old, "Other"]))]});
+    profile.pages[0].blocks = serde_json::from_value(json!([
+        {"id": "block", "keys": [7], "branches": [{"id": "one", "when": any}]}
+    ]))
+    .unwrap();
+    let path = place.path("a.usrdeckprofile");
+    place.export(&profile, Format::Usrdeck, &path).unwrap();
+    let new = place.import(&path).unwrap().profiles.remove(0);
+    let page = &new.pages[0];
+    assert_ne!(page.id, old);
+    let tests: Vec<&Value> = page.blocks[0]
+        .tests()
+        .map(|test| &test.settings["page"])
+        .collect();
+    assert_eq!(tests, [&json!(page.id), &json!([page.id, "Other"])]);
+}
