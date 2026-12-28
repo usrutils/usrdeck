@@ -124,7 +124,7 @@ impl KeymapPage {
     }
 
     /// Something of everything, for pictures.
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub fn shoot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = "find-action = [\"ctrl-f\", \"g f\"]\nredo = [\"entr\"]\nnew-page = []\nfly = [\"f1\"]\ncopy = [\"ctrl-t\"]\ncut = [\"ctrl-t\"]";
         self.keymap = toml_edit::de::from_str(text).unwrap();

@@ -334,7 +334,7 @@ impl CodeWindow {
         cx.notify();
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn shoot(&mut self, part: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.open_part(part, window, cx);
         if part == 2 {
