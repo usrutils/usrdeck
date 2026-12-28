@@ -514,13 +514,17 @@ fn a_plugin_that_comes_with_usrdeck_can_be_removed() {
     client.call(Call::RemovePlugin { id: id() });
     assert!(!folder.exists());
     assert_eq!(actions(&mut client), 0);
+    // Before that, others can tell that they have started.
     let told = loop {
         if let Event::Plugins(plugins) = client.event() {
-            break plugins;
+            let mut plugins = plugins.into_iter();
+            let told = plugins.find(|plugin| plugin.id == "spotify").unwrap();
+            if told.removed {
+                break told;
+            }
         }
     };
-    let told = told.iter().find(|plugin| plugin.id == "spotify").unwrap();
-    assert!(told.removed && !told.running && told.problem.is_none());
+    assert!(!told.running && told.problem.is_none());
     // The item is still there, and the plugin stays away after a new start.
     let saved = client.call(Call::Profiles)[0].clone();
     assert_eq!(serde_json::from_value::<Profile>(saved).unwrap(), profile);
