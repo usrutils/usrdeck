@@ -36,6 +36,7 @@ use crate::elgato::server::Server;
 use crate::folder::Found;
 pub use crate::own::Own;
 use crate::own::{CHANGED, Folders, State};
+use crate::package::Package;
 use crate::plugin::{Event, Handle, Shared};
 use crate::program::Launch;
 
@@ -84,6 +85,7 @@ impl Host {
             removed,
             looked_at: BTreeSet::new(),
         };
+        package::recover(&paths::data());
         host.load();
         host
     }
@@ -123,17 +125,19 @@ impl Host {
         let place = self.own.iter().position(|own| own.id == id);
         place.ok_or_else(|| {
             if self.plugins.iter().any(|plugin| plugin.shared.id == id) {
-                format!("{id} did not come with usrdeck. Delete its folder in the plugin folder")
+                format!("{id} did not come with usrdeck")
             } else {
                 format!("there is no plugin {id}")
             }
         })
     }
 
-    /// Takes away a plugin that comes with usrdeck or was installed from a file, with its folder.
+    /// Takes away a plugin with its folder.
     pub fn remove(&mut self, id: &str) -> Result<(), String> {
         let is_installed = |plugin: &Plugin| {
-            plugin.shared.id == id && plugin.shared.info().kind == PluginKind::Elgato
+            plugin.shared.id == id
+                && id != manifest::CUSTOM
+                && plugin.shared.info().kind != PluginKind::BuiltIn
         };
         let is_own = self.own.iter().any(|own| own.id == id);
         if !is_own && let Some(place) = self.plugins.iter().position(is_installed) {
@@ -141,7 +145,8 @@ impl Host {
             if let Some(events) = self.plugins[place].events.take() {
                 wait_for_end(&events);
             }
-            package::remove(&paths::data().join("plugins"), id)?;
+            let kind = self.plugins[place].shared.info().kind;
+            package::remove(&paths::data(), id, kind)?;
             self.plugins.remove(place);
             return Ok(());
         }
@@ -328,21 +333,18 @@ impl Host {
         self.load();
     }
 
-    /// Installs what `package::unpack` made, and reads the folder again. Take the new providers
-    /// afterwards, also after an error.
-    pub fn install(&mut self, draft: &str) -> Result<(), String> {
-        let folder = self.check_draft(draft)?;
+    /// Installs what the user said yes to, and reads the folder again. Take the new providers
+    /// afterwards, also after an error. Then the old version is still there.
+    pub fn install(&mut self, package: Package) -> Result<(), String> {
+        // Nothing stops as long as it is not right.
+        if self.own.iter().any(|own| own.id == package.id) {
+            return Err(format!("The name {} is taken", package.id));
+        }
+        package.check()?;
         self.stop();
-        let result = package::swap(&paths::data().join("plugins"), draft, &folder);
+        let result = package.put_in_place();
         self.load();
         result
-    }
-
-    /// The folder in a draft, for `install`. Nothing stops as long as it is not right.
-    pub fn check_draft(&self, draft: &str) -> Result<String, String> {
-        package::check(&paths::data().join("plugins"), draft, |id| {
-            self.own.iter().any(|own| own.id == id)
-        })
     }
 
     /// Ends all programs. Waits a second at most for those that take their time.

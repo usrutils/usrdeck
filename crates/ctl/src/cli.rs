@@ -11,6 +11,7 @@ use clap::builder::PossibleValue;
 use clap::{Args, Parser, Subcommand, ValueEnum, ValueHint};
 use usrdeck_convert::Format;
 use usrdeck_core::action::Place;
+use usrdeck_core::catalog::EntryKind;
 use usrdeck_core::model;
 use usrdeck_core::show::{ChangeKind, Runs};
 use usrdeck_core::sky;
@@ -1169,19 +1170,84 @@ pub enum StatisticsCommand {
     Delete,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum OnOff {
+    On,
+    Off,
+}
+
+#[derive(Debug, Args)]
+pub struct ConsentOptions {
+    /// Do not ask
+    #[arg(long)]
+    pub yes: bool,
+    /// Together with --yes for programs and for other sources: you trust the author
+    #[arg(long, requires = "yes")]
+    pub trust: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SourceCommand {
+    /// Show the address of the list
+    Show,
+    /// Use the list of somebody else. Nobody from usrutils has looked at what is there
+    Set {
+        /// Such as https://example.org/index.json
+        #[arg(value_name = "URL")]
+        address: String,
+        /// Do not ask
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Use the collection of usrutils again
+    Reset,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum PluginCommand {
     /// List all plugins
     List,
     /// Stop all plugins and start the ones that are installed now
     Reload,
-    /// Install a plugin from a .streamDeckPlugin file, or a newer version of it
+    /// Install a plugin from a folder, a ZIP file or a .streamDeckPlugin file, or a newer version
+    /// of it. Shows what is in it and asks first
     Install {
         #[arg(value_name = "FILE")]
         path: PathBuf,
-        /// Do not ask
+        #[command(flatten)]
+        consent: ConsentOptions,
+    },
+    /// Show whether the plugin browser is on, or turn it on or off. While it is off, usrdeck loads
+    /// nothing for it
+    Browser { state: Option<OnOff> },
+    /// List the plugins of the plugin browser
+    Browse {
+        /// Words that have to be in the name, the description, the author or the tags
+        #[arg(long, value_name = "TEXT")]
+        search: Option<String>,
         #[arg(long)]
-        yes: bool,
+        category: Option<String>,
+        #[arg(long, value_parser = EntryKind::ALL.map(EntryKind::id))]
+        kind: Option<String>,
+    },
+    /// Show everything about a plugin of the plugin browser
+    Info { id: String },
+    /// Install a plugin or icon pack from the plugin browser, or a newer version of it. Shows what
+    /// it is and asks first
+    Get {
+        id: String,
+        /// The new folder for code for the widget Custom. Without it one with the id as its name
+        #[arg(long, value_name = "FOLDER")]
+        out: Option<PathBuf>,
+        #[command(flatten)]
+        consent: ConsentOptions,
+    },
+    /// Show whether there are newer versions of what came from the plugin browser. Installs nothing
+    Updates,
+    /// Where the plugin browser has its list from
+    Source {
+        #[command(subcommand)]
+        command: SourceCommand,
     },
     /// Show a plugin with its settings, its buttons and what it may do
     Show {

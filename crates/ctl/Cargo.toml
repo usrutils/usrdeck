@@ -15,7 +15,6 @@ serde_json.workspace = true
 usrdeck-convert.workspace = true
 usrdeck-core.workspace = true
 usrdeck-pictures.workspace = true
-usrdeck-plugins.workspace = true
 usrdeck-render.workspace = true
 usrdeck-soundboard.workspace = true
 clap = { version = "4.6.10", features = ["derive"] }

@@ -24,6 +24,7 @@ usrdeck-plugins = { path = "crates/plugins" }
 usrdeck-convert = { path = "crates/convert" }
 usrdeck-discord = { path = "crates/discord" }
 usrdeck-pictures = { path = "crates/pictures" }
+usrdeck-catalog = { path = "crates/catalog" }
 usrdeck-weather = { path = "crates/weather" }
 usrdeck-soundboard = { path = "crates/soundboard" }
 base64 = "0.22"

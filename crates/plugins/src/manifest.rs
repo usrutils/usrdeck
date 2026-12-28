@@ -14,8 +14,10 @@ use usrdeck_core::action::{ActionInfo, Field, Place, PressesTwice};
 use usrdeck_core::api::Api;
 use usrdeck_core::block::ConditionInfo;
 use usrdeck_core::grant::Permission;
+use usrdeck_core::ipc::PluginKind;
 use usrdeck_core::soundboard;
 
+use crate::elgato;
 use crate::folder::check_id;
 use crate::plugin::{inside, installed, own_program, web_helper};
 use crate::program::Launch;
@@ -43,6 +45,68 @@ pub struct Plugin {
     pub apis: Vec<Api>,
 }
 
+/// What the files of a plugin say about it. Nothing here starts a program.
+#[derive(Debug, Default)]
+pub struct About {
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    pub description: String,
+    pub wants: Vec<Permission>,
+    pub apis: Vec<Api>,
+    /// Why it would not run on this computer as it is.
+    pub problem: Option<String>,
+}
+
+/// Fails when the files are wrong, whatever is on this computer.
+pub fn about(kind: PluginKind, folder: &Path, id: &str) -> Result<About, String> {
+    let mut about = match kind {
+        PluginKind::Web => {
+            let file: WidgetFile = read_toml(folder, "widget.toml")?;
+            About {
+                description: file.description,
+                problem: widget(folder, id).err(),
+                name: file.name,
+                version: file.version,
+                author: file.author,
+                wants: in_order(file.wants),
+                apis: Vec::new(),
+            }
+        }
+        PluginKind::Native => {
+            let file: PluginFile = read_toml(folder, "plugin.toml")?;
+            About {
+                problem: plugin(folder, id).err(),
+                name: file.name,
+                version: file.version,
+                author: file.author,
+                description: file.description,
+                wants: in_order(file.wants),
+                apis: with_soundboard(file.apis, file.soundboard),
+            }
+        }
+        PluginKind::Elgato => {
+            let file = elgato::manifest::read(folder)?;
+            let problem = elgato::manifest::runner(&file, folder).err();
+            if problem.as_deref() == Some(elgato::manifest::PROTECTED) {
+                return Err(elgato::manifest::PROTECTED.into());
+            }
+            About {
+                name: file.name,
+                version: file.version,
+                author: file.author,
+                problem,
+                ..About::default()
+            }
+        }
+        PluginKind::BuiltIn => return Err("It comes with usrdeck".into()),
+    };
+    if about.name.trim().is_empty() {
+        about.name = id.into();
+    }
+    Ok(about)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PluginFile {
@@ -51,8 +115,8 @@ struct PluginFile {
     version: String,
     #[serde(default)]
     author: String,
-    #[serde(default, rename = "description")]
-    _description: String,
+    #[serde(default)]
+    description: String,
     #[serde(default, rename = "homepage")]
     _homepage: String,
     command: Vec<String>,

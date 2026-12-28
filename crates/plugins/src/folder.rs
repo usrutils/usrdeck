@@ -33,13 +33,15 @@ pub fn check_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// All endings, with what they mean.
+pub const KINDS: [(&str, PluginKind); 3] = [
+    (".usrdeckweb", PluginKind::Web),
+    (".usrdeck", PluginKind::Native),
+    (".sdPlugin", PluginKind::Elgato),
+];
+
 pub fn kind_of(name: &str) -> Option<(&str, PluginKind)> {
-    let kinds = [
-        (".usrdeckweb", PluginKind::Web),
-        (".usrdeck", PluginKind::Native),
-        (".sdPlugin", PluginKind::Elgato),
-    ];
-    kinds
+    KINDS
         .into_iter()
         .find_map(|(ending, kind)| Some((name.strip_suffix(ending)?, kind)))
 }

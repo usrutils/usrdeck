@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde_json::{Value, json};
+use usrdeck_core::catalog::{Browser, IS_OFF, InstallFrom, Question};
 use usrdeck_core::deck::{DeckDetails, DeckStatus};
 use usrdeck_core::ipc::{Call, Event, Input, Message, Outcome, Part, Request, Settings, Status};
 use usrdeck_core::local::Stream;
@@ -649,4 +650,107 @@ fn an_if_block_follows_a_file() {
     wait(0, true);
     fs::remove_file(&file).unwrap();
     wait(1, false);
+}
+
+/// Nothing is installed before the yes, and only the program that asked can give it.
+#[test]
+fn a_plugin_from_a_folder_is_installed_after_a_question() {
+    let daemon = Daemon::start();
+    let mut client = daemon.connect();
+    let folder = daemon.home.join("drive.usrdeck");
+    fs::create_dir(&folder).unwrap();
+    let about = "name = 'Drive'\nversion = '1.0'\ncommand = ['./run']\n[[actions]]\n\
+        id = 'a'\nname = 'A'\nplaces = ['key']\n";
+    fs::write(folder.join("plugin.toml"), about).unwrap();
+    fs::write(folder.join("run"), "#!/bin/sh\ntouch started\ncat\n").unwrap();
+    let prepare = |client: &mut Client| {
+        let from = InstallFrom::File(folder.display().to_string());
+        let question = client.call(Call::PrepareInstall { from });
+        serde_json::from_value::<Question>(question).unwrap()
+    };
+    let confirm = |client: &mut Client, question: &Question, trust| {
+        let ticket = question.ticket.clone();
+        client.try_call(Call::ConfirmInstall { ticket, trust })
+    };
+    let place = daemon.home.join("data/plugins/drive.usrdeck");
+    let drafts = || {
+        let items = fs::read_dir(daemon.home.join("data/drafts"));
+        items.into_iter().flatten().count()
+    };
+
+    let question = prepare(&mut client);
+    assert_eq!((&*question.name, question.needs_trust), ("Drive", true));
+    assert!(!place.exists() && drafts() == 1);
+    let mut other = daemon.connect();
+    for (client, trust) in [(&mut other, true), (&mut client, false)] {
+        let result = confirm(client, &question, trust);
+        assert!(matches!(result, Outcome::Error(_)));
+    }
+    let ticket = Some(question.ticket.clone());
+    client.call(Call::CancelInstall { ticket });
+    assert!(matches!(
+        confirm(&mut client, &question, true),
+        Outcome::Error(_)
+    ));
+    assert!(!place.exists() && drafts() == 0);
+
+    // Whoever goes away does not install anything.
+    prepare(&mut other);
+    drop(other);
+    let start = Instant::now();
+    while drafts() > 0 {
+        assert!(start.elapsed() < PATIENCE);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let question = prepare(&mut client);
+    assert!(matches!(
+        confirm(&mut client, &question, true),
+        Outcome::Ok(_)
+    ));
+    assert!(matches!(
+        confirm(&mut client, &question, true),
+        Outcome::Error(_)
+    ));
+    assert!(place.join("plugin.toml").exists() && drafts() == 0);
+    assert!(client.call(Call::Plugins).to_string().contains("\"Drive\""));
+    // Its program runs only when something of it is on the deck.
+    assert!(!place.join("started").exists());
+
+    // Other plugins cannot lose their name to it.
+    let taken = daemon.home.join("spotify.usrdeck");
+    fs::rename(&folder, &taken).unwrap();
+    let from = InstallFrom::File(taken.display().to_string());
+    let result = client.try_call(Call::PrepareInstall { from });
+    assert!(matches!(result, Outcome::Error(error) if error.contains("spotify")));
+
+    client.call(Call::RemovePlugin { id: "drive".into() });
+    assert!(!place.exists());
+}
+
+#[test]
+fn the_plugin_browser_is_off_at_first() {
+    let daemon = Daemon::start();
+    let mut client = daemon.connect();
+    let browser: Browser = serde_json::from_value(client.call(Call::Browser)).unwrap();
+    assert!(!browser.enabled && !browser.is_custom);
+    for call in [
+        Call::PluginCatalog { refresh: true },
+        Call::PluginUpdates { refresh: true },
+        Call::PluginPreview { id: "dice".into() },
+        Call::PrepareInstall {
+            from: InstallFrom::Catalog("dice".into()),
+        },
+    ] {
+        let result = client.try_call(call);
+        assert!(matches!(result, Outcome::Error(error) if error == IS_OFF));
+    }
+    let address = Some("http://plugins.example/index.json".to_owned());
+    let result = client.try_call(Call::SetPluginSource { address });
+    assert!(matches!(result, Outcome::Error(_)));
+    let address = Some("https://plugins.example/index.json".to_owned());
+    client.call(Call::SetPluginSource { address });
+    assert!(client.call(Call::Browser)["is_custom"] == true);
+    client.call(Call::SetPluginSource { address: None });
+    assert!(client.call(Call::Browser)["is_custom"] == false);
 }

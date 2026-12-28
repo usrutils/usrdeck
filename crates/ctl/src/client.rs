@@ -43,6 +43,15 @@ impl Client {
 
     /// The answer to one call.
     pub fn call(&mut self, call: Call) -> Result<Value, Problem> {
+        self.call_with(call, &mut |_| ())
+    }
+
+    /// `heard` gets the events until then.
+    pub fn call_with(
+        &mut self,
+        call: Call,
+        heard: &mut dyn FnMut(Event),
+    ) -> Result<Value, Problem> {
         self.last += 1;
         let request = Request {
             id: self.last,
@@ -63,7 +72,8 @@ impl Client {
                         Outcome::Error(error) => Err(Problem::Failed(error)),
                     };
                 }
-                _ => {}
+                Message::Event(event) => heard(event),
+                Message::Reply { .. } => {}
             }
         }
     }

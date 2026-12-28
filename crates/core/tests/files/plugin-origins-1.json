@@ -1,0 +1,1 @@
+{"format": 1, "origins": {"moon": {"kind": "html", "local": "moon", "name": "Moon", "version": "1.0", "author": "somebody", "source": "https://plugins.example.org/index.json", "commit": "0123456789012345678901234567890123456789", "digest": "00ff", "permissions": ["system"], "hosts": [], "hash": "ff00"}}}

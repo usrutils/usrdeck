@@ -6671,6 +6671,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "usrdeck-catalog"
+version = "1.0.0-r"
+dependencies = [
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "ureq",
+ "usrdeck-core",
+ "usrdeck-pictures",
+ "usrdeck-plugins",
+]
+
+[[package]]
 name = "usrdeck-convert"
 version = "1.0.0-r"
 dependencies = [
@@ -6833,7 +6848,6 @@ dependencies = [
  "usrdeck-convert",
  "usrdeck-core",
  "usrdeck-pictures",
- "usrdeck-plugins",
  "usrdeck-render",
  "usrdeck-soundboard",
 ]
@@ -6852,6 +6866,7 @@ dependencies = [
  "serde_json",
  "signal-hook",
  "usrdeck-builtin",
+ "usrdeck-catalog",
  "usrdeck-core",
  "usrdeck-device",
  "usrdeck-discord",
@@ -6859,6 +6874,7 @@ dependencies = [
  "usrdeck-plugins",
  "usrdeck-render",
  "usrdeck-weather",
+ "uuid",
  "windows-sys 0.61.2",
  "zbus 6.9.0",
 ]

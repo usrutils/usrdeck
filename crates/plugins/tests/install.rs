@@ -10,7 +10,7 @@ use std::io::Write;
 use std::path::Path;
 
 use support::{Bench, home};
-use usrdeck_plugins::package::unpack;
+use usrdeck_plugins::package::read;
 
 fn pack(file: &Path, version: &str) {
     let mut archive = zip::ZipWriter::new(File::create(file).unwrap());
@@ -37,13 +37,15 @@ fn a_file_becomes_a_plugin() {
     };
     for (old, new) in [(None, "1.0"), (Some("1.0"), "2.0")] {
         pack(&file, new);
-        let package = unpack(&file).unwrap();
-        assert_eq!(package.installed.as_deref(), old);
-        let draft = package.hand_over();
+        let package = read(&bench.home.join("data"), &file).unwrap();
+        let installed = package.installed.as_ref();
+        assert_eq!(installed.map(|old| old.version.as_str()), old);
+        // Another one that saw the same state, and comes later.
+        let late = read(&bench.home.join("data"), &file).unwrap();
         assert!(versions(&bench).iter().all(|version| version != new));
-        bench.host.install(&draft).unwrap();
+        bench.host.install(package).unwrap();
         assert_eq!(versions(&bench), [new]);
-        assert!(bench.host.install(&draft).is_err());
+        assert!(bench.host.install(late).is_err());
         assert_eq!(versions(&bench), [new]);
     }
     bench.host.remove("com.example.new").unwrap();

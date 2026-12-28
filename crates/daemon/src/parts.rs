@@ -12,6 +12,7 @@ use usrdeck_core::draw::Drawing;
 use usrdeck_core::ipc::PluginInfo;
 use usrdeck_core::model::{DeckInfo, Look};
 use usrdeck_core::provider::{Outbox, Provider};
+use usrdeck_plugins::package::Package;
 use usrdeck_plugins::{Host, Own};
 use usrdeck_render::Renderer;
 
@@ -79,12 +80,8 @@ impl daemon::Plugins for Plugins {
         self.0.reload();
     }
 
-    fn check_draft(&self, draft: &str) -> Result<(), String> {
-        self.0.check_draft(draft).map(|_| ())
-    }
-
-    fn install(&mut self, draft: &str) -> Result<(), String> {
-        self.0.install(draft)
+    fn install(&mut self, package: Package) -> Result<(), String> {
+        self.0.install(package)
     }
 
     fn remove(&mut self, id: &str) -> Result<(), String> {

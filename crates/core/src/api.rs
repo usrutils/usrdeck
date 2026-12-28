@@ -284,9 +284,12 @@ mod tests {
 
     #[test]
     fn a_page_cannot_write_down_a_grant() {
-        let calls = "grant revoke code save-code quit reload-plugins remove-plugin add-plugin";
-        for call in calls.split(' ') {
-            let with = r#"{"subject":"i","id":"i","hash":"","permissions":[]}"#;
+        let calls = "grant revoke code save-code quit reload-plugins remove-plugin add-plugin \
+            install-plugin browser set-browser set-plugin-source plugin-catalog plugin-preview \
+            plugin-updates prepare-install confirm-install cancel-install";
+        for call in calls.split_whitespace() {
+            let with = r#"{"subject":"i","id":"i","hash":"","permissions":[],"enabled":true,
+                "ticket":"","from":{"catalog":"a"},"draft":""}"#;
             let text = format!(r#"{{"call":"{call}","with":{with}}}"#);
             assert!(serde_json::from_str::<Call>(&text).is_err(), "{call}");
         }

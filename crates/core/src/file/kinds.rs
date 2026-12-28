@@ -39,6 +39,12 @@ pub const ROUTINE_GRANTS: Kind = Kind::new(1, &[|_| Err("it has no format".into(
 pub const ROUTINES: Kind = Kind::new(1, &[same]).private();
 /// `plugins.json`, about the plugins that come with usrdeck.
 pub const BUNDLED: Kind = Kind::new(1, &[same]);
+/// `plugin-browser.json` in the config folder: whether it is on, and its source.
+pub const BROWSER: Kind = Kind::new(1, &[|_| Err("it has no format".into())]);
+/// `plugin-list.json`, the last list of the plugin browser.
+pub const PLUGIN_LIST: Kind = Kind::new(1, &[|_| Err("it has no format".into())]).compact();
+/// `plugin-origins.json`: where the plugins came from that somebody installed with the browser.
+pub const ORIGINS: Kind = Kind::new(1, &[|_| Err("it has no format".into())]);
 /// `plugin-folders.json`: what is in the folders that usrdeck wrote for them.
 pub const FOLDERS: Kind = Kind::new(1, &[same]);
 /// What a plugin for Stream Deck keeps for itself, see `Values`. It can have passwords in it.
@@ -188,6 +194,16 @@ mod tests {
         let grants: Value = old(&GRANTS, "grants-1.json");
         assert!(grants["items"]["a"]["hash"].is_string());
         assert!(GRANTS.parse::<Value>(br#"{"items":{}}"#).is_err());
+    }
+
+    #[test]
+    fn plugin_browser() {
+        let browser: Value = old(&BROWSER, "plugin-browser-1.json");
+        assert_eq!(browser["enabled"], true);
+        let list: Value = old(&PLUGIN_LIST, "plugin-list-1.json");
+        assert_eq!(list["index"]["format"], 1);
+        let origins: Value = old(&ORIGINS, "plugin-origins-1.json");
+        assert_eq!(origins["origins"]["moon"]["version"], "1.0");
     }
 
     #[test]

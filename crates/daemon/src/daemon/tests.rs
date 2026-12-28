@@ -88,12 +88,8 @@ impl Plugins for NoPlugins {
     }
     fn set_deck(&mut self, _: Option<DeckInfo>) {}
     fn reload(&mut self) {}
-    fn check_draft(&self, _: &str) -> Result<(), String> {
-        Err("there is no such draft".into())
-    }
-
-    fn install(&mut self, _: &str) -> Result<(), String> {
-        unreachable!("nothing passes the check")
+    fn install(&mut self, _: Package) -> Result<(), String> {
+        Err("no plugins".into())
     }
 
     fn remove(&mut self, _: &str) -> Result<(), String> {

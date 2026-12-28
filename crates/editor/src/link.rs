@@ -395,6 +395,8 @@ fn from_event(event: Event) -> Option<News> {
         Event::Failed { item, message } => News::ActionFailed { item, message },
         Event::Routines(routines) => News::Routines(routines),
         Event::Routine(state) => News::RoutineStates(vec![state]),
+        // The window has no page for them yet.
+        Event::Browser(_) | Event::Installing(_) => return None,
     })
 }
 

@@ -38,6 +38,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::sync::mpsc::{channel, sync_channel};
 
+use usrdeck_catalog::Shop;
 use usrdeck_core::version::version;
 use usrdeck_core::{file, local, paths};
 use usrdeck_device::{Decks, Event as DeckEvent, Simulated, Usb};
@@ -165,6 +166,12 @@ fn run(simulate: Option<String>) -> Result<(), String> {
     let soundboard = usrdeck_builtin::start_soundboard(outbox);
     daemon.add_providers(vec![system, soundboard, conditions], false);
     daemon.keep_options(kept);
+    daemon.open_shop(Shop::open(usrdeck_catalog::Paths {
+        settings: paths::config().join("plugin-browser.json"),
+        origins: paths::state().join("plugin-origins.json"),
+        data: paths::data(),
+        list: paths::state().join("plugin-list.json"),
+    }));
     server::start(&socket, sender)?;
     daemon.run(events);
     local::remove(&socket);

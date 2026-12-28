@@ -147,6 +147,10 @@ pub fn is_program(path: &Path) -> bool {
         .is_ok_and(|info| info.is_file() && info.permissions().mode() & 0o111 != 0)
 }
 
+pub fn mode(file: &File) -> Option<u32> {
+    file.metadata().ok().map(|info| info.permissions().mode())
+}
+
 /// Many files were packed on Windows and do not say what is a program.
 pub fn keep_executable(path: &Path, mode: Option<u32>) -> io::Result<()> {
     let mut start = [0; 4];

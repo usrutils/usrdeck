@@ -26,6 +26,7 @@ impl Daemon {
         due.extend(self.look_ups.due());
         due.extend(self.routines.due());
         due.extend(self.due_for_sky());
+        due.extend(self.counter.due());
         self.on_all(|daemon| due.extend(daemon.due_here()));
         due.into_iter().min()
     }
@@ -116,6 +117,7 @@ impl Daemon {
         self.busy.look(self.settings.busy_limit, now);
         self.do_what_is_due_for_pages(now);
         self.end_late_look_ups(now);
+        self.forget_old_tickets(now);
         self.arrange_watches();
         self.do_what_is_due_for_routines(now);
         self.look_at_sky(now);

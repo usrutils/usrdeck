@@ -641,6 +641,9 @@ pub fn event(event: &Event) -> Option<String> {
         }
         Event::Panel { item: Some(item) } => format!("{item} covers the touch strip"),
         Event::Panel { item: None } => "Nothing covers the touch strip".into(),
+        Event::Browser(browser) if browser.enabled => "The plugin browser is on".into(),
+        Event::Browser(_) => "The plugin browser is off".into(),
+        Event::Installing(_) => return None,
         Event::Plugins(_) => "The list of plugins changed".into(),
         Event::Settings(_) => "Settings saved".into(),
         Event::Slide { show, index } => format!("Slide {} of {show}", index + 1),

@@ -15,8 +15,8 @@ use usrdeck_core::block::{Block, ConditionInfo, Test};
 use usrdeck_core::grant::{CodeState, Permission, SubjectKind};
 use usrdeck_core::ipc::{Call, PluginInfo, PluginKind};
 use usrdeck_core::model::Profile;
-use usrdeck_plugins::package;
 
+use crate::catalog;
 use crate::cli::{Cli, CodeCommand, CodePart, Pair, PluginCommand, Where};
 use crate::client::Client;
 use crate::search::look_up;
@@ -57,13 +57,27 @@ pub fn plugin(cli: &Cli, client: &mut Client, command: &PluginCommand) -> Result
             print(cli, &json(&plugins)?, &words::plugins(&plugins))
         }
         PluginCommand::Reload => done(cli, client, Call::ReloadPlugins),
-        PluginCommand::Install { path, yes } => {
-            let package = package::unpack(path)?;
-            let (text, question) = (package.warning(), package.question());
-            sure(&text, &question, *yes)?;
-            let draft = package.hand_over();
-            done(cli, client, Call::InstallPlugin { draft })
+        PluginCommand::Install { path, consent } => {
+            catalog::install_file(cli, client, path, consent)
         }
+        PluginCommand::Browser { state } => catalog::browser(cli, client, *state),
+        PluginCommand::Browse {
+            search,
+            category,
+            kind,
+        } => catalog::browse(
+            cli,
+            client,
+            search.as_deref(),
+            category.as_deref(),
+            kind.as_deref(),
+        ),
+        PluginCommand::Info { id } => catalog::info(cli, client, id),
+        PluginCommand::Get { id, out, consent } => {
+            catalog::install_entry(cli, client, id, out.as_deref(), consent)
+        }
+        PluginCommand::Updates => catalog::updates(cli, client),
+        PluginCommand::Source { command } => catalog::source(cli, client, command),
         PluginCommand::Settings { place, at } => {
             crate::items::settings_page(cli, client, place, at)
         }
@@ -322,7 +336,7 @@ pub fn allow(
 }
 
 /// Asks on the terminal. A script has to say yes with an option.
-fn sure(text: &str, question: &str, yes: bool) -> Result<(), Problem> {
+pub fn sure(text: &str, question: &str, yes: bool) -> Result<(), Problem> {
     if yes {
         return Ok(());
     }

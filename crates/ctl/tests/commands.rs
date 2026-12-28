@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use serde_json::{Value, json};
+use usrdeck_core::catalog::InstallFrom;
 use usrdeck_core::ipc::{Call, Message, Outcome, Request, Settings};
 use usrdeck_core::local::{Listener, Stream};
 use usrdeck_core::model::Profile;
@@ -64,6 +65,20 @@ fn actions() -> Value {
 fn state(item: &str, settings: &Value) -> Value {
     json!({"subject": item, "kind": "item", "name": "Custom", "hash": "abc",
         "wants": settings["wants"], "granted": null})
+}
+
+fn question(from: &InstallFrom) -> Value {
+    let is_code = *from == InstallFrom::Catalog("clock".into());
+    let kind = if is_code { "custom" } else { "native" };
+    json!({
+        "ticket": if is_code { "code" } else { "t" }, "id": "moon", "name": "Moon", "kind": kind,
+        "author": "somebody", "version": "1.0", "description": "The moon", "license": "MIT",
+        "artwork": [], "parts": [], "permissions": [{"permission": "system", "why": "For light",
+        "is_new": true}], "hosts": [{"name": "moon.example", "why": "Pictures", "is_new": false}],
+        "needs": [], "account": null, "page": null, "reviewed": null, "files": 1, "bytes": 900,
+        "source": "https://plugins.example/\u{1b}[2Jindex.json", "commit": null, "replaces": null,
+        "warnings": [{"warning": "program"}], "needs_trust": !is_code, "problem": null
+    })
 }
 
 fn answer(store: &mut Store, call: Call) -> Value {
@@ -143,6 +158,15 @@ fn answer(store: &mut Store, call: Call) -> Value {
             }
         }
         Call::DeleteProfile { id } => store.profiles.retain(|profile| profile.id != id),
+        Call::PrepareInstall { from } => return question(&from),
+        Call::ConfirmInstall { ref ticket, .. } => {
+            let code = (ticket == "code")
+                .then(|| json!({"html": "<p>", "css": "", "js": "let a;", "wants": ["system"]}));
+            let installed = json!({"id": "moon", "name": "Moon", "version": "1.0",
+                "kind": "native", "code": code, "notes": []});
+            store.orders.push(serde_json::to_value(call).unwrap());
+            return installed;
+        }
         call => store.orders.push(serde_json::to_value(call).unwrap()),
     }
     Value::Null
@@ -788,4 +812,45 @@ fn soundboards() {
     assert_eq!(item.settings["volume"], 30);
     let list: Value = serde_json::from_str(&daemon.run("--json soundboard list")).unwrap();
     assert_eq!(list[0]["sounds"], 4);
+}
+
+#[test]
+fn an_installation_shows_the_facts_and_needs_a_yes() {
+    let daemon = Daemon::start("install");
+    for words in ["plugin get moon", "plugin get moon --yes"] {
+        let text = daemon.fail(words);
+        for part in [
+            "somebody",
+            "moon.example",
+            "For light",
+            "what you can do",
+            "--trust",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        assert!(!text.contains('\u{1b}'));
+    }
+    assert!(daemon.store.lock().unwrap().orders.is_empty());
+    assert_eq!(
+        daemon.output("plugin get moon --trust").status.code(),
+        Some(2)
+    );
+    let text = daemon.run("plugin get moon --yes --trust");
+    assert!(text.contains("plugin allow moon"), "{text}");
+    let confirmed = json!({"call": "confirm-install", "with": {"ticket": "t", "trust": true}});
+    assert_eq!(daemon.store.lock().unwrap().orders, [confirmed]);
+
+    let folder = daemon.home.join("clock");
+    let words = format!("plugin get clock --yes --out {}", folder.display());
+    let text = daemon.run(&words);
+    assert!(
+        text.contains("code set") && text.contains("--wants system"),
+        "{text}"
+    );
+    assert_eq!(
+        fs::read_to_string(folder.join("main.js")).unwrap(),
+        "let a;"
+    );
+    // Never over files that are there.
+    assert!(daemon.fail(&words).contains("--out"));
 }

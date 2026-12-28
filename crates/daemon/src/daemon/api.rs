@@ -193,6 +193,8 @@ impl Api {
             | Told::Actions(_)
             | Told::Plugins(_)
             | Told::Panel { .. }
+            | Told::Browser(_)
+            | Told::Installing(_)
             | Told::Conditions(_)
             | Told::Block(_)
             | Told::Routines(_)

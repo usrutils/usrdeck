@@ -114,6 +114,10 @@ pub fn is_program(path: &Path) -> bool {
     ending.eq_ignore_ascii_case("exe") && path.is_file()
 }
 
+pub fn mode(_: &std::fs::File) -> Option<u32> {
+    None
+}
+
 /// The ending says what is a program.
 pub fn keep_executable(_: &Path, _: Option<u32>) -> io::Result<()> {
     Ok(())

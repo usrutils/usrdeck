@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 use crate::action::ActionInfo;
 use crate::api::Api;
 use crate::block::{BlockState, ConditionInfo};
+use crate::catalog::{Browser, InstallFrom, Progress};
 use crate::closed::Closed;
 use crate::deck::{DeckSettings, DeckStatus};
 use crate::effect::Effect;
@@ -136,10 +137,51 @@ pub enum Call {
     AddPlugin {
         id: String,
     },
-    /// Installs a plugin that lies unpacked in the plugin folder, over an older version of it, and
-    /// starts all plugins again. `draft` is from `usrdeck_plugins::package`.
-    InstallPlugin {
-        draft: String,
+    /// Whether the plugin browser is on, and its source. The reply is a `catalog::Browser`.
+    Browser,
+    SetBrowser {
+        enabled: bool,
+    },
+    /// Another list of plugins, or None for the usual one. Only usrdeckctl offers this: the window
+    /// has no field for it.
+    SetPluginSource {
+        #[serde(default)]
+        address: Option<String>,
+    },
+    /// The list, a `catalog::Catalog`. This and the next four fail with `catalog::IS_OFF` while the
+    /// browser is off. Only they make requests, and none of them happens without a user who wants
+    /// it. A list that was loaded a short time ago is used again.
+    PluginCatalog {
+        #[serde(default)]
+        refresh: bool,
+    },
+    /// The picture of an entry, as PNG in Base64.
+    PluginPreview {
+        id: String,
+    },
+    /// What was installed from a list, and whether there is something new, `Vec<catalog::Update>`.
+    PluginUpdates {
+        #[serde(default)]
+        refresh: bool,
+    },
+    /// The first step of an installation: loads and checks everything, and installs nothing. The
+    /// reply is a `catalog::Question` for the user. A file needs no browser. Meanwhile there are
+    /// `Event::Installing`, also without `Subscribe`.
+    PrepareInstall {
+        from: InstallFrom,
+    },
+    /// The user said yes to this question. The reply is a `catalog::Installed`. The ticket works
+    /// once, for the files of the question only, and on the same connection only.
+    ConfirmInstall {
+        ticket: String,
+        /// The user has also confirmed what `Question::needs_trust` is about.
+        #[serde(default)]
+        trust: bool,
+    },
+    /// The user said no. None: ends what this connection prepares now.
+    CancelInstall {
+        #[serde(default)]
+        ticket: Option<String>,
     },
     /// The user looks at the settings of these plugins or of their items, so they run and say how they are. It
     /// replaces the list from before, and the end of the connection empties it.
@@ -434,6 +476,10 @@ pub enum Event {
     Routine(RoutineState),
     /// A plugin came or went, or its options changed.
     Plugins(Vec<PluginInfo>),
+    /// Somebody turned the plugin browser on or off, or chose another list.
+    Browser(Browser),
+    /// See `Call::PrepareInstall`.
+    Installing(Progress),
     /// What the deck shows, as PNG in Base64.
     Picture {
         part: Part,

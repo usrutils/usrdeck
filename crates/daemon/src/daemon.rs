@@ -29,6 +29,7 @@ mod pages;
 mod paint;
 mod panel;
 mod routines;
+mod shop;
 mod show;
 mod shows;
 mod signal;
@@ -64,6 +65,7 @@ use usrdeck_core::provider::{Command, FromProvider, Provider, ToProvider};
 use usrdeck_core::span::Spread;
 use usrdeck_device::{Blocked, Decks, Event as DeckEvent, Screen, Simulated};
 use usrdeck_pictures::Store as Pictures;
+use usrdeck_plugins::package::Package;
 
 use self::api::Api;
 use self::blocks::{Blocks, Watch};
@@ -78,6 +80,7 @@ use self::menu::OpenMenu;
 use self::notice::Hearing;
 use self::paint::{blank, line, size};
 use self::routines::{Routines, WEB};
+use self::shop::Counter;
 use self::shows::Shows;
 use self::signal::TimeOfDay;
 use self::toggle::Flip;
@@ -119,6 +122,12 @@ pub enum Event {
     /// Something that took a while. The connection and the request get the result.
     Answered(u64, u64, Result<Value, String>),
     IconsReloaded,
+    /// Only for this connection.
+    TellOne(u64, Told),
+    /// An installation waits for the user, or it does not work. See `daemon/shop.rs`.
+    Prepared(u64, u64, Result<Box<usrdeck_catalog::Prepared>, String>),
+    /// The user said yes.
+    Approved((u64, u64), Box<Package>, usrdeck_catalog::Order),
     /// The time for an announcement has come, or somebody set the clock.
     Time,
     /// Nobody can hear them on Windows.
@@ -149,10 +158,8 @@ pub trait Plugins {
     fn set_deck(&mut self, deck: Option<DeckInfo>);
     /// Stops the plugins and starts the ones that are there now.
     fn reload(&mut self);
-    /// Whether `Call::InstallPlugin` can have this draft.
-    fn check_draft(&self, draft: &str) -> Result<(), String>;
     /// Puts it in place, and starts all plugins again like `reload`, also after an error.
-    fn install(&mut self, draft: &str) -> Result<(), String>;
+    fn install(&mut self, package: Package) -> Result<(), String>;
     /// Takes away a plugin that comes with usrdeck, with its folder.
     fn remove(&mut self, id: &str) -> Result<(), String>;
     /// Writes its folder again. The new provider is there afterwards.
@@ -286,6 +293,7 @@ pub struct Daemon {
     soundboards: Vec<usrdeck_core::soundboard::Board>,
     routines: Routines,
     hearing: Hearing,
+    counter: Counter,
 
     /// The deck that everything is about at this moment, see `Desk`.
     desk: Desk,
@@ -360,6 +368,7 @@ impl Daemon {
             look_ups: LookUps::default(),
             soundboards: Vec::new(),
             hearing: Hearing::default(),
+            counter: Counter::default(),
             desk,
             others: Vec::new(),
             finder: Some(finder),
@@ -499,6 +508,10 @@ impl Daemon {
                     self.look_for_sounds((number, request.id), board);
                     return false;
                 }
+                if shop::is_for_shop(&request.call) {
+                    self.ask_shop((number, request.id), request.call);
+                    return false;
+                }
                 if let Call::LookUp {
                     action,
                     key,
@@ -534,9 +547,17 @@ impl Daemon {
                 self.time_has_come(clock, now);
             }
             Event::Notice(notice) => self.notice_came(notice, Instant::now()),
+            Event::TellOne(number, event) => {
+                if let Some(connection) = self.connections.get(&number) {
+                    connection.output.send(&Message::Event(event));
+                }
+            }
+            Event::Prepared(number, id, result) => self.has_prepared(number, id, result),
+            Event::Approved(asker, package, order) => self.install(asker, *package, order),
             Event::Answer(answer) => self.service_answers(answer),
             Event::Closed(number) => {
                 self.connections.remove(&number);
+                self.leave_shop(number);
                 self.look_at_plugins();
                 self.trial.take_if(|(own, _)| *own == number);
                 self.end_holds(number);
@@ -634,10 +655,6 @@ impl Daemon {
             Call::Statistics { year } => return json(self.stats.read(year)?),
             Call::DeleteStatistics => self.stats.delete()?,
             Call::ReloadPlugins => self.reload_plugins(|plugins| plugins.reload()),
-            Call::InstallPlugin { draft } => {
-                self.plugins.check_draft(&draft)?;
-                self.reload_plugins(|plugins| plugins.install(&draft))?;
-            }
             Call::Code => return json(self.code()),
             Call::Grant {
                 kind,
@@ -647,7 +664,10 @@ impl Daemon {
             } => self.grant(kind, &subject, &hash, permissions)?,
             Call::Revoke { kind, subject } => self.revoke(kind, &subject)?,
             Call::SaveCode { item, settings } => return json(self.save_code(&item, settings)?),
-            Call::RemovePlugin { id } => self.remove_plugin(&id)?,
+            Call::RemovePlugin { id } => {
+                self.remove_plugin(&id)?;
+                self.forget_origin(&id);
+            }
             Call::AddPlugin { id } => self.add_plugin(&id)?,
             Call::LookAtPlugins { ids } => {
                 if let Some(connection) = self.connections.get_mut(&number) {
@@ -670,7 +690,16 @@ impl Daemon {
             | Call::ReloadIcons
             | Call::TrySound { .. }
             | Call::Sounds { .. }
-            | Call::LookUp { .. } => {}
+            | Call::LookUp { .. }
+            | Call::Browser
+            | Call::SetBrowser { .. }
+            | Call::SetPluginSource { .. }
+            | Call::PluginCatalog { .. }
+            | Call::PluginPreview { .. }
+            | Call::PluginUpdates { .. }
+            | Call::PrepareInstall { .. }
+            | Call::ConfirmInstall { .. }
+            | Call::CancelInstall { .. } => {}
         }
         Ok(Value::Null)
     }
