@@ -214,7 +214,6 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn the_challenge_is_the_one_of_the_standard() {
@@ -237,8 +236,13 @@ mod tests {
         let new = token("1", &body).ok().unwrap();
         assert!(!new.is_old());
         safe.put(new.clone()).unwrap();
-        let mode = fs::metadata(&file).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        assert!(usrdeck_core::file::is_only_ours(&file).unwrap());
         assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
         let mut again = Safe::open(file.clone());
         assert!(again.token == Some(new));

@@ -6710,7 +6710,6 @@ version = "1.0.0-r"
 dependencies = [
  "base64 0.22.1",
  "ring",
- "rustix",
  "rustls",
  "serde",
  "serde_json",

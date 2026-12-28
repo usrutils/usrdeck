@@ -5,13 +5,13 @@
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 use usrdeck_core::draw::{Drawing, Shape};
 use usrdeck_core::ipc::Outcome;
+use usrdeck_core::local::{Listener, Stream};
 use usrdeck_core::provider::Provider;
 
 use super::*;
@@ -73,18 +73,18 @@ fn fresh(name: &str) -> Value {
 struct Fake {
     requests: Receiver<Value>,
     /// The end of the last connection, for events.
-    stream: Arc<Mutex<Option<UnixStream>>>,
+    stream: Arc<Mutex<Option<Stream>>>,
 }
 
 impl Fake {
     fn start(folder: &std::path::Path) -> Self {
-        let listener = UnixListener::bind(folder.join("discord-ipc-0")).unwrap();
+        let listener = Listener::bind(&folder.join("discord-ipc-0")).unwrap();
         let (sender, requests) = channel();
         let stream = Arc::new(Mutex::new(None));
         let shared = stream.clone();
         thread::spawn(move || {
-            for one in listener.incoming() {
-                let mut one = one.unwrap();
+            loop {
+                let mut one = listener.accept().unwrap();
                 let (_, hello) = hear(&mut one).unwrap();
                 if hello["client_id"] != APP {
                     say(
@@ -109,7 +109,7 @@ impl Fake {
         Self { requests, stream }
     }
 
-    fn serve(stream: &mut UnixStream, requests: &Sender<Value>) {
+    fn serve(stream: &mut Stream, requests: &Sender<Value>) {
         let mut settings = voice(false, false);
         while let Some((_, request)) = hear(stream) {
             let args = &request["args"];
@@ -173,7 +173,7 @@ impl Fake {
 
     fn end(&self) {
         let stream = self.stream.lock().unwrap().take();
-        stream.unwrap().shutdown(std::net::Shutdown::Both).unwrap();
+        stream.unwrap().shutdown().unwrap();
     }
 }
 

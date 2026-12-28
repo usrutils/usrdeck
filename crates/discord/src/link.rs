@@ -1,17 +1,16 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! The connection to the Discord app on this computer, over its local socket. One thread looks
-//! for the socket and reads from it, the thread of the provider writes.
+//! The connection to the Discord app on this computer, over its local socket, or its
+//! pipe on Windows. One thread looks for it and reads from it, the thread of the provider writes.
 
 use std::io::{self, Read, Write};
-use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use usrdeck_builtin::worker::spawn;
+use usrdeck_core::local::Stream;
 
 const HANDSHAKE: u32 = 0;
 const FRAME: u32 = 1;
@@ -24,7 +23,7 @@ const PATIENCE: Duration = Duration::from_secs(5);
 
 /// With the number of the link, because an older one may still have something to say.
 pub enum News {
-    Open(UnixStream),
+    Open(Stream),
     Message(Value),
     Ping(Vec<u8>),
     Closed(Closed),
@@ -42,7 +41,14 @@ pub enum Closed {
     Refused(i64),
 }
 
+/// All pipes are in one place.
+#[cfg(windows)]
+pub fn folders() -> Vec<PathBuf> {
+    vec![r"\\.\pipe".into()]
+}
+
 /// Where Discord may have its socket, best first: the packages of distributions, Flatpak, Snap.
+#[cfg(target_os = "linux")]
 pub fn folders() -> Vec<PathBuf> {
     let place = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
     let mut all = Vec::new();
@@ -64,13 +70,6 @@ pub fn folders() -> Vec<PathBuf> {
     );
     all.push("/tmp".into());
     all
-}
-
-/// Only a socket of the same user. Anybody can put one into `/tmp`, and it would get the token.
-fn connect(path: &Path) -> Option<UnixStream> {
-    let stream = UnixStream::connect(path).ok()?;
-    let peer = rustix::net::sockopt::socket_peercred(&stream).ok()?;
-    (peer.uid == rustix::process::getuid()).then_some(stream)
 }
 
 fn read(stream: &mut impl Read) -> io::Result<(u32, Vec<u8>)> {
@@ -108,7 +107,7 @@ fn closed(body: &[u8]) -> Closed {
 }
 
 /// Says hello and waits for the first answer.
-fn greet(mut stream: UnixStream, application: &str) -> Result<UnixStream, Closed> {
+fn greet(mut stream: Stream, application: &str) -> Result<Stream, Closed> {
     let hello = json!({"v": 1, "client_id": application}).to_string();
     let mut answer = || -> io::Result<_> {
         stream.set_write_timeout(Some(PATIENCE))?;
@@ -131,12 +130,14 @@ fn greet(mut stream: UnixStream, application: &str) -> Result<UnixStream, Closed
     }
 }
 
-fn find(folders: &[PathBuf], application: &str) -> Result<UnixStream, Closed> {
+fn find(folders: &[PathBuf], application: &str) -> Result<Stream, Closed> {
     let mut problem = Closed::Away;
     for folder in folders {
         for number in 0..10 {
             let path = folder.join(format!("discord-ipc-{number}"));
-            let Some(stream) = connect(&path) else {
+            // Only one of the same user. Anybody can put a socket into `/tmp` or make a pipe with
+            // this name, and it would get the token.
+            let Ok(stream) = Stream::connect(&path) else {
                 continue;
             };
             match greet(stream, application) {
@@ -190,10 +191,10 @@ pub fn start(
 }
 
 /// The end that writes. Dropping it closes the connection.
-pub struct Link(UnixStream);
+pub struct Link(Stream);
 
 impl Link {
-    pub fn new(stream: UnixStream) -> Self {
+    pub fn new(stream: Stream) -> Self {
         Self(stream)
     }
 
@@ -210,7 +211,7 @@ impl Link {
 impl Drop for Link {
     fn drop(&mut self) {
         // The other thread has the same socket, and wakes up from this.
-        let _ = self.0.shutdown(Shutdown::Both);
+        let _ = self.0.shutdown();
     }
 }
 
@@ -218,12 +219,12 @@ impl Drop for Link {
 pub mod tests {
     use super::*;
 
-    pub fn hear(stream: &mut UnixStream) -> Option<(u32, Value)> {
+    pub fn hear(stream: &mut Stream) -> Option<(u32, Value)> {
         let (code, body) = read(stream).ok()?;
         Some((code, serde_json::from_slice(&body).unwrap()))
     }
 
-    pub fn say(stream: &mut UnixStream, code: u32, body: &Value) {
+    pub fn say(stream: &mut Stream, code: u32, body: &Value) {
         // The other end may be gone already.
         let _ = write(stream, code, body.to_string().as_bytes());
     }
