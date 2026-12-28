@@ -17,7 +17,7 @@ The clock fits on a key and on the touch strip.
 
 | Setting | |
 |---|---|
-| Hours | 12 hours with AM and PM, or 24 hours. At first it is the way of your system (`LC_TIME`) |
+| Hours | 12 hours with AM and PM, or 24 hours. At first it is the way of your system (`LC_TIME` on Linux, and **Regional format** in the settings of Windows) |
 | Seconds | Off at first. On the calendar page they are a row of their own below hours and minutes |
 | Time zone | Automatic is the time zone of your computer. The other zones have the name of a city |
 | Time format, Date format | Your own way to write them, see [below](#formats) |

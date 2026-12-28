@@ -3,7 +3,8 @@
 
 //! In which units people read temperatures, distances, sizes, wind and rain, and how they write
 //! the time.
-//! Without a choice it follows the locale of the system.
+//! Without a choice it follows the locale of the system: `LC_…` on Linux, and the regional format in
+//! the settings of Windows.
 
 use serde::{Deserialize, Serialize};
 
@@ -92,7 +93,7 @@ const SATURDAY: &str = "EG DZ LY SD DJ SY JO IQ KW BH QA OM IR AF";
 impl Units {
     /// Without `System`: what to show on this computer.
     pub fn resolve(self) -> Self {
-        self.resolve_with(|name| std::env::var(name).ok())
+        self.resolve_with(system::read)
     }
 
     fn resolve_with(self, read: impl Fn(&str) -> Option<String>) -> Self {
@@ -130,7 +131,7 @@ impl Units {
 
 impl TimeStyle {
     pub fn system() -> Self {
-        Self::with(|name| std::env::var(name).ok())
+        system::adjust(Self::with(system::read))
     }
 
     fn with(read: impl Fn(&str) -> Option<String>) -> Self {
@@ -153,7 +154,7 @@ impl TimeStyle {
 
 /// The language and country for numbers and dates, such as `de-DE`. `en` when nothing is set.
 pub fn language() -> String {
-    let locale = locale("LC_TIME", |name| std::env::var(name).ok());
+    let locale = locale("LC_TIME", system::read);
     language_of(&locale)
 }
 
@@ -164,6 +165,89 @@ fn language_of(locale: &str) -> String {
         "" | "C" | "POSIX" => "en".into(),
         name if name.chars().all(is_plain) => name.replace('_', "-"),
         _ => "en".into(),
+    }
+}
+
+#[cfg(not(windows))]
+mod system {
+    use super::TimeStyle;
+
+    pub fn read(name: &str) -> Option<String> {
+        std::env::var(name).ok()
+    }
+
+    pub fn adjust(style: TimeStyle) -> TimeStyle {
+        style
+    }
+}
+
+/// Programs on Windows do not look at `LC_TIME`. One regional format is for everything.
+#[cfg(windows)]
+mod system {
+    use std::ptr::null;
+
+    use windows_sys::Win32::Globalization::{
+        GetLocaleInfoEx, GetUserDefaultLocaleName, LOCALE_IFIRSTDAYOFWEEK, LOCALE_STIMEFORMAT,
+    };
+
+    use super::TimeStyle;
+
+    fn text(fill: impl Fn(*mut u16, i32) -> i32) -> Option<String> {
+        let mut letters = [0_u16; 128];
+        let length = fill(letters.as_mut_ptr(), letters.len() as i32);
+        // The 0 at the end counts too.
+        let length = usize::try_from(length - 1).ok()?;
+        String::from_utf16(letters.get(..length)?).ok()
+    }
+
+    pub fn read(_: &str) -> Option<String> {
+        // SAFETY: the length is the one of the buffer.
+        text(|letters, length| unsafe { GetUserDefaultLocaleName(letters, length) })
+    }
+
+    /// People can change both without another region.
+    pub fn adjust(style: TimeStyle) -> TimeStyle {
+        // SAFETY: the length is the one of the buffer. No name stands for this user.
+        let get = |what| {
+            text(|letters, length| unsafe { GetLocaleInfoEx(null(), what, letters, length) })
+        };
+        with(style, get(LOCALE_STIMEFORMAT), get(LOCALE_IFIRSTDAYOFWEEK))
+    }
+
+    /// A format is like `HH:mm:ss` or `h:mm:ss tt`, with other text between `'`. 0 is Monday.
+    fn with(style: TimeStyle, format: Option<String>, first_day: Option<String>) -> TimeStyle {
+        let hour = format.and_then(|format| {
+            let parts = format.split('\'').step_by(2);
+            parts
+                .flat_map(str::chars)
+                .find(|letter| matches!(letter, 'h' | 'H'))
+        });
+        let first_day = first_day
+            .and_then(|day| day.parse().ok())
+            .filter(|day| *day < 7);
+        TimeStyle {
+            twelve: hour.map_or(style.twelve, |hour| hour == 'h'),
+            first_day: first_day.unwrap_or(style.first_day),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_settings_of_windows_count() {
+            assert!(read("").is_some_and(|name| name.contains('-')));
+            let style = TimeStyle {
+                twelve: false,
+                first_day: 0,
+            };
+            let some = |text: &str| Some(text.to_owned());
+            let new = with(style, some("'Hour' h:mm:ss tt"), some("6"));
+            assert!(new.twelve && new.first_day == 6);
+            assert!(!with(new, some("HH:mm:ss"), None).twelve);
+            assert_eq!(with(new, None, some("9")).first_day, 6);
+        }
     }
 }
 
