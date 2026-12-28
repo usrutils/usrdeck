@@ -207,7 +207,7 @@ mod tests {
 
     #[test]
     fn files_stay_in_the_folder() {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/linux");
         assert_eq!(read(&folder, "/widget.js").unwrap().1, "text/javascript");
         assert!(read(&folder, "/../Cargo.toml").is_none());
         assert!(read(&folder, "/%2e%2e/Cargo.toml").is_none());

@@ -86,7 +86,7 @@ de.RemoveAll=Sollen auch deine Profile, Einstellungen, Plugins und Bilder gelös
 [Tasks]
 Name: "desktop"; Description: "{cm:Desktop}"; Flags: unchecked
 ; Not in an update: then the switch in the settings of usrdeck counts.
-Name: "login"; Description: "{cm:Login}"; Flags: unchecked; Check: IsNew
+Name: "login"; Description: "{cm:Login}"; Check: IsNew
 Name: "path"; Description: "{cm:Path}"
 
 [Files]
