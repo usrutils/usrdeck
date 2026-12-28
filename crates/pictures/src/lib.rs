@@ -19,7 +19,7 @@ use std::path::Path;
 
 use usrdeck_core::model::Profile;
 
-pub use prepare::to_png;
+pub use prepare::{shrink, small, to_png};
 pub use store::{Picture, Removed, Store};
 
 /// The endings of files that `Store::add_file` understands.
@@ -56,7 +56,7 @@ fn find_names(text: &[u8], names: &mut BTreeSet<String>) {
 }
 
 /// Reads a plain file. The error is for people, without the path.
-fn read_file(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+pub fn read_file(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     // Opening a pipe could wait forever.
     let info = std::fs::metadata(path).map_err(|error| error.to_string())?;
     if !info.is_file() {

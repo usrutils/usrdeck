@@ -15,6 +15,7 @@ pub mod fields;
 mod flip;
 mod known;
 mod listen;
+pub mod message;
 #[cfg(target_os = "linux")]
 mod openxlr;
 pub mod pen;

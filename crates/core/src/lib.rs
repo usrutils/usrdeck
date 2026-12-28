@@ -17,6 +17,7 @@ pub mod grant;
 pub mod ipc;
 pub mod local;
 pub mod model;
+pub mod notice;
 pub mod paths;
 pub mod process;
 pub mod provider;

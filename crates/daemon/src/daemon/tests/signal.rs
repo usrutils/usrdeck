@@ -85,6 +85,7 @@ impl Still {
             let now = self.start + Duration::from_millis(ms);
             self.daemon.on_all(|daemon| {
                 daemon.desk.next_paint = now;
+                daemon.desk.board.look_again(now);
                 daemon.do_what_is_due_here(now);
             });
             self.daemon.do_what_is_due_for_routines(now);

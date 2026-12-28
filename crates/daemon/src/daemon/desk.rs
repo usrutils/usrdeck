@@ -7,6 +7,7 @@
 use super::closed::Preview;
 use super::effects::Effects;
 use super::flash::Flash;
+use super::notice::Board;
 use super::panel::Panel;
 use super::signal::Signal;
 use super::standby::{Night, Rest};
@@ -45,6 +46,7 @@ pub(super) struct Desk {
     pub(super) effects: Effects,
     pub(super) rest: Rest,
     pub(super) preview: Preview,
+    pub(super) board: Board,
     /// Some: it only stands in for another one, see `standby`.
     pub(super) night: Option<Night>,
     pub(super) shown: BTreeMap<String, Shown>,
@@ -88,6 +90,7 @@ impl Desk {
             effects: Effects::default(),
             rest: Rest::default(),
             preview: Preview::default(),
+            board: Board::default(),
             night: None,
             shown: BTreeMap::new(),
             known: BTreeMap::new(),
@@ -353,6 +356,7 @@ impl Daemon {
         let deck = self.desk.deck.take();
         self.desk.screen = None;
         self.desk.preview = Preview::default();
+        self.desk.board = Board::default();
         if self.others.is_empty() {
             if let Some(deck) = deck {
                 self.used_last(&deck);

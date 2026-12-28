@@ -11,6 +11,7 @@ use usrdeck_core::grant::Permission;
 use usrdeck_core::standby::{NEVER, Standby, StandbyShows};
 use usrdeck_core::units::TimeStyle;
 
+use super::notice::Board;
 use super::*;
 use crate::state::Open;
 
@@ -187,6 +188,7 @@ impl Daemon {
         let mut desk = Desk::new(number + STANDBY, self.desk.id.clone(), open);
         desk.deck = Some(info);
         desk.screen = self.desk.screen.take();
+        self.desk.board = Board::default();
         desk.night = Some(Night {
             shows: standby.shows,
             items_work: standby.items_work,

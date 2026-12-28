@@ -16,6 +16,7 @@ use crate::deck::{DeckSettings, DeckStatus};
 use crate::effect::Effect;
 use crate::grant::{CodeState, Permission, SubjectKind};
 use crate::model::{DeckInfo, Profile};
+use crate::notice::Notices;
 use crate::provider::{Command, Line, Options};
 use crate::routine::{Routine, RoutineState};
 use crate::signal::{DigitAnimation, TimeSignal};
@@ -191,6 +192,12 @@ pub enum Call {
         #[serde(default)]
         closed: Option<Closed>,
     },
+    /// Shows a notification on the decks to see how that looks, also when `Settings::notices` is
+    /// off.
+    ShowNotice,
+    /// The names of the apps that sent a notification since the start, `Vec<String>`, and nothing
+    /// else about them.
+    NoticeApps,
     /// The settings of the daemon.
     Settings,
     /// Saves them and uses them at once.
@@ -299,6 +306,8 @@ pub struct Settings {
     pub standby: Standby,
     /// What decks show while no program uses them.
     pub closed: Closed,
+    /// Notifications of the computer.
+    pub notices: Notices,
     /// By serial number, only of decks that have settings of their own.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub decks: BTreeMap<String, DeckSettings>,
@@ -330,6 +339,7 @@ impl Default for Settings {
             effect_color: None,
             standby: Standby::default(),
             closed: Closed::default(),
+            notices: Notices::default(),
             decks: BTreeMap::new(),
         }
     }

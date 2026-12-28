@@ -9,6 +9,7 @@ use usrdeck_core::closed::Closed;
 use usrdeck_core::file::Problem;
 use usrdeck_core::file::kinds::SETTINGS;
 use usrdeck_core::ipc::{RATES, SLOW_RATES, Settings};
+use usrdeck_core::notice::{self, Notices};
 use usrdeck_core::paths;
 use usrdeck_core::signal::SECONDS;
 use usrdeck_core::standby::{LONGEST, NEVER, Standby};
@@ -101,6 +102,7 @@ pub fn check(settings: &Settings) -> Result<(), String> {
     for closed in own.chain([&settings.closed]) {
         check_closed(closed)?;
     }
+    check_notices(&settings.notices)?;
     let own = settings.decks.values().map(|deck| &deck.font);
     let mut fonts = own.chain([&settings.font]).flatten();
     if fonts.any(|font| font.trim().is_empty() || font.len() > LONGEST_FONT) {
@@ -134,6 +136,18 @@ pub fn check_closed(closed: &Closed) -> Result<(), String> {
     let picture = closed.picture.as_ref();
     if let Some(name) = picture.filter(|name| paths::picture(name).is_none()) {
         return Err(format!("{name} is not a picture that usrdeck keeps"));
+    }
+    Ok(())
+}
+
+fn check_notices(notices: &Notices) -> Result<(), String> {
+    let seconds = notices.seconds;
+    if !notice::SECONDS.contains(&seconds) {
+        return Err(format!("a notification cannot stay for {seconds} seconds"));
+    }
+    let is_long = |name: &String| name.chars().count() > notice::LONGEST_APP;
+    if notices.without.len() > notice::MOST_APPS || notices.without.iter().any(is_long) {
+        return Err("the list of apps without notifications is too long".into());
     }
     Ok(())
 }
@@ -172,6 +186,13 @@ fn repair(settings: &mut Settings) {
         closed
             .picture
             .take_if(|name| paths::picture(name).is_none());
+    }
+    if check_notices(&settings.notices).is_err() {
+        let (first, last) = (notice::SECONDS.start(), notice::SECONDS.end());
+        settings.notices.seconds = settings.notices.seconds.clamp(*first, *last);
+        settings.notices.without.truncate(notice::MOST_APPS);
+        let is_short = |name: &String| name.chars().count() <= notice::LONGEST_APP;
+        settings.notices.without.retain(is_short);
     }
     if check(settings).is_err() {
         settings.font = None;

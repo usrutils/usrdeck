@@ -13,7 +13,7 @@ use super::paint::clear;
 use super::*;
 use crate::marks;
 
-const FADE: Duration = Duration::from_millis(600);
+pub(super) const FADE: Duration = Duration::from_millis(600);
 /// The most before the change for somebody who tries it out.
 const SHORT_LEAD: Duration = Duration::from_secs(3);
 /// When the clock and the announcement are further apart, somebody set the clock or the computer
@@ -93,13 +93,8 @@ impl Signal {
     }
 
     fn stage(&self, now: Instant) -> Stage {
-        let part = |since| {
-            let passed = now.saturating_duration_since(since).as_secs_f32();
-            let part = (passed / FADE.as_secs_f32()).min(1.);
-            part * part * (3. - 2. * part)
-        };
         Stage {
-            level: part(self.starts).min(1. - part(self.leaves())),
+            level: progress(self.starts, now).min(1. - progress(self.leaves(), now)),
             passed: now
                 .checked_duration_since(self.change)
                 .map(|passed| passed.min(signal::CHANGE)),
@@ -126,6 +121,13 @@ impl Signal {
         let wanted = self.times[1].timestamp().as_nanosecond() - clock.as_nanosecond();
         (left - wanted).unsigned_abs() <= TOLERANCE.as_nanos()
     }
+}
+
+/// How far something is that fades since then, up to 1.
+pub(super) fn progress(since: Instant, now: Instant) -> f32 {
+    let passed = now.saturating_duration_since(since).as_secs_f32();
+    let part = (passed / FADE.as_secs_f32()).min(1.);
+    part * part * (3. - 2. * part)
 }
 
 impl Daemon {
@@ -197,7 +199,7 @@ impl Daemon {
     }
 
     /// Why nothing can be shown over the deck now.
-    fn problem_with_signal(&self) -> Option<&'static str> {
+    pub(super) fn problem_with_signal(&self) -> Option<&'static str> {
         let desk = &self.desk;
         if desk.state.brightness == 0 {
             Some("the deck is dark")
@@ -323,7 +325,7 @@ fn darken(picture: &mut RgbaImage, level: f32) {
 }
 
 /// In the middle, as `lay_over`, but only a part of it.
-fn lay_part_over(ground: &mut RgbaImage, picture: &RgbaImage, level: f32) {
+pub(super) fn lay_part_over(ground: &mut RgbaImage, picture: &RgbaImage, level: f32) {
     let x = (ground.width().saturating_sub(picture.width())) / 2;
     let level = (level * 256.) as u32;
     if level >= 256 {

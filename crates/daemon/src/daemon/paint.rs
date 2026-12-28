@@ -47,6 +47,7 @@ impl Daemon {
         due.extend(self.desk.panel.as_ref().and_then(Panel::due));
         due.extend(self.desk.flash.due());
         due.extend(self.due_for_overlay());
+        due.extend(self.desk.board.due());
         due.extend(self.due_for_blocks());
         due.extend(self.due_for_flips());
         due.extend(self.due_for_standby());
@@ -153,6 +154,8 @@ impl Daemon {
                 self.paint(now);
             }
         }
+        // Last, because everything else goes first.
+        self.do_what_is_due_for_notices(now);
     }
 
     pub(super) fn paint_all(&mut self) {

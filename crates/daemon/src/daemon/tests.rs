@@ -11,6 +11,7 @@ mod effects;
 mod flash;
 mod links;
 mod look_up;
+mod notices;
 mod panel;
 mod routines;
 mod signal;

@@ -255,10 +255,14 @@ impl Daemon {
 
     /// To the deck, but not to the editor.
     pub(super) fn send_picture(&mut self, part: Part, picture: Arc<RgbaImage>) {
+        if self.desk.screen.is_none() {
+            return;
+        }
+        let picture = self.desk.flash.over(part, &picture);
+        let picture = self.notice_over(part, picture);
         let Some(screen) = &self.desk.screen else {
             return;
         };
-        let picture = self.desk.flash.over(part, &picture);
         match part {
             Part::Key(key) => screen.set_key(key, picture),
             Part::Strip => screen.set_strip(picture),

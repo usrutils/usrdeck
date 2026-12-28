@@ -22,6 +22,7 @@ mod layer;
 mod look_up;
 mod mail;
 mod menu;
+mod notice;
 mod overlay;
 mod pages;
 mod paint;
@@ -72,6 +73,7 @@ use self::desk::{Desk, named};
 use self::layer::Layer;
 use self::look_up::LookUps;
 use self::menu::OpenMenu;
+use self::notice::Hearing;
 use self::paint::{blank, line, size};
 use self::routines::{Routines, WEB};
 use self::shows::Shows;
@@ -83,6 +85,7 @@ use crate::drawings;
 use crate::grants::Grants;
 use crate::layout::{self, Slot, Spot};
 use crate::mailbox::Mailbox;
+use crate::notices::Notice;
 use crate::server::{Output, picture_line};
 use crate::services::{Answer, Nothing};
 use crate::settings;
@@ -116,6 +119,9 @@ pub enum Event {
     IconsReloaded,
     /// The time for an announcement has come, or somebody set the clock.
     Time,
+    /// Nobody can hear them on Windows.
+    #[cfg_attr(windows, allow(dead_code))]
+    Notice(Notice),
     /// For a page, see `Services`.
     Answer(Answer),
     Stop,
@@ -277,6 +283,7 @@ pub struct Daemon {
     /// As the actions for them know it.
     soundboards: Vec<usrdeck_core::soundboard::Board>,
     routines: Routines,
+    hearing: Hearing,
 
     /// The deck that everything is about at this moment, see `Desk`.
     desk: Desk,
@@ -349,6 +356,7 @@ impl Daemon {
             api: Api::new(Box::new(Nothing)),
             look_ups: LookUps::default(),
             soundboards: Vec::new(),
+            hearing: Hearing::default(),
             desk,
             others: Vec::new(),
             finder: Some(finder),
@@ -521,6 +529,7 @@ impl Daemon {
                 self.wait_for_routine();
                 self.time_has_come(clock, now);
             }
+            Event::Notice(notice) => self.notice_came(notice, Instant::now()),
             Event::Answer(answer) => self.service_answers(answer),
             Event::Closed(number) => {
                 self.connections.remove(&number);
@@ -611,6 +620,8 @@ impl Daemon {
             }
             Call::ShowTime => self.show_time()?,
             Call::ShowClosed { closed } => self.show_closed(closed)?,
+            Call::ShowNotice => self.try_notice()?,
+            Call::NoticeApps => return json(self.notice_apps()),
             Call::Settings => return json(&self.settings),
             Call::SaveSettings(settings) => self.save_settings(settings)?,
             Call::Statistics { year } => return json(self.stats.read(year)?),
@@ -662,6 +673,10 @@ impl Daemon {
         if settings == self.settings {
             return Ok(());
         }
+        let turns_on = settings.notices.on && !self.settings.notices.on;
+        if let Some(problem) = usrdeck_core::notice::PROBLEM.filter(|_| turns_on) {
+            return Err(problem.into());
+        }
         settings::save(&self.settings_path, &settings)?;
         let old = std::mem::replace(&mut self.settings, settings);
         let decks: Vec<DeckInfo> = self
@@ -692,6 +707,7 @@ impl Daemon {
             });
         }
         self.change_standby(&old);
+        self.change_notices(&old.notices);
         self.mark_closed_used();
         self.tell(&Told::Settings(self.settings.clone()));
         self.show_tray();

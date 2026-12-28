@@ -14,6 +14,7 @@ mod grants;
 mod layout;
 mod mailbox;
 mod marks;
+mod notices;
 mod parts;
 mod role;
 mod schedule;
@@ -157,6 +158,7 @@ fn run(simulate: Option<String>) -> Result<(), String> {
     daemon.set_services(Box::new(services::System::start(move |answer| {
         let _ = answers.send(Event::Answer(answer));
     })));
+    daemon.set_notices(Box::new(notices::listen));
     // After `Daemon::new`, which creates the folder of the profiles. An action watches it.
     let system = usrdeck_builtin::start_system(outbox.clone());
     let conditions = usrdeck_builtin::start_conditions(outbox.clone());

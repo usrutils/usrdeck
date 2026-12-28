@@ -107,11 +107,34 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<DynamicImage, String> {
 }
 
 fn scale(image: DynamicImage) -> RgbaImage {
-    let mut image = image.into_rgba8();
+    let image = image.into_rgba8();
     let (width, height) = image.dimensions();
     let pixels = u64::from(width) * u64::from(height);
     let part = (f64::from(LONGEST) / f64::from(width.max(height)))
         .min((MOST_PIXELS as f64 / pixels as f64).sqrt());
+    by(image, part)
+}
+
+/// Any picture that a program shows only for a moment, with sides of at most `side`.
+pub fn small(bytes: &[u8], side: u32) -> Result<RgbaImage, String> {
+    let start = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    if !start.trim_ascii_start().starts_with(b"<") {
+        return Ok(shrink(decode(bytes)?.into_rgba8(), side));
+    }
+    std::str::from_utf8(start)
+        .ok()
+        .and_then(|text| usrdeck_render::draw_svg(text, side, side))
+        .ok_or_else(|| "the SVG is broken or too complicated".into())
+}
+
+/// Smaller pictures stay as they are.
+pub fn shrink(image: RgbaImage, side: u32) -> RgbaImage {
+    let longest = image.width().max(image.height()).max(1);
+    by(image, f64::from(side) / f64::from(longest))
+}
+
+fn by(mut image: RgbaImage, part: f64) -> RgbaImage {
+    let (width, height) = image.dimensions();
     if part >= 1. {
         return image;
     }
