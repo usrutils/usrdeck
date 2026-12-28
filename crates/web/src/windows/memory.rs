@@ -81,7 +81,9 @@ fn addresses(process: &ICoreWebView2ProcessExtendedInfo) -> Result<Vec<String>> 
     let mut found = Vec::new();
     // SAFETY: the list belongs to us, and all calls write to our own values.
     unsafe {
-        let frames = process.AssociatedFrameInfos()?.GetIterator()?;
+        // WebView2 158 reads the list through the iterator, but does not keep it.
+        let list = process.AssociatedFrameInfos()?;
+        let frames = list.GetIterator()?;
         while flag(|has: *mut BOOL| frames.HasCurrent(has)) {
             let frame = frames.GetCurrent()?;
             found.push(text(|address| frame.Source(address)));
