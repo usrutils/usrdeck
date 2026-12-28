@@ -268,7 +268,11 @@ fn short_name(id: &str) -> String {
             name.rsplit('.').next().unwrap_or(name)
         }
         Some((_, app)) => app,
-        None => id.rsplit(['\\', '/']).next().unwrap_or(&id),
+        // The installer Squirrel, which many apps have, names them after package and program.
+        None => match id.strip_prefix("com.squirrel.") {
+            Some(name) => name.rsplit('.').next().unwrap_or(name),
+            None => id.rsplit(['\\', '/']).next().unwrap_or(&id),
+        },
     };
     name.strip_suffix(".exe").unwrap_or(name).into()
 }
@@ -540,6 +544,7 @@ mod tests {
             ("Someone.Player_8wekyb3d8bbwe!App", "player"),
             ("308046B0AF4A39CB", "firefox"),
             ("Chrome", "chrome"),
+            ("com.squirrel.Player.Player", "player"),
             (r"C:\Tools\Player.exe", "player"),
         ] {
             assert_eq!(short_name(id), name);
