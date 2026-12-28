@@ -151,6 +151,22 @@ pub fn standby_info() -> ActionInfo {
     )
 }
 
+pub fn nothing_info() -> ActionInfo {
+    ActionInfo {
+        // So a dial or a key next to it can be linked with it, as with a clock.
+        ignores_press: true,
+        ..fields::action(
+            "builtin/nothing",
+            "Nothing",
+            CATEGORY,
+            "prohibit",
+            fields::ALL,
+            "A press does nothing. For a picture, a title or a color, or to keep a place empty.",
+            vec![],
+        )
+    }
+}
+
 fn page_name(page: &model::Page, number: usize) -> String {
     if page.name.is_empty() {
         format!("Page {}", number + 1)
@@ -419,6 +435,15 @@ impl Action for Standby {
     }
 }
 
+/// Only what the user gives it: an icon, a title and a background.
+pub struct Nothing;
+
+impl Action for Nothing {
+    fn settings(&mut self, _settings: &Value) {}
+
+    fn draw(&mut self, _pen: &mut Pen, _now: Now) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -427,6 +452,12 @@ mod tests {
     use serde_json::json;
     use std::sync::mpsc::channel;
     use usrdeck_core::provider::FromProvider;
+
+    #[test]
+    fn nothing_does_nothing() {
+        assert!(sent(&mut Nothing, json!({})).is_empty());
+        assert!(nothing_info().ignores_press);
+    }
 
     /// What a press sends, and then two steps back of a dial.
     fn sent(action: &mut dyn Action, settings: Value) -> Vec<FromProvider> {

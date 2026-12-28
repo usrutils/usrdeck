@@ -35,7 +35,7 @@ You can drop a PNG, JPEG, WebP or SVG file from your file manager onto a key tha
 | Time | [Clock](clock.md), timer, stopwatch |
 | System | Run a command, open a program, file or address, several actions, system monitor |
 | Keyboard | Shortcut, text, media key |
-| Deck | Page, profile, brightness, standby |
+| Deck | Page, profile, brightness, standby, nothing |
 | Sound | Volume of a device, volume of an app |
 | [Spotify](spotify.md) | Now playing, play, next, previous, shuffle, repeat, volume, cover |
 | [OpenXLR](openxlr.md) | Channel, mix, microphone gain, output, soundboard |
@@ -49,6 +49,8 @@ You can drop a PNG, JPEG, WebP or SVG file from your file manager onto a key tha
 **Run a command** hands its line to `sh`, and on Windows to the Command Prompt or PowerShell. With "Show the result" the key shows whether the command worked.
 
 **Several actions** does up to eight steps, one after the other. A step can press keys, type a text, run a command, open something, press a media key, change the page, the profile or the brightness, or wait.
+
+**Nothing** ignores presses. Use it for a key or a part of the strip that only shows a picture, a title or a color, or for an empty branch of a [condition](conditions.md).
 
 **Text** is saved as plain text in the profile, so do not use it for passwords.
 
