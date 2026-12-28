@@ -402,7 +402,7 @@ impl Engine {
             return;
         }
         let now = Now::get();
-        let mut pen = Pen::new(shown.width, shown.height).dressed(shown.dress.clone());
+        let mut pen = Pen::at(shown.place, shown.width, shown.height).dressed(shown.dress.clone());
         pen.units = self.units;
         pen.passed = now.boot.saturating_sub(shown.since);
         shown.action.draw(&mut pen, now);

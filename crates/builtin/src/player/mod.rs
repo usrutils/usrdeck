@@ -777,7 +777,7 @@ impl Engine {
             return;
         }
         let dress = item.dress();
-        let mut pen = Pen::new(item.width, item.height).dressed(dress);
+        let mut pen = Pen::at(item.place, item.width, item.height).dressed(dress);
         pen.passed = now.saturating_duration_since(item.since);
         let player = self.players.find(item.player());
         if let Some(player) = player {

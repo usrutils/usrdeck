@@ -452,7 +452,7 @@ impl Engine {
         }
         let now = Instant::now();
         let dress = Dress::new(&item.settings, &item.look);
-        let mut pen = Pen::new(item.width, item.height).dressed(dress);
+        let mut pen = Pen::at(item.place, item.width, item.height).dressed(dress);
         pen.passed = now.saturating_duration_since(item.since);
         let wanted = item.wanted.map(|(value, _)| value);
         let state = self.state.as_ref();

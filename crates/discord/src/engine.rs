@@ -1032,8 +1032,8 @@ impl Engine {
             .collect();
         let channels = self.names.with(&self.channels, &chosen);
         let people = self.names.with(&self.people(), &chosen);
-        let mut pen =
-            Pen::new(item.width, item.height).dressed(Dress::new(&item.settings, &item.look));
+        let mut pen = Pen::at(item.place, item.width, item.height)
+            .dressed(Dress::new(&item.settings, &item.look));
         pen.passed = now.saturating_duration_since(item.since);
         let state = (self.phase == Phase::Ready).then_some(&self.state);
         item.kind

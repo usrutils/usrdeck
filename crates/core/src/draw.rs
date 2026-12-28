@@ -166,6 +166,46 @@ pub enum Shape {
 }
 
 impl Shape {
+    /// Larger or smaller, from the top left corner of the drawing.
+    pub fn scale(&mut self, by: f32) {
+        let area = match self {
+            Self::Box { area, radius, .. } | Self::Image { area, radius, .. } => {
+                *radius *= by;
+                area
+            }
+            Self::Text { area, size, .. } => {
+                *size *= by;
+                area
+            }
+            Self::MovingText {
+                area, size, offset, ..
+            } => {
+                *size *= by;
+                *offset *= by;
+                area
+            }
+            Self::Ring { area, width, .. } => {
+                *width *= by;
+                area
+            }
+            Self::Group {
+                area,
+                shapes,
+                middle,
+                ..
+            } => {
+                shapes.iter_mut().for_each(|shape| shape.scale(by));
+                *middle *= by;
+                area
+            }
+            Self::Icon { area, .. } | Self::Bar { area, .. } | Self::Pie { area, .. } => area,
+        };
+        area.x *= by;
+        area.y *= by;
+        area.width *= by;
+        area.height *= by;
+    }
+
     /// Not for pictures, which have none.
     pub fn each_color(&mut self, change: &mut impl FnMut(&mut String)) {
         match self {

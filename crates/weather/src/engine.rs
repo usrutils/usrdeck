@@ -646,7 +646,7 @@ impl Engine {
         let place = self.place_of(item);
         let new_pen = || {
             let dress = Dress::new(&item.settings, &item.look);
-            let mut pen = Pen::new(item.width, item.height).dressed(dress);
+            let mut pen = Pen::at(item.place, item.width, item.height).dressed(dress);
             (pen.units, pen.passed) = (self.units, now.saturating_duration_since(item.shown));
             pen
         };

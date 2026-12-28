@@ -5,6 +5,7 @@
 
 use std::time::Duration;
 
+use usrdeck_core::action::Place;
 pub use usrdeck_core::draw::ACCENT;
 use usrdeck_core::draw::{Align, Area, Drawing, Shape};
 use usrdeck_core::units::Units;
@@ -111,6 +112,10 @@ pub fn measure(text: &str, size: f32, bold: bool) -> f32 {
     text.chars().map(letter).sum::<f32>() * size
 }
 
+/// The side of a key for everything that draws one. The keys of a deck have 72 to 120 pixels, and
+/// all of them look the same, only finer or coarser.
+const KEY: f32 = 120.0;
+
 pub struct Pen {
     pub width: f32,
     pub height: f32,
@@ -123,9 +128,22 @@ pub struct Pen {
     pub marks: Vec<Mark>,
     /// When it looks different, if nothing else happens until then.
     pub next: Option<Duration>,
+    /// From the size above to the one of the picture.
+    scale: f32,
 }
 
 impl Pen {
+    /// For an item on the deck. On a key, `width` and `height` are always those of a large key.
+    pub fn at(place: Place, width: u32, height: u32) -> Self {
+        if place != Place::Key || width != height {
+            return Self::new(width, height);
+        }
+        Self {
+            scale: width as f32 / KEY,
+            ..Self::new(KEY as u32, KEY as u32)
+        }
+    }
+
     pub fn new(width: u32, height: u32) -> Self {
         Self {
             width: width as f32,
@@ -136,6 +154,7 @@ impl Pen {
             passed: Duration::ZERO,
             marks: Vec::new(),
             next: None,
+            scale: 1.0,
         }
     }
 
@@ -148,7 +167,11 @@ impl Pen {
         self.next = Some(self.next.map_or(after, |next| next.min(after)));
     }
 
-    pub fn finish(self) -> Drawing {
+    pub fn finish(mut self) -> Drawing {
+        if self.scale != 1.0 {
+            let shapes = self.drawing.shapes.iter_mut();
+            shapes.for_each(|shape| shape.scale(self.scale));
+        }
         self.drawing
     }
 
@@ -453,6 +476,28 @@ pub mod tests {
         picture
             .save(std::path::Path::new(&folder).join(file))
             .unwrap();
+    }
+
+    /// The + XL has 112 pixels, the XL 96 and the MK.2 72. What is drawn for 120 was cut off there.
+    #[test]
+    fn a_key_looks_the_same_in_every_size() {
+        for side in [72, 80, 96, 112, 120] {
+            let mut pen = Pen::at(Place::Key, side, side);
+            assert_eq!((pen.width, pen.height), (120.0, 120.0));
+            pen.ring(area(10.0, 10.0, 100.0, 100.0), 0.5, 9.0, ACCENT);
+            pen.text(area(0.0, 90.0, 120.0, 30.0), "100", size(24.0).center());
+            let drawing = pen.finish();
+            check(&drawing, side, side);
+            let [Shape::Ring { area: ring, .. }, Shape::Text { size, .. }] = &drawing.shapes[..]
+            else {
+                panic!("{drawing:?}");
+            };
+            let side = side as f32;
+            assert!((ring.x - (side - ring.x - ring.width)).abs() < 0.01);
+            assert!((size - side / 5.0).abs() < 0.01);
+        }
+        let strip = Pen::at(Place::Strip, 100, 100);
+        assert_eq!(strip.width, 100.0);
     }
 
     #[test]
