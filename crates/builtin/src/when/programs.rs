@@ -296,13 +296,16 @@ mod tests {
     fn sees_a_real_program_come_and_go() {
         let mut programs = Programs::new();
         let mut child = Command::new("sleep").arg("60").spawn().unwrap();
-        programs.look();
-        programs.look();
-        assert!(
-            programs.running[&child.id()]
-                .names
-                .contains(&"sleep".into())
-        );
+        // The kernel tells its command line only a moment later.
+        let start = std::time::Instant::now();
+        let is_known = |programs: &Programs| {
+            let own = programs.running.get(&child.id());
+            own.is_some_and(|own| own.names.contains(&"sleep".into()))
+        };
+        while !is_known(&programs) {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            programs.look();
+        }
         child.kill().unwrap();
         // It ends a moment later.
         let start = std::time::Instant::now();
