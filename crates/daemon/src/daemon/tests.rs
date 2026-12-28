@@ -1026,9 +1026,16 @@ fn statistics_count_only_what_is_done_on_a_real_deck() {
     running.call(Call::Input(Input::KeyUp { key: 0 }));
     running.call(Call::Statistics { year: None });
     let file = running.folder.0.join("stats");
-    wait(|| file.exists() && fs::read_dir(&file).unwrap().count() == 1);
-    let path = fs::read_dir(&file).unwrap().next().unwrap().unwrap().path();
-    wait(|| path.extension().is_some_and(|end| end == "json"));
+    // The new file has another name until it is complete.
+    let find = || {
+        let mut files = fs::read_dir(&file).ok()?;
+        let path = files.next()?.ok()?.path();
+        path.extension()
+            .is_some_and(|end| end == "json")
+            .then_some(path)
+    };
+    wait(|| find().is_some());
+    let path = find().unwrap();
     let year: usrdeck_core::stats::Year = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     let day = year.total();
     assert_eq!(day.keys, [(0, 1), (3, 1)].into());

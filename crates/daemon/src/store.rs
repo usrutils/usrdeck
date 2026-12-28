@@ -584,14 +584,17 @@ mod tests {
         let folder = Folder::new();
         let mut store = Store::open(folder.0.clone()).unwrap();
         let path = folder.0.join("default.json");
-        // Who opened the old file still reads all of it.
-        let mut old = fs::File::open(&path).unwrap();
+        // Who opened the old file still reads all of it. Wine cannot replace a file that is open.
+        let is_wine = cfg!(windows) && std::env::var_os("WINEPREFIX").is_some();
+        let mut old = (!is_wine).then(|| fs::File::open(&path).unwrap());
         let mut renamed = store.get("default").unwrap().clone();
         renamed.name = "Renamed".into();
         store.save(renamed.clone()).unwrap();
-        let mut text = String::new();
-        io::Read::read_to_string(&mut old, &mut text).unwrap();
-        assert!(text.contains("\"Default\""));
+        if let Some(old) = &mut old {
+            let mut text = String::new();
+            io::Read::read_to_string(old, &mut text).unwrap();
+            assert!(text.contains("\"Default\""));
+        }
         drop(old);
 
         // A new file that cannot be written leaves the old one.

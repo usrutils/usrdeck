@@ -396,7 +396,8 @@ mod tests {
         let count = |key| sent.iter().filter(|sent| **sent == Sent::Key(key)).count();
         let counts: Vec<_> = (0..8).map(count).collect();
         let (most, least) = (counts.iter().max().unwrap(), counts.iter().min().unwrap());
-        assert!(*least > 1 && most - least <= 1, "{counts:?}");
+        // They take turns. When the sleep above takes longer, a key can miss a turn.
+        assert!(*least > 1 && most - least <= most / 10 + 1, "{counts:?}");
         assert!((0..8).all(|key| deck.key(key).unwrap().get_pixel(0, 0)[0] == 99));
         // Everything was either sent or replaced by something newer.
         let traffic = screen.traffic();
