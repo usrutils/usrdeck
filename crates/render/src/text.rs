@@ -374,10 +374,15 @@ impl Writer {
     }
 
     fn has_even_digits(&mut self, face: &Face) -> bool {
-        let line = self.shape(DIGITS, 100., face, None);
+        // Each digit next to each other one, because a font can treat pairs in its own way.
+        let pairs = DIGITS
+            .chars()
+            .flat_map(|a| DIGITS.chars().map(move |b| [a, b]));
+        let pairs: String = pairs.flatten().collect();
+        let line = self.shape(&pairs, 100., face, None);
         let widths = || line.glyphs.iter().map(|glyph| glyph.w);
         let widest = widths().fold(0., f32::max);
-        line.glyphs.len() == DIGITS.len() && widths().all(|width| widest - width < 0.1)
+        line.glyphs.len() == pairs.len() && widths().all(|width| widest - width < 0.1)
     }
 
     fn line(
@@ -432,6 +437,8 @@ impl Writer {
         if face.is_mono {
             let mut features = FontFeatures::new();
             features.enable(FeatureTag::new(b"tnum"));
+            // Liberation Sans and others move the digits of 11 together, and a clock would jump.
+            features.disable(FeatureTag::KERNING);
             attrs = attrs.font_features(features);
         }
         let mut buffer = Buffer::new_empty(Metrics::new(size, size));

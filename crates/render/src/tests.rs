@@ -663,7 +663,18 @@ fn an_svg_becomes_a_picture_without_a_border() {
     assert!(draw_svg("<svg", 5, 5).is_none());
 }
 
-/// All installed families, because every computer has others.
+/// Every computer has other families, and some have hundreds. Those that nearly all have are always
+/// in it: Liberation Sans moves the digits of 11 together.
+fn some_of(families: &[String]) -> impl Iterator<Item = &String> {
+    let step = families.len() / 40 + 1;
+    let common = ["Liberation", "DejaVu", "Noto Sans Mono"];
+    let some = families.iter().enumerate();
+    let some = some.filter(move |(at, name)| {
+        at % step == 0 || common.iter().any(|common| name.starts_with(common))
+    });
+    some.map(|(_, name)| name)
+}
+
 #[test]
 fn no_font_is_wider_than_ours() {
     let mut writer = Writer::new();
@@ -676,7 +687,7 @@ fn no_font_is_wider_than_ours() {
     };
     let families = font_families();
     assert!(families.is_sorted_by_key(|name| name.to_lowercase()));
-    for family in families.iter().step_by(families.len() / 40 + 1) {
+    for family in some_of(&families) {
         for bold in [false, true] {
             let font = Some(family.as_str());
             let own = writer.width("0123456789", style(font, bold, true));
@@ -696,7 +707,7 @@ fn a_text_that_fits_in_our_font_fits_in_all() {
     let width = text_width(words, 20., true, false).ceil();
     let families = font_families();
     let mut renderer = Renderer::new();
-    for family in families.iter().step_by(families.len() / 40 + 1) {
+    for family in some_of(&families) {
         let mut drawing = Drawing {
             font: Some(family.clone()),
             ..Drawing::default()
