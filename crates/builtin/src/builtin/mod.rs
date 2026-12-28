@@ -439,6 +439,11 @@ impl Engine {
         if let Some(sound) = &sound {
             let mut news = false;
             for app in &sound.apps {
+                // The same app, with the name of another one of its programs.
+                let mut known = self.apps.list.iter();
+                if known.any(|(name, _)| *name != app.name && app.is(name)) {
+                    continue;
+                }
                 news |= self.apps.add(&app.name, app.shown_name());
             }
             if news {

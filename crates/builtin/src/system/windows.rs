@@ -9,24 +9,28 @@ use std::thread;
 use std::time::Duration;
 
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, HANDLE, WAIT_OBJECT_0,
+    CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, HANDLE, HWND, LPARAM, WAIT_OBJECT_0,
 };
+use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_Link_TargetParsingPath};
 use windows::Win32::Storage::FileSystem::{
     FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FindCloseChangeNotification,
     FindFirstChangeNotificationW, FindNextChangeNotification,
 };
 use windows::Win32::Storage::Packaging::Appx::{GetApplicationUserModelId, GetPackageFullName};
+use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
 };
 use windows::Win32::System::Threading::{
-    CreateEventW, INFINITE, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, SetEvent,
-    WaitForSingleObject,
+    CreateEventW, INFINITE, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    QueryFullProcessImageNameW, SetEvent, WaitForSingleObject,
 };
 use windows::Win32::System::Time::{DYNAMIC_TIME_ZONE_INFORMATION, GetDynamicTimeZoneInformation};
 use windows::Win32::System::WindowsProgramming::QueryInterruptTimePrecise;
-use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY};
-use windows::core::{HSTRING, PWSTR};
+use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY};
+use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId};
+use windows::core::{BOOL, HSTRING, PWSTR};
 
 use crate::worker::spawn;
 
@@ -111,47 +115,143 @@ pub fn app_id(process: u32) -> Option<String> {
     Some(String::from_utf16_lossy(&id[..end]))
 }
 
-/// How the Start menu calls the app with this id, in the language of the user. The shell is asked
-/// only once for each.
-pub fn app_title(id: &str) -> Option<String> {
-    static KNOWN: Mutex<BTreeMap<String, Option<String>>> = Mutex::new(BTreeMap::new());
+/// What the Start menu knows about an app.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct App {
+    /// In the language of the user.
+    pub title: Option<String>,
+    /// The program that its shortcut starts, in small letters. Apps from the store have none.
+    pub file: Option<String>,
+}
+
+/// By the id of the app, which programs from elsewhere can have too, such as `MSEdge`. The shell
+/// is asked only once for each.
+pub fn app(id: &str) -> App {
+    static KNOWN: Mutex<BTreeMap<String, App>> = Mutex::new(BTreeMap::new());
     let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(title) = known.get(id) {
-        return title.clone();
+    if let Some(app) = known.get(id) {
+        return app.clone();
     }
     // Ids are made up by programs, and there is no need to keep all of them.
     if known.len() >= 200 {
         known.clear();
     }
-    let title = ask_shell(id);
-    known.insert(id.into(), title.clone());
-    title
+    let app = ask_shell(id);
+    known.insert(id.into(), app.clone());
+    app
+}
+
+pub fn app_title(id: &str) -> Option<String> {
+    app(id).title
 }
 
 /// The shell wants a thread that is set up for it, and here most of them are not.
-fn ask_shell(id: &str) -> Option<String> {
-    // Anything else would be a place in a folder.
-    if id.is_empty() || id.contains(['\\', '/']) {
-        return None;
-    }
-    let place = HSTRING::from(format!(r"shell:AppsFolder\{id}"));
-    let ask = move || {
+fn on_shell_thread<T: Send + 'static>(ask: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let answer = thread::spawn(|| {
         // SAFETY: both calls are on the same thread, and nothing from the shell is left then.
         unsafe {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
-            let item = SHCreateItemFromParsingName::<_, _, IShellItem>(&place, None);
-            let title = item.and_then(|item| item.GetDisplayName(SIGDN_NORMALDISPLAY));
-            let title = title.map(|text| {
-                let copy = text.to_string().unwrap_or_default();
-                CoTaskMemFree(Some(text.0.cast()));
-                copy
-            });
+            let answer = ask();
             CoUninitialize();
-            title.ok()
+            Some(answer)
+        }
+    });
+    answer.join().ok()?
+}
+
+fn ask_shell(id: &str) -> App {
+    // Anything else would be a place in a folder.
+    if id.is_empty() || id.contains(['\\', '/']) {
+        return App::default();
+    }
+    let place = HSTRING::from(format!(r"shell:AppsFolder\{id}"));
+    let ask = move || {
+        // SAFETY: COM runs on this thread, and the texts are only used once.
+        unsafe {
+            let item = SHCreateItemFromParsingName::<_, _, IShellItem2>(&place, None).ok()?;
+            let title = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok();
+            let file = item.GetString(&PKEY_Link_TargetParsingPath).ok();
+            Some(App {
+                title: title.and_then(|text| take(text)),
+                file: file
+                    .and_then(|text| take(text))
+                    .map(|file| file.to_lowercase()),
+            })
         }
     };
-    let title = thread::spawn(ask).join().ok()??;
-    Some(title).filter(|title| !title.trim().is_empty())
+    on_shell_thread(ask).flatten().unwrap_or_default()
+}
+
+/// None for a text without anything in it.
+///
+/// # Safety
+/// The text has to be from the shell and nobody else may use it.
+unsafe fn take(text: PWSTR) -> Option<String> {
+    // SAFETY: the caller made sure of it.
+    let copy = unsafe {
+        let copy = text.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(text.0.cast()));
+        copy
+    };
+    Some(copy).filter(|copy| !copy.trim().is_empty())
+}
+
+/// The file of a process, with its folder.
+pub fn file_of(process: u32) -> Option<String> {
+    let mut path = [0u16; 1024];
+    let mut size = path.len() as u32;
+    // SAFETY: only questions, and the process is closed again.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process).ok()?;
+        let place = PWSTR(path.as_mut_ptr());
+        let found = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, place, &mut size);
+        let _ = CloseHandle(process);
+        found.ok()?;
+    }
+    Some(String::from_utf16_lossy(&path[..size as usize]))
+}
+
+/// The program that has a window with this id, in small letters. Programs without a shortcut, or
+/// with an id for each profile, tell it only there.
+pub fn file_of_window(id: &str) -> Option<String> {
+    struct Search {
+        id: String,
+        process: Option<u32>,
+    }
+    /// Goes on until a window has the id.
+    unsafe extern "system" fn look(window: HWND, search: LPARAM) -> BOOL {
+        // SAFETY: it is the one from below, which waits for the end. The text is used once.
+        unsafe {
+            let search = &mut *(search.0 as *mut Search);
+            let store = SHGetPropertyStoreForWindow::<IPropertyStore>(window);
+            let value = store.and_then(|store| store.GetValue(&PKEY_AppUserModel_ID));
+            let own = value
+                .and_then(|value| PropVariantToStringAlloc(&value))
+                .ok();
+            let own = own.and_then(|text| take(text));
+            if own.is_some_and(|own| own.eq_ignore_ascii_case(&search.id)) {
+                let mut process = 0;
+                GetWindowThreadProcessId(window, Some(&mut process));
+                search.process = Some(process);
+            }
+            search.process.is_none().into()
+        }
+    }
+    if id.is_empty() {
+        return None;
+    }
+    let mut search = Search {
+        id: id.into(),
+        process: None,
+    };
+    let ask = move || {
+        // SAFETY: the search lives until all windows were looked at. The end before the last one
+        // counts as an error.
+        let _ = unsafe { EnumWindows(Some(look), LPARAM(&raw mut search as isize)) };
+        search.process
+    };
+    let process = on_shell_thread(ask).flatten()?;
+    file_of(process).map(|file| file.to_lowercase())
 }
 
 pub fn home() -> Option<PathBuf> {
@@ -235,7 +335,7 @@ mod tests {
             "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic",
             "MSEdge",
         ] {
-            println!("{id}: {:?}", app_title(id));
+            println!("{id}: {:?}, window of {:?}", app(id), file_of_window(id));
         }
     }
 

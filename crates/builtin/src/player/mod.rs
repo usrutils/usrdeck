@@ -943,7 +943,10 @@ fn behind<W: Fn() + Send + 'static>(
         item.ear = None;
         return;
     };
-    let source = Source::App(state::base(&player.name).into());
+    let source = Source::App(match player.sounds.first() {
+        Some(sound) => sound.clone(),
+        None => state::base(&player.name).into(),
+    });
     if player.plays() && item.ear.as_ref().is_none_or(|ear| ear.source != source) {
         item.ear = Some(Hearing {
             ear: listen::start(&source, wake()),

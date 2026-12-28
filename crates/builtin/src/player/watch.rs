@@ -153,6 +153,9 @@ impl Desk {
         let name = match &self.source {
             Source::Output => "any".into(),
             Source::App(app) => {
+                if let Some(player) = self.players.of_sound(app) {
+                    return Some(player.clone());
+                }
                 let names = self.players.names();
                 let mut names = names.filter(|name| fits(app, name));
                 names.next()?.to_string()
@@ -273,6 +276,19 @@ mod tests {
         let (mut desk, _inbox) = desk(Source::App("Spotify".into()));
         assert!(!plays(&mut desk, "firefox", "Video", Status::Plays));
         assert!(plays(&mut desk, "spotify", "Song", Status::Plays));
+    }
+
+    #[test]
+    fn the_sound_of_a_player_wins_over_its_name() {
+        let (mut desk, _inbox) = desk(Source::App("Maker.Media.Player".into()));
+        assert!(!plays(&mut desk, "maker.music", "Song", Status::Plays));
+        let change = bus::Change {
+            sounds: Some(vec!["Maker.Media.Player".into()]),
+            ..bus::Change::default()
+        };
+        let news = News::Changed("maker.music".into(), change);
+        desk.players.hear(news, Instant::now());
+        assert!(desk.look());
     }
 
     #[test]

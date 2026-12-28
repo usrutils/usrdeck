@@ -202,7 +202,7 @@ impl Action for Volume {
             What::Output => sound.output.clone(),
             What::Input => sound.input.clone(),
             What::App(name) if name.is_empty() => sound.apps.first().cloned(),
-            What::App(name) => sound.apps.iter().find(|app| app.name == *name).cloned(),
+            What::App(name) => sound.apps.iter().find(|app| app.is(name)).cloned(),
         });
         if self.now.is_none() {
             self.wanted = None;

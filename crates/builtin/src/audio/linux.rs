@@ -33,6 +33,12 @@ pub const LONGEST: u32 = 16 * 1024 * 1024;
 /// The number of a device or stream and the volumes of its channels.
 pub type Part = (u32, ChannelVolume);
 
+impl Volumed {
+    pub fn is(&self, name: &str) -> bool {
+        self.name == name
+    }
+}
+
 /// Of the loudest channel, 1 is 100 %.
 pub fn loudest(parts: &[Part]) -> f32 {
     let volumes = parts.iter().flat_map(|(_, volume)| volume.channels());

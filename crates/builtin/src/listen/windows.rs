@@ -61,13 +61,16 @@ enum Aim {
 fn aim(sound: &Sound, source: &Source) -> Option<Aim> {
     let mut active = sound.apps.iter().flat_map(|app| {
         let parts = app.parts.iter().filter(|part| part.is_active);
-        parts.map(move |part| (app.name.to_lowercase(), part))
+        parts.map(move |part| (app, part))
     });
     match source {
         Source::Output => active.next().map(|_| Aim::Output),
         Source::App(app) => {
             let app = app.to_lowercase();
-            let found = active.find(|(name, part)| *name == app || part.program == app);
+            let found = active.find(|(all, part)| {
+                let mut names = all.parts.iter().map(|part| &part.name).chain([&all.name]);
+                names.any(|name| name.to_lowercase() == app) || part.program == app
+            });
             found.map(|(_, part)| Aim::Process(part.process))
         }
     }

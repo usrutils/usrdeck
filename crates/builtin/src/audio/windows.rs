@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
-use windows::Win32::Foundation::{CloseHandle, PROPERTYKEY, S_OK};
+use windows::Win32::Foundation::{PROPERTYKEY, S_OK};
 use windows::Win32::Media::Audio::Endpoints::{
     IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl,
 };
@@ -26,13 +26,10 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, STGM_READ};
-use windows::Win32::System::Threading::{
-    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
-};
 use windows::core::{BOOL, GUID, HSTRING, Interface, PCWSTR, PWSTR, Ref, Result, implement};
 
 use super::{AGAIN, Device, Kind, Sound, Volumed};
-use crate::system::{Com, app_id, app_title};
+use crate::system::{Com, app_id, app_title, file_of};
 use crate::worker::{Number, spawn};
 
 /// Windows has no way to make it louder than that.
@@ -51,6 +48,12 @@ pub struct Part {
     pub volume: f32,
     /// The rest is only known for apps. The name of the program, in small letters without `.exe`.
     pub program: String,
+    /// Several programs of one app can have names of their own.
+    pub name: String,
+    /// The same with its folder and `.exe`.
+    pub file: String,
+    /// The id of an app from the store, in small letters.
+    pub app: Option<String>,
     pub process: u32,
     pub is_active: bool,
 }
@@ -66,6 +69,9 @@ pub fn full(number: u32) -> Part {
         id: number.to_string(),
         volume: 1.0,
         program: String::new(),
+        name: String::new(),
+        file: String::new(),
+        app: None,
         process: 0,
         is_active: false,
     }
@@ -283,6 +289,8 @@ struct Endpoint {
 
 struct App {
     id: String,
+    file: String,
+    app: Option<String>,
     name: String,
     /// Of an app from the store.
     title: Option<String>,
@@ -366,6 +374,9 @@ impl Endpoint {
             id: self.id.clone(),
             volume,
             program: String::new(),
+            name: String::new(),
+            file: String::new(),
+            app: None,
             process: 0,
             is_active: false,
         };
@@ -398,13 +409,15 @@ impl App {
                 return None;
             }
             let is_system = control.IsSystemSoundsSession() == S_OK;
-            let (program, name) = if is_system {
-                (String::new(), "System sounds".into())
-            } else {
-                names(process)?
+            let (file, app) = match is_system {
+                true => (String::new(), None),
+                false => (file_of(process)?, app_id(process)),
             };
-            let app = (!is_system).then_some(process).and_then(app_id);
-            let title = app.and_then(|id| app_title(&id));
+            let (program, name) = match is_system {
+                true => (String::new(), "System sounds".into()),
+                false => names(&file),
+            };
+            let title = app.as_deref().and_then(app_title);
             let ear: IAudioSessionEvents = Ear {
                 messages: news.clone(),
             }
@@ -414,6 +427,8 @@ impl App {
             control.RegisterAudioSessionNotification(&ear).ok()?;
             Some(Self {
                 id,
+                file: file.to_lowercase(),
+                app: app.map(|app| app.to_lowercase()),
                 name,
                 title,
                 program,
@@ -432,6 +447,9 @@ impl App {
                 id: self.id.clone(),
                 volume: self.volume.GetMasterVolume()?,
                 program: self.program.clone(),
+                name: self.name.clone(),
+                file: self.file.clone(),
+                app: self.app.clone(),
                 process: self.process,
                 is_active: self.control.GetState()? == AudioSessionStateActive,
             };
@@ -446,13 +464,26 @@ impl App {
     }
 }
 
+impl Volumed {
+    /// Whether a program of it is called like this. Settings can have the name of any of them.
+    pub fn is(&self, name: &str) -> bool {
+        self.name == name || self.parts.iter().any(|part| part.name == name)
+    }
+
+    /// Several programs of one app from the store, or several sounds of one program.
+    fn is_same_app(&self, other: &Self) -> bool {
+        let apps = |all: &Self| all.parts.first().and_then(|part| part.app.clone());
+        self.name == other.name || apps(self).is_some_and(|app| apps(other) == Some(app))
+    }
+}
+
 /// Several sounds of an app are one. Those that play come first, for the setting "the app that
 /// plays".
 fn together(mut all: Vec<Volumed>) -> Vec<Volumed> {
     all.sort_by_key(|app| !app.parts.iter().any(|part| part.is_active));
     let mut apps: Vec<Volumed> = Vec::new();
     for one in all {
-        if let Some(app) = apps.iter_mut().find(|app| app.name == one.name) {
+        if let Some(app) = apps.iter_mut().find(|app| app.is_same_app(&one)) {
             app.parts.extend(one.parts);
             app.muted &= one.muted;
         } else {
@@ -649,22 +680,11 @@ fn name_of(device: &IMMDevice) -> Result<String> {
 }
 
 /// Of the program in small letters without `.exe`, and the one for people.
-fn names(process: u32) -> Option<(String, String)> {
-    let mut path = [0u16; 1024];
-    let mut size = path.len() as u32;
-    // SAFETY: only questions, and the process is closed again.
-    unsafe {
-        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process).ok()?;
-        let place = PWSTR(path.as_mut_ptr());
-        let found = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, place, &mut size);
-        let _ = CloseHandle(process);
-        found.ok()?;
-    }
-    let path = String::from_utf16_lossy(&path[..size as usize]);
-    let file = path.rsplit('\\').next().unwrap_or(&path);
+fn names(path: &str) -> (String, String) {
+    let file = path.rsplit('\\').next().unwrap_or(path);
     let program = file.rsplit_once('.').map_or(file, |(name, _)| name);
-    let name = description(&path).unwrap_or_else(|| program.into());
-    Some((program.to_lowercase(), name))
+    let name = description(path).unwrap_or_else(|| program.into());
+    (program.to_lowercase(), name)
 }
 
 /// The name that the maker of a program has written into it.
@@ -730,14 +750,28 @@ mod tests {
         let names: Vec<&str> = apps.iter().map(|app| app.name.as_str()).collect();
         assert_eq!(names, ["Browser", "Paused"]);
         assert!(apps[0].parts.len() == 2 && !apps[0].muted);
+
+        let store = |name: &str, id: &str| {
+            let mut one = app(name, false, false);
+            one.parts[0].name = name.into();
+            one.parts[0].app = Some(id.into());
+            one
+        };
+        let apps = together(vec![
+            store("Player", "a!app"),
+            store("Player helper", "a!app"),
+            store("Other", "b!app"),
+        ]);
+        assert_eq!(apps.len(), 2);
+        assert!(apps[0].is("Player") && apps[0].is("Player helper") && !apps[0].is("Other"));
     }
 
     #[test]
     fn programs_have_names() {
-        let (program, name) = names(std::process::id()).unwrap();
+        let (program, name) = names(&file_of(std::process::id()).unwrap());
         assert!(program.starts_with("usrdeck_builtin"));
         assert_eq!(name.to_lowercase(), program, "it has no description");
-        assert_eq!(names(0), None);
+        assert_eq!(file_of(0), None);
     }
 
     #[test]

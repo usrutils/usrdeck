@@ -21,10 +21,10 @@ use windows::core::{Error, HSTRING, Interface, Result, RuntimeType};
 use windows_future::IAsyncOperation;
 
 use super::{Change, News, Order, Track};
-use crate::audio::{self, Link, Sound, Volumed};
+use crate::audio::{self, Link, Part, Sound, Volumed};
 use crate::player::cover;
 use crate::player::state::{Repeat, Status, base};
-use crate::system::{Com, app_title};
+use crate::system::{self, Com};
 
 /// A player that hangs must not hold up the others for long.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -102,6 +102,9 @@ struct Player {
     number: u64,
     name: String,
     title: Option<String>,
+    owner: Owner,
+    /// The names of its sound.
+    sounds: Vec<String>,
     session: Session,
     tokens: [i64; 3],
     track: Track,
@@ -121,7 +124,7 @@ impl Player {
     fn new(
         session: Session,
         name: String,
-        title: Option<String>,
+        (title, owner): (Option<String>, Owner),
         number: u64,
         events: &Events,
     ) -> Result<Self> {
@@ -147,6 +150,8 @@ impl Player {
             number,
             name,
             title,
+            owner,
+            sounds: Vec::new(),
             session,
             tokens,
             track: Track::default(),
@@ -268,17 +273,67 @@ fn short_name(id: &str) -> String {
     name.strip_suffix(".exe").unwrap_or(name).into()
 }
 
-/// The sound of a player, by the name of its program.
-fn sound_of<'a>(player: &str, sound: Option<&'a Sound>) -> Option<&'a Volumed> {
+/// Which program a player is. The media controls only have the id of an app, and the volume
+/// mixer only has processes.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Owner {
+    /// The id of an app from the store, in small letters.
+    app: Option<String>,
+    /// The program of any other id, in small letters.
+    file: Option<String>,
+}
+
+impl Owner {
+    /// With the name of the app for people.
+    fn of(id: &str) -> (Option<String>, Self) {
+        let about = system::app(id);
+        let owner = match id.contains('!') {
+            true => Self {
+                app: Some(id.to_lowercase()),
+                file: None,
+            },
+            false => Self {
+                app: None,
+                file: about.file.or_else(|| system::file_of_window(id)),
+            },
+        };
+        (about.title, owner)
+    }
+}
+
+/// The part of the id of an app that all apps of its package have.
+fn family(app: &str) -> &str {
+    app.split_once('!').map_or(app, |(family, _)| family)
+}
+
+/// The sound of a player. What is known for sure comes first, and names are only for the rest.
+fn sound_of<'a>(player: &str, owner: &Owner, sound: Option<&'a Sound>) -> Option<&'a Volumed> {
+    let apps = &sound?.apps;
+    let find = |fits: &dyn Fn(&Part) -> bool| {
+        let mut apps = apps.iter();
+        apps.find(|app| app.parts.iter().any(fits))
+    };
+    if let Some(own) = &owner.app {
+        let same = find(&|part| part.app.as_ref() == Some(own));
+        let near = || find(&|part| part.app.as_deref().map(family) == Some(family(own)));
+        if let Some(found) = same.or_else(near) {
+            return Some(found);
+        }
+    }
+    if let Some(file) = &owner.file
+        && let Some(found) = find(&|part| part.file == *file)
+    {
+        return Some(found);
+    }
     let player = base(player);
     if player.is_empty() {
         return None;
     }
-    let fits = |app: &&Volumed| {
-        let mut parts = app.parts.iter();
-        app.name.to_lowercase() == player || parts.any(|part| part.program == player)
-    };
-    sound?.apps.iter().find(fits)
+    // An app from the store that has another id is not the one, whatever its name is.
+    find(&|part| {
+        let is_other = owner.app.is_some() && part.app.is_some();
+        !is_other && (part.program == player || part.name.to_lowercase() == player)
+    })
 }
 
 struct Players {
@@ -337,7 +392,7 @@ impl Players {
                 count => format!("{name}.instance{count}"),
             };
             self.last += 1;
-            let player = Player::new(session, name, app_title(&id), self.last, &self.events);
+            let player = Player::new(session, name, Owner::of(&id), self.last, &self.events);
             self.list.extend(player);
         }
         for name in old {
@@ -393,15 +448,25 @@ impl Players {
 
     fn volumes(&mut self, tell: &impl Fn(News) -> bool) -> Option<()> {
         for player in &mut self.list {
-            let sound = sound_of(&player.name, self.sound.as_ref());
-            let volume = sound.map(|sound| f64::from(sound.volume()));
             // A program that has not played yet is not in the mixer.
-            if volume.is_none() || volume == player.volume {
+            let Some(sound) = sound_of(&player.name, &player.owner, self.sound.as_ref()) else {
+                continue;
+            };
+            let volume = Some(f64::from(sound.volume()));
+            let mut sounds = vec![sound.name.clone()];
+            for part in &sound.parts {
+                if !sounds.contains(&part.name) {
+                    sounds.push(part.name.clone());
+                }
+            }
+            if volume == player.volume && sounds == player.sounds {
                 continue;
             }
             player.volume = volume;
+            player.sounds.clone_from(&sounds);
             let change = Change {
                 volume,
+                sounds: Some(sounds),
                 ..Change::default()
             };
             tell(player.change(change)).then_some(())?;
@@ -428,7 +493,7 @@ impl Players {
                 Repeat::One => RepeatMode::Track,
             }),
             Order::Volume(volume) => {
-                if let Some(sound) = sound_of(name, self.sound.as_ref()) {
+                if let Some(sound) = sound_of(name, &player.owner, self.sound.as_ref()) {
                     let _ = self.link.set_volume(sound, volume as f32);
                 }
                 return Some(());
@@ -465,7 +530,7 @@ fn tell_position(player: &Player, tell: &impl Fn(News) -> bool) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::{Kind, Part, full};
+    use crate::audio::{Kind, full};
 
     #[test]
     fn names_of_players() {
@@ -494,25 +559,93 @@ mod tests {
         assert_eq!(at(told(1001), 1.0), 5_000_000);
     }
 
-    #[test]
-    fn players_have_the_volume_of_their_program() {
-        let app = |name: &str, program: &str| Volumed {
+    /// One process in the volume mixer.
+    fn app(name: &str, file: &str, app: Option<&str>) -> Volumed {
+        let file = file.to_lowercase();
+        let program = file.rsplit('\\').next().unwrap_or(&file);
+        Volumed {
             kind: Kind::App,
             name: name.into(),
             title: None,
             parts: vec![Part {
-                program: program.into(),
+                program: program.trim_end_matches(".exe").into(),
+                name: name.into(),
+                app: app.map(str::to_lowercase),
+                file,
                 ..full(1)
             }],
             muted: false,
+        }
+    }
+
+    const SPOTIFY: &str = "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify";
+    const MEDIA: &str = "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic";
+
+    /// `file` is the program that Windows knows for the id. Gives the name of the sound.
+    fn sound(id: &str, file: Option<&str>, apps: &[Volumed]) -> Option<String> {
+        let owner = Owner {
+            app: id.contains('!').then(|| id.to_lowercase()),
+            file: file.map(str::to_lowercase),
         };
         let sound = Sound {
-            apps: vec![app("System sounds", ""), app("Google Chrome", "chrome")],
+            apps: apps.to_vec(),
             ..Sound::default()
         };
-        let name = |player: &str| sound_of(player, Some(&sound)).map(|app| &*app.name);
-        assert_eq!(name("chrome.instance2"), Some("Google Chrome"));
-        assert_eq!(name("spotify"), None);
-        assert_eq!(name(""), None);
+        let player = format!("{}.instance2", short_name(id));
+        sound_of(&player, &owner, Some(&sound)).map(|app| app.name.clone())
+    }
+
+    #[test]
+    fn players_have_the_volume_of_their_program() {
+        let edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
+        let chrome = r"C:\Program Files\Google\Chrome\Application\chrome.exe";
+        let firefox = r"C:\Program Files\Mozilla Firefox\firefox.exe";
+        let nightly = r"C:\Program Files\Firefox Nightly\firefox.exe";
+        let spotify = r"C:\Users\A\AppData\Roaming\Spotify\Spotify.exe";
+        let media = r"C:\Program Files\WindowsApps\M\Microsoft.Media.Player.exe";
+        let all = [
+            app("System sounds", "", None),
+            app("Microsoft Edge", edge, None),
+            app("Google Chrome", chrome, None),
+            app("Firefox", firefox, None),
+            app("Firefox Nightly", nightly, None),
+            app("Spotify", spotify, None),
+            app("Microsoft.Media.Player", media, Some(MEDIA)),
+        ];
+        let is = |id: &str, file: Option<&str>, name: &str| {
+            assert_eq!(sound(id, file, &all).as_deref(), Some(name), "{id}");
+        };
+        is("MSEdge", Some(edge), "Microsoft Edge");
+        is("MSEdge", None, "Microsoft Edge");
+        is("Chrome", Some(chrome), "Google Chrome");
+        is("Chrome", None, "Google Chrome");
+        // With an id for each profile, from its window.
+        is("Chrome.UserData.Profile1", Some(chrome), "Google Chrome");
+        is("308046B0AF4A39CB", Some(firefox), "Firefox");
+        is("308046B0AF4A39CB", None, "Firefox");
+        // Another folder has another number.
+        is("6F193CCC56814779", Some(nightly), "Firefox Nightly");
+        is("Spotify.exe", None, "Spotify");
+        is(MEDIA, None, "Microsoft.Media.Player");
+        for unknown in ["Someone.Else_123!App", "6F193CCC56814779", "Other.exe"] {
+            assert_eq!(sound(unknown, None, &all), None, "{unknown}");
+        }
+        assert_eq!(sound("", None, &all), None);
+    }
+
+    #[test]
+    fn spotify_can_be_from_the_store() {
+        let inside = r"C:\Program Files\WindowsApps\SpotifyAB\Spotify.exe";
+        let store = app("Spotify", inside, Some(SPOTIFY));
+        let mut other = app("Spotify (beta)", r"C:\Beta\Spotify.exe", None);
+        let both = [other.clone(), store.clone()];
+        assert_eq!(sound(SPOTIFY, None, &both).as_deref(), Some("Spotify"));
+        // Another program of the same package.
+        let helper = SPOTIFY.replace("!Spotify", "!Helper");
+        let both = [other.clone(), app("Helper", inside, Some(&helper))];
+        assert_eq!(sound(SPOTIFY, None, &both).as_deref(), Some("Helper"));
+        // The name does not count when it is another app from the store.
+        other.parts[0].app = Some("someone.spotify_1!spotify".into());
+        assert_eq!(sound(SPOTIFY, None, &[other]), None);
     }
 }

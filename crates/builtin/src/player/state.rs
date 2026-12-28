@@ -76,6 +76,8 @@ pub struct Player {
     pub name: String,
     /// See `Change::title`.
     pub title: Option<String>,
+    /// See `Change::sounds`. Empty when nobody knows them.
+    pub sounds: Vec<String>,
     pub status: Status,
     pub shuffle: bool,
     pub repeat: Repeat,
@@ -97,6 +99,7 @@ impl Player {
         Self {
             name: name.into(),
             title: None,
+            sounds: Vec::new(),
             status: Status::Stopped,
             shuffle: false,
             repeat: Repeat::Off,
@@ -201,6 +204,9 @@ impl Player {
             self.active = now;
         }
         self.title = change.title.or(self.title.take());
+        if let Some(sounds) = change.sounds {
+            self.sounds = sounds;
+        }
         self.shuffle = change.shuffle.unwrap_or(self.shuffle);
         self.repeat = change.repeat.unwrap_or(self.repeat);
         self.volume = change.volume.or(self.volume);
@@ -318,6 +324,12 @@ impl Players {
     /// For the choices in the settings.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.list.iter().map(|player| base(&player.name))
+    }
+
+    /// The one that makes the sound of this app.
+    pub fn of_sound(&self, app: &str) -> Option<&Player> {
+        let mut list = self.list.iter();
+        list.find(|player| player.sounds.iter().any(|sound| sound == app))
     }
 
     /// With the same order as `names`.

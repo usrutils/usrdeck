@@ -40,6 +40,8 @@ pub enum Order {
 pub struct Change {
     /// How people call the player, where the system knows it.
     pub title: Option<String>,
+    /// The names of its app in the volumes of the computer, where the system knows it.
+    pub sounds: Option<Vec<String>>,
     pub status: Option<Status>,
     pub shuffle: Option<bool>,
     pub repeat: Option<Repeat>,
@@ -63,6 +65,7 @@ pub struct Track {
 /// Players have short names in small letters, such as `spotify`. Another one of the same program
 /// ends with `.instance` and a number.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)] // Only a few exist at a time.
 pub enum News {
     Changed(String, Change),
     Position(String, i64),
