@@ -177,6 +177,21 @@ Conditions and the items under them are changed in the window. `item` commands s
 
 `code allow ID` and `code set ID --js FILE` also take the id of a condition in JavaScript. `code list` shows it.
 
+## Routines
+
+| Command | |
+|---|---|
+| `routine list` | All [routines](../customize/routines.md), and why one does not run |
+| `routine show ROUTINE` | What starts it and what it does. With `--json` in the form that `save` takes |
+| `routine run ROUTINE`, `routine stop ROUTINE` | Start it now, also when it is off, or end it |
+| `routine on ROUTINE`, `routine off ROUTINE` | Whether its triggers count |
+| `routine save FILE` | Add a routine, or replace the one with the same `id` |
+| `routine script ROUTINE` | Print its script. `--js FILE` replaces it, and `--wants` says what it asks for |
+| `routine allow ROUTINE [PERMISSION]`, `routine forbid ROUTINE` | Let its script run, or stop it |
+| `routine delete ROUTINE` | |
+
+`ROUTINE` is its name or id. `run` does not wait for the end. If the run fails, `routine list` says why.
+
 ## Pictures, icons and fonts
 
 | Command | |

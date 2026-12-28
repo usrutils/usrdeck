@@ -15,7 +15,7 @@ Pages in the widget Custom and plugins can ask the daemon for more than drawing:
 - An item from an import, a copy or a profile file of somebody else always starts without permissions. What you have allowed is never in a profile or an export.
 - You can allow less than the code wants. It runs, and the calls that you did not allow fail.
 
-What you have allowed is in `~/.local/state/usrutils/usrdeck/grants.json`. Only you can read that file. If it is broken, or other people could write to it, nothing is allowed and you are asked again.
+What you have allowed is in `~/.local/state/usrutils/usrdeck/grants.json`, and for scripts of [routines](routines.md) in `routine-grants.json` beside it. Only you can read these files. If one is broken, or other people could write to it, nothing in it is allowed and you are asked again.
 
 `usrdeckctl code list` shows all items with code and all plugins that want something. `usrdeckctl code allow` and `usrdeckctl code forbid` change what they may do.
 
@@ -82,6 +82,7 @@ Choose a new `id` for every call. With `item`, a plugin calls for one of its ite
 | `run` | `program`, `arguments` | `commands` | Does not wait for its end. There is no shell in between |
 | `profiles`, `save-profile`, `delete-profile` | | `profiles` | |
 | `settings`, `save-settings` | | `profiles` | |
+| `items`, `change-look`, `clear-spot`, `put-item`, `restore`, `keep` | | | Only for [routines](routines.md#a-script) |
 | `ask` | `plugin`, `name`, `with` | `plugin:…` | What the plugin says |
 | `subscribe`, `unsubscribe` | `topics` | Like the topics | |
 

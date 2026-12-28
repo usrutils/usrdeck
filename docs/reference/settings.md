@@ -27,6 +27,7 @@ You can type a name from the right column into the address bar of the Explorer. 
 |---|---|---|---|
 | `profiles/*.json` | Your profiles, one file each | 4 | The profile is gone |
 | `daemon.json` | Settings of the daemon, such as the accent color, units and the tray icon | 3 | The settings are the usual ones again |
+| `routines.json` | Your [routines](../customize/routines.md) | 1 | The routines are gone |
 | `editor.toml` | Settings of the window | 1 | The same |
 | `plugins.json` | Which plugins that come with usrdeck you removed, and their settings | 1 | You have to set these plugins up again |
 | `plugins/*.json` | What plugins made for other apps keep for themselves. Only you can read it, because there can be passwords in it | 1 | You have to set the plugin up again |
@@ -49,6 +50,7 @@ Stop the daemon first with `usrdeckctl quit` if you want to delete something her
 |---|---|---|---|
 | `daemon.json` | The open profile and pages, and the brightness, of each deck. Also what kind of deck was used last, so that the window can show its layout while no deck is connected | 1 | Safe. usrdeck opens the first page |
 | `grants.json` | What you have [allowed code of others](../customize/permissions.md) to do. Only you can read it | 1 | Safe. You are asked again |
+| `routine-grants.json` | The same for the scripts of [routines](../customize/routines.md) | 1 | Safe. You are asked again |
 | `stats/*.json` | [Statistics](../guide/statistics.md) of one year each, if you turned them on | 1 | They are lost for good |
 | `web/*.json` | What widgets with a page keep for themselves | 1 | The widgets start from the beginning |
 | `plugin-folders.json` | Which folders of plugins usrdeck wrote, and a checksum of each, to see whether somebody changed them | 1 | Safe |
