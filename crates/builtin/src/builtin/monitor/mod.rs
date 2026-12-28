@@ -596,10 +596,11 @@ impl Monitor {
         let shows = pen.dress.shows;
         if pen.height >= 110.0 {
             let tone = pen.dress.tone(color);
-            pen.ring(area(10.0, 10.0, 100.0, 100.0), reading.part, 9.0, &tone);
+            // It is open at the bottom, so its circle is lower than the middle of the key.
+            pen.ring(area(10.0, 16.0, 100.0, 100.0), reading.part, 9.0, &tone);
             let line = area(
                 20.0,
-                if shows == Shows::Both { 44.0 } else { 38.0 },
+                if shows == Shows::Both { 48.0 } else { 42.0 },
                 80.0,
                 34.0,
             );
@@ -610,13 +611,13 @@ impl Monitor {
             let style = size(letters).center();
             pen.figure(line, &reading.value, &reading.unit, style);
             match shows {
-                Shows::Both => pen.symbol(area(49.0, 23.0, 22.0, 22.0), icon, MUTED),
-                Shows::Icon => pen.symbol(area(46.0, 76.0, 28.0, 28.0), icon, MUTED),
+                Shows::Both => pen.symbol(area(49.0, 28.0, 22.0, 22.0), icon, MUTED),
+                Shows::Icon => pen.symbol(area(47.0, 78.0, 26.0, 26.0), icon, MUTED),
                 Shows::Text => {}
             }
             if shows != Shows::Icon {
                 // The ring gets narrower towards its end.
-                let line = area(29.0, 72.0, 62.0, 20.0);
+                let line = area(29.0, 76.0, 62.0, 20.0);
                 pen.name(line, name, size(14.0).center().color(MUTED));
             }
             return;

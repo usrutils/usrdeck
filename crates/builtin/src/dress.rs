@@ -398,6 +398,8 @@ impl Pen {
         // Without a bar everything is a little lower, so it is still in the middle.
         let down = if has_bar || level.meter.is_some() {
             0.0
+        } else if shows == Shows::Text && progress != Progress::Pie {
+            3.0
         } else {
             6.0
         };
@@ -471,9 +473,14 @@ impl Pen {
         let style = |letters| size(letters).color(&tones.value);
         if progress == Progress::Pie {
             let side = if has_name { 38.0 } else { 46.0 };
-            let place = area((self.width - side) / 2.0, 7.0, side, side);
+            let top = match (level.meter, has_name) {
+                (Some(_), _) => 7.0,
+                (None, true) => 12.0,
+                (None, false) => 16.0,
+            };
+            let place = area((self.width - side) / 2.0, top, side, side);
             self.pie(place, level.part, &tones.level);
-            let mut y = 7.0 + side + 3.0;
+            let mut y = top + side + 3.0;
             if has_name {
                 let line = area(edge, y, inner, 17.0);
                 let color = tones.name.unwrap_or(MUTED);
@@ -634,15 +641,24 @@ impl Pen {
         } else {
             (middle - 22.0, 44.0, 28.0)
         };
-        let line = area(left, y, end - left, height);
-        let style = size(letters).right().color(&tones.value);
-        self.figure(line, level.value, level.unit, style);
-        if shows != Shows::Icon {
-            // The room of the longest value, so the name does not change with it.
-            let value = figure_width(level.value, level.unit, letters);
-            let value = value.max(figure_width("100%", "", letters)) + 12.0;
+        // The room of the longest value, so the name does not change with it.
+        let value = figure_width(level.value, level.unit, letters);
+        let value = value.max(figure_width("100%", "", letters)) + 12.0;
+        let color = tones.name.unwrap_or(TEXT);
+        if shows != Shows::Icon && !has_bar && end - left - value < 70.0 {
+            // Next to each other there is no room for a name.
+            let line = area(left, middle - 30.0, end - left, 26.0);
+            self.name(line, level.name, size(16.0).bold().color(color));
+            let line = area(left, middle - 4.0, end - left, 34.0);
+            let style = size(26.0).color(&tones.value);
+            self.figure(line, level.value, level.unit, style);
+        } else {
+            let line = area(left, y, end - left, height);
+            let style = size(letters).right().color(&tones.value);
+            self.figure(line, level.value, level.unit, style);
+        }
+        if shows != Shows::Icon && (has_bar || end - left - value >= 70.0) {
             let line = area(left, y, end - left - value, height);
-            let color = tones.name.unwrap_or(TEXT);
             let letters = f32::min(letters, 24.0);
             self.name(line, level.name, size(letters).bold().color(color));
         }
