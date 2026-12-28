@@ -260,7 +260,8 @@ pub struct Question {
     /// Never empty for a program or something from another source. To be shown before the button.
     pub warnings: Vec<Warning>,
     /// `ConfirmInstall` has to say `trust`: for a program and for something from another source. Not
-    /// for an update from the same list with the same author, license, permissions and servers.
+    /// for an update from the same list with the same author, license, permissions and servers. An
+    /// update of a program needs it too, unless a person from usrutils has read exactly this version.
     pub needs_trust: bool,
     /// Why it would not run now, such as a program that is missing.
     pub problem: Option<String>,

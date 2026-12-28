@@ -63,7 +63,9 @@ usrdeck never installs a newer version by itself. The list marks what has one, a
 usrdeckctl plugin updates
 ```
 
-It also says when a newer version has another author, asks for more or talks to other servers. After an update you are asked for the permissions again. If an entry got a problem or was removed from the collection, usrdeck says so, but deletes nothing.
+It also says when a newer version has another author, asks for more or talks to other servers. A new version of a native plugin needs your trust again, with the extra tick or `--trust`, unless somebody from the collection has read exactly this version.
+
+After an update you are asked for the permissions again. If an entry got a problem or was removed from the collection, usrdeck says so, but deletes nothing.
 
 ## From a file { #file }
 

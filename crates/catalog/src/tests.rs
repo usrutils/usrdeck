@@ -470,6 +470,14 @@ fn prepare(shop: &Shop) -> Prepared {
         .unwrap()
 }
 
+/// Of the widget in the sample, for the first version of it.
+pub fn question_and_origin() -> (Question, Origin) {
+    let place = Place::new();
+    let shop = place.shop();
+    let question = prepare(&shop).question;
+    (question, origin(&shop, "1.0", ""))
+}
+
 /// What the plugin host does.
 fn install(shop: &Shop, place: &Place, prepared: Prepared) {
     let Approved::Plugin(package, order) = prepared.approve(true).unwrap() else {
@@ -688,4 +696,40 @@ fn an_icon_pack_is_checked_like_one_from_a_file() {
     };
     assert_eq!(ready.name(), "Shapes of a test");
     assert_eq!(order.installed.id, "shapes");
+}
+
+#[test]
+fn a_new_version_of_a_program_needs_trust_again() {
+    let place = Place::new();
+    let shop = place.shop();
+    let program = b"#!/bin/sh\n";
+    let base = format!("/{COMMIT}/plugins/moon/moon.usrdeck");
+    place.server.put(&format!("{base}/run"), program);
+    let publish = |version: &str| {
+        let about = format!("name = 'Moon'\nversion = '{version}'\ncommand = ['./run']");
+        let about = about.as_bytes();
+        place.server.put(&format!("{base}/plugin.toml"), about);
+        place.server.change(|value| {
+            let file = |name: &str, bytes: &[u8]| {
+                json!({"path": format!("plugins/moon/moon.usrdeck/{name}"), "size": bytes.len(),
+                    "sha256": sha(bytes), "executable": name == "run"})
+            };
+            let entry = &mut value["plugins"][0];
+            entry["version"] = version.into();
+            entry["kind"] = "native".into();
+            entry["folder"] = "moon.usrdeck".into();
+            entry["base"] = "plugins/moon/moon.usrdeck/".into();
+            entry["permissions"] = json!([]);
+            entry["files"] = json!([file("plugin.toml", about), file("run", program)]);
+        });
+        shop.catalog(true, &here()).unwrap();
+    };
+    publish("1.0");
+    install(&shop, &place, prepare(&shop));
+    publish("1.1");
+    let prepared = prepare(&shop);
+    let old = prepared.question.replaces.as_ref().unwrap();
+    assert_eq!((&*old.version, &*prepared.question.version), ("1.0", "1.1"));
+    assert!(prepared.question.reviewed.is_none() && prepared.question.needs_trust);
+    assert!(prepared.approve(false).is_err());
 }

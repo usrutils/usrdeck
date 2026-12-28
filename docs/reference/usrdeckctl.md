@@ -254,7 +254,7 @@ usrdeckctl settings set closed.shows black
 | `plugin browser [on\|off]` | Whether the [plugin browser](../customize/plugin-browser.md) is on. It is off at first, and the commands below need it |
 | `plugin browse` | The list. `--search`, `--category` and `--kind` make it shorter |
 | `plugin info ID` | Everything about one of them |
-| `plugin get ID` | Install it, or a newer version. It asks like `plugin install`, and another source needs `--trust` too. `--out FOLDER` is for code for the widget Custom |
+| `plugin get ID` | Install it, or a newer version. It asks like `plugin install`, and a native plugin or another source needs `--trust` too. `--out FOLDER` is for code for the widget Custom |
 | `plugin updates` | What has a newer version. It installs nothing |
 | `plugin source show`, `plugin source set URL`, `plugin source reset` | [Another list](../customize/plugin-browser.md#source) |
 | `plugin set PLUGIN NAME=VALUE` | Change settings of the plugin itself |

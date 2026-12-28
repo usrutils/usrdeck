@@ -111,6 +111,20 @@ fn is_plain_update(old: &Origin, new: &Origin) -> bool {
         && all(&old.hosts) == all(&new.hosts)
 }
 
+/// Whether an update can do without `trust`. A program can do everything, and the account of its author
+/// can be taken over, so a person has to have read exactly this version. Another source can write into
+/// its list what it wants.
+fn is_trusted(question: &Question, old: &Origin, new: &Origin) -> bool {
+    let is_custom = |warning: &Warning| matches!(warning, Warning::OtherSource { .. });
+    let is_read = || {
+        let version = question.reviewed.as_ref().map(|reviewed| &reviewed.version);
+        version == Some(&question.version) && !question.warnings.iter().any(is_custom)
+    };
+    is_plain_update(old, new)
+        && !question.warnings.contains(&Warning::Changed)
+        && (!question.kind.is_program() || is_read())
+}
+
 /// Settings of `web/custom` from the files of an entry.
 fn code(fetched: &Fetched, wants: &[Permission]) -> Result<Value, String> {
     let text = |name: &str| {
@@ -294,7 +308,7 @@ impl Shop {
         if fetched.is_custom {
             let source = fetched.source.clone();
             warnings.push(Warning::OtherSource { source });
-        } else if entry.reviewed.is_none() {
+        } else if entry.reviewed.as_ref().map(|one| &one.version) != Some(&entry.version) {
             warnings.push(Warning::NotReviewed);
         }
         let system = std::env::consts::OS;
@@ -395,8 +409,7 @@ impl Shop {
             question.warnings.push(Warning::Older { installed });
         }
         if let (Some(old), Some(new)) = (&old, new)
-            && is_plain_update(old, new)
-            && !question.warnings.contains(&Warning::Changed)
+            && is_trusted(question, old, new)
         {
             question.needs_trust = false;
         }
@@ -465,5 +478,44 @@ impl Prepared {
                 Approved::Code(installed)
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use usrdeck_core::catalog::Reviewed;
+
+    use super::*;
+    use crate::tests::question_and_origin;
+
+    #[test]
+    fn a_program_needs_trust_again_until_somebody_has_read_this_version() {
+        let (mut question, old) = question_and_origin();
+        let mut new = old.clone();
+        new.version = "1.1".into();
+        question.version = "1.1".into();
+        question.warnings.clear();
+        assert!(is_trusted(&question, &old, &new));
+
+        question.kind = EntryKind::Native;
+        assert!(!is_trusted(&question, &old, &new));
+        let read = |version: &str| {
+            let (version, date) = (version.into(), "2026-12-28".into());
+            Some(Reviewed { version, date })
+        };
+        question.reviewed = read("1.0");
+        assert!(!is_trusted(&question, &old, &new));
+        question.reviewed = read("1.1");
+        assert!(is_trusted(&question, &old, &new));
+
+        // Another source says so about itself.
+        let source = "https://plugins.example/index.json".into();
+        question.warnings = vec![Warning::OtherSource { source }];
+        assert!(!is_trusted(&question, &old, &new));
+        question.warnings = vec![Warning::Changed];
+        assert!(!is_trusted(&question, &old, &new));
+        question.warnings.clear();
+        new.permissions.push("commands".into());
+        assert!(!is_trusted(&question, &old, &new));
     }
 }
