@@ -4,6 +4,9 @@
 //! HTML widgets and pages with the real browser engine. It needs a desktop session, and the
 //! helper: `USRDECK_WEB=target/debug/usrdeck-web cargo test -p usrdeck-plugins --test web -- --ignored`
 
+// usrdeck-web is only there. `programs.rs` tests all systems.
+#![cfg(target_os = "linux")]
+
 mod support;
 
 use std::io::Read;

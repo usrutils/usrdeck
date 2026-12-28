@@ -5,10 +5,8 @@
 //! it, and only somebody with an id that was given to a program just now gets in.
 
 use std::collections::HashMap;
-use std::io::{self, Read, Write};
+use std::io;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::os::fd::AsRawFd;
-use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -20,8 +18,10 @@ use tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tungstenite::http::StatusCode;
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error, Message, WebSocket, accept_hdr_with_config};
+use usrdeck_core::wait::{For, Wake, Waker, wait, waker};
 
 use crate::limits::{MESSAGE, Pace};
+use crate::system;
 
 /// How long somebody may take to say who it is.
 const HELLO: Duration = Duration::from_secs(5);
@@ -54,15 +54,14 @@ pub struct Server {
 #[derive(Clone)]
 pub struct Link {
     messages: SyncSender<String>,
-    wake: Arc<UnixStream>,
+    waker: Waker,
 }
 
 impl Link {
     /// False: the other side does not read, or is gone.
     pub fn send(&self, message: &Value) -> bool {
         let is_sent = self.messages.try_send(message.to_string()).is_ok();
-        // A full pipe wakes the thread as well.
-        let _ = (&*self.wake).write(&[0]);
+        self.waker.wake();
         is_sent
     }
 }
@@ -70,7 +69,7 @@ impl Link {
 /// 128 random bits.
 pub fn new_id() -> io::Result<String> {
     let mut bytes = [0; 16];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    system::fill_random(&mut bytes)?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
@@ -185,13 +184,8 @@ fn is_waiting(error: &Error) -> bool {
 /// Reads and writes until one side closes.
 fn talk(mut socket: WebSocket<TcpStream>, tell: &Tell) -> Result<(), Error> {
     let (messages, outgoing) = sync_channel(WAITING);
-    let (wake, mut woken) = UnixStream::pair()?;
-    wake.set_nonblocking(true)?;
-    woken.set_nonblocking(true)?;
-    tell(Told::Open(Link {
-        messages,
-        wake: Arc::new(wake),
-    }));
+    let (waker, woken) = waker()?;
+    tell(Told::Open(Link { messages, waker }));
     let mut pace = Pace::new();
     let mut is_full = false;
     loop {
@@ -218,20 +212,20 @@ fn talk(mut socket: WebSocket<TcpStream>, tell: &Tell) -> Result<(), Error> {
                 Err(error) => return Err(error),
             };
         }
-        wait(socket.get_ref(), &woken, is_full)?;
-        let mut bytes = [0; 256];
-        loop {
-            match woken.read(&mut bytes) {
-                Ok(0) => {
-                    // All links are gone.
-                    let _ = send_all(&mut socket, &outgoing);
-                    let _ = socket.close(None);
-                    let _ = socket.flush();
-                    return Ok(());
-                }
-                Ok(_) => {}
-                Err(_) => break,
-            }
+        let both = [
+            For::Tcp {
+                socket: socket.get_ref(),
+                is_full,
+            },
+            For::Woken(&woken),
+        ];
+        wait(&both, None)?;
+        // All links are gone.
+        if woken.take() == Wake::Over {
+            let _ = send_all(&mut socket, &outgoing);
+            let _ = socket.close(None);
+            let _ = socket.flush();
+            return Ok(());
         }
     }
 }
@@ -247,28 +241,6 @@ fn send_all(socket: &mut WebSocket<TcpStream>, outgoing: &Receiver<String>) -> R
         }
     }
     Ok(false)
-}
-
-fn wait(socket: &TcpStream, woken: &UnixStream, is_full: bool) -> io::Result<()> {
-    let writable = if is_full { libc::POLLOUT } else { 0 };
-    let watch = |fd: i32, events| libc::pollfd {
-        fd,
-        events,
-        revents: 0,
-    };
-    let mut watched = [
-        watch(socket.as_raw_fd(), libc::POLLIN | writable),
-        watch(woken.as_raw_fd(), libc::POLLIN),
-    ];
-    // SAFETY: the array lives longer than the call, and the length is right.
-    let result = unsafe { libc::poll(watched.as_mut_ptr(), watched.len() as libc::nfds_t, -1) };
-    if result < 0 {
-        let error = io::Error::last_os_error();
-        if error.kind() != io::ErrorKind::Interrupted {
-            return Err(error);
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

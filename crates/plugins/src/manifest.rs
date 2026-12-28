@@ -16,7 +16,7 @@ use usrdeck_core::block::ConditionInfo;
 use usrdeck_core::grant::Permission;
 
 use crate::folder::check_id;
-use crate::plugin::{inside, installed, is_program, web_helper};
+use crate::plugin::{inside, installed, own_program, web_helper};
 use crate::program::Launch;
 
 const MAX_FILE: u64 = 256 * 1024;
@@ -209,9 +209,8 @@ pub fn plugin(folder: &Path, id: &str) -> Result<Plugin, String> {
         });
     }
     let (program, arguments) = file.command.split_first().ok_or("The command is empty")?;
-    let program = if program.contains('/') {
-        inside(folder, program)
-            .filter(|path| is_program(path))
+    let program = if program.contains(std::path::is_separator) {
+        own_program(folder, program)
             .ok_or_else(|| format!("{program} is missing or not executable"))?
     } else {
         installed(program).ok_or_else(|| format!("{program} is not installed"))?

@@ -13,12 +13,22 @@ publish.workspace = true
 [dependencies]
 base64.workspace = true
 csscolorparser = "0.8"
-libc = "0.2"
 serde.workspace = true
 serde_json.workspace = true
 toml = "1.2"
 tungstenite = "0.30"
 usrdeck-core.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Threading"] }
+
 [dev-dependencies]
 png = "0.18.1"
+
+# It is also the plugins that it tests, see there.
+[[test]]
+name = "programs"
+harness = false

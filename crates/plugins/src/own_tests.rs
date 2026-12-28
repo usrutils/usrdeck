@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-use std::os::unix::fs::symlink;
-
 use super::*;
 
 struct Stage {
@@ -146,13 +144,17 @@ fn a_folder_of_somebody_else_is_not_ours() {
     assert_eq!(stage.folders.settle(&own, false), State::Changed);
     fs::remove_dir(stage.path("radio.usrdeck")).unwrap();
 
-    // A link can point to the right files now and to others later.
-    stage.folders.restore(&own).unwrap();
-    let there = stage.home.join("there");
-    fs::rename(stage.path("radio.usrdeck"), &there).unwrap();
-    symlink(&there, stage.path("radio.usrdeck")).unwrap();
-    assert_eq!(stage.again(&own), State::Changed);
-    stage.folders.restore(&own).unwrap();
-    assert!(there.join("plugin.toml").exists());
-    assert_eq!(stage.again(&own), State::Here);
+    // Links need a permission on Windows.
+    #[cfg(unix)]
+    {
+        // A link can point to the right files now and to others later.
+        stage.folders.restore(&own).unwrap();
+        let there = stage.home.join("there");
+        fs::rename(stage.path("radio.usrdeck"), &there).unwrap();
+        std::os::unix::fs::symlink(&there, stage.path("radio.usrdeck")).unwrap();
+        assert_eq!(stage.again(&own), State::Changed);
+        stage.folders.restore(&own).unwrap();
+        assert!(there.join("plugin.toml").exists());
+        assert_eq!(stage.again(&own), State::Here);
+    }
 }

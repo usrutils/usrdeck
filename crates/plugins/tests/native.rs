@@ -3,6 +3,9 @@
 
 //! Native plugins from start to end, with small programs in Python.
 
+// The scripts in here start only there. `programs.rs` tests all systems.
+#![cfg(target_os = "linux")]
+
 mod support;
 
 use serde_json::json;

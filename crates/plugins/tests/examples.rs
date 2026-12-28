@@ -3,6 +3,9 @@
 
 //! The example that people copy has to work.
 
+// The scripts in here start only there. `programs.rs` tests all systems.
+#![cfg(target_os = "linux")]
+
 mod support;
 
 use std::path::Path;

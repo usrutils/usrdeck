@@ -16,6 +16,8 @@ use usrdeck_core::provider::{FromProvider, Outbox, Provider, ToProvider};
 use crate::elgato::server::Told;
 use crate::log::Log;
 use crate::program::Heard;
+use crate::system;
+pub use crate::system::{is_program, web_helper};
 
 /// To the thread of a plugin.
 pub enum Event {
@@ -143,32 +145,23 @@ pub fn inside(folder: &Path, name: &str) -> Option<PathBuf> {
         .join(name.trim_start_matches('/'))
         .canonicalize()
         .ok()?;
-    path.starts_with(&folder).then_some(path)
+    path.starts_with(&folder).then(|| system::plain(path))
 }
 
 /// An installed program.
 pub fn installed(name: &str) -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|folder| folder.join(name))
-        .find(|path| is_program(path))
+    let folders = std::env::var_os("PATH")?;
+    let folders: Vec<PathBuf> = std::env::split_paths(&folders).collect();
+    // The best name first, whatever folder it is in.
+    system::program_names(name).iter().find_map(|name| {
+        let mut paths = folders.iter().map(|folder| folder.join(name));
+        paths.find(|path| is_program(path))
+    })
 }
 
-pub fn is_program(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    path.metadata()
-        .is_ok_and(|info| info.is_file() && info.permissions().mode() & 0o111 != 0)
-}
-
-/// The helper with the browser engine. `USRDECK_WEB` names another one.
-pub fn web_helper() -> Result<PathBuf, String> {
-    if let Some(path) = std::env::var_os("USRDECK_WEB").filter(|path| !path.is_empty()) {
-        return Ok(path.into());
-    }
-    let beside = std::env::current_exe()
-        .ok()
-        .map(|own| own.with_file_name("usrdeck-web"));
-    beside
-        .filter(|path| is_program(path))
-        .or_else(|| installed("usrdeck-web"))
-        .ok_or_else(|| "usrdeck-web is not installed. HTML pages need it".into())
+/// A program in the folder of a plugin.
+pub fn own_program(folder: &Path, name: &str) -> Option<PathBuf> {
+    let names = system::program_names(name);
+    let mut paths = names.iter().filter_map(|name| inside(folder, name));
+    paths.find(|path| is_program(path))
 }

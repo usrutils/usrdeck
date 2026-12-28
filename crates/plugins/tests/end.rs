@@ -4,6 +4,9 @@
 //! Nothing of a plugin is left when the host stops, and also not when its process is killed.
 //! systemd does not clean up after usrdeckd.
 
+// The scripts in here start only there. `programs.rs` tests all systems.
+#![cfg(target_os = "linux")]
+
 mod support;
 
 use std::fs;

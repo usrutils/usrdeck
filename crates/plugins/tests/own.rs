@@ -3,6 +3,9 @@
 
 //! Plugins that come with usrdeck, as processes. Small programs in Python stand for them.
 
+// The scripts in here start only there. `programs.rs` tests all systems.
+#![cfg(target_os = "linux")]
+
 mod support;
 
 use std::collections::BTreeSet;

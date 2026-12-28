@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! Reads `manifest.json` and finds out how to start the plugin on Linux.
+//! Reads `manifest.json` and finds out how to start the plugin.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -24,7 +24,9 @@ pub struct Manifest {
     category: String,
     icon: String,
     code_path: String,
-    /// Not in the documentation of Elgato, but plugins for Linux have one of these two.
+    code_path_win: Option<String>,
+    /// This and `code_paths` are not in the documentation of Elgato, but plugins for Linux have one
+    /// of the two.
     code_path_lin: Option<String>,
     code_paths: BTreeMap<String, String>,
     property_inspector_path: Option<String>,
@@ -150,14 +152,22 @@ pub fn read(folder: &Path) -> Result<Manifest, String> {
 }
 
 pub fn runner(manifest: &Manifest, folder: &Path) -> Result<Runner, String> {
-    let target = format!("{}-unknown-linux-gnu", std::env::consts::ARCH);
+    let (system, code_path) = if cfg!(windows) {
+        ("pc-windows-msvc", &manifest.code_path_win)
+    } else {
+        ("unknown-linux-gnu", &manifest.code_path_lin)
+    };
+    let target = format!("{}-{system}", std::env::consts::ARCH);
     let name = manifest
         .code_paths
         .get(&target)
-        .or(manifest.code_path_lin.as_ref())
+        .or(code_path.as_ref())
         .unwrap_or(&manifest.code_path);
     if name.is_empty() {
-        return Err("The plugin has no program for Linux".into());
+        return Err(format!(
+            "The plugin has no program for {}",
+            if cfg!(windows) { "Windows" } else { "Linux" }
+        ));
     }
     let path = inside(folder, name).filter(|path| path.is_file());
     let path = path.ok_or_else(|| format!("{name} is missing in the plugin"))?;
@@ -168,14 +178,29 @@ pub fn runner(manifest: &Manifest, folder: &Path) -> Result<Runner, String> {
             Ok(Runner::Program(node, vec![path]))
         }
         "htm" | "html" => Ok(Runner::Page(web_helper()?, path)),
-        "exe" => {
+        "exe" if !cfg!(windows) => {
             let wine = installed("wine");
             let wine =
                 wine.ok_or("This is a plugin for Windows. It needs Wine, which is missing")?;
             Ok(Runner::Wine(wine, path))
         }
         _ if is_program(&path) => Ok(Runner::Program(path, Vec::new())),
+        _ if cfg!(windows) => Err(format!("{name} is not a program for Windows")),
         _ => Err(format!("{name} is not executable")),
+    }
+}
+
+/// On Windows nobody should add an action whose settings are out of reach without knowing it.
+fn note(action: &Action, manifest: &Manifest, folder: &Path) -> String {
+    let tooltip = action.tooltip.trim();
+    if !cfg!(windows) || action.page(manifest, folder).is_none() {
+        return tooltip.into();
+    }
+    let hint = "Its settings open in a window of its own, which does not work on Windows yet.";
+    match tooltip.chars().last() {
+        None => hint.into(),
+        Some('.' | '!' | '?') => format!("{tooltip} {hint}"),
+        Some(_) => format!("{tooltip}. {hint}"),
     }
 }
 
@@ -192,7 +217,7 @@ pub fn actions(manifest: &Manifest, folder: &Path, id: &str) -> Vec<ActionInfo> 
             id: format!("{id}/{}", action.uuid),
             name: action.name.clone(),
             category: category.clone(),
-            note: action.tooltip.clone(),
+            note: note(action, manifest, folder),
             icon: pictures::file(folder, action.icon(manifest)).unwrap_or_default(),
             places: [Place::Key, Place::Dial, Place::Strip]
                 .into_iter()
@@ -204,8 +229,10 @@ pub fn actions(manifest: &Manifest, folder: &Path, id: &str) -> Vec<ActionInfo> 
             menu: None,
             ignores_press: false,
             turns_pressed: false,
+            // Without the helper there is no window for it.
             settings_page: action
                 .page(manifest, folder)
+                .filter(|_| !cfg!(windows))
                 .map(|path| path.to_string_lossy().into_owned()),
         })
         .filter(|action| !action.places.is_empty())

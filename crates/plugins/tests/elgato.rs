@@ -4,6 +4,9 @@
 //! A plugin in the format of Elgato from start to end. The program is a small WebSocket client in
 //! Python, so that the test needs neither Node.js nor a browser engine.
 
+// The scripts in here start only there. `programs.rs` tests all systems.
+#![cfg(target_os = "linux")]
+
 mod support;
 
 use std::os::unix::fs::PermissionsExt;

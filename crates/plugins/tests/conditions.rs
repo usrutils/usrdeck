@@ -3,6 +3,9 @@
 
 //! A native plugin with conditions for if blocks.
 
+// The scripts in here start only there. `programs.rs` tests all systems.
+#![cfg(target_os = "linux")]
+
 mod support;
 
 use serde_json::{Value, json};

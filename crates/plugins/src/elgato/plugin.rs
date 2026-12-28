@@ -257,7 +257,7 @@ impl Plugin {
     }
 
     fn launch(&self, id: &str) -> Launch {
-        let is_windows = matches!(self.runner, Runner::Wine(..));
+        let is_windows = cfg!(windows) || matches!(self.runner, Runner::Wine(..));
         let version = &self.manifest.version;
         let info = messages::info(&self.shared.id, version, self.deck.as_ref(), is_windows);
         let port = self.server.port.to_string();

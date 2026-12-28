@@ -4,6 +4,9 @@
 //! The widget "Custom" with the real browser engine and pages that mean harm. This test plays the
 //! daemon. `USRDECK_WEB=target/debug/usrdeck-web cargo test -p usrdeck-plugins --test custom -- --ignored`
 
+// usrdeck-web is only there. `programs.rs` tests all systems.
+#![cfg(target_os = "linux")]
+
 mod support;
 
 use std::io::{Read, Write};
