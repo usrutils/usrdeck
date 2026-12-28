@@ -107,7 +107,7 @@ impl Daemon {
             Command::ChangeBrightness { by } => {
                 self.set_brightness(self.desk.state.brightness.saturating_add_signed(by));
             }
-            Command::Routine { .. } => return Err("routines are not there yet".into()),
+            Command::Routine { id } => return self.run_by_command(&id),
             // `command_in_standby` has done it.
             Command::Standby { .. } => return Ok(()),
         }

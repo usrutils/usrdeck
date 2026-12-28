@@ -133,6 +133,7 @@ impl Daemon {
                 all.extend(self.test_state(test, &profile.id));
             }
         }
+        all.extend(self.scripts());
         for info in self.plugin_list() {
             if info.wants.is_empty() {
                 continue;
@@ -215,6 +216,9 @@ impl Daemon {
 
     /// The user typed this. What was allowed stays allowed, new wishes do not come with it.
     pub(super) fn save_code(&mut self, id: &str, mut settings: Value) -> Result<CodeState, String> {
+        if self.routines().iter().any(|routine| routine.id == id) {
+            return self.save_script(id, &settings);
+        }
         let missing = || format!("there is no item {id}");
         let (action, own, old) = if let Some((_, item)) = self.store.item(id) {
             let info = self.info(&item.action);

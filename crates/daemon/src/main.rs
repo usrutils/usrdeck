@@ -16,6 +16,7 @@ mod mailbox;
 mod marks;
 mod parts;
 mod role;
+mod schedule;
 mod server;
 mod services;
 mod settings;

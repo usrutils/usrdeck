@@ -29,6 +29,8 @@ pub(super) struct Desk {
     /// The same with the open slides in place of the slideshows.
     pub(super) now: Page,
     pub(super) shows: Shows,
+    /// What scripts have changed for now.
+    pub(super) layer: Layer,
     pub(super) blocks: Blocks,
     pub(super) menu: Option<OpenMenu>,
     pub(super) panel: Option<Panel>,
@@ -71,6 +73,7 @@ impl Desk {
             base: Page::default(),
             now: Page::default(),
             shows,
+            layer: Layer::default(),
             blocks: Blocks::default(),
             menu: None,
             panel: None,
@@ -258,6 +261,7 @@ impl Daemon {
                 if self.check(input).is_ok() {
                     let deck = self.layout_deck();
                     self.is_counting = self.stats.count(input, &deck);
+                    self.input_for_routines(input);
                     self.input(input, None);
                     self.is_counting = false;
                 }

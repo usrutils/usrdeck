@@ -18,6 +18,7 @@ mod desk;
 mod effects;
 mod flash;
 mod input;
+mod layer;
 mod look_up;
 mod mail;
 mod menu;
@@ -25,6 +26,7 @@ mod overlay;
 mod pages;
 mod paint;
 mod panel;
+mod routines;
 mod show;
 mod shows;
 mod signal;
@@ -65,9 +67,11 @@ use self::bundled::Bundle;
 pub use self::bundled::removed_plugins;
 use self::code::Pass;
 use self::desk::{Desk, named};
+use self::layer::Layer;
 use self::look_up::LookUps;
 use self::menu::OpenMenu;
 use self::paint::{blank, line, size};
+use self::routines::{Routines, WEB};
 use self::shows::Shows;
 use self::signal::TimeOfDay;
 use self::toggle::Flip;
@@ -268,6 +272,7 @@ pub struct Daemon {
     are_watches_outdated: bool,
     api: Api,
     look_ups: LookUps,
+    routines: Routines,
 
     /// The deck that everything is about at this moment, see `Desk`.
     desk: Desk,
@@ -328,6 +333,7 @@ impl Daemon {
             state_path: paths.state,
             stats: Stats::new(paths.stats, settings.statistics),
             settings,
+            routines: Routines::load(&paths.settings),
             settings_path: paths.settings,
             is_counting: false,
             connections: HashMap::new(),
@@ -387,6 +393,7 @@ impl Daemon {
         self.arrange_all();
         self.show_tray();
         self.wait_for_mark();
+        self.routines_changed();
         'run: loop {
             let event = match self.due() {
                 Some(due) => events.recv_timeout(due.saturating_duration_since(Instant::now())),
@@ -418,7 +425,10 @@ impl Daemon {
         // No more decks from here on, and the rest can take a while.
         self.finder = None;
         self.leave_decks();
-        self.on_all(Self::empty);
+        self.on_all(|daemon| {
+            daemon.drop_layer();
+            daemon.empty();
+        });
         self.save();
         self.stats.write();
         if let Some(tray) = &self.tray {
@@ -495,7 +505,12 @@ impl Daemon {
                 daemon.paint_all();
                 daemon.draw_menu();
             }),
-            Event::Time => self.time_has_come(ZonedDateTime::now(), Instant::now()),
+            Event::Time => {
+                let (clock, now) = (ZonedDateTime::now(), Instant::now());
+                self.routine_times(&clock, now);
+                self.wait_for_routine();
+                self.time_has_come(clock, now);
+            }
             Event::Answer(answer) => self.service_answers(answer),
             Event::Closed(number) => {
                 self.connections.remove(&number);
@@ -508,6 +523,7 @@ impl Daemon {
             Event::Crashed(name) => {
                 eprintln!("usrdeckd: {name} crashed, its actions are off until the next start");
                 self.workers.retain(|worker| worker.name != name);
+                self.scripts_stopped(&name);
                 self.tell_actions();
                 self.arrange_all();
                 self.tell_plugins();
@@ -559,6 +575,10 @@ impl Daemon {
             Call::Command(command) => self.command_by_hand(command)?,
             Call::Input(input) => {
                 self.check(input)?;
+                // Not from a script or a plugin.
+                if self.connections.contains_key(&number) {
+                    self.input_for_routines(input);
+                }
                 self.input(input, Some(number));
             }
             // `handle` does it after the reply, so that no event comes before that.
@@ -607,13 +627,13 @@ impl Daemon {
             }
             Call::SetPluginOptions { id, values } => self.set_options(&id, values)?,
             Call::PressPluginButton { id, button } => self.press_option(&id, button)?,
-            Call::Routines
-            | Call::RoutineStates
-            | Call::Topics
-            | Call::SaveRoutine(_)
-            | Call::DeleteRoutine { .. }
-            | Call::RunRoutine { .. }
-            | Call::StopRoutine { .. } => return Err("routines are not there yet".into()),
+            Call::Routines => return json(self.routines()),
+            Call::RoutineStates => return json(self.routine_states()),
+            Call::Topics => return json(self.topics()),
+            Call::SaveRoutine(routine) => self.save_routine(routine)?,
+            Call::DeleteRoutine { id } => self.delete_routine(&id)?,
+            Call::RunRoutine { routine } => self.run_by_hand(&routine)?,
+            Call::StopRoutine { id } => self.stop_routine(&id)?,
             // `handle` looks for them.
             Call::Quit
             | Call::Fonts
@@ -740,6 +760,7 @@ impl Daemon {
         for worker in old {
             // The new one has to hear again who listens to it.
             self.api.stopped(&worker.name);
+            self.scripts_stopped(&worker.name);
             let _: bool = worker.stop(until);
         }
         let result = reload(&mut *self.plugins);

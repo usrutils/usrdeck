@@ -3,6 +3,8 @@
 
 //! Pages with code of others, which try what they may not do.
 
+mod routines;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::sync::mpsc::{Sender, channel, sync_channel};

@@ -354,3 +354,21 @@ fn a_provider_that_goes_away_leaves_the_last_branch() {
     running.key_becomes(0, SHAPES);
     running.key_becomes(3, SHAPES);
 }
+
+#[test]
+fn conditions_of_routines_are_watched_without_a_page() {
+    let running = start(&profile(vec![on_keys(&[(0, "plain")])]));
+    let routine = json!({
+        "id": "r", "name": "R", "on": true, "does": {"do": "actions", "steps": []},
+        "triggers": [{
+            "id": "t", "when": "becomes",
+            "condition": {"id": "game", "kind": "fake/program", "settings": {"program": "game"}},
+        }],
+    });
+    let mut routine: usrdeck_core::routine::Routine = serde_json::from_value(routine).unwrap();
+    running.call(Call::SaveRoutine(routine.clone()));
+    assert_eq!(running.watches(), (true, "game".into()));
+    routine.on = false;
+    running.call(Call::SaveRoutine(routine));
+    assert_eq!(running.watches(), (false, "game".into()));
+}

@@ -58,6 +58,7 @@ impl Daemon {
                 FromProvider::Failed { item, message } => {
                     eprintln!("usrdeckd: {name}: {message}");
                     self.mark(&name, &item, true);
+                    self.action_of_routine_failed(&item, &message);
                     let item = self.split(&item).0;
                     self.tell(&Told::Failed { item, message });
                 }
@@ -101,8 +102,12 @@ impl Daemon {
                         self.tell_conditions();
                     }
                 }
-                FromProvider::Ended { .. }
-                | FromProvider::Actions { .. }
+                FromProvider::Ended { id, run, error } => {
+                    if name == WEB {
+                        self.script_ended(&id, run, error.as_deref());
+                    }
+                }
+                FromProvider::Actions { .. }
                 | FromProvider::Draw { .. }
                 | FromProvider::State { .. }
                 | FromProvider::Settings { .. } => {}
@@ -124,6 +129,9 @@ impl Daemon {
     }
 
     pub(super) fn settings_from(&mut self, provider: &str, name: &str, settings: Value) {
+        if self.settings_in_layer(provider, name, &settings) {
+            return;
+        }
         let (id, source) = self.split(name);
         let action = self.store.item(&id).map(|(_, item)| item.action.clone());
         let info = action.and_then(|action| self.info(&action));

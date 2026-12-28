@@ -12,6 +12,7 @@ pub(super) struct Still {
     pub(super) daemon: Daemon,
     pub(super) inbox: Receiver<Event>,
     pub(super) heard: Receiver<ToProvider>,
+    pub(super) outbox: Outbox,
     pub(super) decks: Vec<Simulated>,
     pub(super) start: Instant,
     _folder: Folder,
@@ -41,7 +42,7 @@ impl Still {
         .unwrap();
         let (sender, heard) = channel();
         let provider = Fake {
-            outbox,
+            outbox: outbox.clone(),
             heard: sender,
         };
         let paths = Paths {
@@ -60,6 +61,7 @@ impl Still {
             daemon,
             inbox,
             heard,
+            outbox,
             decks,
             start: Instant::now() + Duration::from_secs(1000),
             _folder: folder,
@@ -85,6 +87,7 @@ impl Still {
                 daemon.desk.next_paint = now;
                 daemon.do_what_is_due_here(now);
             });
+            self.daemon.do_what_is_due_for_routines(now);
             if what(self) {
                 return;
             }

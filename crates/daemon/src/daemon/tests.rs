@@ -12,6 +12,7 @@ mod flash;
 mod links;
 mod look_up;
 mod panel;
+mod routines;
 mod signal;
 mod standby;
 mod times;

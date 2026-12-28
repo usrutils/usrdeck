@@ -15,7 +15,7 @@ use super::*;
 use crate::state::Open;
 
 /// The desk for the standby of desk 2 has the number 1002. No computer has that many decks.
-const STANDBY: usize = 1000;
+pub(super) const STANDBY: usize = 1000;
 /// The dial that wakes the deck often turns further. A longer pause than this ends the turn.
 const PAUSE: Duration = Duration::from_millis(500);
 /// How bright the clock is, next to what is on a deck in normal use.

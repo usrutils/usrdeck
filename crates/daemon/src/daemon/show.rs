@@ -17,6 +17,7 @@ impl Daemon {
             (page.with_pinned(&pinned), pinned)
         });
         let (base, pinned) = open.unwrap_or_default();
+        self.drop_old_layer(&base.id);
         let is_other_page = base.id != self.desk.base.id;
         if is_other_page && self.desk.menu.take().is_some() {
             self.desk.is_strip_outdated = true;
@@ -30,6 +31,7 @@ impl Daemon {
             .desk
             .base
             .with_slides(|show| self.desk.shows.index(&show.id));
+        self.desk.layer.lie_over(&mut self.desk.now);
         let slots = if is_visible {
             layout::of(&self.desk.now, &deck)
         } else {

@@ -17,8 +17,10 @@ use usrdeck_core::api::{
 };
 use usrdeck_core::draw::GREEN;
 use usrdeck_core::grant::{Permission, SubjectKind, is_code};
+use usrdeck_core::routine::ACTION;
 use usrdeck_core::units;
 
+use super::routines::WEB;
 use super::*;
 use crate::services::{Answer, Ask, Order, PlayerDo, Services, Source, address};
 
@@ -34,7 +36,7 @@ const MOST_EVENTS: usize = 512;
 const MOST_GUESTS: usize = 200;
 /// An action that a page started has this long until it is hidden again.
 const SHORT: Duration = Duration::from_secs(10);
-const MOST_SHORT: usize = 16;
+const MOST_SHORT: usize = 128;
 
 /// The provider, and the item as the provider knows it. None: the plugin itself.
 type Who = (String, Option<String>);
@@ -79,6 +81,18 @@ struct Short {
     until: Instant,
     provider: String,
     item: String,
+    /// The routine that started it.
+    routine: Option<String>,
+}
+
+/// Something that happened, until it is told.
+struct Heard {
+    /// If it is about one deck.
+    desk: Option<usize>,
+    topic: Topic,
+    value: Value,
+    /// See `Api::cause`.
+    cause: BTreeSet<String>,
 }
 
 /// Who asks, as the daemon sees it.
@@ -93,9 +107,12 @@ pub(super) struct Api {
     services: Box<dyn Services>,
     guests: HashMap<Who, Guest>,
     waiting: BTreeMap<u64, Waiting>,
-    next: u64,
-    /// With the deck that it is about, if it is about one.
-    events: RefCell<Vec<(Option<usize>, Topic, Value)>>,
+    pub(super) next: u64,
+    events: RefCell<Vec<Heard>>,
+    /// What routines listen to.
+    pub(super) routine_topics: BTreeSet<Topic>,
+    /// The routines that led to what happens at this moment.
+    pub(super) cause: BTreeSet<String>,
     watched: HashSet<Source>,
     /// Plugins that know that somebody listens to them.
     listened: HashSet<String>,
@@ -110,6 +127,8 @@ impl Api {
             waiting: BTreeMap::new(),
             next: 0,
             events: RefCell::default(),
+            routine_topics: BTreeSet::new(),
+            cause: BTreeSet::new(),
             watched: HashSet::new(),
             listened: HashSet::new(),
             short: Vec::new(),
@@ -121,6 +140,16 @@ impl Api {
         self.listened.remove(plugin);
     }
 
+    pub(super) fn order(&mut self, ticket: u64, order: Order) {
+        self.services.ask(ticket, order);
+    }
+
+    /// The routine that started an action without an item.
+    pub(super) fn routine_of(&self, item: &str) -> Option<String> {
+        let mut short = self.short.iter();
+        short.find(|short| short.item == item)?.routine.clone()
+    }
+
     pub(super) fn due(&self) -> Option<Instant> {
         let waiting = self.waiting.values().map(|waiting| waiting.until);
         let short = self.short.iter().map(|short| short.until);
@@ -130,12 +159,19 @@ impl Api {
     /// Keeps an event until `Daemon::do_what_is_due_for_pages`.
     fn hear(&self, desk: Option<usize>, topic: Topic, value: impl FnOnce() -> Value) {
         let mut guests = self.guests.values();
-        if !guests.any(|guest| guest.topics.contains(&topic)) {
+        if !guests.any(|guest| guest.topics.contains(&topic))
+            && !self.routine_topics.contains(&topic)
+        {
             return;
         }
         let mut events = self.events.borrow_mut();
         if events.len() < MOST_EVENTS {
-            events.push((desk, topic, value()));
+            events.push(Heard {
+                desk,
+                topic,
+                value: value(),
+                cause: self.cause.clone(),
+            });
         }
     }
 
@@ -167,6 +203,15 @@ impl Api {
     }
 }
 
+fn source_of(topic: &Topic) -> Option<Source> {
+    Some(match topic {
+        Topic::System => Source::System,
+        Topic::Player => Source::Player,
+        Topic::Sound => Source::Sound,
+        _ => return None,
+    })
+}
+
 fn is_longer(value: &Value, most: usize) -> bool {
     serde_json::to_vec(value).map_or(true, |text| text.len() > most)
 }
@@ -180,6 +225,20 @@ impl Daemon {
     /// Err: there is nobody who could ask.
     fn caller(&self, (provider, item): &Who) -> Result<Caller, String> {
         let nobody = || "this item is not on the deck".to_owned();
+        if let Some(id) = item.as_ref().filter(|_| provider == WEB)
+            && self.routines.desk_of(id).is_some()
+        {
+            let mut routines = self.routines().iter();
+            let routine = routines.find(|routine| routine.id == *id);
+            let routine = routine.ok_or("this routine is gone")?;
+            let (hash, granted) = self.pass_of_routine(routine).ok_or("it has no script")?;
+            return Ok(Caller {
+                subject: id.clone(),
+                name: routine.name.clone(),
+                hash,
+                granted: granted.ok_or("the script is not allowed any more")?,
+            });
+        }
         if let Some(name) = item {
             if let Some(watch) = self
                 .watches
@@ -240,12 +299,22 @@ impl Daemon {
         call: Value,
     ) {
         let who = (provider.to_owned(), item);
-        match self.try_call(&who, id, call) {
+        let result = match self.routine_who(&who) {
+            Some(routine) => self.as_routine(&routine, |daemon| daemon.try_call(&who, id, call)),
+            None => self.try_call(&who, id, call),
+        };
+        match result {
             Ok(Some(value)) => self.reply_page(&who, id, Ok(value)),
             // Somebody else answers.
             Ok(None) => {}
             Err(error) => self.reply_page(&who, id, Err(error)),
         }
+    }
+
+    /// The routine whose script calls.
+    fn routine_who(&self, (provider, item): &Who) -> Option<String> {
+        let id = item.as_ref().filter(|_| provider == WEB)?;
+        self.routines.desk_of(id).map(|_| id.clone())
     }
 
     fn try_call(&mut self, who: &Who, id: u64, call: Value) -> Result<Option<Value>, String> {
@@ -277,7 +346,11 @@ impl Daemon {
             _ => 0,
         })?;
         // The rest is about the deck that the page is on.
-        self.turn_to_caller(who);
+        self.turn_to_caller(who)?;
+        let routine = self.routine_who(who);
+        if let Some(routine) = &routine {
+            self.note_echo(routine, &call);
+        }
 
         let order = match call {
             api::Call::System => Order::Ask(Ask::System),
@@ -314,6 +387,10 @@ impl Daemon {
         let call = match call {
             api::Call::Status => Call::Status,
             api::Call::Decks => Call::Decks,
+            api::Call::Command(command) if self.routine_who(who).is_some() => {
+                self.with_brightness(|daemon| daemon.answer(number, Call::Command(command)))?;
+                return Ok(Value::Null);
+            }
             api::Call::Command(command) => Call::Command(command),
             api::Call::Input(input) => {
                 if let Some(guest) = self.api.guests.get_mut(who) {
@@ -327,7 +404,8 @@ impl Daemon {
             api::Call::Settings => Call::Settings,
             api::Call::SaveSettings(settings) => Call::SaveSettings(settings),
             api::Call::RunAction { action, settings } => {
-                self.run_action(&action, settings)?;
+                let routine = self.routine_who(who);
+                self.run_action(&action, settings, routine.as_deref())?;
                 return Ok(Value::Null);
             }
             api::Call::Look => return Ok(json!(self.look(who))),
@@ -354,7 +432,12 @@ impl Daemon {
             | api::Call::ClearSpot { .. }
             | api::Call::PutItem { .. }
             | api::Call::Restore
-            | api::Call::Keep => return Err("only a routine can do this".into()),
+            | api::Call::Keep => {
+                if self.routine_who(who).is_none() {
+                    return Err("only a routine can do this".into());
+                }
+                return self.change_deck(call);
+            }
             api::Call::System
             | api::Call::Player
             | api::Call::PlayerDo(_)
@@ -428,7 +511,17 @@ impl Daemon {
         self.on_all(|daemon| daemon.release(|held| held.connection == Some(number)));
     }
 
-    fn turn_to_caller(&mut self, (provider, item): &Who) {
+    /// Err: the deck of a routine is gone, and another one is not meant.
+    fn turn_to_caller(&mut self, who: &Who) -> Result<(), String> {
+        if let Some(desk) = self
+            .routine_who(who)
+            .and_then(|id| self.routines.desk_of(&id))
+        {
+            let is_there = self.turn_to_or_awake(desk);
+            let problem = "the deck is not connected any more";
+            return is_there.then_some(()).ok_or(problem.into());
+        }
+        let (provider, item) = who;
         let mut workers = self.workers.iter();
         let desk = match item {
             Some(item) => Some(self.split(item).1),
@@ -440,6 +533,7 @@ impl Daemon {
         if !desk.is_some_and(|desk| self.turn_to_or_awake(desk)) {
             self.turn_to(self.first().number);
         }
+        Ok(())
     }
 
     fn wait_for(&mut self, who: &Who, id: u64, plugin: Option<String>) -> Result<u64, String> {
@@ -486,7 +580,7 @@ impl Daemon {
     }
 
     /// For messages that have the name of the item already.
-    fn send_as_is(&mut self, provider: &str, message: ToProvider) {
+    pub(super) fn send_as_is(&mut self, provider: &str, message: ToProvider) {
         let mut workers = self.workers.iter_mut();
         if let Some(worker) = workers.find(|worker| worker.name == provider) {
             worker.send(message);
@@ -568,7 +662,16 @@ impl Daemon {
     }
 
     /// Presses an action that is not on the deck.
-    fn run_action(&mut self, action: &str, settings: Value) -> Result<(), String> {
+    pub(super) fn run_action(
+        &mut self,
+        action: &str,
+        settings: Value,
+        routine: Option<&str>,
+    ) -> Result<(), String> {
+        if action == ACTION && routine.is_some() {
+            // Nobody could tell what led to it.
+            return Err("a routine starts another one with the command routine".into());
+        }
         let info = self.info(action);
         let info = info.ok_or_else(|| format!("there is no action {action}"))?;
         // It would need a question of its own.
@@ -623,6 +726,11 @@ impl Daemon {
                 long: false,
             }],
         };
+        let mut workers = self.workers.iter_mut();
+        if let Some(worker) = workers.find(|worker| worker.name == provider) {
+            // Its commands are about this one.
+            worker.desk = self.desk.number;
+        }
         for message in std::iter::once(show).chain(press) {
             self.send_as_is(&provider, message);
         }
@@ -630,6 +738,7 @@ impl Daemon {
             until: Instant::now() + SHORT,
             provider,
             item,
+            routine: routine.map(Into::into),
         });
         Ok(())
     }
@@ -684,7 +793,12 @@ impl Daemon {
         for Short { provider, item, .. } in over {
             self.send_as_is(&provider, ToProvider::Hide { item });
         }
-        if !self.api.guests.is_empty() {
+        let api = &self.api;
+        if !api.guests.is_empty()
+            || !api.routine_topics.is_empty()
+            || !api.watched.is_empty()
+            || !api.listened.is_empty()
+        {
             self.tell_pages();
         }
     }
@@ -693,7 +807,8 @@ impl Daemon {
     /// for nobody.
     fn tell_listened(&mut self, open: &[(Who, Option<usize>, BTreeSet<Topic>)]) {
         let mut listened = HashSet::new();
-        for topic in open.iter().flat_map(|(_, _, topics)| topics) {
+        let topics = open.iter().flat_map(|(_, _, topics)| topics);
+        for topic in topics.chain(&self.api.routine_topics) {
             if let Topic::Plugin(id) = topic
                 && self.is_bundled(id)
                 && self.workers.iter().any(|worker| worker.name == *id)
@@ -709,7 +824,8 @@ impl Daemon {
     }
 
     fn tell_pages(&mut self) {
-        let mut watched = HashSet::new();
+        let topics = self.api.routine_topics.iter();
+        let mut watched: HashSet<Source> = topics.filter_map(source_of).collect();
         let mut open = Vec::new();
         let mut gone = Vec::new();
         for (who, guest) in &self.api.guests {
@@ -728,13 +844,11 @@ impl Daemon {
                 needed.is_none_or(|needed| caller.granted.contains(&needed))
             };
             let topics: BTreeSet<Topic> = guest.topics.iter().filter(is_granted).cloned().collect();
-            watched.extend(topics.iter().filter_map(|topic| match topic {
-                Topic::System => Some(Source::System),
-                Topic::Player => Some(Source::Player),
-                Topic::Sound => Some(Source::Sound),
-                _ => None,
-            }));
-            let desk = who.1.as_ref().map(|item| self.split(item).1);
+            watched.extend(topics.iter().filter_map(source_of));
+            let desk = match self.routine_who(who) {
+                Some(routine) => self.routines.desk_of(&routine),
+                None => who.1.as_ref().map(|item| self.split(item).1),
+            };
             open.push((who.clone(), desk, topics));
         }
         // Nobody else would let go of the keys that they hold.
@@ -753,9 +867,20 @@ impl Daemon {
         self.api.watched = watched;
         self.tell_listened(&open);
 
-        for (desk, topic, value) in self.api.events.take() {
+        for heard in self.api.events.take() {
+            let Heard {
+                desk,
+                topic,
+                value,
+                cause,
+            } = heard;
             if is_longer(&value, MOST_REPLY) {
                 continue;
+            }
+            if self.api.routine_topics.contains(&topic) {
+                let old = std::mem::replace(&mut self.api.cause, cause);
+                self.event_for_routines(desk, &topic, &value);
+                self.api.cause = old;
             }
             for (who, own, topics) in &open {
                 let is_elsewhere = desk.zip(*own).is_some_and(|(desk, own)| desk != own);

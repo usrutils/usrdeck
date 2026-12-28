@@ -245,7 +245,7 @@ impl Daemon {
         }
     }
 
-    fn test(&self, test: &Test) -> TestState {
+    pub(super) fn test(&self, test: &Test) -> TestState {
         self.look_at(test).0
     }
 
@@ -492,13 +492,12 @@ impl Daemon {
             return;
         }
         let mut wanted: Vec<Test> = Vec::new();
+        let is_foreign = |test: &&Test| ![PAGE, PROFILE, DECK].contains(&test.kind.as_str());
         self.on_all(|daemon| {
-            for test in daemon.desk.blocks.active.iter().flat_map(Block::tests) {
-                if ![PAGE, PROFILE, DECK].contains(&test.kind.as_str()) {
-                    wanted.push(test.clone());
-                }
-            }
+            let tests = daemon.desk.blocks.active.iter().flat_map(Block::tests);
+            wanted.extend(tests.filter(is_foreign).cloned());
         });
+        wanted.extend(self.routines.tests().filter(is_foreign).cloned());
         let old = std::mem::take(&mut self.watches);
         // Known ones first, so that they keep their names.
         for (id, watch) in old {

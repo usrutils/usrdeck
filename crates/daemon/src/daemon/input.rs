@@ -364,6 +364,7 @@ impl Daemon {
     /// The slideshow that a press of this key changes: the one there, or that of a linked widget.
     fn show_of_key(&self, key: u8) -> Option<String> {
         let own = self.desk.base.show_on_key(key);
+        let own = own.filter(|_| !self.desk.layer.covers_key(key));
         if let Some(show) = own.filter(|show| show.listens_to(Gesture::Press)) {
             return Some(show.id.clone());
         }
@@ -375,6 +376,9 @@ impl Daemon {
     fn show_of_dial(&self, dial: u8, item: Option<&str>) -> Option<String> {
         if let Some(item) = item {
             return self.show_of(item);
+        }
+        if self.desk.layer.covers_dial(dial, &self.layout_deck()) {
+            return None;
         }
         let has_dial = |show: &&Show| {
             let mut widgets = show.slides.iter().flat_map(|slide| &slide.strip);
@@ -397,6 +401,7 @@ impl Daemon {
 
     pub(super) fn show_tapped(&self, x: u32) -> Option<String> {
         let show = self.desk.base.show_at(x);
+        let show = show.filter(|_| !self.desk.layer.covers_strip(x));
         let show = show.filter(|show| show.listens_to(Gesture::Tap))?;
         Some(show.id.clone())
     }

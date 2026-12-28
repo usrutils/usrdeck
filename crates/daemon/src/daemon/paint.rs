@@ -22,6 +22,7 @@ impl Daemon {
         due.extend(self.busy.due());
         due.extend(self.api.due());
         due.extend(self.look_ups.due());
+        due.extend(self.routines.due());
         self.on_all(|daemon| due.extend(daemon.due_here()));
         due.into_iter().min()
     }
@@ -111,6 +112,7 @@ impl Daemon {
         self.do_what_is_due_for_pages(now);
         self.end_late_look_ups(now);
         self.arrange_watches();
+        self.do_what_is_due_for_routines(now);
         self.on_all(|daemon| daemon.do_what_is_due_here(now));
     }
 
