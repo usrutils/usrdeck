@@ -405,6 +405,10 @@ mod tests {
             player_name("org.mpris.MediaPlayer2.spotify"),
             Some("spotify")
         );
+        assert_eq!(
+            player_name("org.mpris.MediaPlayer2.io.github.nokse22.high-tide"),
+            Some("io.github.nokse22.high-tide")
+        );
         assert_eq!(player_name("org.mpris.MediaPlayer2.playerctld"), None);
         assert_eq!(player_name("org.kde.plasmashell"), None);
     }

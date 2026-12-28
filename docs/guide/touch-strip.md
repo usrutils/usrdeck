@@ -59,7 +59,7 @@ A widget can have a small menu. Hold a finger on it, and three large buttons com
 
 To turn it on, select the widget and use the switch at **Menu on hold**. You choose the actions for the left and the right button there. The one in the middle closes the menu. It also closes after 5 seconds without a touch, and when the page changes. The outer buttons leave it open, so you can skip several songs.
 
-The Spotify widget starts with this menu, with the previous and the next song. Others get it when you turn it on. A widget with a menu does not get long taps itself.
+The widget of Spotify and Tidal starts with this menu, with the previous and the next song. Others get it when you turn it on. A widget with a menu does not get long taps itself.
 
 ## Large controls { #panel }
 

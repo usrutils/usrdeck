@@ -521,6 +521,21 @@ fn a_plugin_that_comes_with_usrdeck_can_be_removed() {
         (&json!("built-in"), &json!(true))
     );
 
+    // Its sister is a plugin of its own.
+    let plugins = client.call(Call::Plugins);
+    let mut plugins = plugins.as_array().unwrap().iter();
+    let tidal = plugins.find(|plugin| plugin["id"] == "tidal").unwrap();
+    assert_eq!(
+        (&tidal["kind"], &tidal["name"]),
+        (&json!("built-in"), &json!("Tidal"))
+    );
+    assert!(
+        daemon
+            .home
+            .join("data/plugins/tidal.usrdeck/icon.svg")
+            .exists()
+    );
+
     let mut profile: Profile =
         serde_json::from_value(client.call(Call::Profiles)[0].clone()).unwrap();
     profile.pages[0].keys.insert(0, item("song", "spotify/now"));
@@ -532,6 +547,7 @@ fn a_plugin_that_comes_with_usrdeck_can_be_removed() {
     client.call(Call::RemovePlugin { id: id() });
     assert!(!folder.exists());
     assert_eq!(actions(&mut client), 0);
+    assert!(daemon.home.join("data/plugins/tidal.usrdeck").exists());
     // Before that, others can tell that they have started.
     let told = loop {
         if let Event::Plugins(plugins) = client.event() {

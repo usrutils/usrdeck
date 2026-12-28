@@ -101,6 +101,8 @@ impl Server {
 /// The name that a player has on the session bus is often the one of its program.
 fn is_app(props: &Props, app: &str) -> bool {
     let app = app.to_lowercase();
+    // Of a long name such as `io.github.somebody.high-tide`, the sound may have only the end.
+    let end = app.rsplit_once('.').map(|(_, end)| end);
     let names = [
         c"application.name",
         c"application.process.binary",
@@ -109,7 +111,11 @@ fn is_app(props: &Props, app: &str) -> bool {
     let mut names = names.into_iter().filter_map(|name| property(props, name));
     names.any(|name| {
         let name = name.to_lowercase();
-        name == app || name.split(' ').next() == Some(&app) || name.ends_with(&format!(".{app}"))
+        let is_end = || end.is_some_and(|end| name.replace(' ', "-") == end);
+        name == app
+            || is_end()
+            || name.split(' ').next() == Some(&app)
+            || name.ends_with(&format!(".{app}"))
     })
 }
 

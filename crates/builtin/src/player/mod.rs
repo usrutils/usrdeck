@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! The provider `spotify`. It works with every player that knows MPRIS, and starts with Spotify.
+//! The providers `spotify` and `tidal`. They work with every player that knows MPRIS, and each
+//! starts with the one of its service.
 
 pub mod bus;
 pub mod cover;
@@ -9,6 +10,7 @@ mod dj;
 mod page;
 mod pausing;
 mod scene;
+mod service;
 pub mod state;
 mod view;
 mod watch;
@@ -35,14 +37,14 @@ use bus::{Bus, News, Order};
 use page::Pages;
 pub use scene::Scene as Song;
 use scene::{Art, Change, Scene, Shown};
+pub use service::{SPOTIFY, Service, TIDAL};
 use state::{Player, Players};
 use view::Touch;
 pub use view::cover_behind;
 pub use watch::Watch;
 
-pub use page::APIS;
+pub use page::{SPOTIFY_APIS, TIDAL_APIS};
 
-pub const NAME: &str = "spotify";
 /// A new track belongs to an order to go back for this long.
 const BACK: Duration = Duration::from_secs(3);
 /// Until the next try when the bus is gone.
@@ -59,18 +61,24 @@ pub enum Own {
     Heard(String),
 }
 
-fn infos(known: &Known) -> Vec<ActionInfo> {
-    let mut options = known.options(&[("spotify", "Spotify"), ("any", "The one that plays")]);
-    options.sort_by_key(|(value, _)| !matches!(value.as_str(), "spotify" | "any"));
-    options.dedup_by(|a, b| a.0 == b.0);
+fn infos(service: &Service, known: &Known) -> Vec<ActionInfo> {
+    let name = service.name;
+    let mut options = known.options(&[]);
+    // The other plugin or a condition may have seen them.
+    options.retain(|(value, _)| !service.owns(value) && value != "any");
+    let first = [(service.id, name), ("any", "The one that plays")];
+    options.splice(
+        0..0,
+        first.map(|(value, label)| (value.into(), label.into())),
+    );
     let player = || fields::choice("player", "Player", &options);
-    let action = |id: &str, name, icon, places: &[Place], note, more: Vec<Field>| {
+    let action = |id: &str, title, icon, places: &[Place], note, more: Vec<Field>| {
         let mut settings = vec![player()];
         settings.extend(more);
         fields::action(
-            &format!("{NAME}/{id}"),
+            &format!("{}/{id}", service.id),
+            title,
             name,
-            "Spotify",
             icon,
             places,
             note,
@@ -100,9 +108,10 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
         fields::choice("behind", "Background", &behind),
         "The visualizer moves with the sound of this player",
     ));
+    let drift = || service.has_dj.then(drift);
     settings.extend(dress::progress_fields());
     settings.extend(equalizer::fields().map(fields::advanced));
-    settings.push(drift());
+    settings.extend(drift());
     settings.push(fields::advanced(step()));
     let mut now = action(
         "now",
@@ -115,7 +124,7 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
     now.width = 400;
     now.turns_pressed = true;
     let button = |id: &str, title: &str, icon: &str| Suggestion {
-        action: format!("{NAME}/{id}"),
+        action: format!("{}/{id}", service.id),
         settings: Value::Null,
         title: title.into(),
         icon: format!("ph-bold:{icon}"),
@@ -126,7 +135,8 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
         is_on: true,
     });
     let mut cover_fields = dial_fields();
-    cover_fields.extend([pauses(), drift()]);
+    cover_fields.push(pauses());
+    cover_fields.extend(drift());
     let mut cover = action(
         "cover",
         "Cover",
@@ -136,6 +146,12 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
         cover_fields,
     );
     cover.turns_pressed = true;
+    let mut play_fields = vec![
+        fields::switch("cover", "Cover behind the icon", true),
+        pauses(),
+    ];
+    play_fields.extend(drift());
+    let starts = format!("Starts {name} when it is not running");
     let presses = [("up", "Louder"), ("down", "Quieter")];
     vec![
         now,
@@ -144,12 +160,8 @@ fn infos(known: &Known) -> Vec<ActionInfo> {
             "Play or pause",
             "play-pause",
             fields::ALL,
-            "Starts Spotify when it is not running",
-            vec![
-                fields::switch("cover", "Cover behind the icon", true),
-                pauses(),
-                drift(),
-            ],
+            &starts,
+            play_fields,
         ),
         action(
             "next",
@@ -226,6 +238,8 @@ struct Held {
 }
 
 struct Item {
+    /// Whose player it means at first.
+    service: &'static Service,
     /// The part after the slash.
     action: String,
     settings: Value,
@@ -245,7 +259,7 @@ struct Item {
 
 impl Item {
     fn player(&self) -> &str {
-        text(&self.settings, "player", "spotify")
+        text(&self.settings, "player", self.service.id)
     }
 
     fn dress(&self) -> Dress {
@@ -313,6 +327,7 @@ enum Cover {
 }
 
 struct Engine {
+    service: &'static Service,
     out: Out,
     own: Sender<Event<Own>>,
     items: HashMap<String, Item>,
@@ -326,20 +341,21 @@ struct Engine {
     pages: Pages,
 }
 
-pub fn start(outbox: Outbox) -> Box<dyn Provider> {
-    Box::new(Worker::start(NAME, move |inbox, own| {
+pub fn start(service: &'static Service, outbox: Outbox) -> Box<dyn Provider> {
+    Box::new(Worker::start(service.id, move |inbox, own| {
         let known = Known::load("players");
-        Engine::new(Out::new(NAME, outbox), own, known).run(inbox);
+        Engine::new(service, Out::new(service.id, outbox), own, known).run(inbox);
     }))
 }
 
 impl Engine {
-    fn new(out: Out, own: Sender<Event<Own>>, known: Known) -> Self {
+    fn new(service: &'static Service, out: Out, own: Sender<Event<Own>>, known: Known) -> Self {
         Self {
+            service,
             out,
             own,
             items: HashMap::new(),
-            players: Players::default(),
+            players: Players::of(service),
             known,
             bus: None,
             retry: None,
@@ -350,7 +366,7 @@ impl Engine {
     }
 
     fn run(mut self, inbox: Receiver<Event<Own>>) {
-        self.out.actions(infos(&self.known));
+        self.out.actions(infos(self.service, &self.known));
         loop {
             let event = match self.next() {
                 Some(next) => inbox.recv_timeout(next.saturating_duration_since(Instant::now())),
@@ -438,12 +454,12 @@ impl Engine {
         self.tell_pages(now);
         let mut new = false;
         let players = self.players.names().zip(self.players.titles());
-        for (name, title) in players.filter(|(name, _)| *name != "spotify") {
+        for (name, title) in players.filter(|(name, _)| !self.service.owns(name)) {
             let label = title.map_or_else(|| label(name), Into::into);
             new |= self.known.add(name, &label);
         }
         if new {
-            self.out.actions(infos(&self.known));
+            self.out.actions(infos(self.service, &self.known));
         }
         self.draw_all(now);
     }
@@ -460,17 +476,14 @@ impl Engine {
                 look,
                 ..
             } => {
-                let action = action.strip_prefix("spotify/").unwrap_or_default();
-                let known = infos(&Known::default());
-                if !known
-                    .iter()
-                    .any(|info| info.id == format!("{NAME}/{action}"))
-                {
+                let known = infos(self.service, &Known::default());
+                if !known.iter().any(|info| info.id == action) {
                     self.out.failed(&item, "There is no such action");
                     return;
                 }
                 let shown = Item {
-                    action: action.into(),
+                    service: self.service,
+                    action: action.split_once('/').unwrap_or_default().1.into(),
                     settings,
                     place,
                     width,
@@ -694,12 +707,12 @@ impl Engine {
         let Some(wanted) = self.items.get(id).map(|item| item.player().to_string()) else {
             return;
         };
-        let is_start = order == Order::PlayPause && wanted == "spotify";
+        let is_start = order == Order::PlayPause && wanted == self.service.id;
         if self.pass_on(&wanted, order, now) {
             return;
         }
         if is_start {
-            run::open("spotify:", id, &self.out);
+            run::open_app(self.service.address, self.service.name, id, &self.out);
         } else {
             self.missing(id);
         }
@@ -734,7 +747,10 @@ impl Engine {
         let wanted = self.items.get(id).map_or("", Item::player);
         let message = match wanted {
             "any" => "No player is running".into(),
-            wanted => format!("{} is not running", label_of(&self.known, wanted)),
+            wanted => format!(
+                "{} is not running",
+                label_of(self.service, &self.known, wanted)
+            ),
         };
         self.out.failed(id, message);
     }
@@ -812,7 +828,10 @@ impl Engine {
                     .chain(item.due)
                     .min();
             }
-            ("now", None) => view::away(&mut pen, &label_of(&self.known, item.player())),
+            ("now", None) => view::away(
+                &mut pen,
+                &label_of(self.service, &self.known, item.player()),
+            ),
             ("play", _) => {
                 let pausing = &scene.pausing;
                 let side = pen.height.min(pen.width);
@@ -846,16 +865,23 @@ impl Engine {
             ("volume", player) => {
                 let volume = player.and_then(Player::volume);
                 let value = volume.map(|volume| format!("{:.0}%", volume * 100.0));
-                let name = label_of(&self.known, item.player());
+                let name = match player {
+                    Some(player) if self.service.owns(state::base(&player.name)) => {
+                        self.service.name.into()
+                    }
+                    Some(player) => {
+                        let title = player.title.clone();
+                        title.unwrap_or_else(|| label(state::base(&player.name)))
+                    }
+                    None => label_of(self.service, &self.known, item.player()),
+                };
                 pen.level(&Level {
                     icon: if volume == Some(0.0) {
                         "speaker-none"
                     } else {
                         "speaker-high"
                     },
-                    name: player.map_or(&name, |player| {
-                        player.title.as_ref().unwrap_or(&player.name)
-                    }),
+                    name: &name,
                     value: value.as_deref().unwrap_or("-"),
                     part: volume.unwrap_or(0.0) as f32,
                     off: volume.is_none(),
@@ -978,14 +1004,18 @@ fn behind<W: Fn() + Send + 'static>(
     }
 }
 
-/// `spotify` becomes `Spotify`.
 /// Also of a player that is not there now.
-fn label_of(known: &Known, name: &str) -> String {
+fn label_of(service: &Service, known: &Known, name: &str) -> String {
+    if name == service.id {
+        return service.name.into();
+    }
     known.label(name).map_or_else(|| label(name), Into::into)
 }
 
+/// `spotify` becomes `Spotify`, and `io.github.nokse22.high-tide` becomes `High-tide`.
 fn label(name: &str) -> String {
-    let mut letters = name.chars();
+    let short = name.rsplit('.').find(|part| !part.is_empty());
+    let mut letters = short.unwrap_or(name).chars();
     match letters.next() {
         _ if name == "any" => "Music".into(),
         Some(first) => first.to_uppercase().chain(letters).collect(),
@@ -1014,17 +1044,28 @@ mod tests {
 
     impl Stage {
         /// One item, and Spotify that plays a track of 200 seconds.
-        fn new(action: &str, place: Place, (width, height): (u32, u32)) -> Self {
+        fn new(action: &str, place: Place, size: (u32, u32)) -> Self {
+            Self::of(&SPOTIFY, "spotify", action, place, size)
+        }
+
+        fn of(
+            service: &'static Service,
+            player: &str,
+            action: &str,
+            place: Place,
+            (width, height): (u32, u32),
+        ) -> Self {
             let (outbox, inbox) = channel();
             let (own, _) = channel();
-            let mut engine = Engine::new(Out::new(NAME, outbox), own, Known::default());
+            let mut engine =
+                Engine::new(service, Out::new(service.id, outbox), own, Known::default());
             let (bus, orders) = Bus::fake();
             engine.bus = Some(bus);
             let now = Instant::now();
             engine.host(
                 ToProvider::Show {
                     item: "a".into(),
-                    action: format!("spotify/{action}"),
+                    action: format!("{}/{action}", service.id),
                     settings: json!({}),
                     place,
                     position: 0,
@@ -1045,7 +1086,7 @@ mod tests {
                 }),
                 ..Change::default()
             };
-            engine.hear(News::Changed("spotify".into(), change), now);
+            engine.hear(News::Changed(player.into(), change), now);
             engine.hear(News::Ready, now);
             Self {
                 engine,
@@ -1086,10 +1127,78 @@ mod tests {
 
     #[test]
     fn the_daemon_knows_who_uses_pressed_turns() {
-        let infos = infos(&Known::default());
+        let infos = infos(&SPOTIFY, &Known::default());
         let with = infos.iter().filter(|info| info.turns_pressed);
         let with: Vec<_> = with.map(|info| info.id.as_str()).collect();
         assert_eq!(with, ["spotify/now", "spotify/cover"]);
+    }
+
+    #[test]
+    fn a_service_controls_its_own_clients() {
+        for client in ["tidal", "tidal-hifi", "io.github.nokse22.high-tide"] {
+            let mut stage = Stage::of(&TIDAL, client, "now", Place::Strip, (800, 100));
+            check(&stage.last_drawing().unwrap(), 800, 100);
+            let turn = ToProvider::DialTurn {
+                item: item(),
+                dial: 0,
+                steps: 1,
+                pressed: false,
+            };
+            assert_eq!(stage.does(turn), [Order::Volume(0.45)]);
+        }
+        // Another player that runs is not taken for it.
+        let mut stage = Stage::of(&TIDAL, "spotify", "next", Place::Key, (120, 120));
+        assert!(stage.does(ToProvider::KeyDown { item: item() }).is_empty());
+        let failed = stage.inbox.try_iter().find_map(|(name, message)| {
+            assert_eq!(name, "tidal");
+            match message {
+                FromProvider::Failed { message, .. } => Some(message),
+                _ => None,
+            }
+        });
+        assert_eq!(failed.as_deref(), Some("Tidal is not running"));
+        stage.does(ToProvider::Settings {
+            item: item(),
+            settings: json!({"player": "any"}),
+        });
+        let orders = stage.does(ToProvider::KeyDown { item: item() });
+        assert_eq!(orders, [Order::Next]);
+    }
+
+    #[test]
+    fn both_services_have_the_same_actions() {
+        let mut known = Known::default();
+        known.add("tidal-hifi", "Tidal-hifi");
+        known.add("firefox", "Firefox");
+        known.add("spotify", "Spotify");
+        let ids = |service: &Service| {
+            let infos = infos(service, &known);
+            let ids = infos.iter().map(|info| info.id.split_once('/').unwrap());
+            assert!(ids.clone().all(|(own, _)| own == service.id));
+            let texts = format!("{infos:?}");
+            assert_eq!(texts.contains("DJ"), service.has_dj);
+            ids.map(|(_, id)| id.to_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&SPOTIFY), ids(&TIDAL));
+        let infos = infos(&TIDAL, &known);
+        let kind = &infos[0].fields[0].kind;
+        let usrdeck_core::action::FieldKind::Choice { options, .. } = kind else {
+            panic!("no choice of players");
+        };
+        let values: Vec<_> = options
+            .iter()
+            .filter_map(|one| one.value.as_str())
+            .collect();
+        assert_eq!(values, ["tidal", "any", "firefox", "spotify"]);
+    }
+
+    #[test]
+    fn long_names_of_players_are_short_for_people() {
+        assert_eq!(label("io.github.nokse22.high-tide"), "High-tide");
+        assert_eq!(
+            (label("spotify"), label("any")),
+            ("Spotify".into(), "Music".into())
+        );
     }
 
     #[test]
@@ -1685,7 +1794,7 @@ mod tests {
 
     #[test]
     fn icons_exist() {
-        for info in infos(&Known::default()) {
+        for info in infos(&SPOTIFY, &Known::default()) {
             assert!(
                 usrdeck_render::icon_svg(&info.icon).is_some(),
                 "{}",
@@ -1699,7 +1808,7 @@ mod tests {
     #[ignore = "needs a session bus with a player"]
     fn the_widget_on_this_computer() {
         let (outbox, inbox) = channel();
-        let mut provider = start(outbox);
+        let mut provider = start(&SPOTIFY, outbox);
         for width in [200, 400, 800] {
             provider.handle(ToProvider::Show {
                 item: width.to_string(),

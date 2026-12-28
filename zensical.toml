@@ -36,6 +36,7 @@ nav = [
     { "Volume and system monitor" = "guide/levels.md" },
     { "Visualizer" = "guide/visualizer.md" },
     { "Spotify" = "guide/spotify.md" },
+    { "Tidal" = "guide/tidal.md" },
     { "OpenXLR" = "guide/openxlr.md" },
     { "Discord" = "guide/discord.md" },
     { "Weather" = "guide/weather.md" },

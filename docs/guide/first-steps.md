@@ -38,6 +38,7 @@ You can drop a PNG, JPEG, WebP or SVG file from your file manager onto a key tha
 | Deck | Page, profile, brightness, standby, nothing |
 | Sound | Volume of a device, volume of an app |
 | [Spotify](spotify.md) | Now playing, play, next, previous, shuffle, repeat, volume, cover |
+| [Tidal](tidal.md) | The same as for Spotify |
 | [OpenXLR](openxlr.md) | Channel, mix, microphone gain, output, soundboard |
 | [Discord](discord.md) | Mute, deafen, volumes, join and leave, who is in the channel |
 | [Weather](weather.md) | Now, the next hours and the next days |

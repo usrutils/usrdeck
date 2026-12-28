@@ -129,7 +129,7 @@ declare namespace Usrdeck {
   }
   /** Needs `plugin:spotify`. */
   interface Spotify {
-    /** `null` when Spotify is not running. */
+    /** `null` when the app is not running. */
     state(): Promise<SpotifyState | null>;
     /** A `data:` address. */
     cover(): Promise<string | null>;
@@ -146,6 +146,9 @@ declare namespace Usrdeck {
     volume(level: number): Promise<null>;
     on(event: "change", run: (state: SpotifyState | null) => void): () => void;
   }
+
+  /** Needs `plugin:tidal`. It has the same functions. */
+  type Tidal = Spotify;
 
   interface OpenXLRState {
     channels: {
@@ -335,6 +338,7 @@ declare namespace Usrdeck {
     /** `usrdeck.plugins.lights.set(…)` needs `plugin:lights`. */
     readonly plugins: {
       readonly spotify: Spotify;
+      readonly tidal: Tidal;
       readonly openxlr: OpenXLR;
       readonly discord: Discord;
       readonly weather: Weather;

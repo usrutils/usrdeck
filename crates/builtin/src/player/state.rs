@@ -5,6 +5,7 @@
 
 use std::time::{Duration, Instant};
 
+use super::Service;
 use super::bus::{Change, News, Order, Track};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -217,9 +218,18 @@ impl Player {
 #[derive(Default)]
 pub struct Players {
     list: Vec<Player>,
+    /// Its id stands for all programs that play it.
+    service: Option<&'static Service>,
 }
 
 impl Players {
+    pub fn of(service: &'static Service) -> Self {
+        Self {
+            list: Vec::new(),
+            service: Some(service),
+        }
+    }
+
     pub fn hear(&mut self, news: News, now: Instant) {
         match news {
             News::Changed(name, change) => self.entry(&name, now).change(change, now),
@@ -250,7 +260,11 @@ impl Players {
 
     /// `any` is the one that plays, or did last. A browser adds `.instance123` to its name.
     pub fn find(&self, wanted: &str) -> Option<&Player> {
-        let fits = |player: &&Player| wanted == "any" || base(&player.name) == wanted;
+        let service = self.service.filter(|service| service.id == wanted);
+        let fits = |player: &&Player| {
+            let name = base(&player.name);
+            wanted == "any" || name == wanted || service.is_some_and(|service| service.owns(name))
+        };
         let fitting = self.list.iter().filter(fits);
         fitting.max_by_key(|player| (player.plays(), player.active))
     }

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! What pages and other plugins can do with Spotify. Only Spotify, never another player: the
+//! What pages and other plugins can do with the service, such as Spotify. Only its own app, never another player: the
 //! permission for those has another name.
 
 use serde_json::json;
@@ -10,22 +10,34 @@ use super::state::Repeat;
 use super::*;
 use crate::Apis;
 
-pub const APIS: Apis = &[
-    ("state", "What plays, or null when Spotify is not running"),
-    ("cover", "The cover as a data: address, or null"),
-    ("play", "Goes on playing"),
-    ("pause", "Pauses"),
-    ("toggle", "Plays or pauses"),
-    ("next", "Skips to the next track"),
-    ("previous", "Goes back to the start or to the track before"),
-    ("seek", "Goes to this second of the track"),
-    ("shuffle", "Turns shuffle on (true) or off (false)"),
-    ("repeat", "Repeats \"off\", \"all\" or \"one\""),
-    ("volume", "Sets the volume in Spotify, from 0 to 1"),
-    ("change", "Event: what plays has changed. It has the state"),
-];
+macro_rules! apis {
+    ($name:literal) => {
+        &[
+            (
+                "state",
+                concat!("What plays, or null when ", $name, " is not running"),
+            ),
+            ("cover", "The cover as a data: address, or null"),
+            ("play", "Goes on playing"),
+            ("pause", "Pauses"),
+            ("toggle", "Plays or pauses"),
+            ("next", "Skips to the next track"),
+            ("previous", "Goes back to the start or to the track before"),
+            ("seek", "Goes to this second of the track"),
+            ("shuffle", "Turns shuffle on (true) or off (false)"),
+            ("repeat", "Repeats \"off\", \"all\" or \"one\""),
+            (
+                "volume",
+                concat!("Sets the volume in ", $name, ", from 0 to 1"),
+            ),
+            ("change", "Event: what plays has changed. It has the state"),
+        ]
+    };
+}
 
-const SPOTIFY: &str = "spotify";
+pub const SPOTIFY_APIS: Apis = apis!("Spotify");
+pub const TIDAL_APIS: Apis = apis!("Tidal");
+
 /// The connection stays this long after a question. A page may ask every few seconds.
 const LINGER: Duration = Duration::from_secs(10);
 /// Between two events the position runs by itself. More than this is a jump.
@@ -35,7 +47,7 @@ const JUMP: f64 = 1.5;
 pub(super) struct Pages {
     /// Somebody wants to hear about changes.
     listened: bool,
-    /// All players are known. Before that nobody can say that Spotify is not running.
+    /// All players are known. Before that nobody can say that the app is not running.
     pub(super) is_ready: bool,
     /// Questions that wait until then.
     waiting: Vec<(u64, String, Value)>,
@@ -96,7 +108,7 @@ impl Engine {
         }
         self.bus = None;
         self.retry = None;
-        self.players = Players::default();
+        self.players = Players::of(self.service);
         self.covers.clear();
         self.pages.is_ready = false;
         self.pages.told = None;
@@ -133,7 +145,7 @@ impl Engine {
     fn serve(&mut self, id: u64, name: &str, with: &Value, now: Instant) {
         let result = match name {
             "state" => {
-                let player = self.players.find(SPOTIFY);
+                let player = self.players.find(self.service.id);
                 Ok(player.map_or(Value::Null, |player| describe(player, now)))
             }
             "cover" => {
@@ -145,10 +157,14 @@ impl Engine {
         self.out.answer(id, result);
     }
 
+    fn away(&self) -> String {
+        format!("{} is not running", self.service.name)
+    }
+
     fn obey(&mut self, name: &str, with: &Value, now: Instant) -> Result<Value, String> {
-        let player = self.players.find(SPOTIFY);
-        // A page does not start programs, so it cannot start Spotify either.
-        let player = player.ok_or("Spotify is not running")?;
+        let player = self.players.find(self.service.id);
+        // A page does not start programs, so it cannot start the app either.
+        let player = player.ok_or_else(|| self.away())?;
         let order = match name {
             "play" => Order::Play,
             "pause" => Order::Pause,
@@ -176,20 +192,23 @@ impl Engine {
                 let level = with.as_f64().filter(|level| (0.0..=1.0).contains(level));
                 let level = level.ok_or("volume takes a number from 0 to 1")?;
                 if player.volume().is_none() {
-                    return Err("Spotify has no volume now".into());
+                    return Err(format!("{} has no volume now", self.service.name));
                 }
                 Order::Volume(level)
             }
-            _ => return Err(format!("Spotify does not offer {name}")),
+            _ => return Err(format!("{} does not offer {name}", self.service.name)),
         };
-        match self.pass_on(SPOTIFY, order, now) {
+        match self.pass_on(self.service.id, order, now) {
             true => Ok(Value::Null),
-            false => Err("Spotify is not running".into()),
+            false => Err(self.away()),
         }
     }
 
     fn send_cover(&mut self, id: u64) {
-        let track = self.players.find(SPOTIFY).map(|player| &player.track);
+        let track = self
+            .players
+            .find(self.service.id)
+            .map(|player| &player.track);
         let Some(track) = track else {
             self.out.answer(id, Ok(Value::Null));
             return;
@@ -228,7 +247,7 @@ impl Engine {
         if !self.pages.listened || !self.pages.is_ready {
             return;
         }
-        let player = self.players.find(SPOTIFY);
+        let player = self.players.find(self.service.id);
         let state = player.map_or(Value::Null, |player| describe(player, now));
         let told = self.pages.told.as_ref();
         let passed = |at: Instant| now.saturating_duration_since(at);

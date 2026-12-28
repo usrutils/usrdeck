@@ -38,6 +38,11 @@ fn all() -> Vec<Role> {
             description: "Controls Spotify and other players, and shows what plays",
             icon: include_str!("../assets/plugins/spotify.svg"),
         },
+        Role {
+            own: usrdeck_builtin::TIDAL,
+            description: "Controls the app for Tidal on this computer, and shows what plays",
+            icon: include_str!("../assets/plugins/tidal.svg"),
+        },
         #[cfg(target_os = "linux")]
         Role {
             own: usrdeck_builtin::OPENXLR,
@@ -87,8 +92,8 @@ pub fn owns() -> Vec<Own> {
         apis: own.apis.iter().map(describe).collect(),
         program: programs::this_program(),
         arguments: vec![OPTION.into(), own.id.into()],
-        // The key for play starts Spotify when it does not run.
-        starts_programs: own.id == "spotify",
+        // Their key for play starts the app when it does not run.
+        starts_programs: matches!(own.id, "spotify" | "tidal"),
         leftovers: match own.id {
             usrdeck_weather::NAME => vec![paths::state().join("weather.json")],
             _ => Vec::new(),

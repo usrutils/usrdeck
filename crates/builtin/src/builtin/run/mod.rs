@@ -154,6 +154,8 @@ pub fn open(target: &str, item: &str, out: &Out) {
     system::open(target, item, out);
 }
 
+pub use system::open_app;
+
 /// The first word of a line and the rest. A name with spaces is in quotes.
 fn split(target: &str) -> (&str, &str) {
     let quoted = target

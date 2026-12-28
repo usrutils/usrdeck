@@ -39,7 +39,7 @@ impl Stage {
     fn new() -> Self {
         let (outbox, inbox) = channel();
         let (own, _) = channel();
-        let mut engine = Engine::new(Out::new(NAME, outbox), own, Known::default());
+        let mut engine = Engine::new(&SPOTIFY, Out::new("spotify", outbox), own, Known::default());
         let (bus, orders) = Bus::fake();
         engine.bus = Some(bus);
         Self {
@@ -170,7 +170,7 @@ fn pages_give_orders() {
 
 #[test]
 fn everything_that_is_offered_is_answered() {
-    for (name, note) in APIS {
+    for (name, note) in SPOTIFY_APIS.iter().chain(TIDAL_APIS) {
         assert!(!note.is_empty());
         let mut stage = Stage::playing();
         let with = match *name {
@@ -238,4 +238,26 @@ fn listeners_hear_changes_but_not_the_time() {
         .engine
         .host(ToProvider::Listened { is_on: false }, later);
     assert!(stage.engine.bus.is_none());
+}
+
+#[test]
+fn a_page_talks_to_the_service_it_named() {
+    let (outbox, inbox) = channel();
+    let (own, _) = channel();
+    let mut engine = Engine::new(&TIDAL, Out::new("tidal", outbox), own, Known::default());
+    let (bus, orders) = Bus::fake();
+    engine.bus = Some(bus);
+    let now = Instant::now();
+    engine.hear(song("One", ""), now);
+    engine.hear(News::Ready, now);
+    engine.asked(1, "next".into(), Value::Null, now);
+    assert!(orders.try_recv().is_err());
+    let told = |inbox: &Receiver<(String, FromProvider)>| format!("{:?}", inbox.try_iter().last());
+    assert!(told(&inbox).contains("Tidal is not running"));
+    let News::Changed(_, change) = song("Two", "") else {
+        unreachable!();
+    };
+    engine.hear(News::Changed("tidal-hifi".into(), change), now);
+    engine.asked(2, "next".into(), Value::Null, now);
+    assert_eq!(orders.try_recv(), Ok(("tidal-hifi".into(), Order::Next)));
 }

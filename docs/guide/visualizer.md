@@ -11,7 +11,7 @@ You can use it in three places:
 
 - As a widget on the touch strip or on a key.
 - As the background of the whole touch strip of a page. The other widgets lie over it.
-- Behind the Spotify widget, with its setting **Background**. See [Spotify](spotify.md).
+- Behind the widget of Spotify and Tidal, with its setting **Background**. See [Spotify](spotify.md).
 
 | Setting | |
 |---|---|

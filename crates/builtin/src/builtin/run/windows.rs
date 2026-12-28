@@ -183,6 +183,11 @@ pub fn open(target: &str, item: &str, out: &Out) {
     });
 }
 
+/// Windows itself says when there is none.
+pub fn open_app(address: &str, _name: &'static str, item: &str, out: &Out) {
+    open(address, item, out);
+}
+
 fn execute(file: &HSTRING, rest: &HSTRING) -> windows::core::Result<()> {
     // Windows only lets a window come to the front when it is opened by the program that was used
     // last. This is an input that does nothing.

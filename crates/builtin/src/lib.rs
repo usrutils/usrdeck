@@ -47,10 +47,17 @@ pub struct Bundled {
 }
 
 pub const SPOTIFY: Bundled = Bundled {
-    id: player::NAME,
+    id: "spotify",
     name: "Spotify",
-    apis: player::APIS,
-    start: player::start,
+    apis: player::SPOTIFY_APIS,
+    start: |outbox| player::start(&player::SPOTIFY, outbox),
+};
+
+pub const TIDAL: Bundled = Bundled {
+    id: "tidal",
+    name: "Tidal",
+    apis: player::TIDAL_APIS,
+    start: |outbox| player::start(&player::TIDAL, outbox),
 };
 
 /// It needs the sound system of Linux, so there is no version for Windows.
@@ -82,6 +89,7 @@ mod tests {
 
     const BUNDLED: &[Bundled] = &[
         SPOTIFY,
+        TIDAL,
         #[cfg(target_os = "linux")]
         OPENXLR,
     ];

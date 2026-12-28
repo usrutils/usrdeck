@@ -7,7 +7,7 @@ SPDX-License-Identifier: CC-BY-NC-4.0
 
 ## How they look { #look }
 
-Volumes, the [OpenXLR](openxlr.md) mixer, the system monitor, the [timer](clock.md#timer-and-stopwatch) and [Spotify](spotify.md) have the same settings for their look, where they fit:
+Volumes, the [OpenXLR](openxlr.md) mixer, the system monitor, the [timer](clock.md#timer-and-stopwatch) [Spotify](spotify.md) and [Tidal](tidal.md) have the same settings for their look, where they fit:
 
 | Setting | |
 |---|---|
