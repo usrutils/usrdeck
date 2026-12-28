@@ -222,6 +222,7 @@ Conditions and the items under them are changed in the window. `item` commands s
 | `show-closed` | Show for 5 seconds what the deck shows [when usrdeck is closed](../guide/decks.md#closed) |
 | `notification try` | Show an example of a [notification on the deck](../guide/decks.md#notifications) |
 | `notification apps` | Apps that sent a notification since usrdeck started |
+| `show-fall snow`, `show-fall rain` | Let it [snow](../guide/decks.md#snow) or rain over the deck for eight seconds |
 | `standby on`, `standby off`, `standby` | Darken the deck now, wake it, or ask whether it is in [standby](../guide/decks.md#standby) |
 | `statistics show [YEAR]` | How the deck was used |
 | `statistics delete` | Delete the statistics of all years |

@@ -169,3 +169,26 @@ A key or dial that you hold stays lit until you let go. The effect of a dial sho
 The color is the accent color, or the one you choose under **Color**. In the inspector under Advanced each item can have an effect of its own, or none.
 
 There are no effects on top of an open menu, the bar of a timer, a flash or the [announcement of the time](clock.md#time-signal). They are part of the pictures that usrdeck sends, so the frame rate you chose and the lower one of a busy computer count for them too.
+
+## Snow { #snow }
+
+It can snow over the whole deck, as if it were one window: a flake goes behind the gap between two keys and comes out again below. In the settings under Deck, or with [`usrdeckctl`](../reference/usrdeckctl.md), you choose when. At first it is off.
+
+| Setting | |
+|---|---|
+| `snow.when` | `off`, `in-winter` or `always` |
+| `snow.amount` | `little`, `medium` or `much` |
+| `snow.half` | `auto`, `north` or `south`, for the winter |
+
+```sh
+usrdeckctl settings set snow.when in-winter
+usrdeckctl show-fall snow
+```
+
+`show-fall` lets it snow, or rain with `rain`, for eight seconds, to see how it looks.
+
+Winter is from December to February in the north and from June to August in the south. With `auto` usrdeck takes the place in the settings of the [Weather plugin](weather.md), or else the time zone of your computer. Nothing is sent anywhere for this. Less than 15 degrees from the equator there is no winter, and a time zone such as UTC does not say where you are. Choose `always`, `north` or `south` there.
+
+The Weather plugin can also let the [real rain and snow](weather.md#rain-and-snow) of your place fall over the deck. That goes before the snow of the winter, so there is never both.
+
+Nothing falls in standby, while the deck is dark, or while a menu, the bar of a timer or a flash is open. The keys and the touch strip get at most eight pictures a second for it, six on a deck with many keys, or fewer if you chose a lower frame rate or a lower one for a busy computer. Everything else on the deck goes first.

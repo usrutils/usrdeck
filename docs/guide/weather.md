@@ -43,6 +43,14 @@ usrdeck never finds out by itself where you are, not from your IP address and no
 
 Temperature, wind and rain follow the units in the [settings of usrdeck](../reference/settings.md). Without a choice there, that is what is usual in the region of your system. All times are those of the place, not of your computer. Under **Advanced** you can choose between 24 and 12 hours.
 
+## Rain and snow over the deck { #rain-and-snow }
+
+In the settings of the Weather plugin, turn on **Rain and snow on the deck**. When it rains at the place of the plugin, a little rain falls over all keys and the touch strip, and when it snows, snow. The heavier the weather, the more there is. The plugin needs a place of its own for this, so choose one first.
+
+The weather is then fetched every 15 minutes from Open-Meteo, also without a weather widget on the deck. If a widget shows the same place, both use the same answer. Nothing is fetched while no deck is connected or while all are in standby.
+
+It ends with the weather, or when the last answer is older than 90 minutes. To see how it looks, run `usrdeckctl show-fall rain`. usrdeck can also let it [snow in winter](decks.md#snow), whatever the weather is.
+
 ## What goes where { #source }
 
 Nothing is sent before you search for a place or choose one.
@@ -50,7 +58,7 @@ Nothing is sent before you search for a place or choose one.
 | To | When | What |
 |---|---|---|
 | `geocoding-api.open-meteo.com` | You type at least two letters into the box **Place** and pause for a moment, or you open it with a name that an older version left there. Or you use a name with `place=` in `usrdeckctl` | What you typed, without the part after a comma |
-| `api.open-meteo.com` | A widget with weather is on the deck, or a page listens. For each place at most every 15 minutes | Its coordinates, rounded to two decimals, which is about a kilometer |
+| `api.open-meteo.com` | A widget with weather is on the deck, a page listens, or **Rain and snow on the deck** is on and a deck is awake. For each place at most every 15 minutes | Its coordinates, rounded to two decimals, which is about a kilometer |
 
 Both also see your IP address, as every server does, and the version of usrdeck. Nothing else about you is sent. Open-Meteo says in its [terms](https://open-meteo.com/en/terms) that its logs can have IP addresses and coordinates in them and are deleted after 90 days.
 
