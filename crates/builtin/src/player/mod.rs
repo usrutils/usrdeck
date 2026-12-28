@@ -738,6 +738,11 @@ impl Engine {
         if item.place == Place::Dial || item.width == 0 || item.height == 0 {
             return;
         }
+        // A new connection tells in a moment what runs. Before that, "Not running" would be a guess.
+        let is_early = self.bus.is_some() && !self.pages.is_ready;
+        if is_early && self.players.find(item.player()).is_none() {
+            return;
+        }
         let dress = item.dress();
         let mut pen = Pen::new(item.width, item.height).dressed(dress);
         pen.passed = now.saturating_duration_since(item.since);
@@ -992,6 +997,7 @@ mod tests {
                 ..Change::default()
             };
             engine.hear(News::Changed("spotify".into(), change), now);
+            engine.hear(News::Ready, now);
             Self {
                 engine,
                 orders,
@@ -1457,6 +1463,22 @@ mod tests {
         assert!(stage.engine.bus.is_some() && stage.engine.retry.is_none());
         stage.engine.told(new, News::Lost, stage.now);
         assert!(stage.engine.bus.is_none() && stage.engine.retry.is_some());
+    }
+
+    #[test]
+    fn a_missing_player_is_shown_once_it_is_known() {
+        let mut stage = Stage::new("now", Place::Strip, (400, 100));
+        stage.engine.players = Players::default();
+        stage.engine.pages.is_ready = false;
+        stage.last_drawing();
+        stage.engine.draw_all(stage.now);
+        assert!(stage.last_drawing().is_none());
+        stage.engine.hear(News::Ready, stage.now);
+        assert!(contains(&stage.last_drawing(), "Not running"));
+        // Without a bus there is nothing to wait for.
+        let mut stage = Stage::new("now", Place::Strip, (400, 100));
+        stage.engine.hear(News::Lost, stage.now);
+        assert!(contains(&stage.last_drawing(), "Not running"));
     }
 
     #[test]
