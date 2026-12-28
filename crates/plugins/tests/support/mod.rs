@@ -151,7 +151,13 @@ impl Bench {
             let log = self.log(&plugin.id);
             format!("{plugin:?}\n{log}")
         });
-        logs.collect()
+        // On Windows also those of crashes in WebView2, which happen in our helper.
+        let reports = usrdeck_core::crash::reports();
+        let reports = reports.iter().map(|path| {
+            let text = fs::read_to_string(path).unwrap_or_default();
+            format!("\n{}\n{text}", path.display())
+        });
+        logs.chain(reports).collect()
     }
 }
 

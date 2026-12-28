@@ -6,10 +6,13 @@
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(windows)]
+mod native;
+#[cfg(windows)]
 mod windows;
 
 use std::backtrace::Backtrace;
 use std::collections::HashSet;
+use std::fmt::Display;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -37,8 +40,8 @@ static DETAILS: RwLock<String> = RwLock::new(String::new());
 /// Places that have a report. An action that is started again crashes at the same one.
 static SEEN: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
-/// Every panic writes a report, and is still printed as usual. Call it first in `main`, with
-/// `CARGO_PKG_VERSION`.
+/// Every panic writes a report, and is still printed as usual. On Windows, so does a crash outside
+/// of Rust, such as one in WebView2. Call it first in `main`, with `CARGO_PKG_VERSION`.
 pub fn catch(name: &'static str, version: &str) {
     let mut all = vec![(name, version::version(version))];
     all.extend(system::facts());
@@ -46,6 +49,8 @@ pub fn catch(name: &'static str, version: &str) {
         return;
     }
     let folder = folder();
+    #[cfg(windows)]
+    native::catch(name, folder.clone());
     let usual = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
         usual(info);
@@ -54,23 +59,27 @@ pub fn catch(name: &'static str, version: &str) {
             return;
         }
         let thread = thread::current();
-        let text = format!(
-            "{info}\n\nThread: {}\nTime: {}\n{}{}\n{}",
-            thread.name().unwrap_or("unnamed"),
-            time("%Y-%m-%d %H:%M:%S %:z"),
-            as_text(&facts()),
-            // Locked while it is written: then the crash is about this, so do not wait.
-            DETAILS
-                .try_read()
-                .map(|text| text.clone())
-                .unwrap_or_default(),
-            Backtrace::force_capture(),
-        );
+        let stack = Backtrace::force_capture();
+        let text = report(info, thread.name(), &stack);
         match write(&folder, name, &text) {
             Ok(path) => eprintln!("{name}: wrote a crash report: {}", path.display()),
             Err(error) => eprintln!("{name}: cannot write a crash report: {error}"),
         }
     }));
+}
+
+fn report(what: &dyn Display, thread: Option<&str>, stack: &dyn Display) -> String {
+    format!(
+        "{what}\n\nThread: {}\nTime: {}\n{}{}\n{stack}",
+        thread.unwrap_or("unnamed"),
+        time("%Y-%m-%d %H:%M:%S %:z"),
+        as_text(&facts()),
+        // Locked while it is written: then the crash is about this, so do not wait.
+        DETAILS
+            .try_read()
+            .map(|text| text.clone())
+            .unwrap_or_default(),
+    )
 }
 
 fn is_new(place: String) -> bool {
