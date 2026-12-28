@@ -144,7 +144,8 @@ impl Desk {
 
     fn connect(&self) -> Bus {
         let events = self.events.clone();
-        Bus::connect(move |news| events.send(Event::News(news)).is_ok())
+        // There is no second one before the last words of the first.
+        Bus::connect(move |_, news| events.send(Event::News(news)).is_ok())
     }
 
     fn player(&self) -> Option<Player> {

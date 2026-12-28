@@ -16,7 +16,7 @@ use crate::builtin::monitor::Readings;
 use crate::player::bus::{Bus, News, Order};
 use crate::player::cover;
 use crate::player::state::{Player, Players};
-use crate::worker::spawn;
+use crate::worker::{Number, spawn};
 
 /// Somebody who asks once often asks again soon.
 const IDLE: Duration = Duration::from_secs(10);
@@ -79,8 +79,8 @@ pub enum Answer {
 enum Event {
     Ask(u64, Ask),
     Watch(Topic, bool),
-    News(News),
-    Sound(Option<Sound>),
+    News(Number, News),
+    Sound(Number, Option<Sound>),
     Cover(String, Option<String>),
     Stop,
 }
@@ -279,7 +279,11 @@ impl Desk {
                 self.used = now;
                 self.watched[topic as usize] = Watched { is_on, told: None };
             }
-            Event::News(news) => {
+            // The last words of a connection that was given up.
+            Event::News(number, _) if self.bus.as_ref().is_none_or(|bus| bus.number != number) => {}
+            Event::Sound(number, _)
+                if self.link.as_ref().is_none_or(|link| link.number != number) => {}
+            Event::News(_, news) => {
                 match news {
                     News::Ready => self.is_ready = true,
                     News::Lost => {
@@ -292,7 +296,7 @@ impl Desk {
                 }
                 self.players.hear(news, now);
             }
-            Event::Sound(sound) => self.sound = Some(sound),
+            Event::Sound(_, sound) => self.sound = Some(sound),
             Event::Cover(address, picture) => {
                 self.is_loading = false;
                 self.cover = Some((address, picture));
@@ -321,16 +325,16 @@ impl Desk {
             if self.bus.is_none() && now >= self.retry {
                 let events = self.events.clone();
                 self.is_ready = false;
-                self.bus = Some(Bus::connect(move |news| {
-                    events.send(Event::News(news)).is_ok()
+                self.bus = Some(Bus::connect(move |number, news| {
+                    events.send(Event::News(number, news)).is_ok()
                 }));
             }
             self.want_cover();
         }
         if self.is_wanted(Topic::Sound) && self.link.is_none() {
             let events = self.events.clone();
-            self.link = Some(audio::connect(move |sound| {
-                events.send(Event::Sound(sound)).is_ok()
+            self.link = Some(audio::connect(move |number, sound| {
+                events.send(Event::Sound(number, sound)).is_ok()
             }));
         }
         for (id, ask, until) in std::mem::take(&mut self.waiting) {
@@ -566,6 +570,11 @@ mod tests {
         (Desk::new(events, tell), answers, inbox)
     }
 
+    fn hear(desk: &mut Desk, news: News, now: Instant) {
+        let number = desk.bus.as_ref().unwrap().number;
+        desk.handle(Event::News(number, news), now);
+    }
+
     fn song(title: &str) -> News {
         let track = Track {
             id: "/track/1".into(),
@@ -593,8 +602,8 @@ mod tests {
         desk.handle(Event::Ask(1, Ask::Player), now);
         desk.serve(now);
         assert!(answers.try_recv().is_err());
-        desk.handle(Event::News(song("One")), now);
-        desk.handle(Event::News(News::Ready), now);
+        hear(&mut desk, song("One"), now);
+        hear(&mut desk, News::Ready, now);
         desk.serve(now + Duration::from_secs(2));
         let Ok(Answer::Reply { id: 1, result }) = answers.try_recv() else {
             panic!("no answer");
@@ -635,31 +644,50 @@ mod tests {
         desk.bus = Some(bus);
         let start = Instant::now();
         let at = |millis| start + Duration::from_millis(millis);
-        desk.handle(Event::News(song("One")), start);
-        desk.handle(Event::News(News::Ready), start);
+        hear(&mut desk, song("One"), start);
+        hear(&mut desk, News::Ready, start);
         desk.handle(Event::Watch(Topic::Player, true), start);
         desk.serve(start);
         assert_eq!(answers.try_iter().count(), 1);
         desk.serve(at(5000));
         assert_eq!(answers.try_iter().count(), 0);
         let jump = News::Position("spotify".into(), 90_000_000);
-        desk.handle(Event::News(jump), at(6000));
+        hear(&mut desk, jump, at(6000));
         desk.serve(at(6000));
         assert_eq!(answers.try_iter().count(), 1);
         // Not twice in a second, but later for sure.
-        desk.handle(Event::News(song("Two")), at(6200));
+        hear(&mut desk, song("Two"), at(6200));
         desk.serve(at(6200));
         assert_eq!(answers.try_iter().count(), 0);
         assert!(desk.next(at(6200)) <= at(7000));
         desk.serve(at(7000));
         assert_eq!(answers.try_iter().count(), 1);
         desk.handle(Event::Watch(Topic::Player, false), at(7000));
-        desk.handle(Event::News(song("Three")), at(9000));
+        hear(&mut desk, song("Three"), at(9000));
         desk.serve(at(9000));
         assert_eq!(answers.try_iter().count(), 0);
         assert!(desk.bus.is_some() && !desk.is_idle(at(9000)));
         desk.serve(at(18_000));
         assert!(desk.bus.is_none() && desk.is_idle(at(18_000)));
+    }
+
+    #[test]
+    fn the_last_words_of_an_old_connection_do_not_count() {
+        let (mut desk, _answers, _inbox) = desk();
+        let now = Instant::now();
+        let (old, old_link) = (Bus::fake().0.number, Link::fake().number);
+        let (bus, _orders) = Bus::fake();
+        desk.bus = Some(bus);
+        desk.link = Some(Link::fake());
+        hear(&mut desk, song("New"), now);
+        for news in [song("Old"), News::Ready, News::Lost] {
+            desk.handle(Event::News(old, news), now);
+        }
+        desk.handle(Event::Sound(old_link, None), now);
+        assert!(desk.bus.is_some() && !desk.is_ready && desk.sound.is_none());
+        assert_eq!(desk.players.find("any").unwrap().track.title, "New");
+        hear(&mut desk, News::Lost, now);
+        assert!(desk.bus.is_none());
     }
 
     #[test]

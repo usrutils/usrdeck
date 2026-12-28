@@ -29,7 +29,7 @@ use crate::fields;
 use crate::known::Known;
 use crate::listen::{self, Ear, Source};
 use crate::pen::{ACCENT, FAINT, Pen, TEXT};
-use crate::worker::{Event, Out, Worker, number, spawn, switch, text};
+use crate::worker::{Event, Number, Out, Worker, number, spawn, switch, text};
 use bus::{Bus, News, Order};
 use page::Pages;
 pub use scene::Scene as Song;
@@ -52,7 +52,7 @@ const SWIPE: u32 = 30;
 const FALLS: Duration = Duration::from_millis(700);
 
 pub enum Own {
-    News(News),
+    News(Number, News),
     Cover(String, Option<String>),
     /// It is loud again, so the bars behind this item move.
     Heard(String),
@@ -350,7 +350,7 @@ impl Engine {
             };
             match event {
                 Ok(Event::Host(message)) => self.host(*message, Instant::now()),
-                Ok(Event::Own(Own::News(news))) => self.hear(news, Instant::now()),
+                Ok(Event::Own(Own::News(number, news))) => self.told(number, news, Instant::now()),
                 Ok(Event::Own(Own::Cover(address, path))) => {
                     let cover = path.map_or(Cover::Missing, Cover::Ready);
                     self.covers.insert(address, cover);
@@ -398,16 +398,19 @@ impl Engine {
 
     fn connect(&mut self) {
         let own = self.own.clone();
-        self.bus = Some(Bus::connect(move |news| {
-            own.send(Event::Own(Own::News(news))).is_ok()
+        self.bus = Some(Bus::connect(move |number, news| {
+            own.send(Event::Own(Own::News(number, news))).is_ok()
         }));
     }
 
-    fn hear(&mut self, news: News, now: Instant) {
-        // The last words of a connection that was given up.
-        if self.bus.is_none() {
-            return;
+    fn told(&mut self, number: Number, news: News, now: Instant) {
+        // Otherwise these are the last words of a connection that was given up.
+        if self.bus.as_ref().is_some_and(|bus| bus.number == number) {
+            self.hear(news, now);
         }
+    }
+
+    fn hear(&mut self, news: News, now: Instant) {
         if news == News::Lost {
             self.bus = None;
             self.retry = Some(now + AGAIN);
@@ -1421,6 +1424,39 @@ mod tests {
         assert!(stage.engine.next().is_none());
         assert!(stage.engine.bus.is_none());
         assert!(stage.orders.is_closed());
+    }
+
+    /// As with another page, the standby or an if block, which exchange all items.
+    #[test]
+    fn the_last_words_of_an_old_connection_do_not_count() {
+        let mut stage = Stage::new("now", Place::Strip, (400, 100));
+        let song = |title: &str| {
+            let track = Track {
+                title: title.into(),
+                ..Track::default()
+            };
+            let change = Change {
+                track: Some(track),
+                ..Change::default()
+            };
+            News::Changed("spotify".into(), change)
+        };
+        let old = stage.engine.bus.as_ref().unwrap().number;
+        let hide = ToProvider::Hide { item: item() };
+        stage.engine.host(hide, stage.now);
+        assert!(stage.orders.is_closed());
+        let (bus, _orders) = Bus::fake();
+        let new = bus.number;
+        stage.engine.bus = Some(bus);
+        stage.engine.told(new, song("New"), stage.now);
+        for news in [song("Old"), News::Gone("spotify".into()), News::Lost] {
+            stage.engine.told(old, news, stage.now);
+        }
+        let player = stage.engine.players.find("spotify").unwrap();
+        assert_eq!(player.track.title, "New");
+        assert!(stage.engine.bus.is_some() && stage.engine.retry.is_none());
+        stage.engine.told(new, News::Lost, stage.now);
+        assert!(stage.engine.bus.is_none() && stage.engine.retry.is_some());
     }
 
     #[test]

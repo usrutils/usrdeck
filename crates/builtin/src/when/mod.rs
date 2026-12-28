@@ -25,7 +25,7 @@ use crate::fields;
 use crate::known::Known;
 use crate::player::bus::{Bus, News};
 use crate::player::state::{Players, base};
-use crate::worker::{Event, Out, Worker, number, text};
+use crate::worker::{Event, Number, Out, Worker, number, text};
 use programs::{Programs, Wanted};
 use time::Hours;
 use window::{Eye, Front};
@@ -63,8 +63,8 @@ const DAYS: [(&str, &str); 10] = [
 ];
 
 enum Own {
-    News(News),
-    Sound(Option<Sound>),
+    News(Number, News),
+    Sound(Number, Option<Sound>),
     Front(Front),
 }
 
@@ -290,12 +290,18 @@ struct Watcher {
 /// Does nothing until the daemon wants to know something.
 pub fn start(outbox: Outbox) -> Box<dyn Provider> {
     Box::new(Worker::start(NAME, move |inbox, events| {
+        Watcher::new(Out::new(NAME, outbox), events, Known::load("players")).run(&inbox);
+    }))
+}
+
+impl Watcher {
+    fn new(out: Out, events: Sender<Event<Own>>, known: Known) -> Self {
         let now = Instant::now();
-        let watcher = Watcher {
-            out: Out::new(NAME, outbox),
+        Self {
+            out,
             events,
             tests: BTreeMap::new(),
-            known: Known::load("players"),
+            known,
             programs: None,
             readings: None,
             look: now,
@@ -307,12 +313,9 @@ pub fn start(outbox: Outbox) -> Box<dyn Provider> {
             sound: None,
             eye: None,
             front: None,
-        };
-        watcher.run(&inbox);
-    }))
-}
+        }
+    }
 
-impl Watcher {
     fn run(mut self, inbox: &Receiver<Event<Own>>) {
         self.offer();
         window::kwin::clean();
@@ -405,7 +408,11 @@ impl Watcher {
 
     fn notice(&mut self, own: Own) {
         match own {
-            Own::News(news) => {
+            // The last words of a connection that was given up.
+            Own::News(number, _) if self.bus.as_ref().is_none_or(|bus| bus.number != number) => {}
+            Own::Sound(number, _)
+                if self.link.as_ref().is_none_or(|link| link.number != number) => {}
+            Own::News(_, news) => {
                 match &news {
                     News::Ready => self.has_players = Some(true),
                     News::Lost => {
@@ -425,7 +432,7 @@ impl Watcher {
                 }
                 self.players.hear(news, Instant::now());
             }
-            Own::Sound(sound) => self.sound = Some(sound),
+            Own::Sound(_, sound) => self.sound = Some(sound),
             Own::Front(front) => self.front = Some(front),
         }
     }
@@ -438,8 +445,8 @@ impl Watcher {
             self.players = Players::default();
         } else if self.bus.is_none() && Instant::now() >= self.retry {
             let events = self.events.clone();
-            self.bus = Some(Bus::connect(move |news| {
-                events.send(Event::Own(Own::News(news))).is_ok()
+            self.bus = Some(Bus::connect(move |number, news| {
+                events.send(Event::Own(Own::News(number, news))).is_ok()
             }));
         }
         if !self.has(|kind| matches!(kind, Kind::OutputMuted | Kind::InputMuted)) {
@@ -447,8 +454,8 @@ impl Watcher {
             self.sound = None;
         } else if self.link.is_none() {
             let events = self.events.clone();
-            self.link = Some(audio::connect(move |sound| {
-                events.send(Event::Own(Own::Sound(sound))).is_ok()
+            self.link = Some(audio::connect(move |number, sound| {
+                events.send(Event::Own(Own::Sound(number, sound))).is_ok()
             }));
         }
     }
@@ -591,6 +598,26 @@ mod tests {
         readings.read();
         let values = readings.values();
         assert!(LEVELS.iter().all(|(name, _)| values.get(name).is_some()));
+    }
+
+    /// Two pages with the same condition: the first ends its watch, the second starts one.
+    #[test]
+    fn the_last_words_of_an_old_connection_do_not_count() {
+        let (outbox, _inbox) = channel();
+        let (events, _own) = channel();
+        let mut watcher = Watcher::new(Out::new(NAME, outbox), events, Known::default());
+        let (old, old_link) = (Bus::fake().0.number, Link::fake().number);
+        let ((bus, _orders), link) = (Bus::fake(), Link::fake());
+        let (new, new_link) = (bus.number, link.number);
+        (watcher.bus, watcher.link) = (Some(bus), Some(link));
+        watcher.notice(Own::News(new, News::Ready));
+        watcher.notice(Own::News(old, News::Lost));
+        watcher.notice(Own::Sound(old_link, None));
+        assert!(watcher.bus.is_some() && watcher.sound.is_none());
+        assert_eq!(watcher.has_players, Some(true));
+        watcher.notice(Own::News(new, News::Lost));
+        watcher.notice(Own::Sound(new_link, None));
+        assert!(watcher.bus.is_none() && watcher.sound == Some(None));
     }
 
     #[test]

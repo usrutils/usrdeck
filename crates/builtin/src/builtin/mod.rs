@@ -38,7 +38,7 @@ use crate::known::Known;
 use crate::listen::{self, Ear, Source};
 use crate::pen::Pen;
 use crate::player::Watch;
-use crate::worker::{Event, Out, Worker};
+use crate::worker::{Event, Number, Out, Worker};
 use alarm::Alarm;
 use keyboard::Keyboard;
 
@@ -48,7 +48,7 @@ const NAME: &str = "builtin";
 pub enum Own {
     /// The alarm went off, or somebody changed the clock.
     Tick,
-    Sound(Option<Sound>),
+    Sound(Number, Option<Sound>),
     /// It is loud again, or there is another cover, so the equalizers move.
     Heard,
     /// A profile was saved or deleted.
@@ -253,7 +253,7 @@ impl Engine {
             match event {
                 Event::Host(message) => self.host(*message),
                 Event::Own(Own::Tick) => self.tick(),
-                Event::Own(Own::Sound(sound)) => self.heard(sound),
+                Event::Own(Own::Sound(number, sound)) => self.heard(number, sound),
                 Event::Own(Own::Heard) => self.wake_listeners(),
                 Event::Own(Own::Profiles) => self.out.actions(infos(&self.apps)),
                 Event::Stop => break,
@@ -427,9 +427,9 @@ impl Engine {
         self.resting.retain(|_, item| item.action.stays());
     }
 
-    fn heard(&mut self, sound: Option<Sound>) {
-        // A last message may still come after the link was given up.
-        if self.link.is_none() {
+    fn heard(&mut self, number: Number, sound: Option<Sound>) {
+        // A last message may still come after its link was given up.
+        if self.link.as_ref().is_none_or(|link| link.number != number) {
             return;
         }
         if let Some(sound) = &sound {
@@ -458,8 +458,8 @@ impl Engine {
             self.sound = None;
         } else if self.link.is_none() {
             let own = self.own.clone();
-            self.link = Some(audio::connect(move |sound| {
-                own.send(Event::Own(Own::Sound(sound))).is_ok()
+            self.link = Some(audio::connect(move |number, sound| {
+                own.send(Event::Own(Own::Sound(number, sound))).is_ok()
             }));
         }
         for item in self.shown.values_mut() {

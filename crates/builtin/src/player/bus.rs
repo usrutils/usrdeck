@@ -14,7 +14,7 @@ use zbus::zvariant::{OwnedVariant, Variant};
 use zbus::{Connection, MatchRule, Message, MessageStream, ObjectPath};
 
 use super::state::{Repeat, Status};
-use crate::worker::spawn;
+use crate::worker::{Number, spawn};
 
 const PREFIX: &str = "org.mpris.MediaPlayer2.";
 const PATH: &str = "/org/mpris/MediaPlayer2";
@@ -81,24 +81,29 @@ pub enum News {
 
 /// The connection ends when this is dropped.
 pub struct Bus {
+    /// Every news comes with it.
+    pub number: Number,
     orders: async_channel::Sender<(String, Order)>,
 }
 
 impl Bus {
-    pub fn connect(tell: impl Fn(News) -> bool + Send + 'static) -> Self {
+    pub fn connect(tell: impl Fn(Number, News) -> bool + Send + 'static) -> Self {
         let (orders, inbox) = async_channel::unbounded();
+        let number = Number::next();
         spawn("players", move || {
+            let tell = |news| tell(number, news);
             // The end of the bus is the only error that matters here.
             let _ = zbus::block_on(talk(inbox, &tell));
             tell(News::Lost);
         });
-        Self { orders }
+        Self { number, orders }
     }
 
     #[cfg(test)]
     pub fn fake() -> (Self, async_channel::Receiver<(String, Order)>) {
         let (orders, inbox) = async_channel::unbounded();
-        (Self { orders }, inbox)
+        let number = Number::next();
+        (Self { number, orders }, inbox)
     }
 
     pub fn order(&self, player: &str, order: Order) {
@@ -474,7 +479,7 @@ mod tests {
     #[ignore = "needs a session bus with a player"]
     fn the_players_of_this_computer() {
         let (news, inbox) = channel();
-        let _bus = Bus::connect(move |one| news.send(one).is_ok());
+        let _bus = Bus::connect(move |_, one| news.send(one).is_ok());
         while let Ok(one) = inbox.recv_timeout(Duration::from_secs(1)) {
             println!("{one:?}");
         }

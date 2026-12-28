@@ -19,7 +19,7 @@ use pulseaudio::protocol::{
     TagStructRead, TagStructReader, Volume,
 };
 
-use crate::worker::spawn;
+use crate::worker::{Number, spawn};
 
 pub const VERSION: u16 = protocol::MAX_VERSION;
 pub const AGAIN: Duration = Duration::from_secs(5);
@@ -99,6 +99,8 @@ struct Shared {
 
 /// The connection. It ends when this is dropped.
 pub struct Link {
+    /// Every report comes with it.
+    pub number: Number,
     shared: Arc<Mutex<Shared>>,
 }
 
@@ -117,6 +119,7 @@ impl Link {
     #[cfg(test)]
     pub fn fake() -> Self {
         Self {
+            number: Number::next(),
             shared: Arc::default(),
         }
     }
@@ -172,17 +175,20 @@ pub fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// `report` gets None while there is no server, and returns false when nobody listens.
-pub fn connect(report: impl Fn(Option<Sound>) -> bool + Send + 'static) -> Link {
+pub fn connect(report: impl Fn(Number, Option<Sound>) -> bool + Send + 'static) -> Link {
     let open = || UnixStream::connect(pulseaudio::socket_path_from_env()?).ok();
     connect_with(open, report)
 }
 
 fn connect_with(
     open: impl Fn() -> Option<UnixStream> + Send + 'static,
-    report: impl Fn(Option<Sound>) -> bool + Send + 'static,
+    report: impl Fn(Number, Option<Sound>) -> bool + Send + 'static,
 ) -> Link {
     let shared = Arc::new(Mutex::new(Shared::default()));
+    let number = Number::next();
+    let report = move |sound| report(number, sound);
     let link = Link {
+        number,
         shared: shared.clone(),
     };
     spawn("sound", move || {
@@ -551,7 +557,7 @@ mod tests {
         let ours = Mutex::new(Some(ours));
         let link = connect_with(
             move || ours.lock().unwrap().take(),
-            move |sound| reports.send(sound).is_ok(),
+            move |_, sound| reports.send(sound).is_ok(),
         );
         let wait = Duration::from_secs(5);
         let sound = reported.recv_timeout(wait).unwrap().unwrap();
@@ -576,7 +582,7 @@ mod tests {
     #[ignore = "needs a sound server"]
     fn the_sound_of_this_computer() {
         let (reports, reported) = channel();
-        let _link = connect(move |sound| reports.send(sound).is_ok());
+        let _link = connect(move |_, sound| reports.send(sound).is_ok());
         let sound = reported.recv_timeout(Duration::from_secs(5)).unwrap();
         let sound = sound.expect("no sound server");
         for one in sound.output.iter().chain(&sound.input).chain(&sound.apps) {
