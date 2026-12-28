@@ -55,15 +55,34 @@ impl Front {
         let (columns, rows) = (u32::from(deck.columns), u32::from(deck.rows));
         let size = deck.key_size;
         let strip = deck.strip.unwrap_or_default();
-        // A strip for all columns says how far the keys are from each other.
-        let step = (size + size / 4).max(strip.0 / columns.max(1));
-        let (width, below) = ((columns * step).max(strip.0), rows * step);
-        let gap = (step - size) / 2;
+        // The first two have one screen below everything, and these are the places on it:
+        // https://docs.elgato.com/streamdeck/hid/stream-deck-plus
+        // https://docs.elgato.com/streamdeck/hid/stream-deck-plus-xl
+        // Of the others only the pictures are known, so the gaps are a guess.
+        let gap = size / 4;
+        let (left, top, (across, by), down, (width, below), end) = match (columns, rows, strip) {
+            (4, 2, (800, 100)) => (13, 12, (219, 1), 160, (800, 380), 480),
+            (9, 4, (1200, 100)) => (11, 32, (287, 2), 143, (1280, 674), 800),
+            _ => {
+                let step = size + gap;
+                let width = (columns * step).max(strip.0);
+                let left = (width - columns * step + gap) / 2;
+                let below = rows * step;
+                (
+                    left,
+                    gap / 2,
+                    (step, 1),
+                    step,
+                    (width, below),
+                    below + strip.1,
+                )
+            }
+        };
         let mut keys = Vec::new();
         for row in 0..rows {
             keys.extend((0..columns).map(|column| Place {
-                x: column * step + gap,
-                y: row * step + gap,
+                x: left + column * across / by,
+                y: top + row * down,
                 width: size,
                 height: size,
             }));
@@ -79,10 +98,13 @@ impl Front {
             width: side.min(room),
             height: side,
         }));
-        let more = if touch_keys > 0 { side } else { strip.1 };
         Self {
             width,
-            height: below + more,
+            height: if touch_keys > 0 {
+                end.max(below + side)
+            } else {
+                end
+            },
             keys,
             strip: deck.strip.map(|(own, height)| Place {
                 x: (width - own) / 2,
@@ -147,8 +169,8 @@ mod tests {
     #[test]
     fn the_strip_is_below_all_keys() {
         let front = Front::new(&deck((4, 2), 120, Some((800, 100))));
-        assert_eq!((front.width, front.height), (800, 500));
-        assert_eq!((front.keys[0].x, front.keys[3].x), (40, 640));
-        assert_eq!(front.strip.unwrap().y, 400);
+        assert_eq!((front.width, front.height), (800, 480));
+        assert_eq!((front.keys[0].x, front.keys[3].x), (13, 670));
+        assert_eq!(front.strip.unwrap().y, 380);
     }
 }
