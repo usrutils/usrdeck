@@ -10,7 +10,7 @@ SPDX-License-Identifier: EUPL-1.2
   </picture>
 </p>
 
-<p align="center">Editor and daemon for stream controllers on Linux.</p>
+<p align="center">Editor and daemon for stream controllers on Linux and Windows.</p>
 
 <p align="center">
   <a href="https://deck.usrutils.org">Website</a> ·
@@ -23,13 +23,17 @@ usrdeck treats the touch strip as one screen. A widget can be anywhere on it, as
 
 ## Install
 
+On Linux:
+
 ```sh
 curl -fsSL https://github.com/usrutils/usrdeck/raw/main/packaging/install.sh | sh
 ```
 
-**Or download a file** from the [newest release](https://github.com/usrutils/usrdeck/releases): `.deb` for Debian and Ubuntu, `.rpm` for Fedora, `.tar.gz` for the rest. On Arch it is `usrdeck-bin` in the AUR.
+**Or download a file** from the [newest release](https://github.com/usrutils/usrdeck/releases): `.deb` for Debian and Ubuntu, `.rpm` for Fedora, `.tar.gz` for the rest.
 
-Your user needs the right to open the deck. The packages take care of that, and the script asks before it does it with `sudo`. [More about installing](https://deck.usrutils.org/guide/install/)
+**On Windows** 10 and 11, download the `setup.exe` from there. It is not signed, so Windows asks before it starts. This version is new and has not been used with a real deck yet. [What is different on Windows](https://deck.usrutils.org/guide/linux-and-windows/)
+
+On Linux, your user needs the right to open the deck. The packages take care of that, and the script asks before it does it with `sudo`. [More about installing](https://deck.usrutils.org/guide/install/)
 
 [Which devices work](https://deck.usrutils.org/guide/decks/) says what is tested and what should work.
 
@@ -41,7 +45,7 @@ Your user needs the right to open the deck. The packages take care of that, and 
 - **Weather:** now, the next hours and the next days, from [Open-Meteo](https://open-meteo.com/)
 - **Icons:** 17 families in one search, and your own SVG and PNG files
 - **Plugins:** programs in any language that read and write lines of JSON
-- **HTML widgets:** pages in HTML, CSS and JavaScript, on a key or the strip
+- **HTML widgets:** pages in HTML, CSS and JavaScript, on a key or the strip (Linux only for now)
 - **Plugins you already have:** many made for other apps work, as long as they are not protected
 - **Import and export:** profiles of other apps, in both directions
 - **Scripts:** `usrdeckctl` switches profiles, presses keys and prints JSON
@@ -59,11 +63,11 @@ Your user needs the right to open the deck. The packages take care of that, and 
 | [Plugins for other apps](https://deck.usrutils.org/customize/other-plugins/) | What works and what does not |
 | [usrdeckctl](https://deck.usrutils.org/reference/usrdeckctl/) | The command line |
 | [Settings and files](https://deck.usrutils.org/reference/settings/) | What usrdeck writes, and where |
-| [Versions](https://deck.usrutils.org/versions/) | Why it is called `1-r` |
+| [Versions](https://deck.usrutils.org/versions/) | Why it is called `1-rw` |
 
 ## Build it yourself
 
-You need the current stable [Rust](https://rustup.rs), the [system packages for GPUI](https://gpui.rs/get-started), and the development files of WebKitGTK for GTK 4, libudev and libxkbcommon.
+This is for Linux, [and this for Windows](https://deck.usrutils.org/guide/install/#build-it-from-source). You need the current stable [Rust](https://rustup.rs), the [system packages for GPUI](https://gpui.rs/get-started), and the development files of WebKitGTK for GTK 4, libudev and libxkbcommon.
 
 ```sh
 git clone https://github.com/usrutils/usrdeck

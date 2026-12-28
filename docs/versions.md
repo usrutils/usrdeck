@@ -42,7 +42,7 @@ Code that has proven itself can get more letters and then keeps its number: 13.1
 | `13.2-rwx` | A fix |
 | `14-r` | The first test build of the next release |
 
-usrdeck starts with `1-r`.
+`1-r` was only used while usrdeck was made. The first version for everybody is `1-rw`.
 
 ## In bug reports
 
@@ -52,8 +52,8 @@ usrdeck starts with `1-r`.
 
 | Place | Form | Why |
 |---|---|---|
-| Git tags, downloads | `13.1-rwx` | |
+| Git tags, downloads, `--version` | `13.1-rwx` | |
 | Packages for pacman, apt and dnf | `13.1rwx` | A hyphen has another meaning there |
-| `Cargo.toml`, `--version` | `13.1.0-rwx` | Cargo needs three numbers. The last one is always 0 |
+| `Cargo.toml` | `13.1.0-rwx` | Cargo needs three numbers. The last one is always 0 |
 
 All three forms sort in the right order: first by number, then `r`, `rw`, `rwx`.

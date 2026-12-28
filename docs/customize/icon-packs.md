@@ -89,7 +89,7 @@ usrdeck tells you which files it left out, and why.
 
 ### By hand
 
-The packs are in `~/.local/share/usrutils/usrdeck/icons`. A folder with SVG or PNG files that you put there is a pack too, without its subfolders.
+The packs are in `~/.local/share/usrutils/usrdeck/icons` ([on Windows](../reference/settings.md#folders)). A folder with SVG or PNG files that you put there is a pack too, without its subfolders.
 
 ## Use a single picture
 

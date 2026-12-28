@@ -27,7 +27,7 @@
 <section class="hero" data-pictures="{{ 'assets/img/' | url }}">
   <div class="intro">
     <h1>Your keys, dials and touch strip, the way you want them</h1>
-    <p class="lead">usrdeck runs your stream controller on Linux. A window sets it up, a small daemon does the work. It is written in Rust and open source under the EUPL-1.2.</p>
+    <p class="lead">usrdeck runs your stream controller on Linux and Windows. A window sets it up, a small daemon does the work. It is written in Rust and open source under the EUPL-1.2.</p>
     <p class="go"><a class="button" href="{{ 'guide/install/' | url }}">Install usrdeck</a> <a class="quiet" href="https://github.com/usrutils/usrdeck">Source code</a></p>
   </div>
   <div class="stage">
@@ -51,7 +51,7 @@
 
 {% set pages = [
   ("mixer", "Volume", "Turn it up by hand", "A dial changes the volume of your speakers, your microphone or a single app, and a press mutes it. Turning, pressing and tapping can each have an action of its own.", "guide/touch-strip/", "Dials and touch strip", "Keys for calls, and two volume bars that are linked to the dials"),
-  ("music", "Music", "See what plays", "Cover, title and progress come from any player that Linux can control. A live equalizer fits next to them, or behind them.", "guide/spotify/", "Music", "A cover, keys for the player, the current song with its progress and an equalizer"),
+  ("music", "Music", "See what plays", "Cover, title and progress come from any player that the system can control. A live equalizer fits next to them, or behind them.", "guide/spotify/", "Music", "A cover, keys for the player, the current song with its progress and an equalizer"),
   ("clocks", "Clocks", "Every clock you need", "Digits, hands, a date, a week or a calendar page. Each clock has its own time zone, colors and format.", "guide/clock/", "Clocks", "Clocks with hands, digits and dates for several cities, and a week with its number"),
   ("timer", "Timers", "Set a timer without the mouse", "Press the key and choose the time on the touch strip. With Edit, the keys become arrows for each digit. Other timers can run at the same time, and there is a stopwatch too.", "guide/clock/", "Timers", "Four timers and a stopwatch. The touch strip shows a bar for setting 15 minutes, with buttons for Edit and Done"),
   ("slides", "Slideshows", "Let keys take turns", "A row of keys, a part of the strip or both change to the next slide after some seconds, or when you press a key. They fade, slide or change one by one.", "guide/slideshows/", "Slideshows", "Four keys and the touch strip that belong to a slideshow"),
@@ -77,7 +77,7 @@
   <div class="words">
     <h2>Write a widget yourself</h2>
     <p><b>Custom</b> takes HTML, CSS and JavaScript right in the window, and the deck shows it while you type. This one counts glasses of water: every tap on it is one more.</p>
-    <p>New code runs only after you have allowed it, and it says what it wants to use.</p>
+    <p>New code runs only after you have allowed it, and it says what it wants to use. For now these widgets are only for Linux.</p>
     <p><a href="{{ 'customize/html-widgets/' | url }}">HTML widgets</a></p>
   </div>
   <div class="tilt left">{{ shot("code", "The window of a custom widget: its preview, the JavaScript code and a console", 956, 696, "(min-width: 56em) 36rem, 92vw") }}</div>

@@ -46,13 +46,13 @@ You can drop a PNG, JPEG, WebP or SVG file from your file manager onto a key tha
 
 **Shortcut** holds the keys for as long as you hold the key of the deck. On a dial it can press one shortcut for each direction.
 
-**Run a command** hands its line to `sh`. With "Show the result" the key shows whether the command worked.
+**Run a command** hands its line to `sh`, and on Windows to the Command Prompt or PowerShell. With "Show the result" the key shows whether the command worked.
 
 **Several actions** does up to eight steps, one after the other. A step can press keys, type a text, run a command, open something, press a media key, change the page, the profile or the brightness, or wait.
 
 **Text** is saved as plain text in the profile, so do not use it for passwords.
 
-Shortcut, text and media key type through a virtual keyboard of the Linux kernel. That works the same on Wayland and X11, but your user has to be allowed to make one. The [udev rule](install.md#what-gets-installed) of usrdeck does that.
+On Linux, shortcut, text and media key type through a virtual keyboard of the kernel. That works the same on Wayland and X11, but your user has to be allowed to make one. The [udev rule](install.md#what-gets-installed) of usrdeck does that. On Windows they work without it, but not in programs that run as administrator.
 
 ## Keys of the window
 

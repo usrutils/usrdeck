@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-NC-4.0
 
 # Crash reports
 
-When a program of usrdeck crashes, it writes a text file into the folder `~/.local/state/usrutils/usrdeck/crashes`. It sends nothing. The newest 20 reports are kept.
+When a program of usrdeck crashes, it writes a text file into the folder `~/.local/state/usrutils/usrdeck/crashes` ([on Windows](settings.md#folders)). It sends nothing. The newest 20 reports are kept.
 
 The name of the file has the time and the program: `usrdeck` is the window, `usrdeckd` the daemon, `usrdeckctl` the command, and `usrdeck-web` shows HTML.
 

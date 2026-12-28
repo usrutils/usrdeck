@@ -26,7 +26,7 @@ New code runs after you have allowed it, see [permissions](permissions.md). Code
 
 ## A widget in a folder
 
-A widget is a folder with the ending `.usrdeckweb` in `~/.local/share/usrutils/usrdeck/plugins`. This one shows a word that you can type in:
+A widget is a folder with the ending `.usrdeckweb` in `~/.local/share/usrutils/usrdeck/plugins`. They work only on Linux for now. This one shows a word that you can type in:
 
 ```toml title="word.usrdeckweb/widget.toml"
 name = "Word"

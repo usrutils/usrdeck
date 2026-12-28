@@ -7,6 +7,20 @@ SPDX-License-Identifier: CC-BY-NC-4.0
 
 Everything has a place in the window. The files are plain text, so you can also copy or edit them.
 
+## Folders { #folders }
+
+These pages use the names on Linux. On Windows the folders are:
+
+| Linux | Windows |
+|---|---|
+| `~/.config/usrutils/usrdeck/` | `%APPDATA%\usrutils\usrdeck\` |
+| `~/.local/share/usrutils/usrdeck/` | `%LOCALAPPDATA%\usrutils\usrdeck\data\` |
+| `~/.local/state/usrutils/usrdeck/` | `%LOCALAPPDATA%\usrutils\usrdeck\state\` |
+
+You can type a name from the right column into the address bar of the Explorer. The [portable version](../guide/install.md#portable) has `config`, `data` and `state` in the folder `usrdeck-data` next to the programs.
+
+## Files
+
 ### In `~/.config/usrutils/usrdeck/`
 
 | File | What is in it | Format | If you delete it |
@@ -52,15 +66,15 @@ Stop the daemon first with `usrdeckctl quit` if you want to delete something her
 
 A newer usrdeck reads files of an older one, and writes them in the new form when it saves them the next time. An older usrdeck never replaces a file that has a newer format. It says so in its messages and goes on without the file. If it is about profiles, settings, grants or the sign-in to Discord, you cannot change them until you install the newer version again.
 
-If you have set `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `XDG_STATE_HOME`, usrdeck uses those.
+If you have set `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `XDG_STATE_HOME`, usrdeck uses those on Linux.
 
-To move to another computer, copy the folder in `~/.config` and the one in `~/.local/share`. `usrdeckd` reads profiles when it starts, so stop it before you edit them: `usrdeckctl quit`. A file that it cannot read is renamed and kept, and never deleted.
+To move to another computer, copy the first two [folders](#folders). `usrdeckd` reads profiles when it starts, so stop it before you edit them: `usrdeckctl quit`. A file that it cannot read is renamed and kept, and never deleted.
 
 ## editor.toml
 
 ```toml
 format = 1
-app = "1-r"
+app = "1-rw"
 theme = "system"
 accent = "#4caf6d"
 select-on-press = false
@@ -87,7 +101,7 @@ journalctl --user -u usrdeckd
 | `--check-deck` | Shows a test picture for 20 seconds and prints what you press. Stop the running daemon first |
 | `--simulate[=MODELS]` | Uses decks in memory instead of real ones, such as `--simulate=plus,xl` |
 
-`USRDECK_HOME` puts all files and the socket into one folder. That is handy for trying something without touching your own profiles.
+`USRDECK_HOME` puts all files into one folder, on Linux the socket too. That is handy for trying something without touching your own profiles.
 
 ## Privacy
 

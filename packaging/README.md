@@ -3,11 +3,11 @@
 
 # Packages
 
-[docs/releasing.md](../docs/releasing.md) says when to use what. `tools/fill-packages` puts the version and checksums into copies of the files for the AUR.
+[docs/releasing.md](../docs/releasing.md) says when to use what. `tools/fill-packages` puts the version and checksums into copies of the files for the AUR, winget and Scoop.
 
 | Folder or file | For | State |
 |---|---|---|
-| `archive.sh` | The `.tar.gz` of a release | Made by the release workflow |
+| `archive.sh` | The `.tar.gz` of a release, and everything for Windows | Made by the release workflow |
 | `install.sh` | Installing that archive without root | Ready for the first release |
 | `../tools/serve-installer` | Trying `install.sh` with a build of your own | |
 | `nfpm.yaml`, `linux/packages.sh` | `.deb` and `.rpm` | Made by the release workflow |
@@ -15,8 +15,15 @@
 | `linux/usrdeckd.service` | The daemon in systemd, for each user | |
 | `linux/70-usrdeck.rules` | The right to use the deck without root | |
 | `../flake.nix` | Nix | Not tried yet. Run `nix flake lock` once and commit `flake.lock` |
+| `windows/usrdeck.iss` | The installer, made with Inno Setup | Made and tried by the release workflow |
+| `windows/try.ps1`, `windows/pictures.ps1` | Trying it on a build machine | |
+| `install.ps1` | Installing the `.zip` on Windows | Tried by the release workflow |
+| `winget/` | A pull request to `microsoft/winget-pkgs` | **Held back** |
+| `scoop/` | A bucket `usrutils/scoop-bucket` | **Held back** |
 
-`tools/install-linux.sh --package` knows where every file belongs. The archive, the packages and the AUR use it, so a new file has to be added only there, in `install.sh` and in `flake.nix`.
+**Held back** means: do not publish it before somebody has used usrdeck on Windows with a real deck. Then remove `continue-on-error` for Windows in both workflows as well.
+
+`tools/install-linux.sh --package` knows where every file belongs. The archive, the packages and the AUR use it, so a new file has to be added only there, in `install.sh` and in `flake.nix`. On Windows there are only the programs and the licenses, see `archive.sh`.
 
 ## What it needs
 
@@ -25,8 +32,8 @@
 | Building | Rust, and what `linux/build-packages.sh` lists for Ubuntu |
 | `usrdeck` | libxcb, libxkbcommon, Vulkan or OpenGL |
 | `usrdeckd` | libudev, libxkbcommon |
-| `usrdeck-web` | WebKitGTK for GTK 4 (`webkitgtk-6.0`), and GTK 4.12 or newer. Optional: only HTML widgets and the settings pages of plugins use it |
+| `usrdeck-web` | WebKitGTK for GTK 4 (`webkitgtk-6.0`), and GTK 4.12 or newer. Optional: only HTML widgets and the settings pages of plugins use it. Not on Windows |
 
 ## Versions
 
-[docs/versions.md](../docs/versions.md) explains them. pacman, apt and dnf do not allow a hyphen, so 13.1-rwx is `13.1rwx` there and still sorts right. `usrdeck-git` has versions like `13.1rwx.r4.ga1b2c3d`: 4 commits after 13.1-rwx.
+[docs/versions.md](../docs/versions.md) explains them. pacman, apt and dnf do not allow a hyphen, so 13.1-rwx is `13.1rwx` there and still sorts right. `usrdeck-git` has versions like `13.1rwx.r4.ga1b2c3d`: 4 commits after 13.1-rwx. winget and Scoop take 13.1-rwx as it is.

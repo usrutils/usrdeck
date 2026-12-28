@@ -28,7 +28,7 @@ new-page = ["g n"]
 rename-page = []
 ```
 
-The table is in `~/.config/usrutils/usrdeck/editor.toml` and has only what you changed. A line replaces all keys of that command. An empty list means no shortcut. `g n` is a sequence: first `g`, then `n`. usrdeck reads the file when it starts.
+The table is in `~/.config/usrutils/usrdeck/editor.toml` ([on Windows](../reference/settings.md#folders)) and has only what you changed. A line replaces all keys of that command. An empty list means no shortcut. `g n` is a sequence: first `g`, then `n`. usrdeck reads the file when it starts.
 
 Write the modifiers as `ctrl`, `alt`, `shift` and `super`, joined with `-`. Named keys are `enter`, `space`, `escape`, `tab`, `backspace`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `up`, `down`, `left`, `right`, `menu` and `f1` to `f35`. All other keys are the character itself.
 

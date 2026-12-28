@@ -13,7 +13,7 @@ If you know HTML better, an [HTML widget](html-widgets.md) is less work.
 
 ## A small one
 
-A plugin is a folder with the ending `.usrdeck` in `~/.local/share/usrutils/usrdeck/plugins`. This one counts presses:
+A plugin is a folder with the ending `.usrdeck` in `~/.local/share/usrutils/usrdeck/plugins` ([on Windows](../reference/settings.md#folders)). This one counts presses:
 
 ```toml title="counter.usrdeck/plugin.toml"
 name = "Counter"

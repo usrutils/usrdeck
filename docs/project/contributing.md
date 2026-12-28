@@ -7,7 +7,7 @@ SPDX-License-Identifier: CC-BY-NC-4.0
 
 ## Build
 
-You need Linux, the current stable [Rust](https://rustup.rs), the [system packages for GPUI](https://gpui.rs/get-started) and those that [Install](../guide/install.md#build-it-from-source) lists.
+You need Linux or Windows, the current stable [Rust](https://rustup.rs) and what [Install](../guide/install.md#build-it-from-source) lists. On Windows, add `--exclude usrdeck-web` to every command with `--workspace`.
 
 ```sh
 git clone https://github.com/usrutils/usrdeck

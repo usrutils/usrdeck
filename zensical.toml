@@ -3,7 +3,7 @@
 
 [project]
 site_name = "usrdeck"
-site_description = "An editor and daemon for stream controllers on Linux"
+site_description = "An editor and daemon for stream controllers on Linux and Windows"
 site_author = "Arne K."
 site_url = "https://deck.usrutils.org/"
 repo_url = "https://github.com/usrutils/usrdeck"
@@ -24,6 +24,7 @@ nav = [
   { "Start" = [
     { "Install" = "guide/install.md" },
     { "First steps" = "guide/first-steps.md" },
+    { "Linux and Windows" = "guide/linux-and-windows.md" },
   ] },
   { "Your deck" = [
     { "Pages and profiles" = "guide/pages-and-profiles.md" },
