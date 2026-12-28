@@ -59,7 +59,7 @@ After some time without use, a deck can get dark and show only a clock, or nothi
 
 | Setting | |
 |---|---|
-| After | 1 minute to 24 hours without use, at first 10 minutes |
+| After | 1 minute to 24 hours without use, at first 10 minutes. With **Only by button** it never starts by itself |
 | Shows | A clock, black or another profile |
 | Brightness in standby | At first 15 %. A deck that is darker in normal use stays as it is |
 | Items work in standby | Only with another profile, see below |
@@ -77,12 +77,13 @@ With **Another profile**, the deck shows the first page of a profile that you ch
 
 The window goes on showing the normal page, and you can edit it. A note above the deck says that it is in standby, and has a button to wake it. What only that page needs rests as on a page that is not open, unless the window is open. A new brightness during the standby is forgotten when the deck wakes. After a restart the deck is awake.
 
-The action **Standby** starts it with a key. In a terminal:
+The action **Standby** starts it with a key, also when it does not start by itself. In a terminal:
 
 ```sh
 usrdeckctl standby on
 usrdeckctl settings set standby.on on
 usrdeckctl settings set standby.minutes 30
+usrdeckctl settings set standby.minutes never
 usrdeckctl settings set standby.shows black
 ```
 

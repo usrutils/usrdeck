@@ -11,7 +11,7 @@ use usrdeck_core::file::kinds::SETTINGS;
 use usrdeck_core::ipc::{RATES, SLOW_RATES, Settings};
 use usrdeck_core::paths;
 use usrdeck_core::signal::SECONDS;
-use usrdeck_core::standby::{LONGEST, Standby};
+use usrdeck_core::standby::{LONGEST, NEVER, Standby};
 
 use crate::store::keep_aside;
 
@@ -110,10 +110,10 @@ pub fn check(settings: &Settings) -> Result<(), String> {
 }
 
 fn check_standby(standby: &Standby) -> Result<(), String> {
-    if !(1..=LONGEST).contains(&standby.minutes) {
+    if !(NEVER..=LONGEST).contains(&standby.minutes) {
         let minutes = standby.minutes;
         return Err(format!(
-            "standby after {minutes} minutes is not from 1 to {LONGEST}"
+            "standby after {minutes} minutes is not from {NEVER} to {LONGEST}"
         ));
     }
     if standby.brightness > 100 {
@@ -162,7 +162,7 @@ fn repair(settings: &mut Settings) {
     let own = settings.decks.values_mut();
     let own = own.filter_map(|deck| deck.standby.as_mut());
     for standby in own.chain([&mut settings.standby]) {
-        standby.minutes = standby.minutes.clamp(1, LONGEST);
+        standby.minutes = standby.minutes.min(LONGEST);
         standby.brightness = standby.brightness.min(100);
     }
     let own = settings.decks.values_mut();
@@ -258,7 +258,8 @@ mod tests {
         assert!(wrong(
             |settings| settings.closed.picture = Some("cat.png".into())
         ));
-        assert!(wrong(|settings| settings.standby.minutes = 0));
+        assert!(wrong(|settings| settings.standby.minutes = LONGEST + 1));
+        assert!(!wrong(|settings| settings.standby.minutes = NEVER));
         assert!(wrong(|settings| settings.standby.brightness = 101));
     }
 

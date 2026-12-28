@@ -4,7 +4,7 @@
 //! Standby, with a clock that only moves when a test says so.
 
 use usrdeck_core::deck::DeckSettings;
-use usrdeck_core::standby::{Standby, StandbyShows};
+use usrdeck_core::standby::{NEVER, Standby, StandbyShows};
 
 use super::signal::Still;
 use super::*;
@@ -455,4 +455,20 @@ fn pictures() {
             sheet.save(folder.join(name)).unwrap();
         }
     }
+}
+
+#[test]
+fn only_by_button_starts_never_by_itself() {
+    let mut still = resting("plus", |standby| {
+        standby.minutes = NEVER;
+        standby.shows = StandbyShows::Black;
+    });
+    assert!(still.daemon.due_for_standby().is_none());
+    still.daemon.turn_to(0);
+    still.daemon.turn_standby(true).unwrap();
+    still.until(100, |still| {
+        still.is_on() && still.key(0) == BLACK && still.decks[0].brightness() == 0
+    });
+    still.wakes_by(Input::KeyDown { key: 0 });
+    assert!(still.daemon.due_for_standby().is_none());
 }

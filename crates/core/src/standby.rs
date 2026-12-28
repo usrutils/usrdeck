@@ -10,6 +10,8 @@ use crate::model::{DeckInfo, FORMAT, Item, Look, Page, Profile, Widget};
 
 /// What to offer for `Standby::minutes`. Every number up to `LONGEST` works.
 pub const MINUTES: [u16; 7] = [1, 2, 5, 10, 15, 30, 60];
+/// For `Standby::minutes`: it does not start by itself, only when somebody wants it.
+pub const NEVER: u16 = 0;
 /// A day.
 pub const LONGEST: u16 = 24 * 60;
 
@@ -28,7 +30,7 @@ pub enum StandbyShows {
 #[serde(default)]
 pub struct Standby {
     pub on: bool,
-    /// Without use, from 1 to `LONGEST`.
+    /// Without use, from 1 to `LONGEST`, or `NEVER`.
     pub minutes: u16,
     pub shows: StandbyShows,
     /// The id of a profile.

@@ -8,7 +8,7 @@
 
 use usrdeck_builtin::standby;
 use usrdeck_core::grant::Permission;
-use usrdeck_core::standby::{Standby, StandbyShows};
+use usrdeck_core::standby::{NEVER, Standby, StandbyShows};
 use usrdeck_core::units::TimeStyle;
 
 use super::*;
@@ -119,7 +119,8 @@ impl Daemon {
         }
         let standby = self.standby_of(&self.settings);
         let after = Duration::from_secs(u64::from(standby.minutes) * 60);
-        standby.on.then(|| self.desk.rest.used + after)
+        let starts = standby.on && standby.minutes != NEVER;
+        starts.then(|| self.desk.rest.used + after)
     }
 
     pub(super) fn do_what_is_due_for_standby(&mut self, now: Instant) {

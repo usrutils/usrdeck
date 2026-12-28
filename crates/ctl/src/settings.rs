@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use usrdeck_core::ipc::{Call, RATES, SLOW_RATES, Settings};
 use usrdeck_core::model::Profile;
 use usrdeck_core::signal::SECONDS;
-use usrdeck_core::standby::LONGEST;
+use usrdeck_core::standby::{LONGEST, NEVER};
 use usrdeck_pictures::Store;
 
 use crate::cli::{Cli, SettingsCommand};
@@ -94,8 +94,8 @@ fn check(settings: &Settings) -> Result<(), String> {
     let own = settings.decks.values();
     let own = own.filter_map(|deck| deck.standby.as_ref());
     for standby in own.chain([&settings.standby]) {
-        if !(1..=LONGEST).contains(&standby.minutes) {
-            return Err(format!("standby.minutes takes 1 to {LONGEST}"));
+        if !(NEVER..=LONGEST).contains(&standby.minutes) {
+            return Err(format!("standby.minutes takes 1 to {LONGEST}, or never"));
         }
         if standby.brightness > 100 {
             return Err("standby.brightness takes 0 to 100".into());
@@ -160,7 +160,10 @@ fn set(settings: &Settings, name: &str, text: &str) -> Result<Settings, String> 
         .find(|(known, _)| known == common);
     let is_switch = default.is_some_and(|(_, value)| value.is_boolean());
     let is_color = name.ends_with("accent") || name.ends_with("color");
-    let values = if is_switch {
+    let is_never = name.ends_with("standby.minutes") && text == "never";
+    let values = if is_never {
+        vec![NEVER.into()]
+    } else if is_switch {
         let value = switch(text).ok_or_else(|| format!("{name} takes on or off, not {text}"))?;
         vec![value.into()]
     } else if is_color {
@@ -318,7 +321,11 @@ mod tests {
         let error = set("closed.shows", "video").unwrap_err();
         assert!(error.contains("picture"), "{error}");
         assert!(set("standby.on", "on").unwrap().standby.on);
-        assert!(set("standby.minutes", "0").is_err());
+        assert!(set("standby.minutes", "1441").is_err());
+        assert_eq!(
+            set("standby.minutes", "never").unwrap().standby.minutes,
+            NEVER
+        );
         assert!(set("standby.brightness", "101").is_err());
         assert!(known("nothing").is_err());
         assert!(known("decks.AB1.standby.nothing").is_err());
