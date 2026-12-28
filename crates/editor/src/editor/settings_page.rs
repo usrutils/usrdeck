@@ -3,6 +3,7 @@
 
 //! Settings of the editor and the deck. They are saved as soon as they change.
 
+use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use gpui::{
@@ -63,6 +64,19 @@ const LINKS: [(&str, &str, &str); 5] = [
         concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/main/LICENSE"),
     ),
 ];
+
+/// The names and licenses of everything from others. Only packages have the file: next to the programs
+/// on Windows, and in the same prefix on Linux.
+fn licenses_of_others() -> Option<PathBuf> {
+    const FILE: &str = "third-party-licenses.txt";
+    let program = std::env::current_exe().ok()?;
+    let folder = program.parent()?;
+    let places = [
+        folder.join(FILE),
+        folder.join("../share/doc/usrdeck").join(FILE),
+    ];
+    places.into_iter().find(|file| file.is_file())
+}
 
 static LOGO_ON_DARK: LazyLock<Arc<Image>> = LazyLock::new(|| {
     svg_image(include_bytes!(
@@ -1158,7 +1172,7 @@ impl Editor {
             .when(count > 0, |button| {
                 button.on_click(|_, _, cx| cx.open_with_system(&crash::folder()))
             });
-        let help = vec![
+        let mut help = vec![
             setting("This computer", "Helps when you report a problem", theme)
                 .child(copy)
                 .into_any_element(),
@@ -1170,6 +1184,12 @@ impl Editor {
                 .child(open)
                 .into_any_element(),
         ];
+        if let Some(file) = licenses_of_others() {
+            let open = action_button("Open file", false, true, theme)
+                .on_click(move |_, _, cx| cx.open_with_system(&file));
+            let row = setting("Parts from others", "Their names and licenses", theme);
+            help.push(row.child(open).into_any_element());
+        }
         let trademark = "Works with devices from Elgato. usrdeck does not come from Elgato and is not \
         connected to it. Elgato and Stream Deck are trademarks of Corsair Memory, Inc.";
         vec![
