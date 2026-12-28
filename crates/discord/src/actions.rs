@@ -25,7 +25,7 @@ const NO_CALL: &str = "You are in no voice channel";
 const LOUDEST: f32 = 2.0;
 const MISSING: &str = "Not connected";
 const SWITCHED_OFF: &str = "Turn on \"Screen share and camera\" in the settings of the Discord \
-    plugin, then press Connect there";
+                            plugin, then press Connect there again";
 
 /// The command, the event and the scope of the screen share and the camera. Discord does not
 /// document them, so each can be missing or change.
