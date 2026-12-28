@@ -4,7 +4,8 @@
 # Builds everything for a release and puts it into a draft. Nothing is public until the draft is
 # published by hand. See docs/releasing.md.
 #
-# Started by hand, it does the same without a draft. The files are then in the artifacts.
+# Started by hand, it does the same without a draft. The files, and pictures
+# of the installer and the window on Windows, are then in the artifacts.
 
 name: Release
 
@@ -88,7 +89,7 @@ jobs:
         run: |
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           export SOURCE_DATE_EPOCH
-          packaging/archive.sh target/release "$ARCH" dist
+          packaging/archive.sh target/release linux "$ARCH" dist
           packaging/linux/get-nfpm.sh "$RUNNER_TEMP"
           packaging/linux/packages.sh "$RUNNER_TEMP/nfpm" target/release "$ARCH" dist
       # apt has to find every dependency, and the program has to start with them.
@@ -100,16 +101,86 @@ jobs:
           usrdeckctl --version
           ldd /usr/bin/usrdeck-web | (! grep "not found")
           rpm -qp --requires --list dist/*.rpm
+      # With a deck in memory, because there is no real one.
+      - name: Try the daemon
+        run: |
+          usrdeckd --simulate &
+          for _ in {1..60}; do
+            if usrdeckctl status; then
+              break
+            fi
+            sleep 0.5
+          done
+          usrdeckctl press 1
+          usrdeckctl quit
+          wait
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
 
+  # As in check.yml: this may fail, and then the draft has no files for Windows. Remove
+  # continue-on-error, and "(may fail)" in the name, when the comment there says so.
+  windows:
+    name: Windows x86_64 (may fail)
+    needs: version
+    if: ${{ !cancelled() && needs.version.result != 'failure' }}
+    runs-on: windows-2025
+    continue-on-error: true
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Keep line ends
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      # The Microsoft runtime goes into the programs, so nobody has to install it. usrdeck-web is only
+      # for Linux.
+      - name: Build
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release --locked --workspace --exclude usrdeck-web
+      - name: Pack
+        run: |
+          packaging/archive.sh target/release windows x86_64 dist
+          echo "VERSION=$(tools/release-version)" >>"$GITHUB_ENV"
+      - name: Try the installer, the portable version and install.ps1
+        shell: pwsh
+        timeout-minutes: 15
+        run: packaging/windows/try.ps1 -Dist dist -Version $env:VERSION -Log pictures
+      # Nobody looks at this machine, so take pictures.
+      - name: Pictures
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 8
+        shell: pwsh
+        run: packaging/windows/pictures.ps1 -Dist dist -Out pictures
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-windows-x86_64
+          path: pictures/*
+          if-no-files-found: ignore
+      # Not after a failed try: what does not install does not belong in a release.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-x86_64
+          path: dist/*
+          if-no-files-found: error
+
   draft:
     name: Draft release
-    needs: [version, check, linux]
-    if: github.ref_type == 'tag'
+    needs: [version, check, linux, windows]
+    # Also when Windows failed, but never without Linux.
+    if: ${{ !cancelled() && github.ref_type == 'tag' && needs.check.result == 'success' && needs.linux.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -121,8 +192,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
+          # Not the pictures.
+          pattern: "{linux,windows}-*"
           merge-multiple: true
-      - name: Add the source, the install script and SHA256SUMS
+      - name: Add the source, the install scripts and SHA256SUMS
         run: packaging/finish.sh dist
       # r and rw are pre-releases, only rwx is a normal one.
       - name: Make the draft

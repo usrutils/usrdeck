@@ -49,6 +49,39 @@ jobs:
       - name: Test
         run: cargo test --locked --workspace --no-fail-fast
 
+  # The version for Windows is new, so it may fail without failing the whole check. Remove
+  # continue-on-error, and "(may fail)" in the name, as soon as this job has passed on main and
+  # somebody has used usrdeck on Windows with a real deck. In release.yml too. As long as this
+  # repository is private, it only runs by hand, because GitHub counts the minutes of Windows twice. A
+  # release has its own build for Windows.
+  windows:
+    name: Windows (may fail)
+    if: ${{ github.ref_type == 'branch' && (!github.event.repository.private || github.event_name == 'workflow_dispatch') }}
+    runs-on: windows-2025
+    continue-on-error: true
+    timeout-minutes: 120
+    steps:
+      # The files must be the same as on Linux, also their line ends.
+      - name: Keep line ends
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # usrdeck-web needs WebKitGTK and is only for Linux.
+      - name: Clippy
+        run: cargo clippy --locked --workspace --exclude usrdeck-web --all-targets -- -D warnings
+      - name: Build
+        if: ${{ !cancelled() }}
+        run: cargo build --locked --workspace --exclude usrdeck-web
+      - name: Test
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --workspace --exclude usrdeck-web --no-fail-fast
+
   files:
     name: Scripts and licenses
     if: ${{ !github.event.repository.private || github.event_name != 'push' || github.ref_type == 'tag' }}
@@ -62,6 +95,19 @@ jobs:
         run: |
           mapfile -t scripts < <(git ls-files '*.sh' tools/fill-packages tools/release-version tools/serve-installer)
           shellcheck "${scripts[@]}"
+      - name: PowerShell scripts
+        shell: pwsh
+        run: |
+          $wrong = 0
+          foreach ($file in git ls-files '*.ps1') {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$null, [ref]$errors)
+            foreach ($problem in $errors) {
+              $wrong++
+              Write-Host "::error file=$file,line=$($problem.Extent.StartLineNumber)::$($problem.Message)"
+            }
+          }
+          exit [Math]::Min($wrong, 1)
       - name: Version
         run: tools/release-version
       - uses: fsfe/reuse-action@676e2d560c9a403aa252096d99fcab3e1132b0f5 # v6.0.0
