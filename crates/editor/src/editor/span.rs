@@ -124,6 +124,8 @@ impl Editor {
     ) -> Vec<Stateful<Div>> {
         let (first, size) = match &self.spanning {
             Some(held) if self.would_cover(key) == Some(true) => (held.first, held.size),
+            // The old edge.
+            Some(held) if spread.owner(key) == held.first => return Vec::new(),
             _ => {
                 let first = spread.owner(key);
                 (first, spread.size(first))
@@ -145,16 +147,26 @@ impl Editor {
             Side::Bottom => is_bottom,
             Side::Corner => is_right && is_bottom,
         };
+        // All of an edge can be dragged, but one bar is enough to see it.
+        let middle = |at: i32, count: u8| at == (i32::from(count) - 1) / 2;
+        let has_bar = |side: Side| match side {
+            Side::Right => middle(row, size.rows),
+            Side::Bottom => middle(column, size.columns),
+            Side::Corner => true,
+        };
         let handles = Side::ALL.into_iter().filter(here).map(|side| {
             let bar = match side {
                 Side::Right => div().w(px(4.)).h(px(22.)).rounded(px(2.)),
                 Side::Bottom => div().w(px(22.)).h(px(4.)).rounded(px(2.)),
                 Side::Corner => div().size(px(7.)).rounded(px(2.)),
             };
-            let bar = bar.flex_none().bg(theme.accent).when(!is_selected, |bar| {
-                bar.invisible()
-                    .group_hover(format!("around key {key}"), |bar| bar.visible())
-            });
+            let bar =
+                bar.flex_none()
+                    .bg(theme.accent)
+                    .when(!is_selected || !has_bar(side), |bar| {
+                        bar.invisible()
+                            .group_hover(format!("around key {key}"), |bar| bar.visible())
+                    });
             let handle = div()
                 .id((side.name(), usize::from(key)))
                 .debug_selector(|| format!("{} edge of key {key}", side.name()))

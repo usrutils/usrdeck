@@ -191,7 +191,7 @@ fn a_dragged_edge_shows_what_comes(cx: &mut TestAppContext) {
         })
     };
     assert_eq!(covers(&mut test), [4, 5, 6]);
-    assert!(test.is_drawn("right edge of key 6"));
+    assert!(test.is_drawn("right edge of key 6") && !test.is_drawn("right edge of key 4"));
     assert_eq!(test.size(), size(1, 1), "nothing is saved before the end");
     test.keys("escape");
     assert!(covers(&mut test).is_empty());
