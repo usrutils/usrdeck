@@ -79,6 +79,11 @@ pub fn run(start: Start, input: impl BufRead + Send + 'static) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Ends at once. The pages end by themselves.
+pub fn leave(code: i32) -> ! {
+    std::process::exit(code);
+}
+
 /// Calls it again and again until it returns false.
 pub fn every(pause: Duration, mut run: impl FnMut() -> bool + 'static) {
     glib::timeout_add_local(pause, move || match run() {

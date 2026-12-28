@@ -30,7 +30,7 @@ use ::windows::Win32::UI::WindowsAndMessaging::{
 use ::windows::core::HSTRING;
 use serde_json::{Map, Value};
 
-pub use self::main_thread::every;
+pub use self::main_thread::{every, leave};
 pub use self::offscreen::Offscreen;
 pub use self::view::{Room, Shared, View};
 use self::window::Window;
@@ -64,6 +64,15 @@ pub fn run(start: Start, input: impl BufRead + Send + 'static) -> ExitCode {
         }
         return ExitCode::FAILURE;
     }
+    let code = run_until_the_end(start, input);
+    // Closing a window calls into our lists again, which are gone when the thread ends.
+    main_thread::clear();
+    page::clear();
+    engine::clear();
+    code
+}
+
+fn run_until_the_end(start: Start, input: impl BufRead + Send + 'static) -> ExitCode {
     let storage = usrdeck_core::paths::state().join("web");
     match start {
         Start::Widget(start) => run_widgets(Widgets::folder(start, storage), input),

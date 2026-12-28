@@ -26,7 +26,7 @@ use webview2_com::{
 };
 
 use super::engine::{self, Kind, text};
-use super::main_thread::Timer;
+use super::main_thread::{self, Timer};
 use super::memory;
 use super::window::Hidden;
 use crate::allowed::is_server;
@@ -154,7 +154,7 @@ impl View {
     fn open(rules: &Rc<Rules>, script: String, hear: Hear) -> Self {
         let window = Hidden::open().unwrap_or_else(|error| {
             eprintln!("there is no window for a page: {error}");
-            std::process::exit(1);
+            main_thread::leave(1);
         });
         let page = Rc::new(Page {
             kind: if rules.servers.is_empty() {
@@ -521,16 +521,18 @@ fn follow(view: &ICoreWebView2, page: Weak<Page>) -> Result<()> {
         if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
             // All pages are gone with it. The plugin host starts all of it again.
             eprintln!("WebView2 crashed");
-            std::process::exit(1);
+            main_thread::leave(1);
         }
         let page = page.upgrade();
         if let Some(page) = page
             && kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
         {
-            page.end(match reason {
+            let end = match reason {
                 COREWEBVIEW2_PROCESS_FAILED_REASON_OUT_OF_MEMORY => End::Memory,
                 _ => End::Crash,
-            });
+            };
+            // Not in here: this may ask the engine for things while it still cleans up.
+            main_thread::soon(move || page.end(end));
         }
         Ok(())
     }));

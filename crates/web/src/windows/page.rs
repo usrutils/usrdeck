@@ -20,6 +20,7 @@ use webview2_com::{
 
 use super::engine::{self, Kind, flag, text};
 use super::files::{Folder, address};
+use super::main_thread;
 use super::window::{Hidden, Window};
 use crate::PageStart;
 
@@ -88,11 +89,19 @@ pub fn open_plugin(start: &PageStart) -> Result<Hidden> {
             });
             if let Err(error) = result {
                 eprintln!("the page does not open: {error}");
-                std::process::exit(1);
+                main_thread::leave(1);
             }
         });
     });
     Ok(window)
+}
+
+/// Closes the page of a plugin.
+pub fn clear() {
+    if let Some(controller) = PLUGIN.take() {
+        // SAFETY: the page belongs to this thread, and nobody uses it any more.
+        let _ = unsafe { controller.Close() };
+    }
 }
 
 /// The plugin host starts the plugin again when its page crashed.
@@ -107,7 +116,7 @@ fn end_with(view: &ICoreWebView2) -> Result<()> {
                 | COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
         ) {
             eprintln!("the page crashed");
-            std::process::exit(1);
+            main_thread::leave(1);
         }
         Ok(())
     }));

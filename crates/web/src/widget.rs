@@ -23,7 +23,7 @@ use usrdeck_core::provider::ToProvider;
 
 use crate::files::Files;
 use crate::storage::Storage;
-use crate::system::{Offscreen, Room, Shared, View, answer, every};
+use crate::system::{Offscreen, Room, Shared, View, answer, every, leave};
 use crate::{CustomStart, WidgetStart, say};
 
 const SCRIPT: &str = include_str!("widget.js");
@@ -661,7 +661,7 @@ fn follow(item: &Known) {
             End::Crash if is_folder => {
                 // The plugin host starts all of it again.
                 eprintln!("the page crashed");
-                std::process::exit(1);
+                leave(1);
             }
             End::Crash => stop(&item, "The page crashed"),
         }

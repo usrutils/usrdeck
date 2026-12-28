@@ -17,6 +17,7 @@ use webview2_com::{
     take_pwstr,
 };
 
+use super::main_thread;
 use crate::files::SCHEME;
 
 /// Our windows are not on the screen, which is no reason to slow their pages down.
@@ -111,10 +112,15 @@ pub fn with(kind: Kind, then: impl FnOnce(&ICoreWebView2Environment) + 'static) 
     }
 }
 
+/// Lets go of the browser processes, which end when nobody has them.
+pub fn clear() {
+    drop(ALL.take());
+}
+
 /// No page works without it. usrdeckd says so and tries again later.
 fn give_up(error: &::windows::core::Error) -> ! {
     eprintln!("WebView2 does not start: {error}");
-    std::process::exit(1);
+    main_thread::leave(1);
 }
 
 fn start(kind: Kind) -> Result<()> {

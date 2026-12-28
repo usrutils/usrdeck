@@ -29,6 +29,29 @@ thread_local! {
     static LAST: Cell<usize> = const { Cell::new(0) };
 }
 
+/// Drops everything that waits for something, with the pages in it. This is the usual end.
+pub fn clear() {
+    // What goes may start or stop others.
+    loop {
+        let old = RUNS.take();
+        if old.is_empty() {
+            break;
+        }
+        drop(old);
+    }
+}
+
+/// Ends at once, also from the middle of something. Nothing is dropped, because the pages could
+/// still be in use, and Windows and the engine clean up behind a process.
+pub fn leave(code: i32) -> ! {
+    let _ = RUNS.try_with(|runs| {
+        if let Ok(mut runs) = runs.try_borrow_mut() {
+            std::mem::forget(std::mem::take(&mut *runs));
+        }
+    });
+    std::process::exit(code);
+}
+
 fn window() -> HWND {
     static ONCE: Once = Once::new();
     if let Some(window) = WINDOW.get() {
@@ -64,7 +87,7 @@ fn window() -> HWND {
     };
     let window = window.unwrap_or_else(|error| {
         eprintln!("there is no window for messages: {error}");
-        std::process::exit(1);
+        leave(1);
     });
     WINDOW.set(Some(window));
     window
@@ -79,7 +102,7 @@ fn keep(run: Run) -> usize {
 
 fn forget(number: usize) {
     // It goes after the list is free again: what it holds may forget others.
-    let gone = RUNS.with_borrow_mut(|runs| runs.remove(&number));
+    let gone = RUNS.try_with(|runs| runs.borrow_mut().remove(&number));
     drop(gone);
 }
 
@@ -91,8 +114,9 @@ unsafe extern "system" fn handle(
     long: LPARAM,
 ) -> LRESULT {
     if message == HEAR || message == WM_TIMER {
-        let run = RUNS.with_borrow(|runs| runs.get(&word.0).cloned());
-        if let Some(run) = run {
+        // A panic in here would end the process, so this also works while the thread ends.
+        let run = RUNS.try_with(|runs| runs.try_borrow().ok()?.get(&word.0).cloned());
+        if let Ok(Some(run)) = run {
             run();
         }
         return LRESULT(0);
@@ -134,8 +158,10 @@ fn start(pause: Duration, run: impl Fn() + 'static) -> usize {
 }
 
 fn stop(number: usize) {
-    // SAFETY: the window is ours. A timer that is gone is only an error.
-    let _ = unsafe { KillTimer(Some(window()), number) };
+    if let Ok(Some(window)) = WINDOW.try_with(Cell::get) {
+        // SAFETY: the window is ours. A timer that is gone is only an error.
+        let _ = unsafe { KillTimer(Some(window), number) };
+    }
     forget(number);
 }
 
@@ -194,6 +220,11 @@ pub fn hear<T: Send + 'static>(run: impl Fn(T) + 'static) -> Mouth<T> {
         window: window().0 as isize,
         number,
     }
+}
+
+/// Does it when the current message is through.
+pub fn soon(then: impl FnOnce() + 'static) {
+    away(|| (), |()| then());
 }
 
 /// Does `work` on a thread of its own, and hands the result to `then` on this one.

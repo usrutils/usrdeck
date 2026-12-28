@@ -89,7 +89,7 @@ fn say(message: &Value) {
     let is_sent = writeln!(out, "{message}").and_then(|()| out.flush());
     if is_sent.is_err() {
         // Nobody listens any more.
-        std::process::exit(0);
+        system::leave(0);
     }
 }
 
