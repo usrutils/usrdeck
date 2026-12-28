@@ -45,13 +45,28 @@ pub fn next(after: &ZonedDateTime, when: &When) -> Option<ZonedDateTime> {
     }
 }
 
+/// From when on times still count, if somebody looked at `checked` for the last time.
+fn since(checked: Timestamp, clock: &ZonedDateTime) -> ZonedDateTime {
+    let now = clock.timestamp();
+    let earliest = now.checked_sub(LATE).unwrap_or(now);
+    ZonedDateTime::new(checked.max(earliest), clock.time_zone().clone())
+}
+
 /// Whether it has come since `checked`, the last time that somebody looked.
 pub fn is_due(checked: Timestamp, clock: &ZonedDateTime, when: &When) -> bool {
-    let Ok(earliest) = clock.timestamp().checked_sub(LATE) else {
-        return false;
-    };
-    let from = ZonedDateTime::new(checked.max(earliest), clock.time_zone().clone());
-    next(&from, when).is_some_and(|time| time <= *clock)
+    next(&since(checked, clock), when).is_some_and(|time| time <= *clock)
+}
+
+/// The time to wait for. It is over already when it came after somebody looked, so that a slow
+/// computer misses none.
+pub fn next_unseen(
+    checked: Timestamp,
+    clock: &ZonedDateTime,
+    when: &When,
+) -> Option<ZonedDateTime> {
+    // Somebody may have set the clock back.
+    let checked = checked.min(clock.timestamp());
+    next(&since(checked, clock), when)
 }
 
 pub fn for_alarm(time: &ZonedDateTime) -> Option<SystemTime> {
@@ -114,6 +129,22 @@ mod tests {
         comes("2026-10-25T02:30+02:00", &when, "2026-10-26T02:30");
         let every = When::Every { minutes: 30 };
         comes("2026-10-25T02:30+02:00", &every, "2026-10-25T02:00+01:00");
+    }
+
+    #[test]
+    fn a_time_that_comes_while_the_daemon_works_is_not_lost() {
+        let when = time("07:30", &[]);
+        let wait = |checked: &str, clock: &str| {
+            next_unseen(at(checked).timestamp(), &at(clock), &when).unwrap()
+        };
+        let mark = at("2026-05-04T07:30");
+        assert_eq!(wait("2026-05-04T07:29:59.9", "2026-05-04T07:30:00.2"), mark);
+        assert_eq!(wait("2026-05-04T07:00", "2026-05-04T07:20"), mark);
+        // Seen, too long ago, and with a clock that was set back.
+        let tomorrow = at("2026-05-05T07:30");
+        assert_eq!(wait("2026-05-04T07:30", "2026-05-04T07:30:00.2"), tomorrow);
+        assert_eq!(wait("2026-05-04T07:00", "2026-05-04T07:31"), tomorrow);
+        assert_eq!(wait("2026-05-04T09:00", "2026-05-04T07:00"), mark);
     }
 
     #[test]

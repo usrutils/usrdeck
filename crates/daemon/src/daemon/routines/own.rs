@@ -160,12 +160,12 @@ impl Daemon {
     /// Sets the alarm for the next time of a routine.
     pub(in crate::daemon) fn wait_for_routine(&mut self) {
         let clock = ZonedDateTime::now().with_time_zone(self.time.local.zone());
-        self.routines.checked.get_or_insert(clock.timestamp());
-        let nexts = self
-            .routines
-            .enabled()
-            .filter_map(|own| next_time(own, &clock));
-        let next = nexts.min();
+        let checked = *self.routines.checked.get_or_insert(clock.timestamp());
+        let triggers = self.routines.enabled().flat_map(|own| &own.triggers);
+        // Not from now on: a time can have come since the last look.
+        let next = triggers
+            .filter_map(|trigger| schedule::next_unseen(checked, &clock, &trigger.when))
+            .min();
         if next.is_some() && self.routines.alarm.is_none() {
             let events = self.events.clone();
             let ring = move || events.send(Event::Time).is_ok();
