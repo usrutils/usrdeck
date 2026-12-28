@@ -1,32 +1,36 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! `usrdeck-web` shows HTML with WebKitGTK: widgets for the deck, plugins that are a page, and
-//! settings pages. The plugin host starts it when something needs a browser engine, tells it what
-//! to do in the first line of its standard input, and closes the input when it can go.
+//! `usrdeck-web` shows HTML: widgets for the deck, plugins that are a page, and settings pages. On
+//! Windows there are only settings pages, because WebView2 draws nothing without a window.
+//!
+//! The plugin host starts it when something needs a browser engine, tells it what to do in the
+//! first line of its standard input, and closes the input when it can go.
 
-mod fetch;
-mod files;
-mod frame;
-mod offscreen;
-mod page;
-mod storage;
-mod view;
-mod widget;
+// Its messages go to usrdeckd, so it needs no console.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
-use std::cell::RefCell;
-use std::io::{BufRead, BufReader, Write};
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(windows)]
+mod windows;
+
+use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::rc::Rc;
-use std::thread;
 
-use async_channel::Receiver;
+#[cfg(target_os = "linux")]
+use linux as system;
 use serde::Deserialize;
+#[cfg(target_os = "linux")]
 use serde_json::{Map, Value};
-use webkit6::{glib, gtk};
+#[cfg(windows)]
+use windows as system;
+
+const CONNECT: &str = "connectElgatoStreamDeckSocket";
 
 /// The texts of an item that does not have its own.
+#[cfg(target_os = "linux")]
 #[derive(Deserialize)]
 struct CustomStart {
     html: String,
@@ -36,19 +40,20 @@ struct CustomStart {
     condition: String,
 }
 
-/// Seconds between two looks for pages that nobody needs.
-const CLEAN: u32 = 30;
-
 #[derive(Deserialize)]
 #[serde(tag = "mode", rename_all = "kebab-case")]
 enum Start {
+    #[cfg(target_os = "linux")]
     Widget(WidgetStart),
     /// The widget "Custom", with code in the settings of its items.
+    #[cfg(target_os = "linux")]
     Custom(CustomStart),
+    #[cfg(target_os = "linux")]
     Plugin(PageStart),
     Settings(PageStart),
 }
 
+#[cfg(target_os = "linux")]
 #[derive(Deserialize)]
 struct WidgetStart {
     folder: PathBuf,
@@ -68,13 +73,15 @@ struct PageStart {
     size: Option<(i32, i32)>,
 }
 
-/// Prints one message for the plugin host.
-fn say(message: &Value) {
-    let mut out = std::io::stdout().lock();
-    let is_sent = writeln!(out, "{message}").and_then(|()| out.flush());
-    if is_sent.is_err() {
-        // Nobody listens any more.
-        std::process::exit(0);
+impl PageStart {
+    /// Connects the page. It has to run once, when the scripts of the page are there.
+    fn script(&self) -> String {
+        let arguments = serde_json::to_string(&self.connect).unwrap_or_default();
+        format!(
+            "if (typeof {CONNECT} === 'function') {CONNECT}(...{arguments}); \
+             else if (typeof connectSocket === 'function') connectSocket(...{arguments}); \
+             else throw new Error('The page has no function {CONNECT}');"
+        )
     }
 }
 
@@ -98,72 +105,5 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    glib::set_prgname(Some("usrdeck-web"));
-    if gtk::init().is_err() {
-        eprintln!("There is no desktop session to show HTML in");
-        return ExitCode::FAILURE;
-    }
-
-    let (sender, lines) = async_channel::unbounded();
-    thread::spawn(move || {
-        for line in input.lines() {
-            let Ok(line) = line else { break };
-            if sender.send_blocking(line).is_err() {
-                break;
-            }
-        }
-    });
-    let storage = usrdeck_core::paths::state().join("web");
-    let main_loop = glib::MainLoop::new(None, false);
-    let ending = main_loop.clone();
-    match start {
-        Start::Widget(start) => {
-            let widgets = widget::Widgets::folder(start, storage);
-            run_widgets(widgets, lines, ending);
-        }
-        Start::Custom(start) => {
-            run_widgets(widget::Widgets::code(start, storage), lines, ending);
-        }
-        Start::Plugin(start) => {
-            let page = page::Plugin::open(&start);
-            glib::spawn_future_local(async move {
-                while lines.recv().await.is_ok() {}
-                drop(page);
-                ending.quit();
-            });
-        }
-        Start::Settings(start) => {
-            let window = page::open_settings(&start, &main_loop);
-            glib::spawn_future_local(async move {
-                // The only thing to say is that the window should come to the front.
-                while lines.recv().await.is_ok() {
-                    gtk::prelude::GtkWindowExt::present(&window);
-                }
-                ending.quit();
-            });
-        }
-    }
-    main_loop.run();
-    ExitCode::SUCCESS
-}
-
-fn run_widgets(widgets: widget::Widgets, lines: Receiver<String>, ending: glib::MainLoop) {
-    let widgets = Rc::new(RefCell::new(widgets));
-    let weak = Rc::downgrade(&widgets);
-    glib::timeout_add_seconds_local(CLEAN, move || {
-        let Some(widgets) = weak.upgrade() else {
-            return glib::ControlFlow::Break;
-        };
-        widgets.borrow_mut().close_old();
-        glib::ControlFlow::Continue
-    });
-    glib::spawn_future_local(async move {
-        while let Ok(line) = lines.recv().await {
-            match serde_json::from_str(&line) {
-                Ok(message) => widgets.borrow_mut().tell(message),
-                Err(error) => eprintln!("not a message: {error}"),
-            }
-        }
-        ending.quit();
-    });
+    system::run(start, input)
 }

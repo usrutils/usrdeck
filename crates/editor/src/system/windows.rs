@@ -118,3 +118,9 @@ pub fn match_theme(window: &Window, is_dark: bool) {
         eprintln!("usrdeck: cannot set the color of the window border: {error}");
     }
 }
+
+/// Windows lets only the program in front do it. usrdeckd opens a window for this one now.
+pub fn let_others_come_forward() {
+    // SAFETY: it only takes a number.
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+}

@@ -11,12 +11,26 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
+usrdeck-core.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
 async-channel = "2.5.0"
 base64.workspace = true
 # webkit6 needs the feature to build.
 gtk4 = { version = "0.11.5", features = ["v4_12"] }
 png = "0.18.1"
-serde.workspace = true
-serde_json.workspace = true
-usrdeck-core.workspace = true
 webkit6 = "0.6.1"
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39.1"
+windows = { version = "0.62.2", features = [
+	"Win32_Foundation",
+	"Win32_Graphics_Gdi",
+	"Win32_System_Com",
+	"Win32_System_LibraryLoader",
+	"Win32_UI_HiDpi",
+	"Win32_UI_Input_KeyboardAndMouse",
+	"Win32_UI_WindowsAndMessaging",
+] }

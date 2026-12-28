@@ -13,7 +13,7 @@ Profiles are the same on both. You can [export](import-and-export.md) one on Lin
 
 - The widget Custom and [HTML widgets](../customize/html-widgets.md)
 - [Conditions](conditions.md) written in JavaScript
-- [Plugins for other apps](../customize/other-plugins.md) that are written in HTML, and the settings pages of all plugins for other apps
+- [Plugins for other apps](../customize/other-plugins.md) that are written in HTML
 - [OpenXLR](openxlr.md), because OpenXLR itself is only for Linux
 
 ## What is different

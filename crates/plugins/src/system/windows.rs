@@ -111,7 +111,20 @@ pub fn is_program(path: &Path) -> bool {
     ending.eq_ignore_ascii_case("exe") && path.is_file()
 }
 
-/// Nothing shows HTML on Windows yet.
+/// The helper for a window with a page. `USRDECK_WEB` names another one.
+pub fn page_helper() -> Result<PathBuf, String> {
+    if let Some(path) = std::env::var_os("USRDECK_WEB").filter(|path| !path.is_empty()) {
+        return Ok(path.into());
+    }
+    let beside = std::env::current_exe()
+        .ok()
+        .map(|own| own.with_file_name("usrdeck-web.exe"));
+    beside
+        .filter(|path| is_program(path))
+        .ok_or_else(|| "usrdeck-web is missing. Settings pages need it".into())
+}
+
+/// For pages without a window. WebView2 draws nothing then.
 pub fn web_helper() -> Result<PathBuf, String> {
     Err("HTML pages do not work on Windows yet".into())
 }

@@ -1,0 +1,234 @@
+// SPDX-FileCopyrightText: 2026 Arne K.
+// SPDX-License-Identifier: EUPL-1.2
+
+//! Plain windows, each with one page that fills it.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::sync::Once;
+
+use ::windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use ::windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
+use ::windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use ::windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
+use ::windows::Win32::UI::WindowsAndMessaging::{
+    CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
+    GetMessageW, IDC_ARROW, IsIconic, LoadCursorW, MSG, PostMessageW, PostQuitMessage,
+    RegisterClassExW, SW_RESTORE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+    SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP,
+    WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_MOVE, WM_SETFOCUS, WM_SIZE, WNDCLASSEXW,
+    WS_OVERLAPPEDWINDOW,
+};
+use ::windows::core::{HSTRING, PCWSTR, Result, w};
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC, ICoreWebView2Controller,
+};
+
+const CLASS: PCWSTR = w!("usrdeck-web");
+const PRESENT: u32 = WM_APP + 1;
+
+thread_local! {
+    /// The pages of the open windows. All windows belong to the first thread.
+    static PAGES: RefCell<HashMap<isize, ICoreWebView2Controller>> = RefCell::default();
+    static MAIN: Cell<Option<isize>> = const { Cell::new(None) };
+}
+
+#[derive(Clone, Copy)]
+pub struct Window(pub HWND);
+
+/// Speaks to a window from another thread.
+pub struct Remote(isize);
+
+impl Remote {
+    fn post(&self, message: u32) {
+        let window = HWND(self.0 as *mut _);
+        // SAFETY: only a number goes in. A window that is gone is an error here.
+        let _ = unsafe { PostMessageW(Some(window), message, WPARAM(0), LPARAM(0)) };
+    }
+
+    pub fn present(&self) {
+        self.post(PRESENT);
+    }
+
+    pub fn close(&self) {
+        self.post(WM_CLOSE);
+    }
+}
+
+impl Window {
+    /// `size` is the one of the page, in pixels of a usual screen. With `is_main`, everything ends
+    /// when this window is closed.
+    pub fn open(title: &str, (width, height): (i32, i32), is_main: bool) -> Result<Self> {
+        register();
+        let title = HSTRING::from(title);
+        // SAFETY: the texts live longer than the call, and the class is there. All other calls
+        // get the new window or values of our own.
+        unsafe {
+            let window = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                CLASS,
+                &title,
+                WS_OVERLAPPEDWINDOW,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                width,
+                height,
+                None,
+                None,
+                Some(GetModuleHandleW(None)?.into()),
+                None,
+            )?;
+            // Only the window knows how dense its screen is.
+            let dots = GetDpiForWindow(window);
+            let scale = |size: i32| size * dots as i32 / 96;
+            let mut area = RECT {
+                right: scale(width),
+                bottom: scale(height),
+                ..RECT::default()
+            };
+            let style = WS_OVERLAPPEDWINDOW;
+            AdjustWindowRectExForDpi(&mut area, style, false, WINDOW_EX_STYLE::default(), dots)?;
+            SetWindowPos(
+                window,
+                None,
+                0,
+                0,
+                area.right - area.left,
+                area.bottom - area.top,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )?;
+            if is_main {
+                MAIN.set(Some(window.0 as isize));
+            }
+            let _ = ShowWindow(window, SW_SHOWNORMAL);
+            let _ = SetForegroundWindow(window);
+            Ok(Self(window))
+        }
+    }
+
+    pub fn remote(self) -> Remote {
+        Remote(self.0.0 as isize)
+    }
+
+    /// The page fills the window from now on.
+    pub fn fill(self, page: ICoreWebView2Controller) -> Result<()> {
+        // SAFETY: the page belongs to this thread.
+        unsafe {
+            page.SetBounds(self.inside())?;
+            page.SetIsVisible(true)?;
+            let _ = page.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        }
+        PAGES.with_borrow_mut(|pages| pages.insert(self.0.0 as isize, page));
+        Ok(())
+    }
+
+    fn inside(self) -> RECT {
+        let mut area = RECT::default();
+        // SAFETY: the area lives longer than the call.
+        let _ = unsafe { GetClientRect(self.0, &mut area) };
+        area
+    }
+
+    pub fn close(self) {
+        self.remote().close();
+    }
+
+    /// Until the main window is closed.
+    pub fn run_all() {
+        let mut message = MSG::default();
+        // SAFETY: the message lives longer than the calls.
+        unsafe {
+            while GetMessageW(&mut message, None, 0, 0).0 > 0 {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+    }
+}
+
+fn register() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: the class name is a constant, and the function below fits.
+        unsafe {
+            let class = WNDCLASSEXW {
+                cbSize: size_of::<WNDCLASSEXW>() as u32,
+                lpfnWndProc: Some(handle),
+                hInstance: GetModuleHandleW(None).unwrap_or_default().into(),
+                hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+                // Windows wants the number of the color plus one.
+                hbrBackground: HBRUSH((COLOR_WINDOW.0 + 1) as usize as *mut _),
+                lpszClassName: CLASS,
+                ..WNDCLASSEXW::default()
+            };
+            RegisterClassExW(&class);
+        }
+    });
+}
+
+/// Without keeping the list open: the page may cause the next message at once.
+fn page(window: HWND) -> Option<ICoreWebView2Controller> {
+    PAGES.with_borrow(|pages| pages.get(&(window.0 as isize)).cloned())
+}
+
+/// SAFETY: Windows calls it for our windows, on their thread.
+unsafe extern "system" fn handle(
+    window: HWND,
+    message: u32,
+    word: WPARAM,
+    long: LPARAM,
+) -> LRESULT {
+    // SAFETY: the window is ours. What `long` points to is written in the documentation of
+    // WM_DPICHANGED.
+    unsafe {
+        match message {
+            WM_SIZE => {
+                if let Some(page) = page(window) {
+                    let _ = page.SetBounds(Window(window).inside());
+                }
+            }
+            WM_MOVE => {
+                if let Some(page) = page(window) {
+                    let _ = page.NotifyParentWindowPositionChanged();
+                }
+            }
+            WM_SETFOCUS => {
+                if let Some(page) = page(window) {
+                    let _ = page.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                }
+            }
+            WM_DPICHANGED => {
+                let area = *(long.0 as *const RECT);
+                let _ = SetWindowPos(
+                    window,
+                    None,
+                    area.left,
+                    area.top,
+                    area.right - area.left,
+                    area.bottom - area.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            PRESENT => {
+                if IsIconic(window).as_bool() {
+                    let _ = ShowWindow(window, SW_RESTORE);
+                }
+                let _ = SetForegroundWindow(window);
+            }
+            WM_CLOSE => {
+                let _ = DestroyWindow(window);
+            }
+            WM_DESTROY => {
+                let own = PAGES.with_borrow_mut(|pages| pages.remove(&(window.0 as isize)));
+                if let Some(page) = own {
+                    let _ = page.Close();
+                }
+                if MAIN.get() == Some(window.0 as isize) {
+                    PostQuitMessage(0);
+                }
+            }
+            _ => return DefWindowProcW(window, message, word, long),
+        }
+    }
+    LRESULT(0)
+}

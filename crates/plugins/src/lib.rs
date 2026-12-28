@@ -289,7 +289,7 @@ impl Host {
                 return Err(problem.unwrap_or_else(|| "The plugin does not work".into()));
             }
         };
-        plugin::web_helper()?;
+        plugin::page_helper()?;
         let open = Event::OpenPage {
             item: item.into(),
             action: action.into(),

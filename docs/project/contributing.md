@@ -40,7 +40,7 @@ In a second terminal with the same variable, `cargo run -p usrdeck` opens the wi
 | `crates/discord` | The Discord plugin that comes with usrdeck |
 | `crates/weather` | The Weather plugin that comes with usrdeck |
 | `crates/plugins` | Plugins and widgets |
-| `crates/web` | `usrdeck-web`, which shows HTML with WebKitGTK |
+| `crates/web` | `usrdeck-web`, which shows HTML: with WebKitGTK on Linux, and with WebView2 on Windows, where it has only the settings pages of plugins |
 | `crates/convert` | Import and export |
 | `crates/pictures` | Copies of the user's pictures, and adding icon packs |
 | `crates/editor` | `usrdeck`, the window |
@@ -53,6 +53,14 @@ cargo fmt --all
 cargo clippy --workspace --all-targets
 cargo test --workspace
 ```
+
+## HTML on Windows
+
+On Windows there are no HTML widgets, because WebView2 has no documented way to draw a page without a window. If you want to work on it, this is what its documentation says:
+
+- WebView2 can be hosted in a window, in a visual of a window, or in a visual of the program. All three need a window as the parent.
+- When the page is set to be not visible, it is not drawn at all.
+- A page in a visual together with the screen capture of Windows could work. Nothing promises it, and nobody has tried it here.
 
 ## Send a change
 

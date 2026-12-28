@@ -17,7 +17,7 @@ use crate::elgato::server::Told;
 use crate::log::Log;
 use crate::program::Heard;
 use crate::system;
-pub use crate::system::{is_program, web_helper};
+pub use crate::system::{is_program, page_helper, web_helper};
 
 /// To the thread of a plugin.
 pub enum Event {

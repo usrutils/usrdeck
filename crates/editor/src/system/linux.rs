@@ -76,3 +76,6 @@ pub fn match_theme(_window: &Window, _is_dark: bool) {}
 
 /// Whoever started it reads the terminal, or the log of the session.
 pub fn show_problem(_text: &str) {}
+
+/// The compositor decides which window comes to the front.
+pub fn let_others_come_forward() {}

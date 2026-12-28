@@ -124,6 +124,11 @@ pub fn is_program(path: &Path) -> bool {
         .is_ok_and(|info| info.is_file() && info.permissions().mode() & 0o111 != 0)
 }
 
+/// The helper for a window with a page.
+pub fn page_helper() -> Result<PathBuf, String> {
+    web_helper()
+}
+
 /// The helper with the browser engine. `USRDECK_WEB` names another one.
 pub fn web_helper() -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("USRDECK_WEB").filter(|path| !path.is_empty()) {

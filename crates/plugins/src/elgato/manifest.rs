@@ -190,20 +190,6 @@ pub fn runner(manifest: &Manifest, folder: &Path) -> Result<Runner, String> {
     }
 }
 
-/// On Windows nobody should add an action whose settings are out of reach without knowing it.
-fn note(action: &Action, manifest: &Manifest, folder: &Path) -> String {
-    let tooltip = action.tooltip.trim();
-    if !cfg!(windows) || action.page(manifest, folder).is_none() {
-        return tooltip.into();
-    }
-    let hint = "Its settings open in a window of its own, which does not work on Windows yet.";
-    match tooltip.chars().last() {
-        None => hint.into(),
-        Some('.' | '!' | '?') => format!("{tooltip} {hint}"),
-        Some(_) => format!("{tooltip}. {hint}"),
-    }
-}
-
 pub fn actions(manifest: &Manifest, folder: &Path, id: &str) -> Vec<ActionInfo> {
     let category = Some(&manifest.category)
         .filter(|category| !category.is_empty())
@@ -217,7 +203,7 @@ pub fn actions(manifest: &Manifest, folder: &Path, id: &str) -> Vec<ActionInfo> 
             id: format!("{id}/{}", action.uuid),
             name: action.name.clone(),
             category: category.clone(),
-            note: note(action, manifest, folder),
+            note: action.tooltip.clone(),
             icon: pictures::file(folder, action.icon(manifest)).unwrap_or_default(),
             places: [Place::Key, Place::Dial, Place::Strip]
                 .into_iter()
@@ -229,10 +215,8 @@ pub fn actions(manifest: &Manifest, folder: &Path, id: &str) -> Vec<ActionInfo> 
             menu: None,
             ignores_press: false,
             turns_pressed: false,
-            // Without the helper there is no window for it.
             settings_page: action
                 .page(manifest, folder)
-                .filter(|_| !cfg!(windows))
                 .map(|path| path.to_string_lossy().into_owned()),
         })
         .filter(|action| !action.places.is_empty())

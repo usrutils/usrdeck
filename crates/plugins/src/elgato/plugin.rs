@@ -28,7 +28,7 @@ use super::server::{Link, Server, Told, new_id};
 use crate::limits::Pauses;
 use crate::manifest::offscreen;
 use crate::native::IDLE;
-use crate::plugin::{Event, Handle, Shared, web_helper};
+use crate::plugin::{Event, Handle, Shared, page_helper};
 use crate::program::{Heard, Launch, Program, reason};
 
 const REGISTER: &str = "registerPlugin";
@@ -998,7 +998,7 @@ impl Plugin {
         if !known.is_shown {
             known.settings = object(settings);
         }
-        let (id, helper) = match (new_id(), web_helper()) {
+        let (id, helper) = match (new_id(), page_helper()) {
             (Ok(id), Ok(helper)) => (id, helper),
             (Err(error), _) => return failed(self, item, error.to_string()),
             (_, Err(problem)) => return failed(self, item, problem),

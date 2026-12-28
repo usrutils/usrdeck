@@ -1669,6 +1669,7 @@ impl Editor {
             let open = keyboard(button("Open settings…", theme), theme);
             row("More", "", theme).child(open.on_click(cx.listener(move |this, _, _, cx| {
                 this.save_now(cx);
+                crate::system::let_others_come_forward();
                 this.link
                     .send(Call::OpenSettingsPage { item: item.clone() });
             })))

@@ -534,7 +534,7 @@ fn find_images(folder: &Path, drawing: &mut Drawing) {
     for shape in &mut drawing.shapes {
         if let Shape::Image { source, .. } = shape
             && !source.starts_with("data:")
-            && !source.starts_with('/')
+            && !usrdeck_core::paths::is_path(source)
         {
             *source = folder.join(&*source).to_string_lossy().into_owned();
         }
