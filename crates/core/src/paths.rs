@@ -8,7 +8,7 @@ mod linux;
 #[cfg(windows)]
 mod windows;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "linux")]
 use linux as system;
@@ -59,6 +59,11 @@ pub fn run() -> PathBuf {
 /// The address of `usrdeckd` for `local`. It is a file only on Linux.
 pub fn socket() -> PathBuf {
     address("usrdeckd")
+}
+
+/// The same for a daemon with this `USRDECK_HOME`, for tests.
+pub fn socket_in(home: &Path) -> PathBuf {
+    system::address("usrdeckd", Some(home))
 }
 
 /// The address of the window of the editor.

@@ -370,8 +370,11 @@ mod tests {
         assert_ne!(hash_files("q", &folder).unwrap(), hash);
         fs::write(folder.join("lib/a.js"), "b").unwrap();
         assert_ne!(hash_files("p", &folder).unwrap(), hash);
-        std::os::unix::fs::symlink("/etc/hostname", folder.join("link")).unwrap();
-        assert!(hash_files("p", &folder).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/etc/hostname", folder.join("link")).unwrap();
+            assert!(hash_files("p", &folder).is_err());
+        }
         fs::remove_dir_all(&folder).unwrap();
     }
 

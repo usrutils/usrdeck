@@ -16,6 +16,10 @@ pub struct Listener(UnixListener);
 
 pub struct Stream(UnixStream);
 
+pub fn remove(address: &Path) {
+    let _ = fs::remove_file(address);
+}
+
 impl Listener {
     pub fn bind(address: &Path) -> io::Result<Self> {
         match fs::remove_file(address) {

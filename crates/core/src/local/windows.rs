@@ -32,7 +32,7 @@ use windows_sys::Win32::System::Pipes::{
 };
 use windows_sys::Win32::System::Threading::INFINITE;
 
-use crate::windows::{Rights, Signal, check, is_trusted, milliseconds, own, owner_of, wait, wide};
+use crate::windows::{Rights, Signal, is_trusted, milliseconds, own, owner_of, wait, wide};
 
 const SIZE: usize = 64 * 1024;
 /// So long a program waits for its turn while others connect in the same moment.
@@ -169,6 +169,9 @@ fn create(name: &[u16], is_first: bool) -> io::Result<OwnedHandle> {
         ))
     }
 }
+
+/// A pipe is gone when nobody has it open.
+pub fn remove(_: &Path) {}
 
 impl Listener {
     pub fn bind(address: &Path) -> io::Result<Self> {
@@ -508,6 +511,11 @@ mod tests {
 
     #[test]
     fn a_name_belongs_to_one_listener() {
+        assert!(Stream::connect(Path::new(r"C:\Windows\win.ini")).is_err());
+        // Wine does not know the flag for this.
+        if std::env::var_os("WINEPREFIX").is_some() {
+            return;
+        }
         let name = format!(r"\\.\pipe\usrdeck-one-{}", std::process::id());
         let name = Path::new(&name);
         let listener = Listener::bind(name).unwrap();
@@ -517,7 +525,5 @@ mod tests {
         let _client = Stream::connect(name).unwrap();
         let _server = listener.accept().unwrap();
         assert!(Listener::bind(name).is_err());
-        assert!(Stream::connect(Path::new(r"C:\Windows\win.ini")).is_err());
-        check(1).unwrap();
     }
 }

@@ -27,6 +27,11 @@ pub struct Listener(system::Listener);
 /// reading nothing is lost then. After one in writing nobody knows how much has arrived.
 pub struct Stream(pub(crate) system::Stream);
 
+/// Clears up at the end. Without it the next listener does it.
+pub fn remove(address: &Path) {
+    system::remove(address);
+}
+
 impl Listener {
     /// `address` comes from `paths`. It takes the place of a listener that has crashed, so call it
     /// only while a lock says that no other one can be there.

@@ -282,7 +282,6 @@ pub fn write(path: &Path, content: &[u8], is_private: bool) -> io::Result<()> {
 mod tests {
     use super::*;
     use serde_json::{Map, json};
-    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
 
     #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -384,7 +383,28 @@ mod tests {
     }
 
     #[test]
+    fn only_our_own_private_files_count() {
+        let folder = Folder::new("private");
+        let place = folder.0.join("a/b");
+        // Also one that is there already.
+        private_folder(&place).unwrap();
+        private_folder(&place).unwrap();
+        let path = place.join("file");
+        write(&path, b"1", true).unwrap();
+        assert!(is_only_ours(&path).unwrap());
+        assert!(!is_only_ours(&place).unwrap());
+        let missing = is_only_ours(&place.join("no")).unwrap_err();
+        assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+        write(&path, b"2", true).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"2");
+        fs::write(&place, b"").unwrap_err();
+        private_folder(&path).unwrap_err();
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn private_files_are_private_and_links_stay() {
+        use std::os::unix::fs::PermissionsExt;
         let folder = Folder::new("links");
         let (path, link) = (folder.0.join("a"), folder.0.join("b"));
         write(&path, b"1", true).unwrap();

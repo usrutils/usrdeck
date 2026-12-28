@@ -4,7 +4,6 @@
 use std::io;
 use std::net::TcpStream;
 use std::os::windows::io::AsRawSocket;
-use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -64,7 +63,7 @@ impl<'a> Told<'a> {
         let events = FD_READ | FD_CLOSE | room;
         // Windows looks at once, so it also tells what has come before.
         // SAFETY: socket and signal are open.
-        let result = unsafe { WSAEventSelect(told.raw(), told.1.raw(), events as i32) };
+        let result = unsafe { WSAEventSelect(told.raw(), told.1.raw() as isize, events as i32) };
         if result == 0 {
             Ok(told)
         } else {
@@ -80,7 +79,7 @@ impl<'a> Told<'a> {
 impl Drop for Told<'_> {
     fn drop(&mut self) {
         // SAFETY: the socket is open.
-        unsafe { WSAEventSelect(self.raw(), null_mut(), 0) };
+        unsafe { WSAEventSelect(self.raw(), 0, 0) };
     }
 }
 
