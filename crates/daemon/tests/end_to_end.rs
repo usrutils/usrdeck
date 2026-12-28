@@ -193,6 +193,7 @@ fn item(id: &str, action: &str) -> Item {
         extras: Vec::new(),
         menu: None,
         links: Vec::new(),
+        size: usrdeck_core::span::KeySize::default(),
         look: Look {
             background: Some("#204060".into()),
             ..Look::default()

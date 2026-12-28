@@ -61,6 +61,7 @@ fn item(id: &str, action: &str, settings: Value) -> Item {
         extras: Vec::new(),
         menu: None,
         links: Vec::new(),
+        size: Default::default(),
     }
 }
 

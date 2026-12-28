@@ -12,6 +12,7 @@ use serde_json::Value;
 use crate::block::{Block, Branch};
 use crate::effect::Effect;
 use crate::show::{Show, Slide};
+use crate::span::KeySize;
 
 /// The format of the profile files. Goes up when old files need a conversion.
 pub const FORMAT: u32 = 5;
@@ -123,6 +124,9 @@ pub struct Item {
     /// and a widget can have a key. Others are ignored.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<Link>,
+    /// On a key: how many keys it wants to cover, see `Page::spread`. Elsewhere it is ignored.
+    #[serde(default, skip_serializing_if = "KeySize::is_one")]
+    pub size: KeySize,
 }
 
 /// Something that controls an item in another place.
@@ -370,6 +374,7 @@ mod tests {
             extras: Vec::new(),
             menu: None,
             links: Vec::new(),
+            size: crate::span::KeySize::default(),
         }
     }
 

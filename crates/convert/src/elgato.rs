@@ -321,6 +321,7 @@ fn item(
         extras: Vec::new(),
         menu: None,
         links: Vec::new(),
+        size: usrdeck_core::span::KeySize::default(),
         look: Look {
             title: foreign::text(&state["Title"]),
             icon,

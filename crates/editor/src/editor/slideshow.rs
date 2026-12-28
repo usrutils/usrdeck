@@ -78,18 +78,21 @@ pub(super) fn show_of<'a>(page: &'a Page, spots: &[Spot]) -> Option<&'a Show> {
         .then_some(first)
 }
 
-/// What a slideshow from these places would have. Whole widgets, and what is between them.
-pub(super) fn spaces(
-    page: &Page,
-    strip: Option<strip::Strip>,
-    spots: &[Spot],
-) -> (Vec<u8>, Option<Stretch>) {
-    let keys = spots.iter().filter_map(|spot| match spot {
-        Spot::Key(key) => Some(*key),
-        _ => None,
-    });
-    let mut keys: Vec<u8> = keys.collect();
+/// What a slideshow from these places would have. All keys of the items there, whole widgets, and
+/// what is between them.
+pub(super) fn spaces(page: &Page, shape: Shape, spots: &[Spot]) -> (Vec<u8>, Option<Stretch>) {
+    let (strip, grid) = (shape.strip, shape.grid());
+    let spread = page.spread(grid);
+    let mut keys = Vec::new();
+    for spot in spots {
+        if let Spot::Key(key) = spot {
+            let owner = spread.owner(*key);
+            keys.push(*key);
+            keys.extend(grid.keys(owner, spread.size(owner)));
+        }
+    }
     keys.sort_unstable();
+    keys.dedup();
     let parts = spots.iter().filter_map(|spot| match spot {
         Spot::Widget(id) => {
             let widget = page.strip.iter().find(|widget| widget.item.id == *id)?;
@@ -194,7 +197,7 @@ impl Editor {
         let Some(page) = self.document.page() else {
             return false;
         };
-        let (keys, stretch) = spaces(page, self.shape.strip, &self.selected);
+        let (keys, stretch) = spaces(page, self.shape, &self.selected);
         if let Some(problem) = self.why_no_show(page, &keys, stretch) {
             self.tell_problem(problem, cx);
             return false;
@@ -942,16 +945,22 @@ mod tests {
             strip: vec![widget("a", 0), widget("b", 200), widget("c", 500)],
             ..Page::default()
         };
-        let strip = Shape::default().strip;
+        let shape = Shape::default();
         let spots = [
             Spot::Key(5),
             Spot::Key(1),
             Spot::Widget("a".into()),
             Spot::Widget("b".into()),
         ];
-        let (keys, stretch) = spaces(&page, strip, &spots);
+        let (keys, stretch) = spaces(&page, shape, &spots);
         assert_eq!(keys, [1, 5]);
         assert_eq!(stretch, Some(Stretch { x: 0, width: 350 }));
-        assert_eq!(spaces(&page, strip, &[Spot::Dial(1)]), (vec![], None));
+        assert_eq!(spaces(&page, shape, &[Spot::Dial(1)]), (vec![], None));
+
+        let mut page = Page::default();
+        let mut bars = item("bars");
+        bars.size.columns = 3;
+        page.keys.insert(4, bars);
+        assert_eq!(spaces(&page, shape, &[Spot::Key(4)]).0, [4, 5, 6]);
     }
 }

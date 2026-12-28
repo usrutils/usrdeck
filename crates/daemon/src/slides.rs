@@ -18,7 +18,7 @@ use usrdeck_core::show::{Change, ChangeKind, Show, Stretch};
 /// The longest change.
 const LONGEST: u32 = 2000;
 
-/// Where the spaces of a slideshow are on its canvas.
+/// Where the spaces of a slideshow, or the keys of one large item, are on their canvas.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Area {
     pub width: u32,
@@ -41,6 +41,11 @@ pub struct Piece {
 impl Area {
     /// None: this deck has none of the spaces.
     pub fn of(show: &Show, deck: &DeckInfo) -> Option<Self> {
+        Self::new(&show.keys, show.strip, deck)
+    }
+
+    /// The same for keys and a part of the strip that belong together for another reason.
+    pub fn new(keys: &[u8], strip: Option<Stretch>, deck: &DeckInfo) -> Option<Self> {
         let size = deck.key_size;
         let columns = u32::from(deck.columns).max(1);
         let pitch = deck
@@ -48,7 +53,7 @@ impl Area {
             .map_or(size * 5 / 4, |(width, _)| width / columns);
         let pitch = pitch.max(size);
         let edge = (pitch - size) / 2;
-        let mut keys = show.keys.clone();
+        let mut keys = keys.to_vec();
         keys.sort_unstable();
         keys.dedup();
         keys.retain(|key| u32::from(*key) < columns * u32::from(deck.rows));
@@ -63,7 +68,7 @@ impl Area {
                 column: 0,
             })
             .collect();
-        if let (Some((width, height)), Some(strip)) = (deck.strip, show.strip) {
+        if let (Some((width, height)), Some(strip)) = (deck.strip, strip) {
             let columns = cut(strip, width);
             if !columns.is_empty() {
                 pieces.push(Piece {

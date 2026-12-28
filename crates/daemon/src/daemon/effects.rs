@@ -111,7 +111,7 @@ impl Daemon {
         let now = now.checked_sub(AHEAD).unwrap_or(now);
         match input {
             Input::KeyDown { key } if !self.desk.keys.contains_key(&key) => {
-                let item = self.desk.now.keys.get(&key).map(|item| item.id.clone());
+                let item = self.desk.item_on_key(key).map(|item| item.id.clone());
                 if let Some(style) = self.effect_of(item, keys) {
                     let one = self.desk.effects.keys.entry(key);
                     let one = one

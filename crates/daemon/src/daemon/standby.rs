@@ -327,7 +327,7 @@ impl Daemon {
         };
         match input {
             Input::KeyDown { key } => {
-                let own = desk.now.keys.get(&key).map(|item| item.id.clone());
+                let own = desk.item_on_key(key).map(|item| item.id.clone());
                 self.widget_of_key(key)
                     .or(own)
                     .is_some_and(|id| reacts(&id))

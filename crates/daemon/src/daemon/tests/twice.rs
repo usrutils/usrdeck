@@ -113,6 +113,17 @@ fn a_double_press_starts_its_own_action() {
     running.hears_all(&[key_down("key"), key_up("key")]);
 }
 
+/// Any of the keys that an item covers.
+#[test]
+fn a_double_press_works_on_every_covered_key() {
+    let mut page = page();
+    page.keys.remove(&1);
+    page.keys.get_mut(&0).unwrap().size.columns = 2;
+    let running = start(vec![page]);
+    running.use_deck(&[on_key(1), on_key(1)].concat());
+    running.hears_all(&[down("key-twice", 0), up("key-twice", 0)]);
+}
+
 #[test]
 fn a_single_press_waits_only_where_it_has_to() {
     let running = start(vec![page()]);
@@ -212,6 +223,7 @@ fn an_action_can_take_it_itself() {
         menu: None,
         ignores_press: false,
         turns_pressed: false,
+        spans_keys: false,
         presses_twice: presses_twice.then(|| PressesTwice {
             setting: Some("large".into()),
             needs_panel: true,

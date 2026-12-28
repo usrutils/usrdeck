@@ -39,7 +39,7 @@ impl Editor {
         let Some(page) = self.document.page() else {
             return false;
         };
-        let (keys, stretch) = spaces(page, self.shape.strip, &self.selected);
+        let (keys, stretch) = spaces(page, self.shape, &self.selected);
         show.keys == keys && show.strip == stretch
     }
 
@@ -64,7 +64,11 @@ impl Editor {
         let mut slide = Slide::default();
         match spot {
             Spot::Key(key) => {
-                slide.keys.insert(*key, new_item(info));
+                let mut item = new_item(info);
+                if info.spans_keys {
+                    item.size = first.size;
+                }
+                slide.keys.insert(*key, item);
             }
             Spot::Widget(id) => {
                 let mut widgets = page.strip.iter();
@@ -113,7 +117,7 @@ impl Editor {
         let problem = if show.is_some() {
             None
         } else {
-            let (keys, stretch) = spaces(page, self.shape.strip, &self.selected);
+            let (keys, stretch) = spaces(page, self.shape, &self.selected);
             self.why_no_show(page, &keys, stretch).map(|_| {
                 if self.has_block() {
                     "This place has conditions, so it cannot have more widgets that change on a \

@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 use usrdeck_core::model::{Item, Page, Profile, Widget};
+use usrdeck_core::span::{Grid, KeySize};
 
 /// The part of the strip that belongs to one dial.
 pub const DIAL_WIDTH: u32 = 200;
@@ -96,7 +97,7 @@ pub fn plain_pages(profile: &Profile, notes: &mut Vec<String>) -> Vec<Page> {
     }
     let mut pages = Vec::new();
     for page in &profile.pages {
-        let mut page = profile.as_shown(page, |_| 0);
+        let mut page = profile.as_shown(page, Grid::default(), |_| 0);
         for item in page.items_mut() {
             if !item.extras.is_empty() {
                 notes.push(format!("Left out the added actions of {}.", item.action));
@@ -104,6 +105,10 @@ pub fn plain_pages(profile: &Profile, notes: &mut Vec<String>) -> Vec<Page> {
             if item.menu.is_some() {
                 notes.push(format!("Left out the menu of {}.", item.action));
             }
+            if !item.size.is_one() {
+                notes.push(format!("{} is now on one key only.", item.action));
+            }
+            item.size = KeySize::default();
             item.extras.clear();
             item.menu = None;
         }

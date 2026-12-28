@@ -98,6 +98,7 @@ fn item(slot: &Value, at: usize, folders: &Folders, pictures: &mut Pictures) -> 
         extras: Vec::new(),
         menu: None,
         links: Vec::new(),
+        size: usrdeck_core::span::KeySize::default(),
         look: Look {
             title,
             icon,

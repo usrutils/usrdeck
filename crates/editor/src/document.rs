@@ -17,6 +17,7 @@ use usrdeck_core::block::{Block, Condition, MOST_BRANCHES, Test};
 use usrdeck_core::model::{FORMAT, Item, Look, Page, Profile};
 use usrdeck_core::routine::{Does, Routine, Step as RoutineStep, When};
 use usrdeck_core::show::{Show, Stretch};
+use usrdeck_core::span::Grid;
 
 use crate::folders;
 use crate::shown::{self, Open};
@@ -57,6 +58,7 @@ pub struct Document {
     deck_open: Open,
     /// Toggles that get two actions, although both are still the same.
     apart: HashSet<String>,
+    grid: Grid,
     /// The open page with its slides and pinned items. Made when somebody looks.
     view: OnceCell<Option<Page>>,
     deck_view: RefCell<Option<Rc<Page>>>,
@@ -174,6 +176,7 @@ pub fn item_of_test(test: &Test) -> Item {
         extras: Vec::new(),
         menu: None,
         links: Vec::new(),
+        size: usrdeck_core::span::KeySize::default(),
     }
 }
 
@@ -192,6 +195,7 @@ pub fn item_of_script(routine: &Routine) -> Option<Item> {
         extras: Vec::new(),
         menu: None,
         links: Vec::new(),
+        size: Default::default(),
     })
 }
 
@@ -558,7 +562,7 @@ impl Document {
     pub fn page(&self) -> Option<&Page> {
         let view = self.view.get_or_init(|| {
             let page = self.raw_page()?;
-            Some(shown::fold(self.profile()?, page, &self.open))
+            Some(shown::fold(self.profile()?, page, &self.open, self.grid))
         });
         view.as_ref()
     }
@@ -570,10 +574,19 @@ impl Document {
             return Some(known);
         }
         let profile = self.saved.get(profile)?;
-        let view = shown::fold(profile, profile.page(page)?, &self.deck_open);
+        let view = shown::fold(profile, profile.page(page)?, &self.deck_open, self.grid);
         let view = Rc::new(view);
         *self.deck_view.borrow_mut() = Some(Rc::clone(&view));
         Some(view)
+    }
+
+    /// The keys of the deck, for items that cover several of them.
+    pub fn set_grid(&mut self, grid: Grid) {
+        if self.grid != grid {
+            self.grid = grid;
+            self.view.take();
+            self.deck_view.take();
+        }
     }
 
     pub fn open_slide(&self, show: &str) -> usize {

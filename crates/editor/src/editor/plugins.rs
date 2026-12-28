@@ -37,6 +37,7 @@ fn plugin_item(plugin: &PluginInfo) -> Option<(Item, ActionInfo)> {
         extras: Vec::new(),
         menu: None,
         links: Vec::new(),
+        size: usrdeck_core::span::KeySize::default(),
     };
     let info = ActionInfo {
         id,
@@ -53,6 +54,7 @@ fn plugin_item(plugin: &PluginInfo) -> Option<(Item, ActionInfo)> {
         ignores_press: false,
         turns_pressed: false,
         presses_twice: None,
+        spans_keys: false,
     };
     Some((item, info))
 }

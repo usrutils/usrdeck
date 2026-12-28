@@ -469,6 +469,7 @@ fn stand_in() -> Item {
         extras: Vec::new(),
         menu: None,
         links: Vec::new(),
+        size: usrdeck_core::span::KeySize::default(),
     }
 }
 
@@ -599,7 +600,12 @@ mod tests {
     }
 
     fn run(profile: &mut Profile, step: Step) -> bool {
-        let view = fold(profile, &profile.pages[0], &Open::default());
+        let view = fold(
+            profile,
+            &profile.pages[0],
+            &Open::default(),
+            Shape::default().grid(),
+        );
         let mut after = profile.clone();
         let is_done = apply(&mut after, "p", &view, Shape::default(), &step);
         if is_done {

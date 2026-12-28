@@ -13,7 +13,7 @@ use crate::theme::Theme;
 use crate::widgets::{button, keyboard, reset_slot, tip};
 
 /// The small pictures of keys and dials to choose from.
-const CELL: f32 = 20.;
+pub(super) const CELL: f32 = 20.;
 
 fn spot_of(link: Link) -> Spot {
     match link {

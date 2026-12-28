@@ -3,6 +3,8 @@
 
 //! When something is due, and the pictures.
 
+use std::borrow::Cow;
+
 use image::{GrayImage, Luma};
 use usrdeck_render::Scene;
 
@@ -181,9 +183,7 @@ impl Daemon {
             shown.picture = Some(paint(self.painter.as_mut(), shown, accent, font));
             painted.push(part);
             match part {
-                Part::Key(key) => {
-                    self.desk.dirty_keys.insert(key);
-                }
+                Part::Key(_) => self.desk.dirty_keys.extend(shown.slot.keys()),
                 Part::Strip => self.desk.is_strip_outdated = true,
             }
         }
@@ -280,14 +280,15 @@ impl Daemon {
 
     fn on_key(&self, key: u8) -> Option<&Shown> {
         let mut shown = self.desk.shown.values();
-        shown.find(|shown| shown.slot.spot == Spot::Key(key))
+        let owner = Spot::Key(self.desk.spread.owner(key));
+        shown.find(|shown| shown.slot.spot == owner)
     }
 
     /// An empty key that is linked to a widget shows what it does.
     pub(super) fn arrange_hints(&mut self, deck: &DeckInfo) {
         let with_picture = deck.columns.saturating_mul(deck.rows);
         let hint = |key: u8| {
-            if self.desk.now.keys.contains_key(&key) {
+            if self.desk.item_on_key(key).is_some() {
                 return None;
             }
             let widget = self.widget_of_key(key)?;
@@ -318,11 +319,17 @@ impl Daemon {
     /// A key with its item, without a slide that moves.
     pub(super) fn key(&self, key: u8) -> RgbaImage {
         let shown = self.on_key(key);
-        let picture = shown.and_then(|shown| Some((shown.picture.as_ref()?, shown.is_clear)));
-        if let Some((picture, false)) = picture {
-            return picture.clone();
-        }
         let part = Part::Key(key);
+        let picture = shown.and_then(|shown| {
+            let whole = shown.picture.as_ref()?;
+            let area = shown.slot.area.as_ref();
+            let piece = area.and_then(|area| area.pieces.iter().find(|piece| piece.part == part));
+            let own = piece.map_or(Cow::Borrowed(whole), |piece| Cow::Owned(piece.cut(whole)));
+            Some((own, shown.is_clear))
+        });
+        if let Some((picture, false)) = picture {
+            return picture.into_owned();
+        }
         let ground = self
             .desk
             .shows
@@ -334,7 +341,8 @@ impl Daemon {
         );
         let hint = self.desk.hints.get(&key);
         let hint = hint.and_then(|(_, picture)| picture.as_ref());
-        if let Some(picture) = picture.map(|(picture, _)| picture).or(hint) {
+        let picture = picture.as_ref().map(|(picture, _)| picture.as_ref());
+        if let Some(picture) = picture.or(hint) {
             lay_over(&mut ground, picture, 0);
         }
         ground

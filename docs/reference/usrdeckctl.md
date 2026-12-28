@@ -75,7 +75,7 @@ An item is an action on a key, a dial or the touch strip. Its place is written l
 | `item look PLACE [NAME=VALUE]...` | Change `title`, `icon`, `color`, `icon-color`, `background`, `accent`, `font`, `effect` or `hide-title`. `--reset NAME` leaves it to the action again |
 | `item move FROM TO` | Two items change places |
 | `item copy FROM TO` | |
-| `item resize PLACE` | Change a widget with `--x`, `--width` and `--dials 1,2` |
+| `item resize PLACE` | Change a widget with `--x`, `--width` and `--dials 1,2`. On a key, `--columns` and `--rows` say how many keys a [visualizer](../guide/visualizer.md#keys) covers, as a number or `all`. `item add` takes them too |
 | `item toggle PLACE` | Make a [toggle](../guide/slideshows.md#toggle) of a key or widget, and print the id of its slideshow. `--held` holds the action as long as the key |
 | `item flip PLACE` | Switch a toggle on the open page without running its action |
 | `item link PLACE DIAL_OR_KEY` | Let a free dial control what is on a key, such as `item link key3 dial2`, or a free key press a widget, such as `item link strip0 key5` |
@@ -106,6 +106,12 @@ Make a widget 400 pixels wide, and take the first two dials for it:
 
 ```sh
 usrdeckctl item resize strip0 --width 400 --dials 1,2
+```
+
+Put a visualizer on the whole first row of keys:
+
+```sh
+usrdeckctl item add key1 builtin/equalizer --columns all
 ```
 
 Values are checked. If one is wrong, nothing changes and the message says what is allowed. `--unchecked` is for settings that a plugin has but does not list, and for actions of a plugin that does not run.

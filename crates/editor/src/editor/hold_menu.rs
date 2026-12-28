@@ -29,6 +29,7 @@ pub(super) fn suggested(hint: Option<&MenuHint>) -> HoldMenu {
             extras: Vec::new(),
             menu: None,
             links: Vec::new(),
+            size: usrdeck_core::span::KeySize::default(),
         })
     };
     HoldMenu {

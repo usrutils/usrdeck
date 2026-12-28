@@ -15,6 +15,7 @@ use usrdeck_core::file::Problem;
 use usrdeck_core::file::kinds::PROFILE;
 use usrdeck_core::model::{FORMAT, Item, Page, Profile};
 use usrdeck_core::show::{Show, Stretch};
+use usrdeck_core::span::Grid;
 
 pub struct Store {
     folder: PathBuf,
@@ -331,9 +332,15 @@ fn blocks_at(page: &Page, x: u32, width: u32) -> impl Iterator<Item = &Block> {
 /// `before` are the blocks that were checked already.
 fn check_block(block: &Block, page: &Page, before: &[Block]) -> Result<(), String> {
     // Its branches have to fit like slides. Slideshows and blocks may not share anything.
-    let as_shows = before.iter().map(|other| other.as_show(&Page::default()));
+    let as_shows = before
+        .iter()
+        .map(|other| other.as_show(&Page::default(), Grid::default()));
     let others: Vec<Show> = page.shows.iter().cloned().chain(as_shows).collect();
-    check_show(&block.as_show(&Page::default()), page, &others)?;
+    check_show(
+        &block.as_show(&Page::default(), Grid::default()),
+        page,
+        &others,
+    )?;
     let is_taken = |dial| before.iter().any(|other| other.dial == Some(dial));
     if let Some(dial) = block.dial
         && (page.dials.contains_key(&dial) || is_taken(dial))
@@ -501,6 +508,7 @@ mod tests {
             extras: Vec::new(),
             menu: None,
             links: Vec::new(),
+            size: usrdeck_core::span::KeySize::default(),
         }
     }
 

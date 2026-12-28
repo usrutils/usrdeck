@@ -13,6 +13,7 @@ use usrdeck_convert::Format;
 use usrdeck_core::action::Place;
 use usrdeck_core::model;
 use usrdeck_core::show::{ChangeKind, Runs};
+use usrdeck_core::span::WHOLE;
 
 use crate::complete;
 use crate::spot::Spot;
@@ -449,6 +450,8 @@ pub enum ItemCommand {
         /// Width on the strip
         #[arg(long, value_name = "PIXELS")]
         width: Option<u32>,
+        #[command(flatten)]
+        size: Size,
         /// The dials that belong to the widget, such as 1,2, or none. Without this it gets the
         /// free ones below it
         #[arg(long)]
@@ -562,7 +565,7 @@ pub enum ItemCommand {
         #[command(flatten)]
         at: Where,
     },
-    /// Change the left edge, the width and the dials of a widget
+    /// Change the size and the dials of a widget, or how many keys an item covers
     Resize {
         /// Such as key3, dial2, strip200, background or an id
         #[arg(add = complete::places())]
@@ -575,6 +578,8 @@ pub enum ItemCommand {
         /// Such as 1,2, or none
         #[arg(long)]
         dials: Option<Numbers>,
+        #[command(flatten)]
+        size: Size,
         #[command(flatten)]
         at: Where,
     },
@@ -1270,6 +1275,26 @@ impl ValueEnum for ChangeName {
     fn to_possible_value(&self) -> Option<PossibleValue> {
         Some(PossibleValue::new(self.name()))
     }
+}
+
+/// For actions that can cover several keys with one picture, such as the visualizer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Args)]
+pub struct Size {
+    /// Keys next to each other that it covers, or `all` up to the end of the row
+    #[arg(long, value_name = "KEYS", value_parser = count)]
+    pub columns: Option<u8>,
+    /// Rows of keys that it covers, or `all` down to the last one
+    #[arg(long, value_name = "KEYS", value_parser = count)]
+    pub rows: Option<u8>,
+}
+
+fn count(text: &str) -> Result<u8, String> {
+    if text == "all" {
+        return Ok(WHOLE);
+    }
+    let count = text.parse().ok();
+    let count = count.filter(|count| (1..=WHOLE).contains(count));
+    count.ok_or_else(|| "use a number from 1, or all".into())
 }
 
 /// Numbers of keys or dials. In here they count from 0.

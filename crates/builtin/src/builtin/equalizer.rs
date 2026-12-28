@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arne K.
 // SPDX-License-Identifier: EUPL-1.2
 
-//! The equalizer as a widget, or behind the whole strip.
+//! The equalizer as a widget, over several keys, or behind the whole strip.
 
 use std::time::Instant;
 
@@ -45,6 +45,7 @@ pub fn info(apps: &Known) -> ActionInfo {
     );
     info.width = 400;
     info.ignores_press = true;
+    info.spans_keys = true;
     info.help = Some("https://deck.usrutils.org/guide/visualizer/".into());
     info
 }
@@ -116,7 +117,8 @@ impl Action for Equalizer {
         }
         let color = pen.dress.tone(ACCENT);
         let at = area(0.0, 0.0, pen.width, pen.height);
-        let behind = equalizer::is_behind(pen.width, pen.height);
+        // A row of keys is as wide as the strip, but nothing else is on it.
+        let behind = !pen.is_on_keys && equalizer::is_behind(pen.width, pen.height);
         let bands = bands.unwrap_or([0.0; BANDS]);
         self.paint.draw(pen, at, &bands, &color, behind);
     }
@@ -126,6 +128,24 @@ impl Action for Equalizer {
 mod tests {
     use super::*;
     use serde_json::json;
+    use usrdeck_core::action::Place;
+    use usrdeck_core::draw::Shape;
+
+    /// The strip of the + XL and a row of its keys are about as wide.
+    #[test]
+    fn a_row_of_keys_is_not_a_background() {
+        let color = |place| {
+            let mut pen = Pen::at(place, 1176, 112);
+            Equalizer::new().draw(&mut pen, Now::get());
+            let shapes = pen.finish().shapes;
+            assert_eq!(shapes.len(), BANDS);
+            match &shapes[0] {
+                Shape::Box { color, .. } => color.clone(),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_ne!(color(Place::Key), color(Place::Strip));
+    }
 
     #[test]
     fn the_cover_is_wanted_only_when_it_is_switched_on() {

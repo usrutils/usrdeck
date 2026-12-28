@@ -14,6 +14,7 @@ mod look_up;
 mod panel;
 mod routines;
 mod signal;
+mod span;
 mod standby;
 mod times;
 mod toggle;
@@ -53,6 +54,10 @@ impl Painter for Plain {
             Some("blue") => BLUE,
             _ => BLACK,
         };
+        if drawing.background.as_deref() == Some("halves") {
+            let half = |x, _| if x < width / 2 { RED } else { BLUE };
+            return RgbaImage::from_fn(width, height, half);
+        }
         RgbaImage::from_pixel(width, height, color)
     }
 
@@ -120,7 +125,10 @@ impl Provider for Fake {
                 }
                 send(FromProvider::Draw {
                     item,
-                    drawing: drawing("red"),
+                    drawing: drawing(match action.as_str() {
+                        "fake/halves" => "halves",
+                        _ => "red",
+                    }),
                 });
             }
             ToProvider::KeyDown { item } if item.starts_with("next") => {
@@ -292,6 +300,7 @@ fn item(id: &str, action: &str) -> Item {
         extras: Vec::new(),
         menu: None,
         links: Vec::new(),
+        size: usrdeck_core::span::KeySize::default(),
     }
 }
 

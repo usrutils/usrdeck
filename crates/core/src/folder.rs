@@ -8,6 +8,7 @@ use std::collections::HashSet;
 use crate::block::Block;
 use crate::model::{Item, Page, Profile};
 use crate::show::Show;
+use crate::span::Grid;
 
 impl Profile {
     pub fn page(&self, id: &str) -> Option<&Page> {
@@ -63,23 +64,25 @@ impl Profile {
 
     /// The page as the deck shows it, with pinned items in free places and the open slides. Of
     /// blocks it has the branches without a condition.
-    pub fn as_shown(&self, page: &Page, slide: impl Fn(&Show) -> usize) -> Page {
-        self.as_shown_with(page, slide, Block::otherwise)
+    pub fn as_shown(&self, page: &Page, grid: Grid, slide: impl Fn(&Show) -> usize) -> Page {
+        self.as_shown_with(page, grid, slide, Block::otherwise)
     }
 
     /// The same with these branches.
     pub fn as_shown_with(
         &self,
         page: &Page,
+        grid: Grid,
         slide: impl Fn(&Show) -> usize,
         branch: impl Fn(&Block) -> Option<usize>,
     ) -> Page {
-        let all = page.with_pinned(&self.pinned);
+        let all = page.with_pinned(&self.pinned, grid);
         let open = |show: &Show| match all.block(&show.id) {
             Some(block) => block.slide(branch(block)),
             None => slide(show),
         };
-        all.with_blocks(&self.pinned, &branch).with_slides(open)
+        all.with_blocks(&self.pinned, grid, &branch)
+            .with_slides(open)
     }
 }
 
@@ -90,12 +93,15 @@ impl Page {
     }
 
     /// Fills free places with what is pinned. What the page has itself always wins, also the
-    /// empty spaces of its slideshows. Those of its blocks are filled by `with_blocks`.
+    /// empty spaces of its slideshows and the keys that an item covers on this deck. Those of its
+    /// blocks are filled by `with_blocks`.
     #[must_use]
-    pub fn with_pinned(&self, pinned: &Self) -> Self {
+    pub fn with_pinned(&self, pinned: &Self, grid: Grid) -> Self {
         let mut page = self.clone();
+        let spread = self.spread(grid);
+        let is_key_free = |key: u8| self.is_key_free(key) && !spread.is_covered(key);
         for show in &pinned.shows {
-            let is_free = show.keys.iter().all(|key| self.is_key_free(*key))
+            let is_free = show.keys.iter().all(|key| is_key_free(*key))
                 && show
                     .strip
                     .is_none_or(|strip| self.is_free(strip.x, strip.width, None));
@@ -104,7 +110,7 @@ impl Page {
             }
         }
         for block in &pinned.blocks {
-            let is_free = block.keys.iter().all(|key| self.is_key_free(*key))
+            let is_free = block.keys.iter().all(|key| is_key_free(*key))
                 && block
                     .strip
                     .is_none_or(|strip| self.is_free(strip.x, strip.width, None))
@@ -118,7 +124,7 @@ impl Page {
             }
         }
         for (key, item) in &pinned.keys {
-            if self.is_key_free(*key) {
+            if is_key_free(*key) {
                 page.keys.insert(*key, item.clone());
             }
         }
@@ -163,6 +169,7 @@ mod tests {
             extras: Vec::new(),
             menu: None,
             links: Vec::new(),
+            size: crate::span::KeySize::default(),
         }
     }
 
@@ -240,7 +247,7 @@ mod tests {
             strip_background: Some(item("behind")),
             ..Page::default()
         };
-        let shown = profile.as_shown(&profile.pages[0], |_| 0);
+        let shown = profile.as_shown(&profile.pages[0], Grid::default(), |_| 0);
         let ids: Vec<_> = shown.items().map(|item| item.id.as_str()).collect();
         assert_eq!(
             ids,

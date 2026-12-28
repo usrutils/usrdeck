@@ -1422,6 +1422,7 @@ impl Editor {
             .children(folder)
             .children(title)
             .child(icon)
+            .children(self.span_row(theme, cx))
             .children(self.dial_links(theme, cx))
             .children(self.link_row(theme, cx))
     }

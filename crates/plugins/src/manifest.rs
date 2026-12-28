@@ -195,6 +195,7 @@ pub fn plugin(folder: &Path, id: &str) -> Result<Plugin, String> {
             ignores_press: action.ignores_press,
             turns_pressed: action.turns_pressed,
             presses_twice: action.presses_twice,
+            spans_keys: false,
         });
     }
     let mut conditions = Vec::new();
@@ -343,6 +344,7 @@ pub fn widget(folder: &Path, id: &str) -> Result<Plugin, String> {
         ignores_press: file.ignores_press,
         turns_pressed: false,
         presses_twice: None,
+        spans_keys: false,
     };
     let start = json!({
         "mode": "widget",

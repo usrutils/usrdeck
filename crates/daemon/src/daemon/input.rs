@@ -78,7 +78,7 @@ impl Daemon {
                     self.desk.keys.insert(key, held);
                     return self.send_all(items, |item| ToProvider::DialDown { item, dial });
                 }
-                let item = self.desk.now.keys.get(&key);
+                let item = self.desk.item_on_key(key);
                 let items: Vec<_> = item.map(|item| item.id.clone()).into_iter().collect();
                 self.desk
                     .keys
@@ -408,7 +408,7 @@ impl Daemon {
 
     /// The widget that gets the presses of a key, because the key itself does nothing with them.
     pub(super) fn widget_of_key(&self, key: u8) -> Option<String> {
-        let own = self.desk.now.keys.get(&key);
+        let own = self.desk.item_on_key(key);
         let is_free = own.is_none_or(|item| {
             item.action.is_empty()
                 || self

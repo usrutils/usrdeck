@@ -46,6 +46,9 @@ pub struct ActionInfo {
     /// `Item::links`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ignores_press: bool,
+    /// Its item on a key can cover several keys with one picture, see `Item::size`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spans_keys: bool,
     /// A turn of its dial does something else while the dial is held down. Such turns go to it
     /// even if the item has other actions for turns, and its other actions for presses wait for
     /// the release: after a turn, it was no press.

@@ -40,6 +40,7 @@ pub fn actions() -> Vec<ActionInfo> {
         ignores_press: false,
         turns_pressed: false,
         presses_twice: None,
+        spans_keys: false,
     };
     let all = [Place::Key, Place::Dial, Place::Strip];
     let choice = |name: &str| Choice {
@@ -105,6 +106,7 @@ pub(super) fn item(id: &str, action: &str) -> Item {
         extras: Vec::new(),
         menu: None,
         links: Vec::new(),
+        size: usrdeck_core::span::KeySize::default(),
     }
 }
 
@@ -3013,3 +3015,5 @@ mod finder;
 
 #[path = "editor_routine_tests.rs"]
 mod routines;
+#[path = "editor_span_tests.rs"]
+mod span_tests;

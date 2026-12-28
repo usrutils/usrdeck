@@ -64,6 +64,7 @@ pub fn clock_profile(id: String, item: String, page: String, deck: &DeckInfo) ->
         extras: Vec::new(),
         menu: None,
         links: Vec::new(),
+        size: crate::span::KeySize::default(),
     };
     let mut page = Page {
         id: page,

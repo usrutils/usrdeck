@@ -56,8 +56,9 @@ use usrdeck_core::grant::CodeState;
 use usrdeck_core::ipc::{
     Call, Event as Told, Input, Message, Outcome, Part, PluginInfo, Request, Settings, Status,
 };
-use usrdeck_core::model::{DeckInfo, Gesture, Look, Page, Profile};
+use usrdeck_core::model::{DeckInfo, Gesture, Item, Look, Page, Profile};
 use usrdeck_core::provider::{Command, FromProvider, Provider, ToProvider};
+use usrdeck_core::span::Spread;
 use usrdeck_device::{Blocked, Decks, Event as DeckEvent, Screen, Simulated};
 use usrdeck_pictures::Store as Pictures;
 

@@ -49,6 +49,8 @@ fn actions() -> Value {
              "default": "<p>example"}]},
         {"id": "test/mute", "name": "Mute", "category": "Sound", "icon": "",
          "places": ["key", "dial"]},
+        {"id": "test/bars", "name": "Bars", "category": "Test", "icon": "",
+         "places": ["key", "strip"], "spans_keys": true},
         {"id": "test/town", "name": "Town", "category": "Test", "icon": "",
          "places": ["key"], "fields": [
             {"type": "choice", "key": "place", "label": "Place", "default": "",
@@ -296,6 +298,43 @@ fn items_go_into_files_and_back() {
     let problem = daemon.fail(&format!("import {file}"));
     assert!(problem.contains("needs a place"), "{problem}");
     daemon.fail(&format!("item export key8 {file}"));
+}
+
+#[test]
+fn an_item_can_cover_several_keys() {
+    let daemon = Daemon::start("keys");
+    let id = daemon.run("item add key1 test/bars --columns 3");
+    let keys = |daemon: &Daemon| daemon.page(0)["keys"].clone();
+    assert_eq!(keys(&daemon)["0"]["size"], json!({"columns": 3, "rows": 1}));
+    // Each of its keys means the item.
+    let shown = daemon.run("item show key3");
+    assert!(
+        shown.contains("key1 on") && shown.contains("3 wide"),
+        "{shown}"
+    );
+    assert!(daemon.fail("item add key2 test/count").contains("on key1"));
+    daemon.run("item add key4 test/count");
+    let problem = daemon.fail("item resize key1 --columns all");
+    assert!(problem.contains("something on key4"), "{problem}");
+    let problem = daemon.fail("item resize key4 --rows 2");
+    assert!(problem.contains("cannot cover"), "{problem}");
+    assert!(daemon.fail("item resize key1 --width 40").contains("strip"));
+    // By one key, and into the other row. It keeps its size.
+    daemon.run("item remove key4");
+    daemon.run("item move key1 key2");
+    daemon.run("item move key2 key5");
+    daemon.run("item resize key5 --columns all");
+    assert_eq!(keys(&daemon)["4"]["id"], id.as_str());
+    let copy = daemon.run("item copy key8 key1");
+    assert_eq!(keys(&daemon)["0"]["id"], copy.as_str());
+    assert_eq!(keys(&daemon)["0"]["size"]["columns"], 32);
+    daemon.run("item resize key1 --columns 1");
+    assert_eq!(keys(&daemon)["0"].get("size"), None);
+    // A toggle has all of its keys.
+    daemon.run("item toggle key7");
+    let shows = daemon.page(0)["shows"].clone();
+    assert_eq!(shows[0]["keys"], json!([4, 5, 6, 7]));
+    assert_eq!(keys(&daemon).as_object().unwrap().len(), 1);
 }
 
 #[test]
@@ -593,7 +632,13 @@ fn the_shell_gets_names() {
     assert_eq!(words("profile switch m"), ["Main"]);
     assert_eq!(
         words("item add key1 test/"),
-        ["test/count", "test/volume", "test/mute", "test/town"]
+        [
+            "test/count",
+            "test/volume",
+            "test/mute",
+            "test/bars",
+            "test/town"
+        ]
     );
     assert_eq!(words("item add key1 test/count mo"), ["mode="]);
     assert_eq!(

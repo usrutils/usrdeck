@@ -13,6 +13,7 @@ use std::str::FromStr;
 use usrdeck_core::action::Place;
 use usrdeck_core::model::{DeckInfo, Item, Page, Widget};
 use usrdeck_core::show::Show;
+use usrdeck_core::span::{Grid, KeySize, WHOLE};
 
 /// Narrower widgets could not be read, and the window does not make them either.
 pub const MIN_WIDTH: u32 = 40;
@@ -92,6 +93,8 @@ pub struct Shape {
     pub dials: u8,
     /// The width of the strip, 0 when there is none.
     pub strip: u32,
+    /// The keys with a picture.
+    pub grid: Grid,
 }
 
 impl Shape {
@@ -102,12 +105,17 @@ impl Shape {
                 keys: 8,
                 dials: 4,
                 strip: 800,
+                grid: Grid {
+                    columns: 4,
+                    rows: 2,
+                },
             },
             |deck| Self {
                 name: deck.name.clone(),
                 keys: deck.keys(),
                 dials: deck.dials,
                 strip: deck.strip.map_or(0, |(width, _)| width),
+                grid: deck.grid(),
             },
         )
     }
@@ -441,6 +449,50 @@ impl<'a> Board<'a> {
         Ok(())
     }
 
+    /// How many keys the item on a key covers. They have to be there and free.
+    pub fn cover(&mut self, spot: &Spot, size: KeySize) -> Result<(), String> {
+        let id = self.find(spot)?.id.clone();
+        let Spot::Key(first) = spot else {
+            return Err("only an item on a key covers several keys".into());
+        };
+        let grid = self.shape.grid;
+        let place = |key: u8| (key % grid.columns.max(1), key / grid.columns.max(1));
+        let (x, y) = place(*first);
+        let room = KeySize {
+            columns: grid.columns.saturating_sub(x).max(1),
+            rows: grid.rows.saturating_sub(y).max(1),
+        };
+        let too_many = |wanted: u8, room: u8| wanted != WHOLE && wanted > room;
+        if too_many(size.columns, room.columns) {
+            let count = room.columns;
+            return Err(format!(
+                "the row ends {count} keys from {spot} on, counting it"
+            ));
+        }
+        if too_many(size.rows, room.rows) {
+            return Err(format!(
+                "{spot} has only {} rows from there down",
+                room.rows
+            ));
+        }
+        let keys = grid.keys(*first, size);
+        for key in keys.into_iter().filter(|key| key != first) {
+            let other = Spot::Key(key);
+            self.check(&other)?;
+            if self.keys.contains_key(&key) {
+                return Err(format!("there is something on {other}, move it away first"));
+            }
+            let covers = |(at, item): (&u8, &Item)| {
+                item.id != id && grid.keys(*at, item.size).contains(&key)
+            };
+            if self.keys.iter().any(covers) {
+                return Err(format!("another item covers {other} already"));
+            }
+        }
+        self.find(spot)?.size = size;
+        Ok(())
+    }
+
     /// A dial belongs to one widget only.
     pub fn link(&mut self, spot: &Spot, dials: &[u8]) -> Result<(), String> {
         if let Some(dial) = dials.iter().find(|dial| **dial >= self.shape.dials) {
@@ -491,6 +543,7 @@ pub mod tests {
             extras: Vec::new(),
             menu: None,
             links: Vec::new(),
+            size: usrdeck_core::span::KeySize::default(),
         }
     }
 
@@ -546,6 +599,27 @@ pub mod tests {
         board.put(&dial, item("d"), Width::About(0)).unwrap();
         assert!(board.strip[0].dials.is_empty());
         assert!(board.link(&Spot::Strip(0), &[4]).is_err());
+    }
+
+    #[test]
+    fn an_item_covers_only_free_keys() {
+        let (mut page, shape) = (page(), Shape::of(None));
+        page.keys.insert(2, item("b"));
+        page.keys.insert(4, item("c"));
+        let mut board = Board::of_page(&mut page, &shape);
+        let size = |columns, rows| KeySize { columns, rows };
+        let mut cover = |key, columns, rows| board.cover(&Spot::Key(key), size(columns, rows));
+        assert_eq!(cover(0, 2, 1), Ok(()));
+        assert!(cover(0, 3, 1).unwrap_err().contains("something on key3"));
+        assert!(cover(0, 5, 1).unwrap_err().contains("ends 4 keys"));
+        assert!(cover(0, 1, 3).unwrap_err().contains("only 2 rows"));
+        assert!(cover(1, 1, 1).unwrap_err().contains("nothing on key2"));
+        assert_eq!(cover(2, WHOLE, 1), Ok(()));
+        // The last key belongs to a slideshow.
+        assert!(cover(4, WHOLE, 1).unwrap_err().contains("slideshow show"));
+        assert_eq!(cover(4, 3, 1), Ok(()));
+        assert!(cover(0, 2, 2).is_err());
+        assert_eq!(page.keys[&0].size, size(2, 1));
     }
 
     #[test]

@@ -117,6 +117,7 @@ pub fn info() -> ActionInfo {
         ignores_press: true,
         turns_pressed: false,
         presses_twice: None,
+        spans_keys: false,
         ..info
     }
 }

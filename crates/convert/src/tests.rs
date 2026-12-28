@@ -70,6 +70,7 @@ fn item(id: &str, action: &str, settings: Value) -> Item {
         extras: Vec::new(),
         menu: None,
         links: Vec::new(),
+        size: usrdeck_core::span::KeySize::default(),
     }
 }
 
@@ -512,6 +513,7 @@ fn rich(place: &Place) -> Profile {
     let first = profile.pages[0].id.clone();
     let mut folder = page("folder", &first);
     folder.keys.insert(1, open("o2", "deep"));
+    folder.keys.get_mut(&1).unwrap().size.columns = 2;
     let main = &mut profile.pages[0];
     main.keys.insert(1, open("o1", "folder"));
     main.strip[0].item.menu = Some(Menu {
@@ -581,6 +583,7 @@ fn own_files_keep_everything() {
         assert_eq!(*picture, place.picture());
     }
     assert_eq!(slide.keys.len(), 1);
+    assert_eq!(folder.keys[&1].size.columns, 2);
 }
 
 #[test]
@@ -589,7 +592,7 @@ fn elgato_files_keep_folders() {
     let before = rich(&place);
     let path = place.path("a.streamDeckProfile");
     let report = place.export(&before, Format::Elgato, &path).unwrap();
-    for part in ["pinned", "slideshow", "behind", "menu", "added"] {
+    for part in ["pinned", "slideshow", "behind", "menu", "added", "one key"] {
         let found = report.notes.iter().any(|note| note.contains(part));
         assert!(found, "{part}: {:?}", report.notes);
     }
@@ -604,6 +607,7 @@ fn elgato_files_keep_folders() {
     let deep = after.page(folder.keys[&1].settings["page"].as_str().unwrap());
     let deep = deep.unwrap();
     assert_eq!(deep.parent.as_ref(), Some(&folder.id));
+    assert!(folder.keys[&1].size.is_one());
     assert_eq!(deep.keys[&0].action, "builtin/folder-back");
     // The first slide, and the pinned key on every page.
     assert!(main.keys.contains_key(&3) && !main.keys.contains_key(&2));

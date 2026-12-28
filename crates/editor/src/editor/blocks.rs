@@ -160,6 +160,7 @@ impl Editor {
             ignores_press: false,
             turns_pressed: false,
             presses_twice: None,
+            spans_keys: false,
         });
         self.condition_infos = infos.collect();
         self.conditions = all;
@@ -302,7 +303,7 @@ impl Editor {
         if self.has_block() {
             return self.tell_problem("One of these places has conditions already.", cx);
         }
-        let (keys, stretch) = spaces(page, self.shape.strip, &self.selected);
+        let (keys, stretch) = spaces(page, self.shape, &self.selected);
         let dials: Vec<u8> = self
             .selected
             .iter()

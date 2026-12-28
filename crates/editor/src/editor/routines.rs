@@ -62,6 +62,7 @@ pub(super) static SCRIPT_INFO: LazyLock<ActionInfo> = LazyLock::new(|| ActionInf
     ignores_press: false,
     turns_pressed: false,
     presses_twice: None,
+    spans_keys: false,
 });
 
 #[derive(Default)]

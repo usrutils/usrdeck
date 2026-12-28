@@ -28,6 +28,8 @@ pub(super) struct Desk {
     pub(super) base: Page,
     /// The same with the open slides in place of the slideshows.
     pub(super) now: Page,
+    /// Which items of `now` cover several keys.
+    pub(super) spread: Spread,
     pub(super) shows: Shows,
     /// What scripts have changed for now.
     pub(super) layer: Layer,
@@ -72,6 +74,7 @@ impl Desk {
             state,
             base: Page::default(),
             now: Page::default(),
+            spread: Spread::default(),
             shows,
             layer: Layer::default(),
             blocks: Blocks::default(),
@@ -94,6 +97,11 @@ impl Desk {
             dials: BTreeMap::new(),
             waiting: BTreeMap::new(),
         }
+    }
+
+    /// Also one that covers this key from another one.
+    pub(super) fn item_on_key(&self, key: u8) -> Option<&Item> {
+        self.now.keys.get(&self.spread.owner(key))
     }
 }
 

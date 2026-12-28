@@ -88,6 +88,7 @@ fn new_folder() -> Page {
         extras: Vec::new(),
         menu: None,
         links: Vec::new(),
+        size: usrdeck_core::span::KeySize::default(),
     };
     Page {
         keys: [(0, back)].into(),

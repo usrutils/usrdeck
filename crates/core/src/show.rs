@@ -305,6 +305,7 @@ mod tests {
             extras: Vec::new(),
             menu: None,
             links: Vec::new(),
+            size: crate::span::KeySize::default(),
         }
     }
 

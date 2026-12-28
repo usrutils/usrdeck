@@ -307,6 +307,7 @@ impl Daemon {
             api::Call::Items => return Ok(json!(self.shown_items())),
             api::Call::ChangeLook { spot, look } => {
                 self.check_spot(&spot)?;
+                let spot = self.owner_of(spot);
                 let old = self.desk.now.clone();
                 let mut old = old;
                 let item = item_at(&mut old, &spot).ok_or("nothing is there")?;
@@ -316,6 +317,7 @@ impl Daemon {
             }
             api::Call::ClearSpot { spot } => {
                 self.check_spot(&spot)?;
+                let spot = self.owner_of(spot);
                 self.own_layer().set(spot, Put::Nothing)?;
             }
             api::Call::PutItem { spot, item } => {
@@ -331,6 +333,7 @@ impl Daemon {
                     extras: Vec::new(),
                     menu: None,
                     links: Vec::new(),
+                    size: Default::default(),
                 };
                 self.own_layer().set(spot, Put::Item(Box::new(item)))?;
             }
@@ -342,6 +345,16 @@ impl Daemon {
             self.arrange();
         }
         Ok(Value::Null)
+    }
+
+    /// Every key that an item covers means the item.
+    fn owner_of(&self, spot: At) -> At {
+        match spot {
+            At::Key { key } => At::Key {
+                key: self.desk.spread.owner(key),
+            },
+            other => other,
+        }
     }
 
     fn check_spot(&self, spot: &At) -> Result<(), String> {

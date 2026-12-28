@@ -7,6 +7,7 @@ use usrdeck_core::action::ActionInfo;
 use usrdeck_core::ipc::{Call, Status};
 use usrdeck_core::model::{Item, Page, Profile};
 use usrdeck_core::show::Show;
+use usrdeck_core::span::{Grid, Spread};
 
 use crate::Problem;
 use crate::cli::{OnPage, Where};
@@ -156,6 +157,19 @@ fn sites(profile: &Profile) -> Vec<Site> {
     all
 }
 
+/// Which items cover more than their own key there.
+pub fn spread(profile: &Profile, site: Site, grid: Grid) -> Spread {
+    let page = page_of(profile, site.page);
+    let Some((show, slide)) = site.slide else {
+        return page.spread(grid);
+    };
+    let show = &page.shows[show];
+    let slide = show.slides.get(slide);
+    slide.map_or_else(Spread::default, |slide| {
+        Spread::new(&slide.keys, [show.keys.as_slice()].into_iter(), grid)
+    })
+}
+
 pub fn board<'a>(
     profile: &'a mut Profile,
     site: Site,
@@ -254,6 +268,14 @@ impl<'a> Session<'a> {
         Ok(Some((show, slide)))
     }
 
+    /// Every key that an item covers means the item.
+    pub fn owner(&self, profile: usize, site: Site, spot: &Spot) -> Spot {
+        let Spot::Key(key) = spot else {
+            return spot.clone();
+        };
+        Spot::Key(spread(&self.profiles[profile], site, self.shape.grid).owner(*key))
+    }
+
     /// Finds the place that is meant. An id is looked for everywhere.
     pub fn locate(&self, spot: &Spot, at: &Where) -> Result<Found, Problem> {
         let Spot::Id(id) = spot else {
@@ -261,7 +283,7 @@ impl<'a> Session<'a> {
             return Ok(Found {
                 profile,
                 site,
-                spot: spot.clone(),
+                spot: self.owner(profile, site, spot),
                 part: None,
             });
         };

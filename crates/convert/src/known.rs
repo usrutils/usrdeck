@@ -404,6 +404,7 @@ mod tests {
             extras: Vec::new(),
             menu: None,
             links: Vec::new(),
+            size: usrdeck_core::span::KeySize::default(),
         }
     }
 

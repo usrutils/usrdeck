@@ -122,6 +122,8 @@ pub struct Pen {
     pub drawing: Drawing,
     pub dress: Dress,
     pub units: Units,
+    /// On keys, and not on the strip.
+    pub is_on_keys: bool,
     /// How long the widget is there, for what moves.
     pub passed: Duration,
     /// Which texts are the digits of a time.
@@ -135,10 +137,15 @@ pub struct Pen {
 impl Pen {
     /// For an item on the deck. On a key, `width` and `height` are always those of a large key.
     pub fn at(place: Place, width: u32, height: u32) -> Self {
-        if place != Place::Key || width != height {
-            return Self::new(width, height);
+        // Several keys together are larger than one, and have the pixels that they have.
+        if place != Place::Key || width != height || width > KEY as u32 {
+            return Self {
+                is_on_keys: place == Place::Key,
+                ..Self::new(width, height)
+            };
         }
         Self {
+            is_on_keys: true,
             scale: width as f32 / KEY,
             ..Self::new(KEY as u32, KEY as u32)
         }
@@ -151,6 +158,7 @@ impl Pen {
             drawing: Drawing::default(),
             dress: Dress::default(),
             units: Units::default().resolve(),
+            is_on_keys: false,
             passed: Duration::ZERO,
             marks: Vec::new(),
             next: None,
@@ -497,7 +505,11 @@ pub mod tests {
             assert!((size - side / 5.0).abs() < 0.01);
         }
         let strip = Pen::at(Place::Strip, 100, 100);
-        assert_eq!(strip.width, 100.0);
+        assert_eq!((strip.width, strip.is_on_keys), (100.0, false));
+        for (width, height) in [(720, 120), (320, 320)] {
+            let pen = Pen::at(Place::Key, width, height);
+            assert_eq!((pen.width, pen.is_on_keys), (width as f32, true));
+        }
     }
 
     #[test]

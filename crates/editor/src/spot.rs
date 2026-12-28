@@ -9,6 +9,7 @@ use std::hash::{BuildHasher, Hasher};
 use serde::{Deserialize, Serialize};
 use usrdeck_core::action::Place;
 use usrdeck_core::model::{DeckInfo, Item, Page, Widget};
+use usrdeck_core::span::Grid;
 
 use crate::strip::{self, Strip};
 
@@ -77,6 +78,13 @@ impl Shape {
 
     pub fn keys(&self) -> u8 {
         self.columns.saturating_mul(self.rows)
+    }
+
+    pub fn grid(&self) -> Grid {
+        Grid {
+            columns: self.columns,
+            rows: self.rows,
+        }
     }
 
     /// The key that many columns and rows away.
@@ -433,7 +441,9 @@ pub fn duplicate(page: &mut Page, shape: Shape, spots: &[Spot]) -> Vec<Spot> {
         };
         let (target, width) = match spot {
             Spot::Key(key) => {
-                let place = free(*key, shape.keys(), &|key| page.keys.contains_key(&key));
+                let spread = page.spread(shape.grid());
+                let is_used = |key| page.keys.contains_key(&key) || spread.is_covered(key);
+                let place = free(*key, shape.keys(), &is_used);
                 (place.map(Spot::Key), 0)
             }
             Spot::Dial(dial) => {
@@ -471,6 +481,7 @@ pub mod tests {
             extras: Vec::new(),
             menu: None,
             links: Vec::new(),
+            size: usrdeck_core::span::KeySize::default(),
         }
     }
 

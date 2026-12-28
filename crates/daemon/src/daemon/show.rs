@@ -14,7 +14,7 @@ impl Daemon {
         let open = self.profile().zip(self.page());
         let open = open.map(|(profile, page)| {
             let pinned = profile.pinned.clone();
-            (page.with_pinned(&pinned), pinned)
+            (page.with_pinned(&pinned, deck.grid()), pinned)
         });
         let (base, pinned) = open.unwrap_or_default();
         self.drop_old_layer(&base.id);
@@ -25,15 +25,17 @@ impl Daemon {
         self.check_panel(is_other_page, &deck);
         self.arrange_blocks(base.blocks.clone());
         let blocks = &self.desk.blocks;
-        self.desk.base = base.with_blocks(&pinned, |block| blocks.index(block));
+        self.desk.base = base.with_blocks(&pinned, deck.grid(), |block| blocks.index(block));
         self.arrange_shows(&deck);
         self.desk.now = self
             .desk
             .base
             .with_slides(|show| self.desk.shows.index(&show.id));
         self.desk.layer.lie_over(&mut self.desk.now);
+        let spaces = self.desk.base.shows.iter().map(|show| show.keys.as_slice());
+        self.desk.spread = Spread::new(&self.desk.now.keys, spaces, deck.grid());
         let slots = if is_visible {
-            layout::of(&self.desk.now, &deck)
+            layout::of(&self.desk.now, &self.desk.spread, &deck)
         } else {
             Vec::new()
         };
@@ -78,7 +80,7 @@ impl Daemon {
             if let Some(shown) = self.desk.shown.remove(&id) {
                 self.hide(&shown);
                 self.let_go_of(&id);
-                self.clear(shown.slot.spot);
+                self.clear(&shown.slot);
             }
         }
         for (id, shown) in &mut self.desk.shown {
@@ -119,8 +121,8 @@ impl Daemon {
                 }
             }
             match old.spot {
-                Spot::Key(key) if old.spot != slot.spot => {
-                    self.desk.dirty_keys.insert(key);
+                Spot::Key(_) if old.spot != slot.spot => {
+                    self.desk.dirty_keys.extend(old.keys());
                 }
                 Spot::Strip(_) | Spot::Behind if old.spot != slot.spot => {
                     self.desk.is_strip_outdated = true
@@ -280,11 +282,9 @@ impl Daemon {
         self.send_to(name, message);
     }
 
-    pub(super) fn clear(&mut self, spot: Spot) {
-        match spot {
-            Spot::Key(key) => {
-                self.desk.dirty_keys.insert(key);
-            }
+    pub(super) fn clear(&mut self, slot: &Slot) {
+        match slot.spot {
+            Spot::Key(_) => self.desk.dirty_keys.extend(slot.keys()),
             Spot::Strip(_) | Spot::Behind => self.desk.is_strip_outdated = true,
             Spot::Dial(_) | Spot::Extra(_) => {}
         }

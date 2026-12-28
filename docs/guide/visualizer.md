@@ -7,9 +7,10 @@ SPDX-License-Identifier: CC-BY-NC-4.0
 
 The visualizer shows the sound that plays as moving bars, with the deep tones on the left. It does not change the sound.
 
-You can use it in three places:
+You can use it in these places:
 
 - As a widget on the touch strip or on a key.
+- Over several keys, for example a whole row, as [one large picture](#keys).
 - As the background of the whole touch strip of a page. The other widgets lie over it.
 - Behind the widget of Spotify and Tidal, with its setting **Background**. See [Spotify](spotify.md).
 
@@ -19,9 +20,19 @@ You can use it in three places:
 | Color | Empty means the accent color |
 | Cover of the song | The cover of what plays, dim behind the bars. Off at first |
 | Shape of the visualizer | Bars, mirrored bars or a wave |
-| Strength | How much of the color you see, in percent. 0 chooses it: 25 behind other widgets, so text over it stays readable, and 85 for a widget of its own. A widget as wide as the whole strip counts as a background |
+| Strength | How much of the color you see, in percent. 0 chooses it: 25 behind other widgets, so text over it stays readable, and 85 for a widget of its own. A widget as wide as the whole strip counts as a background, a row of keys does not |
 
 The bars use their whole height for quiet music too. The volume of the player makes little difference.
+
+## Over several keys { #keys }
+
+Select the key with the visualizer. The setting **Keys** shows a small deck: click the last key it should cover, or **Whole row**. The bars then go on from key to key, and what would be between two keys is hidden, so nothing is squeezed. It can also be several rows high.
+
+It starts at the key it is on and covers keys to the right and below. Keys that have something else cannot be chosen. If you put something on one of the covered keys later, the visualizer gets narrower. On a deck with fewer keys in a row it ends with the row.
+
+Every covered key is the visualizer: click any of them to select it, and drag it to move all of it.
+
+In a terminal it is `usrdeckctl item resize key1 --columns all`, or `--columns 3 --rows 2`. In a file for the software of another manufacturer, it is on one key only.
 
 ## Cover behind the bars { #cover }
 
@@ -41,4 +52,4 @@ This works with PipeWire, and with PulseAudio 15 and newer. Mixers of the deskto
 
 ## Pictures and processor
 
-There are at most 25 pictures a second while something plays, and none when it is quiet. The setting for pictures per second can lower that. A visualizer behind the whole strip changes nearly all of the strip each time, so it sends much more to the deck than a narrow widget.
+There are at most 25 pictures a second while something plays, and none when it is quiet. The setting for pictures per second can lower that. A visualizer behind the whole strip or over many keys changes nearly all of that each time, so it sends much more to the deck than a narrow one.

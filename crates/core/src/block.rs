@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::action::Field;
 use crate::model::{Item, Page, Widget, by_number};
 use crate::show::{Change, Runs, Show, Slide, Stretch};
+use crate::span::{Grid, Spread};
 
 /// More is not saved.
 pub const MOST_BRANCHES: usize = 8;
@@ -237,14 +238,16 @@ impl Block {
     }
 
     /// Its keys and its part of the strip as a slideshow with the same id: a slide for each
-    /// branch, and an empty one at the end. What is `pinned` fills places without an item.
-    pub fn as_show(&self, pinned: &Page) -> Show {
+    /// branch, and an empty one at the end. What is `pinned` fills places without an item that no
+    /// other item covers on this deck.
+    pub fn as_show(&self, pinned: &Page, grid: Grid) -> Show {
         let empty = Branch::default();
         let slides = self.branches.iter().chain([&empty]).map(|branch| {
+            let spread = Spread::new(&branch.keys, [self.keys.as_slice()].into_iter(), grid);
             let own = pinned
                 .keys
                 .iter()
-                .filter(|(key, _)| self.keys.contains(key));
+                .filter(|(key, _)| self.keys.contains(key) && !spread.is_covered(**key));
             let mut keys: BTreeMap<u8, Item> = own.map(|(key, it)| (*key, it.clone())).collect();
             keys.extend(branch.keys.iter().map(|(key, it)| (*key, it.clone())));
             let mut strip = branch.strip.clone();
@@ -306,7 +309,12 @@ impl Page {
     /// slideshows then, see `Block::as_show`, and `Block::slide` is the open slide. The page has
     /// its pinned items already, see `with_pinned`.
     #[must_use]
-    pub fn with_blocks(&self, pinned: &Self, open: impl Fn(&Block) -> Option<usize>) -> Self {
+    pub fn with_blocks(
+        &self,
+        pinned: &Self,
+        grid: Grid,
+        open: impl Fn(&Block) -> Option<usize>,
+    ) -> Self {
         let mut page = Self {
             blocks: Vec::new(),
             ..self.clone()
@@ -314,7 +322,7 @@ impl Page {
         for block in &self.blocks {
             let branch = open(block).and_then(|open| block.branches.get(open));
             if !block.keys.is_empty() || block.strip.is_some() {
-                page.shows.push(block.as_show(pinned));
+                page.shows.push(block.as_show(pinned, grid));
             }
             let item = branch.and_then(|branch| branch.dial.as_ref());
             if let (Some(dial), Some(item)) = (block.dial, item) {
@@ -422,10 +430,10 @@ mod tests {
             ..Page::default()
         };
         let ids = |open: Option<usize>| {
-            let all = page.with_pinned(&pinned);
+            let all = page.with_pinned(&pinned, Grid::default());
             // The space belongs to the block, so nothing pinned is there twice.
             assert!(all.strip.is_empty() && !all.keys.contains_key(&1));
-            let all = all.with_blocks(&pinned, |_| open);
+            let all = all.with_blocks(&pinned, Grid::default(), |_| open);
             let all = all.with_slides(|_| page.blocks[0].slide(open));
             let ids: Vec<&str> = all.items().map(|item| item.id.as_str()).collect();
             ids.join(" ")
@@ -442,7 +450,7 @@ mod tests {
             blocks: vec![block()],
             ..Page::default()
         };
-        let count = |page: Page| page.with_pinned(&pinned).blocks.len();
+        let count = |page: Page| page.with_pinned(&pinned, Grid::default()).blocks.len();
         assert_eq!(count(Page::default()), 1);
         let taken = Page {
             keys: [(2, item("x"))].into(),
@@ -474,10 +482,10 @@ mod tests {
         assert!(!profile.pages[0].is_empty());
         assert!(!profile.pages[0].is_free(250, 10, None));
         // For other programs: what is there without a condition.
-        let shown = profile.as_shown(&profile.pages[0], |_| 0);
+        let shown = profile.as_shown(&profile.pages[0], Grid::default(), |_| 0);
         assert_eq!(shown.items().count(), 0);
         profile.pages[0].blocks[0].branches[1].when = None;
-        let shown = profile.as_shown(&profile.pages[0], |_| 0);
+        let shown = profile.as_shown(&profile.pages[0], Grid::default(), |_| 0);
         assert_eq!(shown.dial(3).unwrap().id, "b-dial");
     }
 }

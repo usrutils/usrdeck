@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use usrdeck_core::block::{Block, Branch, MOST_BRANCHES};
 use usrdeck_core::model::{Item, Page, Profile, Widget};
 use usrdeck_core::show::{Runs, Show, Slide, Stretch};
+use usrdeck_core::span::Grid;
 
 use crate::spot::new_id;
 
@@ -36,9 +37,10 @@ impl Open {
     }
 }
 
-/// Its slideshows and blocks have their spaces, but no slides and branches.
-pub fn fold(profile: &Profile, page: &Page, open: &Open) -> Page {
-    let mut all = page.with_pinned(&profile.pinned);
+/// Its slideshows and blocks have their spaces, but no slides and branches. `grid` is that of the
+/// deck, where some items cover several keys.
+pub fn fold(profile: &Profile, page: &Page, open: &Open, grid: Grid) -> Page {
+    let mut all = page.with_pinned(&profile.pinned, grid);
     let blocks = all.blocks.iter().map(|block| Block {
         branches: Vec::new(),
         ..block.clone()
@@ -61,7 +63,7 @@ pub fn fold(profile: &Profile, page: &Page, open: &Open) -> Page {
         shows,
         blocks: blocks.collect(),
         ..all
-            .with_blocks(&Page::default(), |block| open.branch(block))
+            .with_blocks(&Page::default(), grid, |block| open.branch(block))
             .with_slides(slide)
     }
 }
@@ -392,7 +394,7 @@ mod tests {
 
     fn change(profile: &mut Profile, change: impl FnOnce(&mut Page)) {
         let open = open();
-        let before = fold(profile, &profile.pages[0], &open);
+        let before = fold(profile, &profile.pages[0], &open, Grid::default());
         let mut after = before.clone();
         change(&mut after);
         unfold(profile, "p", &before, after, &open);
@@ -475,7 +477,12 @@ mod tests {
 
     #[test]
     fn widgets_do_not_cross_the_edge_of_a_slideshow() {
-        let mut view = fold(&profile(), &profile().pages[0], &Open::default());
+        let mut view = fold(
+            &profile(),
+            &profile().pages[0],
+            &Open::default(),
+            Grid::default(),
+        );
         assert!(keeps_edges(&view));
         view.strip.push(widget("across", 300, &[]));
         assert!(!keeps_edges(&view));
@@ -546,7 +553,7 @@ mod tests {
             branches: [("block".to_string(), None)].into(),
             ..open()
         };
-        let before = fold(&profile, &profile.pages[0], &open);
+        let before = fold(&profile, &profile.pages[0], &open, Grid::default());
         assert!(!before.keys.contains_key(&5));
         let mut after = before.clone();
         after.keys.insert(5, item("rest"));

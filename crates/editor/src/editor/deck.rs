@@ -87,6 +87,7 @@ impl Editor {
         };
         let shape = self.shape;
         let pitch = pitch(shape);
+        let spread = self.spread();
         let rows = (0..shape.rows).map(|row| {
             let keys = (0..shape.columns).map(|column| {
                 let key = row * shape.columns + column;
@@ -95,7 +96,7 @@ impl Editor {
                     .relative()
                     .flex()
                     .justify_center()
-                    .child(self.key(key, page.keys.get(&key), scale, theme, cx))
+                    .child(self.key(key, spread.owner(key), scale, theme, cx))
                     .children(self.key_mark(page, key, theme).map(|mark| {
                         // In the space between two keys.
                         let edge = scale.of((1. - KEY) * pitch / 2.) - px(MARK + 7.);
@@ -210,19 +211,22 @@ impl Editor {
     fn key(
         &self,
         key: u8,
-        item: Option<&Item>,
+        owner: u8,
         scale: Scale,
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let spot = Spot::Key(key);
+        // Another key can have an item that covers this one too.
+        let spot = Spot::Key(owner);
+        let is_covered = owner != key;
+        let item = self.item(&Spot::Key(key));
         let height = KEY * pitch(self.shape);
         let size = scale.of(height);
         let tile = self
             .place(
                 ("key", usize::from(key)),
                 spot.clone(),
-                spot.clone(),
+                Spot::Key(key),
                 theme,
                 cx,
             )
@@ -231,13 +235,15 @@ impl Editor {
             .rounded(px(10.));
         let Some(item) = item else {
             let page = self.document.page();
-            let controlled = self.controlled(&spot);
+            let controlled = self.controlled(&spot).filter(|_| !is_covered);
             // Of a slide, of a widget that it controls, or of a widget that borrows the keys.
-            let has_picture =
-                controlled.is_some() || self.panel.is_some() || self.is_on_picture(key);
+            let has_picture = is_covered
+                || controlled.is_some()
+                || self.panel.is_some()
+                || self.is_on_picture(key);
             let picture = page.filter(|_| has_picture);
             let picture = picture.and_then(|page| self.pictures.get(&empty_key(page, key)));
-            let note = self.control_note(&spot);
+            let note = self.control_note(&spot).filter(|_| !is_covered);
             let controlled = controlled.filter(|_| picture.is_none());
             // Dim, because it belongs to the widget.
             let icon = controlled.map(|item| {
@@ -246,7 +252,8 @@ impl Editor {
             });
             let tile = tile.children(icon);
             // An empty place of a slideshow or a block takes all of it along.
-            let tile = tile.when(self.group_of(&spot).is_some(), |tile| {
+            let can_drag = is_covered || self.group_of(&spot).is_some();
+            let tile = tile.when(can_drag, |tile| {
                 let icon: AnyIcon = Rc::new(|_, _| div().into_any_element());
                 tile.on_drag(Dragged::Item(spot), self.ghost(icon, None, (size, size)))
             });
@@ -330,8 +337,9 @@ impl Editor {
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let is_selected = self.selected.contains(&target_spot);
-        let is_end = !is_selected && self.is_other_end(&target_spot);
+        let owner = self.owner_spot(&target_spot);
+        let is_selected = self.selected.contains(&owner);
+        let is_end = !is_selected && self.is_other_end(&owner);
         let (menu_spot, file_spot) = (spot.clone(), spot.clone());
         let border = if theme.dark { theme.border } else { rgb(OFF) };
         div()

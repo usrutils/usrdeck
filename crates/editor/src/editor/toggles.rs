@@ -79,7 +79,7 @@ impl Editor {
         let Some(page) = self.document.page() else {
             return;
         };
-        let (keys, stretch) = spaces(page, self.shape.strip, &self.selected);
+        let (keys, stretch) = spaces(page, self.shape, &self.selected);
         if let Some(problem) = self.why_no_show(page, &keys, stretch) {
             return self.tell_problem(problem, cx);
         }
@@ -101,6 +101,8 @@ impl Editor {
             let name = format!("Toggle {}", page.shows.len() + 1);
             page.shows.push(Show {
                 name,
+                // An item can cover more keys than its own.
+                keys: keys.clone(),
                 ..Show::toggle(slide, spot::new_id)
             });
         });

@@ -339,6 +339,7 @@ fn fresh(info: &ActionInfo) -> Item {
         extras: Vec::new(),
         menu: None,
         links: Vec::new(),
+        size: usrdeck_core::span::KeySize::default(),
     }
 }
 
@@ -354,6 +355,7 @@ pub fn new_item(info: Option<&ActionInfo>, action: &str, new: &New) -> Result<It
             extras: Vec::new(),
             menu: None,
             links: Vec::new(),
+            size: usrdeck_core::span::KeySize::default(),
         },
     };
     change_settings(&mut item, info, &new.settings, &[], new.unchecked)?;
@@ -373,6 +375,7 @@ pub fn suggested(hint: &MenuHint, actions: &[ActionInfo]) -> Menu {
                 extras: Vec::new(),
                 menu: None,
                 links: Vec::new(),
+                size: usrdeck_core::span::KeySize::default(),
             },
             fresh,
         );

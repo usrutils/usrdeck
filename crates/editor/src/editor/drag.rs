@@ -209,6 +209,10 @@ impl Editor {
         let copy = window.modifiers().control;
         self.hint = None;
         window.focus(&self.deck_focus, cx);
+        // Something else goes to the item that covers this key, but that one can move by one key.
+        let owner = self.owner_spot(&spot);
+        let is_own = matches!(dragged, Dragged::Item(from) if *from == owner);
+        let spot = if is_own { spot } else { owner };
         match dragged {
             Dragged::Action(info) => self.add(&Rc::clone(info), Some(spot), cx),
             Dragged::Item(from) => {

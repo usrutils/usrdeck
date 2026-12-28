@@ -126,7 +126,7 @@ impl Daemon {
         match input {
             Input::KeyDown { key } => self
                 .widget_of_key(key)
-                .or_else(|| Some(self.desk.now.keys.get(&key)?.id.clone())),
+                .or_else(|| Some(self.desk.item_on_key(key)?.id.clone())),
             Input::DialDown { dial } => self.dial_item(dial),
             Input::Tap { x, .. } => {
                 let (item, ..) = self.widget_at(x)?;

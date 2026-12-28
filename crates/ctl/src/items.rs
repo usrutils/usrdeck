@@ -9,17 +9,19 @@ use usrdeck_core::ipc::Call;
 use usrdeck_core::model::{Item, Link, Page, Profile, Widget};
 use usrdeck_core::provider::Command as Order;
 use usrdeck_core::show::{Runs, Show, Slide};
+use usrdeck_core::span::KeySize;
 
-use crate::cli::{Cli, ItemCommand, New, Numbers, OnPage, Pair, Target, Where};
+use crate::cli::{Cli, ItemCommand, New, Numbers, OnPage, Pair, Size, Target, Where};
 use crate::client::Client;
 use crate::pages::print_new;
 use crate::parts;
 use crate::search::look_up_for;
 use crate::session::{
     Found, PageAt, Session, Site, board, find, items, page_mut, page_of, page_position, site_name,
+    spread,
 };
 use crate::settings::font_name;
-use crate::spot::{Shape, Spot, Width, new_id, range_of, renew};
+use crate::spot::{Board, Shape, Spot, Width, new_id, range_of, renew};
 use crate::values::{change_look, change_settings, new_item, suggested};
 use crate::{Problem, done, json, notes, print, share, words};
 
@@ -46,11 +48,12 @@ pub fn item(cli: &Cli, client: &mut Client, command: &ItemCommand) -> Result<(),
             action,
             new,
             width,
+            size,
             dials,
             replace,
             at,
         } => {
-            let size = (*width, dials.as_ref());
+            let size = (*width, dials.as_ref(), size);
             let id = add(session, place, action, new, size, *replace, at)?;
             return print_new(cli, &id);
         }
@@ -119,12 +122,31 @@ pub fn item(cli: &Cli, client: &mut Client, command: &ItemCommand) -> Result<(),
             x,
             width,
             dials,
+            size,
             at,
         } => {
-            if x.is_none() && width.is_none() && dials.is_none() {
-                return Err("say what to change: --x, --width or --dials".into());
+            let is_for_strip = x.is_some() || width.is_some() || dials.is_some();
+            let is_for_keys = *size != Size::default();
+            if !is_for_strip && !is_for_keys {
+                return Err(
+                    "say what to change: --x, --width or --dials of a widget, or --columns or \
+                     --rows of an item on a key"
+                        .into(),
+                );
             }
             let found = session.locate_whole(place, at)?;
+            let is_key = matches!(found.spot, Spot::Key(_));
+            if is_key && is_for_strip {
+                return Err(ONLY_STRIP.into());
+            }
+            if is_for_keys {
+                let actions = session.actions()?;
+                let mut profile = session.profiles[found.profile].clone();
+                let mut board = board(&mut profile, found.site, &session.shape)?;
+                cover(&mut board, &found.spot, size, &actions)?;
+                session.save(profile)?;
+                return print(cli, &Value::Null, "");
+            }
             let mut profile = session.profiles[found.profile].clone();
             let mut board = board(&mut profile, found.site, &session.shape)?;
             let old = board.find_widget(&found.spot)?.x;
@@ -178,6 +200,12 @@ fn toggle(
     let (profile, page) = session.page(at)?;
     let mut profile = session.profiles[profile].clone();
     let page = page_mut(&mut profile, page);
+    let spread = page.spread(session.shape.grid);
+    // Every key that an item covers is the item, and becomes part of the toggle.
+    let place = &match place {
+        Spot::Key(key) => Spot::Key(spread.owner(*key)),
+        other => other.clone(),
+    };
     let mut slide = Slide::default();
     match place {
         Spot::Key(key) => slide.keys.extend(page.keys.remove_entry(key)),
@@ -192,6 +220,9 @@ fn toggle(
         return Err(format!("there is nothing on {place} to make a toggle of").into());
     }
     let mut show = Show::toggle(slide, new_id);
+    if let Spot::Key(key) = place {
+        show.keys = session.shape.grid.keys(*key, spread.size(*key));
+    }
     if held {
         show.runs = Runs::Held;
     }
@@ -260,6 +291,10 @@ fn show(cli: &Cli, session: &mut Session, place: &Spot, at: &Where) -> Result<()
     let profile = &session.profiles[found.profile];
     let item = item_at(profile, &found)?;
     let widget = widget_at(profile, found.site, &found.spot).filter(|_| found.part.is_none());
+    let size = match found.spot {
+        Spot::Key(key) => spread(profile, found.site, session.shape.grid).size(key),
+        _ => KeySize::default(),
+    };
     let page = match found.site.page {
         PageAt::Page(ix) => Some(&profile.pages[ix].id),
         PageAt::Pinned => None,
@@ -275,9 +310,13 @@ fn show(cli: &Cli, session: &mut Session, place: &Spot, at: &Where) -> Result<()
         value["width"] = widget.width.into();
         value["dials"] = words::counted(&widget.dials).into();
     }
+    if !size.is_one() {
+        // Those that it covers on this deck, and in "item" what somebody wants.
+        value["covers"] = json(size)?;
+    }
     let site = site_name(profile, found.site);
     let heading = format!("{} on {site} of {}", found.spot, profile.name);
-    let text = words::item(&heading, item, widget.as_ref(), &actions);
+    let text = words::item(&heading, item, widget.as_ref(), size, &actions);
     print(cli, &value, &text)
 }
 
@@ -329,12 +368,36 @@ pub fn found_item(
     Ok(new_item(info.as_ref(), wanted, &new)?)
 }
 
+const ONLY_STRIP: &str = "only widgets on the strip have a width and dials";
+
+fn cover(
+    board: &mut Board,
+    spot: &Spot,
+    size: &Size,
+    actions: &[ActionInfo],
+) -> Result<(), String> {
+    if *size == Size::default() {
+        return Ok(());
+    }
+    let item = board.find(spot)?;
+    let info = actions.iter().find(|info| info.id == item.action);
+    let new = KeySize {
+        columns: size.columns.unwrap_or(item.size.columns),
+        rows: size.rows.unwrap_or(item.size.rows),
+    };
+    if !new.is_one() && !info.is_some_and(|info| info.spans_keys) {
+        let name = info.map_or(&item.action, |info| &info.name);
+        return Err(format!("{name} cannot cover several keys"));
+    }
+    board.cover(spot, new)
+}
+
 fn add(
     session: &mut Session,
     place: &Spot,
     wanted: &str,
     new: &New,
-    (width, dials): (Option<u32>, Option<&Numbers>),
+    (width, dials, size): (Option<u32>, Option<&Numbers>, &Size),
     replace: bool,
     at: &Where,
 ) -> Result<String, Problem> {
@@ -342,7 +405,7 @@ fn add(
     let spot = &found.spot;
     let is_strip = matches!(spot, Spot::Strip(_));
     if !is_strip && (width.is_some() || dials.is_some()) {
-        return Err("only widgets on the strip have a width and dials".into());
+        return Err(ONLY_STRIP.into());
     }
     let actions = session.actions()?;
     let info = action(&actions, wanted, new)?;
@@ -379,6 +442,7 @@ fn add(
     if let Some(Numbers(dials)) = dials {
         board.link(spot, dials)?;
     }
+    cover(&mut board, spot, size, &actions)?;
     session.save(profile)?;
     Ok(id)
 }
@@ -397,13 +461,17 @@ fn goal(session: &Session, from: &Found, to: &Spot, target: &Target) -> Result<F
     let named = target.to_slideshow.as_deref();
     let slide = session.slide(from.profile, page, named, target.to_slide)?;
     let is_same_page = target.to_page.is_none() && !target.to_pinned;
+    let site = Site {
+        page,
+        slide: slide.or(from.site.slide.filter(|_| is_same_page)),
+    };
+    // An item can go to a key that only it covers.
+    let owner = session.owner(from.profile, site, to);
+    let is_own = site == from.site && owner == from.spot;
     Ok(Found {
         profile: from.profile,
-        site: Site {
-            page,
-            slide: slide.or(from.site.slide.filter(|_| is_same_page)),
-        },
-        spot: to.clone(),
+        site,
+        spot: if is_own { to.clone() } else { owner },
         part: None,
     })
 }

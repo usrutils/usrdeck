@@ -1371,3 +1371,23 @@ fn programs() {
         });
     }
 }
+
+/// A visualizer over the first row. Many pictures a second hold the shots up, so set
+/// `pictures_per_second 10` before when something plays.
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn span_shots() {
+    let mut shots = Shots::new("dark", 1180., 820.);
+    shots.act(|this, _, cx| {
+        let info = this.info("builtin/equalizer").unwrap().clone();
+        this.document.change_raw_page(|page| {
+            page.keys.clear();
+            let mut item = new_item(&info);
+            item.size.columns = usrdeck_core::span::WHOLE;
+            page.keys.insert(0, item);
+        });
+        this.changed(cx);
+        this.select(vec![Spot::Key(0)], cx);
+    });
+    shots.take("span");
+}

@@ -69,6 +69,7 @@ mod routines;
 mod settings_page;
 mod share;
 mod slideshow;
+mod span;
 mod standby;
 mod statistics;
 mod toggles;
@@ -586,6 +587,7 @@ impl Editor {
         if let Some(deck) = status.layout() {
             self.shape = Shape::of(deck);
         }
+        self.document.set_grid(self.shape.grid());
         let place = (status.profile.clone(), status.page.clone());
         let is_new = self.on_deck.as_ref() != Some(&place);
         self.on_deck = Some(place.clone());
@@ -938,6 +940,14 @@ impl Editor {
     /// Drops what is not there any more.
     fn keep_selection(&mut self) {
         let shape = self.shape;
+        let mut selected: Vec<Spot> = Vec::new();
+        for spot in &self.selected {
+            let spot = self.owner_spot(spot);
+            if !selected.contains(&spot) {
+                selected.push(spot);
+            }
+        }
+        self.selected = selected;
         if let Some(page) = self.document.page() {
             self.selected.retain(|spot| match spot {
                 Spot::Key(key) => *key < shape.keys(),
@@ -1217,6 +1227,16 @@ impl Editor {
     }
 
     /// The place beside the cursor, over the keys, the strip and the dials.
+    /// The next key that does not belong to the same item.
+    fn key_beside(&self, key: u8, columns: i32, rows: i32) -> Option<u8> {
+        let spread = self.spread();
+        let mut next = self.shape.key_beside(key, columns, rows)?;
+        while spread.owner(next) == key {
+            next = self.shape.key_beside(next, columns, rows)?;
+        }
+        Some(spread.owner(next))
+    }
+
     fn beside(&self, columns: i32, rows: i32) -> Option<Spot> {
         let page = self.document.page()?;
         let cursor = self.cursor();
@@ -1244,7 +1264,7 @@ impl Editor {
         };
         let dial = || (shape.dials > 0).then(|| Spot::Dial(column.min(shape.dials.max(1) - 1)));
         match &cursor {
-            Spot::Key(key) => match shape.key_beside(*key, columns, rows) {
+            Spot::Key(key) => match self.key_beside(*key, columns, rows) {
                 Some(key) => Some(Spot::Key(key)),
                 None if rows > 0 && shape.strip.is_some() => Some(on_strip(middle)),
                 None if rows > 0 => dial(),
@@ -1616,6 +1636,7 @@ fn only_a_look() -> ActionInfo {
         ignores_press: true,
         turns_pressed: false,
         presses_twice: None,
+        spans_keys: false,
     }
 }
 
@@ -1634,6 +1655,7 @@ fn new_item(action: &ActionInfo) -> Item {
         extras: Vec::new(),
         menu: None,
         links: Vec::new(),
+        size: usrdeck_core::span::KeySize::default(),
     }
 }
 

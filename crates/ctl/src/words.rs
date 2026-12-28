@@ -14,6 +14,7 @@ use usrdeck_core::grant::{CodeState, Permission};
 use usrdeck_core::ipc::{Event, Input, PluginInfo, PluginKind, Status};
 use usrdeck_core::model::{Gesture, Item, Link, Page, Profile, Widget};
 use usrdeck_core::show::{Runs, Show};
+use usrdeck_core::span::KeySize;
 use usrdeck_core::stats::{Statistics, meters};
 
 use crate::cli::ChangeName;
@@ -330,7 +331,13 @@ pub fn profile(profile: &Profile) -> String {
 }
 
 /// Everything about one item.
-pub fn item(heading: &str, item: &Item, widget: Option<&Widget>, actions: &[ActionInfo]) -> String {
+pub fn item(
+    heading: &str,
+    item: &Item,
+    widget: Option<&Widget>,
+    size: KeySize,
+    actions: &[ActionInfo],
+) -> String {
     let mut lines = vec![heading.to_owned()];
     if let Some(widget) = widget {
         let end = widget.x.saturating_add(widget.width);
@@ -339,6 +346,10 @@ pub fn item(heading: &str, item: &Item, widget: Option<&Widget>, actions: &[Acti
             widget.x,
             dials(widget)
         ));
+    }
+    if !size.is_one() {
+        let KeySize { columns, rows } = size;
+        lines.push(format!("Keys        {columns} wide, {rows} high"));
     }
     for link in &item.links {
         lines.push(format!("Linked to   {}", linked_to(*link)));
