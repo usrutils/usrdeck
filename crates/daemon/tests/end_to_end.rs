@@ -7,7 +7,6 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -79,6 +78,21 @@ impl Daemon {
             assert!(start.elapsed() < PATIENCE, "the daemon did not start");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// As the system does it, not over the socket.
+    fn ask_to_end(&self) {
+        let id = self.child.id().to_string();
+        let mut command = if cfg!(windows) {
+            let mut command = Command::new("taskkill");
+            command.args(["/PID", &id]);
+            command
+        } else {
+            let mut command = Command::new("kill");
+            command.args(["-TERM", &id]);
+            command
+        };
+        assert!(command.status().unwrap().success());
     }
 
     fn ends(&mut self) -> bool {
@@ -284,12 +298,16 @@ fn from_a_saved_profile_to_pictures() {
 fn only_one_runs_and_only_the_user_gets_in() {
     let mut daemon = Daemon::start();
     let mut client = daemon.connect();
-    let mode = |path: &str| {
-        let info = fs::metadata(daemon.home.join(path)).unwrap();
-        info.permissions().mode() & 0o777
-    };
-    assert_eq!(mode("run"), 0o700);
-    assert_eq!(mode("run/usrdeckd.sock"), 0o600);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &str| {
+            let info = fs::metadata(daemon.home.join(path)).unwrap();
+            info.permissions().mode() & 0o777
+        };
+        assert_eq!(mode("run"), 0o700);
+        assert_eq!(mode("run/usrdeckd.sock"), 0o600);
+    }
 
     let second = Daemon::command(&daemon.home, "plus").output().unwrap();
     assert!(!second.status.success());
@@ -307,12 +325,11 @@ fn only_one_runs_and_only_the_user_gets_in() {
     ));
     client.call(Call::Status);
 
-    let id = daemon.child.id().to_string();
-    let killed = Command::new("kill").args(["-TERM", &id]).status().unwrap();
-    assert!(killed.success());
+    daemon.ask_to_end();
     assert!(daemon.ends());
 }
 
+#[cfg(target_os = "linux")]
 fn is_running(process: &str) -> bool {
     // A process that ended but was not collected is a zombie, with the state Z.
     let stat = fs::read_to_string(format!("/proc/{process}/stat")).unwrap_or_default();
@@ -324,6 +341,7 @@ fn is_running(process: &str) -> bool {
 }
 
 /// The unit leaves all of this to the daemon, see `KillMode` in usrdeckd.service.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_stop_ends_plugins_but_not_what_a_key_started() {
     let mut daemon = Daemon::start_with(|home| {
@@ -372,8 +390,7 @@ fn a_stop_ends_plugins_but_not_what_a_key_started() {
     let command = read(started);
     assert!(is_running(&plugin) && is_running(&command));
 
-    let id = daemon.child.id().to_string();
-    Command::new("kill").args(["-TERM", &id]).status().unwrap();
+    daemon.ask_to_end();
     assert!(daemon.ends());
     let (plugin, command_runs) = (is_running(&plugin), is_running(&command));
     Command::new("kill").arg(&command).status().unwrap();
