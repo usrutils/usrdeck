@@ -177,6 +177,8 @@ impl Store {
         self.folder.join(format!("{id}.json"))
     }
 
+    /// Runs on the thread that also reads the input, so nothing on the decks reacts for up to half a
+    /// second when another program on Windows holds the file, and a thread for saving belongs here.
     fn write(&self, profile: &Profile) -> Result<(), String> {
         let path = self.path(&profile.id);
         PROFILE
