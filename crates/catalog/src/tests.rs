@@ -40,7 +40,7 @@ pub fn sample(server: &str) -> Value {
                 "version": "1.0", "description": "The moon.", "category": "time",
                 "usrdeck": "1-rw", "license": "MIT", "homepage": null, "source": null,
                 "account": null, "tags": ["night"], "platforms": ["linux", "windows"],
-                "tested": ["linux"], "needs": [],
+                "tested": ["linux", "windows"], "needs": [],
                 "permissions": [{"name": "system", "why": "For the light"}],
                 "hosts": [], "parts": [], "artwork": [],
                 "page": "https://plugins.example/moon", "reviewed": null, "problem": null,
@@ -732,4 +732,14 @@ fn a_new_version_of_a_program_needs_trust_again() {
     assert_eq!((&*old.version, &*prepared.question.version), ("1.0", "1.1"));
     assert!(prepared.question.reviewed.is_none() && prepared.question.needs_trust);
     assert!(prepared.approve(false).is_err());
+}
+
+#[test]
+fn it_says_when_nobody_tried_it_on_this_system() {
+    let place = Place::new();
+    let shop = place.shop();
+    let change = |value: &mut Value| value["plugins"][0]["tested"] = json!(["another"]);
+    place.server.change(change);
+    let question = prepare(&shop).question;
+    assert!(question.warnings.contains(&Warning::NotTested));
 }
