@@ -213,8 +213,9 @@ impl Editor {
         });
     }
 
-    /// The first key is held, and would cover this much.
-    #[cfg(test)]
+    /// The first key is held, and would cover this much. For the pictures of the window, which are
+    /// only made on Linux.
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn hold_span(&mut self, size: KeySize, cx: &mut Context<Self>) {
         self.grab_span(0, Side::Corner, cx);
         if let Some(held) = &mut self.spanning {
