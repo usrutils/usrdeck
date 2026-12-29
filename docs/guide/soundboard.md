@@ -7,6 +7,8 @@ SPDX-License-Identifier: CC-BY-NC-4.0
 
 A key can play a sound, and usrdeck can make a whole soundboard out of a folder of files.
 
+To put one sound on a key, drop the file on it in the window. For many sounds, [make a soundboard](#make-a-soundboard).
+
 ## Play a sound
 
 The action **Play a sound** plays an OGG Vorbis, MP3, FLAC or WAV file. The key shows the name and how much is over. Long files are read bit by bit while they play, so a recording of many hours needs no more memory than a short one. A sound goes on when you open another page.
@@ -38,9 +40,63 @@ Others in a call hear only your microphone. For them to hear the sounds too, the
 
 If OpenXLR is not running or the plugin was removed, the choice stays and the key says that it is not there.
 
-## Make a soundboard from files
+## Make a soundboard { #make-a-soundboard }
 
-`usrdeckctl` makes one with all sounds in a folder and in the folders inside it:
+Open the menu with the profile name and choose **New soundboard…**. Add your sounds with **Add files…** or **Add folder…**, which also takes the folders inside it. If [OpenXLR](openxlr.md) or a plugin has sounds of its own, there is a button for them too, such as **From OpenXLR**.
+
+You can also drop several files or a folder on a key or on the touch strip. The same page opens then, with your sounds in it.
+
+The page shows the keys as they will be, one page of the deck after the other, and a list of all sounds. The pencil renames a sound, and the cross leaves it out. Nothing changes in your profile until you press **Create**, and undo takes it back. The arrow at the top and ++esc++ leave without making anything.
+
+If a file cannot be played, the page says which one and why.
+
+### Where it goes
+
+| Where | |
+|---|---|
+| New profile | A profile with nothing else in it |
+| New pages | After the other pages of the open profile |
+| Folder | A key of the open page opens it. You choose which one |
+| Free keys | On the open page, without pages of its own. Sounds that find no free key are left out, and the page says how many |
+
+The files stay where they are, and moving them breaks their keys. With **Keep copies of the files**, usrdeck puts copies into its data folder.
+
+### Look and order
+
+| Setting | |
+|---|---|
+| Order | By name, by folder, newest first, or as added |
+| Names | From the files, or from the tags in them |
+| Color | None, one for all, or one per folder |
+| New page for each folder | |
+| Covers from the files | On the keys, in place of the icon |
+| Names on the keys | |
+
+Some of these only show when your sounds have folders, tags or covers.
+
+Names come from the file names without numbers in front and without underscores: `03 - air_horn.mp3` becomes `air horn`.
+
+**Pressed while it plays** and **Volume** count for all sounds of the soundboard. **Equally loud** evens out files that are more or less loud. usrdeck reads every file from start to end for that.
+
+### Turning pages
+
+At first a deck with dials turns the pages with its last dial, and the touch strip shows which page it is. Other decks get keys in the last row. Below **Controls on every page** you choose the keys for the previous page, the next page, the page number and **Stop all sounds**, and the dial. In a folder there is also a key that leaves it.
+
+Without these controls the pages are still there, and a swipe or your own keys open them.
+
+### Change it later
+
+Open the menu with the profile name, then **Change soundboard**, and choose one. It is the same page. New sounds go on the next free places, and files that are there already are left out.
+
+**Save** changes all of its keys together, but not what you have changed on a key yourself. Sounds that you have deleted stay away. When the order or the pages change, the sounds are put down again.
+
+### Give it to somebody
+
+Choose **Export for** and then **usrdeck** in the same menu. If the profile has sounds, usrdeck asks whether the files go with it, and says how large they are. More than 150 MiB do not fit. Only give sounds to others that you may share. More about files: [Import and export](import-and-export.md).
+
+## In a terminal { #in-a-terminal }
+
+`usrdeckctl` can do the same and a little more. This makes a soundboard with all sounds in a folder and in the folders inside it:
 
 ```bash
 usrdeckctl soundboard create ~/Sounds
@@ -56,9 +112,9 @@ It gets a new profile. To put it somewhere else:
 
 `--dry-run` only says how many sounds and pages it would be.
 
-The files stay where they are, and moving them breaks their keys. With `--copy`, usrdeck keeps copies in its data folder.
+`--copy` keeps copies of the files.
 
-### Look and order
+### Options for look and order
 
 | Option | |
 |---|---|
@@ -75,11 +131,7 @@ The files stay where they are, and moving them breaks their keys. With `--copy`,
 | `--even` | Makes all about equally loud. usrdeck reads every file from start to end for that |
 | `--set fade_out=1.5` | Any other setting of **Play a sound** |
 
-Names come from the file names without numbers in front and without underscores: `03 - air_horn.mp3` becomes `air horn`.
-
-### Turning pages
-
-At first a deck with dials turns the pages with its last dial, and the touch strip shows which page it is. Other decks get keys in the last row. You choose the places:
+### Options for turning pages
 
 | Option | |
 |---|---|
@@ -89,27 +141,23 @@ At first a deck with dials turns the pages with its last dial, and the touch str
 | `--back 1` | A key that leaves the folder |
 | `--dial 4` | The dial for the pages |
 | `--wrap no` | The keys end at the last page instead of starting over |
-| `--no-paging` | None of these. The pages are still there, and a swipe or your own keys open them |
+| `--no-paging` | None of these |
 
 `none` leaves out a single one, such as `--stop none`.
 
-### Change it later
+### Add and change
 
 ```bash
 usrdeckctl soundboard add Sounds ~/Downloads/new.mp3
 ```
 
-New sounds go on the next free places. Files that are there already are left out.
-
 ```bash
 usrdeckctl soundboard change Sounds --color folder --press stop
 ```
 
-This changes all of its keys together, but not what you have changed on a key yourself. Sounds that you have deleted stay away. When the order or the pages change, the sounds are put down again.
-
 `usrdeckctl soundboard list` shows all of them.
 
-### From OpenXLR or a plugin
+### Sounds of OpenXLR or a plugin
 
 ```bash
 usrdeckctl soundboard create --from openxlr
