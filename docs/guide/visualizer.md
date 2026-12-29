@@ -28,6 +28,8 @@ The bars use their whole height for quiet music too. The volume of the player ma
 
 Select the key with the visualizer. The setting **Keys** shows a small deck: click the last key it should cover, or **Whole row**. The bars then go on from key to key, and what would be between two keys is hidden, so nothing is squeezed. It can also be several rows high.
 
+You can also drag it in the picture of the deck: the selected visualizer has a mark on its right edge, on its bottom edge and in the corner. Drag one of them over the keys it should cover.
+
 It starts at the key it is on and covers keys to the right and below. Keys that have something else cannot be chosen. If you put something on one of the covered keys later, the visualizer gets narrower. On a deck with fewer keys in a row it ends with the row.
 
 Every covered key is the visualizer: click any of them to select it, and drag it to move all of it.
@@ -52,4 +54,4 @@ This works with PipeWire, and with PulseAudio 15 and newer. Mixers of the deskto
 
 ## Pictures and processor
 
-There are at most 25 pictures a second while something plays, and none when it is quiet. The setting for pictures per second can lower that. A visualizer behind the whole strip or over many keys changes nearly all of that each time, so it sends much more to the deck than a narrow one.
+There are at most 25 pictures a second while something plays, and none when it is quiet. The setting for pictures per second can lower that. A visualizer behind the whole strip or over many keys changes nearly all of that each time, so it sends much more to the deck than a narrow one. The picture of the deck in the window changes at most 20 times a second, so it looks less smooth than the deck.
