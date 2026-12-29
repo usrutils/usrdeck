@@ -7,6 +7,7 @@
 
 use usrdeck_core::draw::Area;
 
+use crate::builtin::draw_dots;
 use crate::pen::{ACCENT, DIGIT, MUTED, Pen, RAISED, TEXT, TRACK, area, measure, size};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -22,6 +23,11 @@ pub enum Touch {
 }
 
 pub struct Slider<'a> {
+    /// Over the value. A tap there goes to the other kind of value.
+    pub word: &'a str,
+    /// Which of the two kinds it is, for the dots.
+    pub lit: usize,
+    /// Below the value.
     pub name: &'a str,
     /// Now, such as `5:00`.
     pub value: &'a str,
@@ -44,6 +50,8 @@ struct Plan {
 
 const BAR: f32 = 34.0;
 const MARK: f32 = 14.0;
+/// Smaller letters are hard to read on a strip.
+pub const SMALL: f32 = 12.0;
 const EDGE: f32 = 10.0;
 
 fn plan((width, height): (u32, u32), has_edit: bool) -> Plan {
@@ -72,6 +80,11 @@ fn plan((width, height): (u32, u32), has_edit: bool) -> Plan {
         edit,
         done,
     }
+}
+
+/// The room for the word, the value and what is below it.
+pub fn beside(size: (u32, u32)) -> f32 {
+    plan(size, false).value.width
 }
 
 /// How long the bar is, to choose the marks for it.
@@ -143,17 +156,22 @@ impl Slider<'_> {
 
         cancel_button(pen, plan.cancel);
 
+        let (x, width) = (plan.value.x, plan.value.width);
+        let small = f32::min(16.0, width / measure(self.word, 1.0, true));
+        let line = area(x, 5.0, width, 20.0);
+        pen.text(line, self.word, size(small).bold().center());
         let letters = self.longest.chars().count().max(1) as f32 * DIGIT;
-        let large = f32::min(plan.value.width / letters, 50.0);
-        let name = !self.name.is_empty();
-        let middle = pen.height * if name { 0.42 } else { 0.5 };
-        let line = area(plan.value.x, middle - large / 2.0, plan.value.width, large);
+        let large = f32::min(width / letters, 42.0);
+        let line = area(x, 45.0 - large / 2.0, width, large);
         pen.text(line, self.value, size(large).digits().center());
-        if name {
-            let line = area(plan.value.x, pen.height - 30.0, plan.value.width, 20.0);
-            let style = size(15.0).center().color(MUTED);
+        if !self.name.is_empty() {
+            let line = area(x, 66.0, width, 18.0);
+            // A little smaller before it has to be cut.
+            let letters = (width / measure(self.name, 1.0, false)).clamp(SMALL, 14.0);
+            let style = size(letters).center().color(MUTED);
             pen.long_text(line, self.name, style);
         }
+        draw_dots(pen, x + width / 2.0, 90.0, self.lit, &[true; 2], None);
 
         let bar = plan.bar;
         let part = self.part.clamp(0.0, 1.0);

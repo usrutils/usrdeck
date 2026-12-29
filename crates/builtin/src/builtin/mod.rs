@@ -17,8 +17,11 @@ mod notice;
 pub mod run;
 mod set_digits;
 mod set_time;
+mod switcher;
 mod timer;
+pub use switcher::draw_dots;
 mod typing;
+mod until;
 pub mod volume;
 mod zones;
 

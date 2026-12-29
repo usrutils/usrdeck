@@ -5,20 +5,27 @@
 
 use std::time::{Duration, SystemTime};
 
-use serde_json::Value;
+use jiff::tz::TimeZone;
+use serde_json::{Value, json};
 use usrdeck_core::action::{ActionInfo, PressesTwice};
 use usrdeck_core::model::Look;
 use usrdeck_core::provider::{FromProvider, PanelChange, PanelEvent};
+use usrdeck_core::units::TimeStyle;
 
 use super::notice;
 use super::set_digits::{Digits, Grid};
 use super::set_time::{self, Choice, MOST, Outcome, Strip};
+use super::switcher::Mode;
+use super::until::{self, Today};
 use super::{Action, Context, Now};
 use crate::alarms::{self, Alarm};
 use crate::dress::{self, Dress, Progress};
 use crate::fields;
 use crate::flip::{self, Kinds};
-use crate::pen::{ACCENT, DANGER, DIGIT, FRAME, MUTED, Pen, TEXT, YELLOW, area, duration, size};
+use crate::pen::{
+    ACCENT, DANGER, DIGIT, FRAME, MUTED, Pen, TEXT, YELLOW, area, duration, measure, size,
+};
+use crate::signal::Local;
 use crate::slider;
 use crate::worker::{number, switch, text};
 
@@ -32,6 +39,8 @@ const GOES: Duration = Duration::from_millis(500);
 const GLIDE: Duration = Duration::from_millis(240);
 /// The daemon ends the flashing after a minute. This is a little less.
 const FLASH: Duration = Duration::from_secs(59);
+/// The setting with what the digits were the last time.
+const MODE: &str = "set_mode";
 
 /// A sound at the end of a timer, until it is dropped.
 trait Ring {
@@ -55,8 +64,29 @@ fn start_ring(settings: &Value, cx: &Context) -> Option<Box<dyn Ring>> {
 pub fn timer_info() -> ActionInfo {
     let steps = "Press to start and pause, hold to reset. A dial changes the time.";
     let mut settings = vec![
-        fields::number("minutes", "Minutes", 5, (0, 1439, 1)),
-        fields::number("seconds", "Seconds", 0, (0, 59, 1)),
+        fields::choice(
+            "ends",
+            "Ends",
+            &[("", "After a time"), ("clock", "At a time of the day")],
+        ),
+        fields::only(
+            fields::number("minutes", "Minutes", 5, (0, 1439, 1)),
+            "ends",
+            "",
+        ),
+        fields::only(
+            fields::number("seconds", "Seconds", 0, (0, 59, 1)),
+            "ends",
+            "",
+        ),
+        fields::note(
+            fields::only(
+                fields::text("at", "Time of the day", "16:00"),
+                "ends",
+                "clock",
+            ),
+            "Such as 16:00 or 4:30 PM. A press starts a timer until then",
+        ),
         fields::note(
             fields::choice(
                 "press",
@@ -191,6 +221,15 @@ struct View {
     until: Option<Duration>,
 }
 
+/// The time of the day from the settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum At {
+    /// It takes some minutes, whenever it starts.
+    No,
+    Minute(u32),
+    Unreadable,
+}
+
 /// The large control over the strip.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Panel {
@@ -207,12 +246,21 @@ struct Panel {
 }
 
 impl Panel {
-    fn strip<'a>(&self, own: &'a [u64], step: u64) -> Strip<'a> {
+    /// What it shows changes with the clock.
+    fn is_until(&self) -> bool {
+        self.ends.is_none()
+            && self
+                .digits
+                .map_or(self.choice.is_until, |digits| digits.mode == Mode::Until)
+    }
+
+    fn strip<'a>(&self, own: &'a [u64], step: u64, today: &'a Today) -> Strip<'a> {
         Strip {
             size: self.size.unwrap_or_default(),
             has_edit: self.grid.fits(),
             own,
             step,
+            today,
         }
     }
 
@@ -233,6 +281,14 @@ pub struct Timer {
     /// Changed with a dial.
     whole: Duration,
     state: State,
+    /// It ends at this moment, whatever happens to the clock, and how the user reads it. None
+    /// after a pause or another time.
+    until: Option<(SystemTime, String)>,
+    at: At,
+    local: Local,
+    /// For tests: the time zone, and whether there is AM and PM.
+    here: Option<(TimeZone, bool)>,
+    twelve: bool,
     name: String,
     notify: bool,
     press: Press,
@@ -266,6 +322,11 @@ impl Timer {
             set,
             whole: set,
             state: State::Ready,
+            until: None,
+            at: At::No,
+            local: Local::default(),
+            here: None,
+            twelve: false,
             name: String::new(),
             notify: true,
             press: Press::default(),
@@ -289,14 +350,56 @@ impl Timer {
     fn left(&self, now: Now) -> Duration {
         match self.state {
             State::Ready => self.whole,
-            State::Runs { end } => end.saturating_sub(now.boot),
+            State::Runs { end } => match &self.until {
+                Some((until, _)) => until.duration_since(now.wall).unwrap_or_default(),
+                None => end.saturating_sub(now.boot),
+            },
             State::Paused { left } => left,
             State::Over => Duration::ZERO,
         }
     }
 
-    fn toggle(&mut self, now: Now) {
+    fn today(&mut self, now: Now) -> Today {
+        let (zone, twelve) = match &self.here {
+            Some((zone, twelve)) => (zone.clone(), *twelve),
+            None => (self.local.zone(), self.twelve),
+        };
+        Today::new(now.wall, zone, twelve)
+    }
+
+    /// From now to this minute of the day.
+    fn run_until(&mut self, minute: u32, now: Now) {
+        let today = self.today(now);
+        let until = today.moment(minute);
+        self.whole = until.duration_since(now.wall).unwrap_or_default();
+        self.state = State::Runs {
+            end: now.boot + self.whole,
+        };
+        self.until = Some((until, today.label_of(until)));
+    }
+
+    /// Somebody can have set the clock, or have gone to another time zone.
+    fn follow(&mut self, now: Now) {
+        let Some((until, _)) = self.until else {
+            return;
+        };
         let left = self.left(now);
+        if let State::Runs { end } = &mut self.state {
+            *end = now.boot + left;
+        }
+        self.whole = self.whole.max(left);
+        self.until = Some((until, self.today(now).label_of(until)));
+    }
+
+    /// A pause, or the start of what is there.
+    fn toggle(&mut self, now: Now) {
+        if let (State::Ready, At::Minute(minute)) = (self.state, self.at) {
+            self.run_until(minute, now);
+            return;
+        }
+        let left = self.left(now);
+        // Later it would end at another time.
+        self.until = None;
         self.state = match self.state {
             State::Runs { .. } => State::Paused { left },
             State::Over => {
@@ -313,10 +416,16 @@ impl Timer {
     fn reset(&mut self) {
         self.whole = self.set;
         self.state = State::Ready;
+        self.until = None;
     }
 
     /// One minute for each step, or ten seconds below one minute.
     fn change(&mut self, steps: i32, now: Now) {
+        if self.at != At::No && matches!(self.state, State::Ready | State::Over) {
+            // The time of the day is in the settings.
+            self.reset();
+            return;
+        }
         let left = self.left(now).as_secs_f64().ceil() as i64;
         let step = if left < 60 || left == 60 && steps < 0 {
             10
@@ -325,6 +434,7 @@ impl Timer {
         };
         let left = (left + i64::from(steps) * step).clamp(0, MOST as i64) as u64;
         let left = Duration::from_secs(left);
+        self.until = None;
         match &mut self.state {
             State::Runs { end } => *end = now.boot + left,
             State::Paused { left: paused } => *paused = left,
@@ -384,8 +494,13 @@ impl Timer {
             // The bar for the time needs the strip, and it comes with the next press.
             self.close(cx);
         } else if self.asks() {
+            let clock = match self.at {
+                At::Minute(minute) => minute,
+                _ => self.today(cx.now).first(),
+            };
+            let is_until = matches!(self.at, At::Minute(_)) || self.mode() == Mode::Until;
             self.panel = Some(Panel {
-                choice: Choice::new(self.whole.as_secs()),
+                choice: Choice::new(self.whole.as_secs(), clock, is_until),
                 digits: None,
                 size: None,
                 grid: Grid::default(),
@@ -394,7 +509,35 @@ impl Timer {
             });
             tell(cx, PanelChange::Open);
         } else {
+            self.start(cx);
+        }
+    }
+
+    fn start(&mut self, cx: &Context) {
+        if self.at == At::Unreadable && self.state == State::Ready {
+            let problem = "Write the time of the day such as 16:00 or 4:30 PM";
+            cx.out.failed(cx.item, problem);
+        } else {
             self.toggle(cx.now);
+        }
+    }
+
+    /// What the digits were the last time.
+    fn mode(&self) -> Mode {
+        Mode::from_name(text(&self.settings, MODE, ""))
+    }
+
+    /// Into the settings, because an item that rests is forgotten.
+    fn remember(&mut self, mode: Mode, cx: &Context) {
+        if mode == self.mode() {
+            return;
+        }
+        if let Some(settings) = self.settings.as_object_mut() {
+            settings.insert(MODE.into(), json!(mode.name()));
+            cx.out.send(FromProvider::Settings {
+                item: cx.item.into(),
+                settings: self.settings.clone(),
+            });
         }
     }
 
@@ -416,7 +559,10 @@ impl Timer {
         let mut pen = Pen::new(width, height).dressed(self.dress.clone());
         pen.drawing.has_look = true;
         let left = self.left(cx.now);
-        let digits = duration(left.as_secs_f64().ceil() as u64);
+        let digits = match self.fixed() {
+            Some(time) => time,
+            None => duration(left.as_secs_f64().ceil() as u64),
+        };
         let (state, level) = match self.state {
             State::Ready => ("Ready", ACCENT),
             State::Runs { .. } => ("Running", ACCENT),
@@ -439,7 +585,11 @@ impl Timer {
         pen.name(line, name, size(22.0).bold().right());
         let whole = duration(self.whole.as_secs());
         let line = area(edge + half, 34.0, half, 22.0);
-        let words = format!("{state}, {whole} in total");
+        let words = match (&self.until, self.fixed()) {
+            (Some((_, time)), _) => format!("{state} until {time}"),
+            (_, Some(_)) => format!("{state}, until this time"),
+            _ => format!("{state}, {whole} in total"),
+        };
         pen.text(line, words, size(16.0).right().color(MUTED));
         let part = left.as_secs_f32() / self.whole.as_secs_f32().max(1.0);
         let color = pen.dress.tone(level);
@@ -448,7 +598,20 @@ impl Timer {
         tell(cx, PanelChange::Draw { drawing });
     }
 
-    fn draw_panel(&self, cx: &Context) {
+    /// Before a timer with a time of the day starts, there is only this time.
+    fn fixed(&self) -> Option<String> {
+        match self.at {
+            _ if self.state != State::Ready => None,
+            At::No => None,
+            At::Minute(minute) => {
+                let twelve = self.here.as_ref().map_or(self.twelve, |here| here.1);
+                Some(until::label(minute, twelve))
+            }
+            At::Unreadable => Some("--:--".into()),
+        }
+    }
+
+    fn draw_panel(&mut self, cx: &Context) {
         let Some(panel) = self.panel else {
             return;
         };
@@ -457,12 +620,17 @@ impl Timer {
         };
         let mut pen = Pen::new(width, height).dressed(self.dress.clone());
         if panel.ends.is_some() {
-            let time = duration(self.whole.as_secs());
-            slider::success(&mut pen, &format!("Started: {time}"));
+            let words = match &self.until {
+                Some((_, time)) => format!("Started until {time}"),
+                None => format!("Started: {}", duration(self.whole.as_secs())),
+            };
+            slider::success(&mut pen, &words);
         } else if let Some(digits) = &panel.digits {
-            digits.draw(&mut pen, panel.grid);
+            let today = self.today(cx.now);
+            digits.draw(&mut pen, panel.grid, &today, cx.now.boot);
         } else {
-            let strip = panel.strip(&self.marks, self.fine);
+            let today = self.today(cx.now);
+            let strip = panel.strip(&self.marks, self.fine, &today);
             let part = panel.part(strip, cx.now.boot);
             panel.choice.draw(&mut pen, &self.name, strip, part);
         }
@@ -475,8 +643,15 @@ impl Timer {
             Outcome::Open => {}
             Outcome::Cancel => self.close(cx),
             Outcome::Edit => {
+                let (mode, twelve) = (self.mode(), self.today(cx.now).twelve);
                 if let Some(panel) = &mut self.panel {
-                    panel.digits = Some(Digits::new(panel.choice.seconds));
+                    let Choice { seconds, clock, .. } = panel.choice;
+                    let mode = match (panel.choice.is_until, mode) {
+                        (true, _) => Mode::Until,
+                        (_, Mode::Until) => Mode::Minutes,
+                        _ => mode,
+                    };
+                    panel.digits = Some(Digits::new(seconds, clock, mode, twelve));
                     let keys = Some(Digits::keys(panel.grid));
                     tell(cx, PanelChange::Keys { keys });
                 }
@@ -486,17 +661,37 @@ impl Timer {
                 self.state = State::Runs {
                     end: cx.now.boot + self.whole,
                 };
-                if let Some(panel) = &mut self.panel {
-                    let stays = SUCCESS.min(self.whole.saturating_sub(GOES));
-                    panel.ends = Some(cx.now.boot + stays);
-                    panel.glide = None;
-                    if panel.digits.take().is_some() {
-                        tell(cx, PanelChange::Keys { keys: None });
-                    }
-                }
+                self.until = None;
+                self.started(cx);
+            }
+            Outcome::Until(minute) => {
+                self.run_until(minute, cx.now);
+                self.started(cx);
             }
         }
         self.draw_panel(cx);
+    }
+
+    /// The strip says so for a moment.
+    fn started(&mut self, cx: &Context) {
+        let before = self.mode();
+        let Some(panel) = &mut self.panel else {
+            return;
+        };
+        let mode = match (panel.digits, panel.choice.is_until) {
+            (Some(digits), _) => digits.mode,
+            (_, true) => Mode::Until,
+            // The bar has no digits, so it does not say which ones.
+            (_, false) if before == Mode::Until => Mode::Minutes,
+            _ => before,
+        };
+        let stays = SUCCESS.min(self.whole.saturating_sub(GOES));
+        panel.ends = Some(cx.now.boot + stays);
+        panel.glide = None;
+        if panel.digits.take().is_some() {
+            tell(cx, PanelChange::Keys { keys: None });
+        }
+        self.remember(mode, cx);
     }
 
     fn paint(&self, pen: &mut Pen, now: Now) {
@@ -524,12 +719,19 @@ impl Timer {
         } else {
             TEXT
         };
+        let fixed = self.fixed();
+        let until = match (&self.until, &fixed) {
+            (Some((_, time)), _) if self.state != State::Over => format!("Until {time}"),
+            (_, Some(_)) => "Until".into(),
+            _ => String::new(),
+        };
         face(
             pen,
             &self.name,
             "Timer",
+            &until,
             icon,
-            &duration(seconds),
+            &fixed.unwrap_or_else(|| duration(seconds)),
             digits,
             Some((part, color)),
         );
@@ -541,10 +743,16 @@ impl Action for Timer {
         let minutes = number(settings, "minutes", 5.0).clamp(0.0, 1439.0) as u64;
         let seconds = number(settings, "seconds", 0.0).clamp(0.0, 59.0) as u64;
         let set = Duration::from_secs(minutes * 60 + seconds);
-        if set != self.set {
+        let at = match text(settings, "ends", "") {
+            "clock" => until::read(text(settings, "at", "")).map_or(At::Unreadable, At::Minute),
+            _ => At::No,
+        };
+        if set != self.set || at != self.at {
             self.set = set;
+            self.at = at;
             self.reset();
         }
+        self.twelve = TimeStyle::system().twelve;
         self.name = text(settings, "name", "").into();
         self.kinds = Kinds::new(settings);
         self.notify = switch(settings, "notify", true);
@@ -639,7 +847,7 @@ impl Action for Timer {
             // Without a strip the press does what it always did.
             self.is_refused = true;
             if self.panel.take().is_some() {
-                self.toggle(cx.now);
+                self.start(cx);
             }
             return;
         }
@@ -647,6 +855,7 @@ impl Action for Timer {
             self.panel = None;
             return;
         }
+        let today = self.today(cx.now);
         let Some(panel) = &mut self.panel else {
             return;
         };
@@ -683,7 +892,10 @@ impl Action for Timer {
         let grid = panel.grid;
         let outcome = if let Some(digits) = &mut panel.digits {
             match event {
-                PanelEvent::Tap { x, .. } => digits.tap(grid, size, x),
+                PanelEvent::Tap { x, .. } => digits.tap(grid, size, x, cx.now.boot),
+                PanelEvent::Swipe { from, to } => {
+                    digits.swipe(grid, size, (from.0, to.0), cx.now.boot)
+                }
                 PanelEvent::Turn { dial, steps, .. } => {
                     digits.turn(grid, dial, steps);
                     Outcome::Open
@@ -700,7 +912,7 @@ impl Action for Timer {
                 _ => Outcome::Open,
             }
         } else {
-            let strip = panel.strip(&self.marks, self.fine);
+            let strip = panel.strip(&self.marks, self.fine, &today);
             let before = (panel.choice, panel.part(strip, cx.now.boot));
             let choice = &mut panel.choice;
             let outcome = match event {
@@ -736,23 +948,25 @@ impl Action for Timer {
     }
 
     fn tick(&mut self, cx: &Context) {
+        self.follow(cx.now);
         let ends = self.panel.and_then(|panel| panel.ends);
         if ends.is_some_and(|ends| ends <= cx.now.boot) {
             self.close(cx);
         }
-        if let Some(panel) = &mut self.panel
-            && let Some(digits) = &mut panel.digits
-            && digits.repeat(panel.grid, cx.now.boot)
-        {
-            self.draw_panel(cx);
-        }
-        if let Some(panel) = &mut self.panel
-            && let Some((_, since)) = panel.glide
-        {
-            if cx.now.boot >= since + GLIDE {
-                panel.glide = None;
+        if let Some(panel) = &mut self.panel {
+            // The time until then gets shorter.
+            let mut is_old = panel.is_until();
+            if let Some(digits) = &mut panel.digits {
+                is_old |= digits.repeat(panel.grid, cx.now.boot);
+                is_old |= digits.slides(cx.now.boot);
             }
-            if panel.digits.is_none() && panel.ends.is_none() {
+            if let Some((_, since)) = panel.glide {
+                if cx.now.boot >= since + GLIDE {
+                    panel.glide = None;
+                }
+                is_old |= panel.digits.is_none() && panel.ends.is_none();
+            }
+            if is_old {
                 self.draw_panel(cx);
             }
         }
@@ -783,8 +997,8 @@ impl Action for Timer {
 
     fn next(&self, now: Now, shown: bool) -> Option<SystemTime> {
         let change = match self.state {
-            State::Runs { end } if shown || self.view.is_some() => {
-                let left = end.saturating_sub(now.boot);
+            State::Runs { .. } if shown || self.view.is_some() => {
+                let left = self.left(now);
                 // To the moment where the rounded seconds change.
                 let part = Duration::from_nanos(u64::from(left.subsec_nanos()));
                 let wait = if part.is_zero() {
@@ -794,16 +1008,30 @@ impl Action for Timer {
                 };
                 Some(now.boot + wait)
             }
-            State::Runs { end } => Some(end),
+            State::Runs { .. } => Some(now.boot + self.left(now)),
             _ => None,
         };
         let ends = self.panel.and_then(|panel| panel.ends);
         let digits = self.panel.and_then(|panel| panel.digits);
         let repeat = digits.and_then(|digits| digits.next());
-        let glides = self.panel.and_then(|panel| panel.glide);
-        let glides = glides.map(|_| now.boot + FRAME);
+        let slides = digits.is_some_and(|digits| digits.is_sliding());
+        let glides = slides || self.panel.is_some_and(|panel| panel.glide.is_some());
+        let glides = glides.then_some(now.boot + FRAME);
+        let is_until = self.panel.is_some_and(|panel| panel.is_until());
+        let second = is_until.then(|| now.boot + second_left(now.wall));
         let view = self.view.and_then(|view| view.until);
-        earliest(now, [change, self.press.next(), ends, repeat, glides, view])
+        earliest(
+            now,
+            [
+                change,
+                self.press.next(),
+                ends,
+                repeat,
+                glides,
+                second,
+                view,
+            ],
+        )
     }
 
     fn stays(&self) -> bool {
@@ -858,7 +1086,7 @@ impl Stopwatch {
             "play"
         };
         let passed = duration(self.passed(now).as_secs());
-        face(pen, &self.name, "Stopwatch", icon, &passed, TEXT, None);
+        face(pen, &self.name, "Stopwatch", "", icon, &passed, TEXT, None);
     }
 }
 
@@ -935,6 +1163,13 @@ fn tell(cx: &Context, change: PanelChange) {
     cx.out.send(FromProvider::Panel { item, change });
 }
 
+/// Until the clock shows another second.
+fn second_left(wall: SystemTime) -> Duration {
+    let since = wall.duration_since(SystemTime::UNIX_EPOCH);
+    let part = since.unwrap_or_default().subsec_nanos();
+    Duration::from_nanos(1_000_000_000 - u64::from(part))
+}
+
 /// The alarm uses the wall clock. It rings early when somebody sets the clock, and that is fine.
 fn earliest<const N: usize>(now: Now, times: [Option<Duration>; N]) -> Option<SystemTime> {
     let next = times.into_iter().flatten().min()?;
@@ -956,21 +1191,28 @@ fn animated(
     let Some(boot) = now.boot.checked_sub(before) else {
         return;
     };
+    let wall = now.wall.checked_sub(before).unwrap_or(now.wall);
     let mut old = Pen::new(pen.width as u32, pen.height as u32).dressed(pen.dress.clone());
-    paint(&mut old, Now { boot, ..now });
+    paint(&mut old, Now { boot, wall });
     flip::animate(pen, old.finish(), kinds, passed);
 }
 
-/// Digits, an icon that says what a press does, and what is left.
+/// Digits, an icon that says what a press does, and what is left. `until` is there when it ends at
+/// a time of the day. It takes the place of a missing name, and only a wide widget has room for
+/// both.
+#[allow(clippy::too_many_arguments)]
 fn face(
     pen: &mut Pen,
     name: &str,
     kind: &str,
+    until: &str,
     icon: &str,
     digits: &str,
     color: &str,
     part: Option<(f32, &str)>,
 ) {
+    let has_both = !name.is_empty() && !until.is_empty();
+    let name = if name.is_empty() { until } else { name };
     let letters = digits.chars().count() as f32 * DIGIT;
     // `4:05` has only the last places of a longer time.
     let places = "Hh:Mm:Ss";
@@ -1009,6 +1251,11 @@ fn face(
             size(large).digits().center().color(color),
         );
         let width = if has_bar { 68.0 } else { 108.0 };
+        // Inside the ring there is often only room for the time itself.
+        let name = match name.strip_prefix("Until ") {
+            Some(time) if name == until && measure(name, 13.0, false) > width - 8.0 => time,
+            _ => name,
+        };
         let line = area(
             (120.0 - width) / 2.0,
             84.0,
@@ -1038,8 +1285,13 @@ fn face(
         let left = edge + inner * 0.5 + 16.0;
         let middle = 8.0 + (bottom - 8.0) / 2.0;
         pen.symbol(area(end - 36.0, middle - 18.0, 36.0, 36.0), icon, muted);
-        let line = area(left, middle - 15.0, end - 48.0 - left, 30.0);
+        let up = if has_both { 10.0 } else { 0.0 };
+        let line = area(left, middle - 15.0 - up, end - 48.0 - left, 30.0);
         pen.name(line, title, size(20.0).bold().right());
+        if has_both {
+            let line = area(left, middle + 7.0, end - 48.0 - left, 20.0);
+            pen.text(line, until, size(15.0).right().color(MUTED));
+        }
     } else {
         pen.symbol(area(edge, 10.0, 18.0, 18.0), icon, muted);
         let line = area(edge + 26.0, 8.0, pen.width - 2.0 * edge - 26.0, 22.0);
@@ -1121,6 +1373,7 @@ mod tests {
             let out = Out::new("builtin", outbox);
             let mut timer = Timer::new();
             timer.settings(&json!({"minutes": 5, "press": press, "notify": false}));
+            timer.here = Some((TimeZone::UTC, false));
             Self {
                 timer,
                 keyboard: Keyboard::start(out.clone()),
@@ -1546,7 +1799,8 @@ mod tests {
         stage.open();
         let filled = |stage: &Stage, seconds| {
             let panel = stage.timer.panel.unwrap();
-            panel.part(panel.strip(&[], 60), at(seconds).boot)
+            let today = Today::new(at(seconds).wall, TimeZone::UTC, false);
+            panel.part(panel.strip(&[], 60, &today), at(seconds).boot)
         };
         let start = filled(&stage, 0.9);
         let swipe = PanelEvent::Swipe {
@@ -1745,6 +1999,222 @@ mod tests {
         assert_eq!(timer.state, State::Ready);
     }
 
+    /// 0:16:40 at the start, so 1:00 is 43 minutes and 20 seconds away.
+    impl Stage {
+        fn until(at: &str, press: &str) -> Self {
+            let mut stage = Self::new(press);
+            let settings = json!({"ends": "clock", "at": at, "press": press, "notify": false});
+            stage.timer.settings(&settings);
+            stage
+        }
+
+        fn now(&mut self, now: Now, act: impl FnOnce(&mut Timer, &Context)) {
+            let cx = Context {
+                item: "a",
+                now,
+                out: &self.out,
+                keyboard: &self.keyboard,
+                link: None,
+                sound: None,
+                apps: &Default::default(),
+            };
+            act(&mut self.timer, &cx);
+        }
+
+        /// What the widget shows.
+        fn face(&mut self, now: Now, width: u32, height: u32) -> String {
+            let mut pen = Pen::new(width, height);
+            self.timer.draw(&mut pen, now);
+            let drawing = pen.finish();
+            check(&drawing, width, height);
+            save(
+                &drawing,
+                &format!("timer-until-{:?}", now.boot),
+                width,
+                height,
+            );
+            format!("{drawing:?}")
+        }
+    }
+
+    #[test]
+    fn it_ends_exactly_at_a_time_of_the_day() {
+        let mut stage = Stage::until("1:00", "toggle");
+        for size in [(120, 120), (200, 100), (400, 100), (800, 100)] {
+            let face = stage.face(at(0.0), size.0, size.1);
+            assert!(face.contains("1:00") && face.contains("Until"), "{face}");
+        }
+        // A dial has nothing to change before it runs.
+        stage.act(0.0, |timer, cx| timer.turn(1, false, cx));
+        stage.press(0.3);
+        let end = at(2600.0);
+        assert_eq!(stage.timer.next(at(0.3), false), Some(end.wall));
+        assert_eq!(stage.timer.left(at(0.3)), Duration::from_millis(2_599_700));
+        assert_eq!(stage.timer.next(at(0.3), true), Some(at(1.0).wall));
+        for size in [(120, 120), (200, 100), (400, 100), (800, 100)] {
+            let face = stage.face(at(1.5), size.0, size.1);
+            assert!(face.contains("1:00\""), "{face}");
+            assert_eq!(face.contains("Until 1:00"), size.0 != 120);
+        }
+        stage.timer.name = "Bread in the oven".into();
+        for size in [(120, 120), (200, 100), (400, 100), (800, 100)] {
+            let face = stage.face(at(2.5), size.0, size.1);
+            assert_eq!(face.contains("Until 1:00"), size.0 >= 400);
+        }
+        assert!(stage.tick(2599.9).is_empty());
+        assert!(matches!(stage.timer.state, State::Runs { .. }));
+        stage.tick(2600.0);
+        assert_eq!(stage.timer.state, State::Over);
+    }
+
+    #[test]
+    fn it_follows_a_clock_that_somebody_sets() {
+        let mut stage = Stage::until("1:00", "toggle");
+        stage.press(0.0);
+        // Ten minutes later on the clock, but only one second has passed.
+        let later = Now {
+            wall: at(600.0).wall,
+            boot: at(1.0).boot,
+        };
+        stage.now(later, |timer, cx| timer.tick(cx));
+        assert_eq!(stage.timer.left(later).as_secs(), 2000);
+        assert_eq!(stage.timer.next(later, false), Some(at(2600.0).wall));
+        // Back again, so it takes longer than it was meant to.
+        let before = Now {
+            wall: at(0.0).wall - Duration::from_secs(300),
+            boot: at(2.0).boot,
+        };
+        stage.now(before, |timer, cx| timer.tick(cx));
+        assert_eq!(stage.timer.left(before).as_secs(), 2900);
+        assert_eq!(stage.timer.whole.as_secs(), 2900);
+        // The computer slept, or the clock went over the end.
+        let after = Now {
+            wall: at(9000.0).wall,
+            boot: at(3.0).boot,
+        };
+        stage.now(after, |timer, cx| timer.tick(cx));
+        assert_eq!(stage.timer.state, State::Over);
+        // A usual timer does not care about the clock.
+        let mut stage = Stage::new("toggle");
+        stage.press(0.0);
+        assert_eq!(stage.timer.left(later).as_secs(), 299);
+    }
+
+    #[test]
+    fn a_pause_or_more_time_makes_it_a_usual_timer() {
+        let mut stage = Stage::until("1:00", "toggle");
+        stage.press(0.0);
+        stage.press(600.0);
+        assert_eq!(
+            stage.timer.state,
+            State::Paused {
+                left: Duration::from_secs(2000)
+            }
+        );
+        assert!(!stage.face(at(601.0), 800, 100).contains("Until"));
+        stage.press(1000.0);
+        assert_eq!(stage.timer.next(at(1000.0), false), Some(at(3000.0).wall));
+        assert!(stage.timer.until.is_none());
+        let mut stage = Stage::until("1:00", "toggle");
+        stage.press(0.0);
+        stage.act(600.0, |timer, cx| timer.turn(2, false, cx));
+        assert!(stage.timer.until.is_none());
+        assert_eq!(stage.timer.next(at(600.0), false), Some(at(2720.0).wall));
+        // The next start is until the same time again.
+        stage.timer.reset();
+        stage.press(700.0);
+        assert_eq!(stage.timer.next(at(700.0), false), Some(at(2600.0).wall));
+    }
+
+    #[test]
+    fn a_time_that_nobody_can_read_starts_nothing() {
+        let mut stage = Stage::until("tea", "toggle");
+        assert!(stage.face(at(0.0), 120, 120).contains("--:--"));
+        stage.now(at(0.0), |timer, cx| {
+            timer.press(cx);
+            timer.release(cx);
+        });
+        assert_eq!(stage.timer.state, State::Ready);
+        let sent = stage.inbox.try_iter().last().unwrap().1;
+        assert!(matches!(sent, FromProvider::Failed { .. }), "{sent:?}");
+    }
+
+    #[test]
+    fn a_time_of_the_day_can_be_set_on_the_strip() {
+        let mut stage = Stage::new("set");
+        stage.open();
+        // The time beside the bar goes to "Until", and it begins with 0:30.
+        assert_eq!(stage.panel(0.2, tap(130)), ["draw"]);
+        // "in 13 min 20 s" changes with each second.
+        assert_eq!(stage.timer.next(at(0.5), false), Some(at(0.54).wall));
+        assert_eq!(stage.tick(0.5), ["draw"]);
+        assert_eq!(stage.timer.next(at(0.5), false), Some(at(1.0).wall));
+        assert_eq!(stage.tick(1.0), ["draw"]);
+        // "Edit" keeps what it is, and a word slides to its place.
+        assert_eq!(stage.panel(1.0, tap(690)), ["keys 8", "draw"]);
+        stage.panel(1.0, PanelEvent::KeyDown { key: 1 });
+        stage.panel(1.1, PanelEvent::KeyUp { key: 1 });
+        let swipe = |from, to| PanelEvent::Swipe {
+            from: (from, 50),
+            to: (to, 50),
+        };
+        assert_eq!(stage.panel(1.2, swipe(300, 500)), ["draw"]);
+        assert_eq!(stage.timer.next(at(1.2), false), Some(at(1.24).wall));
+        assert_eq!(stage.tick(1.45), ["draw"]);
+        assert_eq!(stage.timer.next(at(1.45), false), None);
+        assert_eq!(stage.panel(1.5, swipe(500, 300)), ["draw"]);
+        assert_eq!(stage.timer.whole.as_secs(), 300);
+        stage.now(at(2.4), |timer, cx| timer.panel(tap(780), cx));
+        // It is remembered in the settings, with all that was there.
+        let sent: Vec<_> = stage.inbox.try_iter().collect();
+        let saved = sent.into_iter().find_map(|(_, sent)| match sent {
+            FromProvider::Settings { settings, .. } => Some(settings),
+            _ => None,
+        });
+        let saved = saved.unwrap();
+        assert_eq!(
+            (&saved[MODE], &saved["minutes"]),
+            (&json!("until"), &json!(5))
+        );
+        // 1:30 of the clock, although it took a moment.
+        let end = at(4400.0);
+        assert_eq!(stage.timer.next(at(2.4), false), Some(at(5.4).wall));
+        assert_eq!(stage.tick(5.4), ["close"]);
+        stage.panel(5.4, PanelEvent::Closed);
+        assert_eq!(stage.timer.next(at(30.0), false), Some(end.wall));
+        // The next time it begins with a time of the day, also after the item was forgotten.
+        let mut stage = Stage::new("set");
+        stage.timer.settings(&saved);
+        stage.open();
+        assert!(stage.timer.panel.unwrap().choice.is_until);
+        let started = |stage: &mut Stage| {
+            let sent = stage.drawings(3.0);
+            format!("{sent:?}").contains("Started until 0:30")
+        };
+        assert_eq!(stage.panel(2.0, tap(780)), ["started"]);
+        assert!(started(&mut stage));
+    }
+
+    #[test]
+    fn the_large_view_says_until_when() {
+        for (press, words) in [
+            (false, "Ready, until this time"),
+            (true, "Running until 1:00"),
+        ] {
+            let mut stage = Stage::until("1:00", "toggle");
+            if press {
+                stage.press(0.0);
+            }
+            stage.timer.view = Some(View {
+                size: Some((800, 100)),
+                until: None,
+            });
+            stage.now(at(1.0), |timer, cx| timer.draw_view(cx));
+            let sent = format!("{:?}", stage.inbox.try_iter().last().unwrap().1);
+            assert!(sent.contains(words), "{sent}");
+        }
+    }
+
     #[test]
     fn digits_change_with_an_animation() {
         let mut watch = Stopwatch::new();
@@ -1800,7 +2270,7 @@ mod tests {
                     let dress = Dress::new(&settings, &Look::default());
                     let mut pen = Pen::new(width, height).dressed(dress);
                     let part = Some((0.6, ACCENT));
-                    face(&mut pen, name, "Timer", "play", "23:59:59", TEXT, part);
+                    face(&mut pen, name, "Timer", "", "play", "23:59:59", TEXT, part);
                     let drawing = pen.finish();
                     check(&drawing, width, height);
                     let file = format!("timer-{progress}-{number}");

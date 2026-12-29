@@ -109,6 +109,12 @@ Both start and pause with a press. Hold the key for a moment to reset them.
 
 The timer has minutes, seconds and a name. Turn a linked dial to change the time. **Progress** chooses how the time left looks: a bar or ring, the background, a pie or nothing. At the end you get a notification of your desktop, unless you turn that off. Both go on while another page is open.
 
+### Until a time of the day { #until }
+
+With **Ends** set to "At a time of the day" and a time such as `16:00` or `4:30 PM`, a press starts a timer that ends then. Before it starts, the timer shows this time. While it runs, it shows how much is left and, where there is room, "Until 16:00". If the time is over for today, it means tomorrow. You can also choose such a time each time you start the timer, see [below](#set-time).
+
+The timer ends when the clock of your computer shows that time, also if somebody sets the clock, the computer sleeps or the clocks change. After a pause, or if you add time with a dial, it goes on as a usual timer with the time that is left.
+
 ### Large view { #large-view }
 
 Press a timer twice, or tap it twice, to see it over the whole touch strip: a bar with the time left, the whole time and the name. It works before the start, while the timer runs and while it is paused.
@@ -145,6 +151,7 @@ With **A press** set to "Set the time on the touch strip", you choose the time e
 | Tap the bar, or swipe to a place on it | Choose the nearest mark, from 1 minute to 4 hours. A wider strip has more marks, up to 24 hours |
 | Turn the second dial | Change the time by a minute, or by your **Small step** |
 | Turn another dial | Go to the next mark |
+| Tap the time next to the bar | Change between "For" and "Until", see below |
 | Tap "Edit" | Set each digit, see below |
 | Tap "Done", or press a dial | Start the timer with this time |
 | Tap the cross, or press the timer again | Close without a change |
@@ -153,7 +160,13 @@ With **Times on the touch strip** you choose the marks yourself, such as `2, 7, 
 
 "Edit" shows the time in the middle of the strip, and the keys above each digit become arrows. The upper key counts up and the lower one down, and a held key repeats. The dial below a digit changes it too. All other keys are black until you are done.
 
-The four digits are minutes and seconds, or hours and minutes. The button between them switches. Seconds that do not show in hours and minutes still count, and stand next to the digits. From one hour there is no way back to minutes and seconds. "Edit" needs a deck with at least four columns and two rows of keys.
+A word with three dots says what the four digits are: "Minutes" for minutes and seconds, "Hours" for hours and minutes, or "Until" for a time of the day. Tap anywhere on the time for the next one, or swipe to the left or right. Seconds that do not show in hours and minutes still count, and stand below the word. From one hour, "Minutes" is left out.
+
+With "Until", the timer ends at a time of the day, and you see how long that is, such as "in 26 min 14 s". It begins with the next quarter of an hour that is at least 5 minutes away. A time that is over for today is tomorrow. If your system shows 12 hours, tap AM or PM to change it. The bar has the next four quarters and full hours after them. Its second dial goes in minutes there, and **Times on the touch strip** are only for "For".
+
+The timer remembers what you used last, and the next time it begins with that.
+
+"Edit" needs a deck with at least four columns and two rows of keys.
 
 After 15 seconds without a touch the bar closes and nothing changes. After "Done" the strip shows "Started" with the time you set, and fades back to your widgets after three seconds. A touch, a dial or the key closes that early, and with a timer of a few seconds it goes away before the time is up.
 

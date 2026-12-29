@@ -146,6 +146,12 @@ usrdeckctl item add strip400 builtin/volume --dials 3 --slideshow Volumes --slid
 usrdeckctl item add strip400 builtin/volume --slideshow Volumes --slide 2
 ```
 
+A [timer](../guide/clock.md#until) that always runs until 16:00:
+
+```sh
+usrdeckctl item add key4 builtin/timer ends=clock at=16:00
+```
+
 `item` commands take `--slideshow` and `--slide` to work on a slide:
 
 ```sh
