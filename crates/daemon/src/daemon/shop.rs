@@ -340,11 +340,19 @@ impl Daemon {
 
     /// The user said yes, and the files are still the same.
     pub(super) fn install(&mut self, asker: (u64, u64), package: Package, order: Order) {
+        let id = package.id.clone();
         let result = self.reload_plugins(|plugins| plugins.install(package));
         let shop = self.counter.shop.clone();
         let result = result.and_then(|()| {
             let shop = shop.ok_or(IS_OFF)?;
-            Ok(json!(shop.installed(order)))
+            let mut installed = shop.installed(order);
+            let plugins = self.plugins.list();
+            let problem = plugins.into_iter().find(|info| info.id == id);
+            if let Some(problem) = problem.and_then(|info| info.problem) {
+                let note = format!("It is there, but does not run: {problem}");
+                installed.notes.push(note);
+            }
+            Ok(json!(installed))
         });
         self.reply(asker.0, asker.1, result);
     }

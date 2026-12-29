@@ -142,6 +142,8 @@ pub fn program_names(name: &str) -> Vec<String> {
     vec![name.into()]
 }
 
+pub const NO_PROGRAM: &str = "is missing or not executable";
+
 pub fn is_program(path: &Path) -> bool {
     path.metadata()
         .is_ok_and(|info| info.is_file() && info.permissions().mode() & 0o111 != 0)

@@ -108,6 +108,8 @@ pub fn program_names(name: &str) -> Vec<String> {
     vec![format!("{name}.exe"), name.into()]
 }
 
+pub const NO_PROGRAM: &str = "is missing or not a program for Windows";
+
 /// Scripts of a shell do not start here.
 pub fn is_program(path: &Path) -> bool {
     let ending = path.extension().unwrap_or_default();

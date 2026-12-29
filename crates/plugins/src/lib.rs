@@ -202,6 +202,12 @@ impl Host {
         match opened {
             Ok(opened) => started(opened),
             Err(problem) => {
+                // It has a name also when its program is not for this system.
+                if let Ok(about) = manifest::about(info.kind, &found.folder, &info.id) {
+                    info.name = about.name;
+                    info.version = about.version;
+                    info.author = about.author;
+                }
                 info.problem = Some(problem);
                 Plugin {
                     shared: Shared::new(info, self.outbox.clone()),

@@ -663,6 +663,8 @@ fn a_plugin_from_a_folder_is_installed_after_a_question() {
         id = 'a'\nname = 'A'\nplaces = ['key']\n";
     fs::write(folder.join("plugin.toml"), about).unwrap();
     fs::write(folder.join("run"), "#!/bin/sh\ntouch started\ncat\n").unwrap();
+    // The ending says what is a program on Windows.
+    fs::write(folder.join("run.exe"), "").unwrap();
     let prepare = |client: &mut Client| {
         let from = InstallFrom::File(folder.display().to_string());
         let question = client.call(Call::PrepareInstall { from });
@@ -713,7 +715,12 @@ fn a_plugin_from_a_folder_is_installed_after_a_question() {
         Outcome::Error(_)
     ));
     assert!(place.join("plugin.toml").exists() && drafts() == 0);
-    assert!(client.call(Call::Plugins).to_string().contains("\"Drive\""));
+    let info = |client: &mut Client, name: &str| {
+        let plugins = client.call(Call::Plugins);
+        let mut plugins = plugins.as_array().unwrap().iter();
+        plugins.find(|info| info["name"] == name).unwrap().clone()
+    };
+    assert!(info(&mut client, "Drive")["problem"].is_null());
     // Its program runs only when something of it is on the deck.
     assert!(!place.join("started").exists());
 
@@ -726,6 +733,22 @@ fn a_plugin_from_a_folder_is_installed_after_a_question() {
 
     client.call(Call::RemovePlugin { id: "drive".into() });
     assert!(!place.exists());
+
+    // One without a program for this system says so before, after and in the list.
+    let folder = daemon.home.join("other.usrdeck");
+    fs::create_dir(&folder).unwrap();
+    let about = "name = 'Other'\ncommand = ['./gone']";
+    fs::write(folder.join("plugin.toml"), about).unwrap();
+    let from = InstallFrom::File(folder.display().to_string());
+    let question = client.call(Call::PrepareInstall { from });
+    let question: Question = serde_json::from_value(question).unwrap();
+    let reason = question.problem.clone().unwrap();
+    assert!(reason.contains("./gone"), "{reason}");
+    let Outcome::Ok(installed) = confirm(&mut client, &question, true) else {
+        panic!("it is a plugin");
+    };
+    assert!(installed["notes"][0].as_str().unwrap().contains(&reason));
+    assert_eq!(info(&mut client, "Other")["problem"], *reason);
 }
 
 #[test]

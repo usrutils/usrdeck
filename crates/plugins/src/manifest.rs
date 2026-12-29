@@ -21,6 +21,7 @@ use crate::elgato;
 use crate::folder::check_id;
 use crate::plugin::{inside, installed, own_program, web_helper};
 use crate::program::Launch;
+use crate::system;
 
 const MAX_FILE: u64 = 256 * 1024;
 pub const MAX_ACTIONS: usize = 200;
@@ -282,8 +283,7 @@ pub fn plugin(folder: &Path, id: &str) -> Result<Plugin, String> {
     }
     let (program, arguments) = file.command.split_first().ok_or("The command is empty")?;
     let program = if program.contains(std::path::is_separator) {
-        own_program(folder, program)
-            .ok_or_else(|| format!("{program} is missing or not executable"))?
+        own_program(folder, program).ok_or_else(|| format!("{program} {}", system::NO_PROGRAM))?
     } else {
         installed(program).ok_or_else(|| format!("{program} is not installed"))?
     };
