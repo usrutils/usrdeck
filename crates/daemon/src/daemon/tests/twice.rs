@@ -8,8 +8,8 @@ use usrdeck_core::model::{Extra, Link};
 
 use super::*;
 
-/// Shorter than the time that a single press waits.
-const SOON: Duration = Duration::from_millis(100);
+/// Longer than a single press waits.
+const LONGER: Duration = Duration::from_millis(400);
 
 fn twice(id: &str) -> Vec<Extra> {
     vec![Extra {
@@ -29,7 +29,7 @@ fn start(pages: Vec<Page>) -> Running {
         let message = running.heard.recv_timeout(Duration::from_secs(20));
         shown += usize::from(matches!(message.unwrap(), ToProvider::Show { .. }));
     }
-    while running.heard.recv_timeout(SOON).is_ok() {}
+    running.until_now();
     running
 }
 
@@ -94,8 +94,8 @@ impl Running {
     /// Longer than a single press waits.
     #[track_caller]
     fn hears_no_more(&self) {
-        let more = self.heard.recv_timeout(Duration::from_millis(400));
-        assert!(more.is_err(), "{more:?}");
+        std::thread::sleep(LONGER);
+        self.hears_nothing();
     }
 }
 
@@ -134,14 +134,18 @@ fn a_double_press_works_on_every_covered_key() {
 #[test]
 fn a_single_press_waits_only_where_it_has_to() {
     let running = start(vec![page()]);
-    let start = Instant::now();
+    // One that waits would not be there yet.
     running.use_deck(&on_key(1));
-    running.hears_all(&[key_down("plain"), key_up("plain")]);
+    assert_eq!(running.until_now(), [key_down("plain"), key_up("plain")]);
     running.use_deck(&on_dial(0));
-    running.hears_all(&[down("plain-dial", 0), up("plain-dial", 0)]);
+    let both = [down("plain-dial", 0), up("plain-dial", 0)];
+    assert_eq!(running.until_now(), both);
     running.use_deck(&[tap(410, true)]);
-    assert!(matches!(running.hear(), ToProvider::Tap { long: true, .. }));
-    assert!(start.elapsed() < Duration::from_millis(200));
+    let heard = running.until_now();
+    assert!(
+        matches!(heard[..], [ToProvider::Tap { long: true, .. }]),
+        "{heard:?}"
+    );
 
     for inputs in [&on_key(0)[..], &on_dial(1), &[tap(410, false)]] {
         let start = Instant::now();
@@ -194,10 +198,8 @@ fn a_press_does_not_reach_another_page() {
     let running = start(vec![page(), second]);
     running.use_deck(&on_key(0));
     running.command(Command::NextPage);
-    let mut heard = Vec::new();
-    while let Ok(message) = running.heard.recv_timeout(Duration::from_millis(400)) {
-        heard.push(message);
-    }
+    std::thread::sleep(LONGER);
+    let heard = running.until_now();
     let is_press = |message: &ToProvider| {
         matches!(
             message,
@@ -240,7 +242,7 @@ fn an_action_can_take_it_itself() {
         actions: vec![action(&own, true), action("fake/extra", false)],
     };
     running.outbox.send(("fake".into(), message)).unwrap();
-    std::thread::sleep(SOON);
+    running.until_mail_is_read();
     running.use_deck(&[on_key(1), on_key(1)].concat());
     let twice = |item: &str| ToProvider::PressedTwice { item: item.into() };
     running.hears_all(&[twice("plain")]);

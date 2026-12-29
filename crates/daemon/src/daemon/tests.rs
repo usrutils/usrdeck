@@ -22,6 +22,7 @@ mod times;
 mod toggle;
 mod twice;
 
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::sync::mpsc::{Sender, channel, sync_channel};
 use std::thread::JoinHandle;
@@ -32,6 +33,7 @@ use usrdeck_core::action::Place;
 use usrdeck_core::model::{FORMAT, Item, Menu, Widget};
 use usrdeck_core::provider::Outbox;
 use usrdeck_core::show::{Change, ChangeKind, Show, Slide, Stretch};
+use usrdeck_core::units::{Data, Distance, Temperature, Units};
 use usrdeck_device::Sent;
 
 use super::*;
@@ -158,6 +160,9 @@ struct Running {
     heard: Receiver<ToProvider>,
     events: SyncSender<Event>,
     thread: Option<JoinHandle<()>>,
+    /// The last ones from `call`.
+    settings: RefCell<Settings>,
+    marks: Cell<u64>,
 }
 
 impl Running {
@@ -223,6 +228,8 @@ impl Running {
             heard,
             events,
             thread: Some(thread),
+            settings: RefCell::default(),
+            marks: Cell::new(0),
         }
     }
 
@@ -236,12 +243,61 @@ impl Running {
         }
     }
 
+    /// What the provider heard until the daemon has read everything that providers sent.
+    fn until_mail_is_read(&self) -> Vec<ToProvider> {
+        let mark = self.marks.get() + 1;
+        self.marks.set(mark);
+        // It is no call, and gets an answer that says so.
+        let (id, item, call) = (mark, None, Value::Null);
+        let message = FromProvider::Call { id, item, call };
+        self.outbox.send(("fake".into(), message)).unwrap();
+        self.hear_until(|message| matches!(message, ToProvider::Reply { id, .. } if *id == mark))
+    }
+
+    /// Everything that the provider heard and that comes from what happened until now, however
+    /// busy the computer is. Other units go the same way behind it, and change nothing else.
+    fn until_now(&self) -> Vec<ToProvider> {
+        let mut heard = self.until_mail_is_read();
+        let mut settings = self.settings.borrow().clone();
+        // No system has the first two together, and the data is different each time.
+        let units = Units {
+            temperature: Temperature::Fahrenheit,
+            distance: Distance::Km,
+            data: match settings.units.data {
+                Data::Gb => Data::Gib,
+                _ => Data::Gb,
+            },
+            ..Units::default()
+        }
+        .resolve();
+        settings.units = units;
+        self.call(Call::SaveSettings(settings));
+        heard.extend(self.hear_until(|message| *message == ToProvider::Units(units)));
+        heard
+    }
+
+    fn hear_until(&self, is_mark: impl Fn(&ToProvider) -> bool) -> Vec<ToProvider> {
+        let mut heard = Vec::new();
+        loop {
+            let message = self.heard.recv_timeout(PATIENCE).unwrap();
+            if is_mark(&message) {
+                return heard;
+            }
+            if !matches!(message, ToProvider::Units(_)) {
+                heard.push(message);
+            }
+        }
+    }
+
+    #[track_caller]
     fn hears_nothing(&self) {
-        let more = self.heard.recv_timeout(Duration::from_millis(60));
-        assert!(more.is_err(), "{more:?}");
+        assert_eq!(self.until_now(), []);
     }
 
     fn call(&self, call: Call) {
+        if let Call::SaveSettings(settings) = &call {
+            *self.settings.borrow_mut() = settings.clone();
+        }
         let request = Request { id: 1, call };
         self.events.send(Event::Request(0, request)).unwrap();
     }

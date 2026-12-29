@@ -91,25 +91,22 @@ impl Running {
         self.deck.input(Input::Tap { x, y: 50, long });
     }
 
-    /// Every input that a widget got until now. A press of key 0 goes the same way behind them, so
-    /// all of them are there when it arrives, however long the daemon was busy before.
+    /// Every input that a widget got until now.
     fn inputs(&self) -> Vec<ToProvider> {
-        self.press_key(0);
-        let mut inputs = Vec::new();
-        loop {
-            use ToProvider::{DialDown, DialTurn, DialUp, KeyDown, KeyUp, Tap};
-            match self.hear() {
-                KeyDown { item } if item == "fixed" => {}
-                KeyUp { item } if item == "fixed" => return inputs,
-                message @ (DialDown { .. }
-                | DialTurn { .. }
-                | DialUp { .. }
-                | KeyDown { .. }
-                | KeyUp { .. }
-                | Tap { .. }) => inputs.push(message),
-                _ => {}
-            }
-        }
+        use ToProvider::{DialDown, DialTurn, DialUp, KeyDown, KeyUp, Tap};
+        let mut inputs = self.until_now();
+        inputs.retain(|message| {
+            matches!(
+                message,
+                DialDown { .. }
+                    | DialTurn { .. }
+                    | DialUp { .. }
+                    | KeyDown { .. }
+                    | KeyUp { .. }
+                    | Tap { .. }
+            )
+        });
+        inputs
     }
 }
 

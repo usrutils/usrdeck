@@ -108,7 +108,7 @@ impl Running {
 
     #[track_caller]
     fn watches_nothing_else(&self) {
-        while let Ok(message) = self.heard.recv_timeout(Duration::from_millis(80)) {
+        for message in self.until_now() {
             let is_watch = matches!(
                 message,
                 ToProvider::Watch { .. } | ToProvider::Unwatch { .. }
@@ -151,7 +151,7 @@ fn a_condition_opens_another_branch() {
     running.key_becomes(3, BLACK);
     running.state("block-test", Some(true));
     // This has to be there before the page, or it would be an answer to the next question.
-    std::thread::sleep(Duration::from_millis(100));
+    running.until_mail_is_read();
     running.command(Command::PreviousPage);
     assert_eq!(running.watches(), (true, "block-test".into()));
     running.key_becomes(3, BLUE);

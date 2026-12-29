@@ -45,10 +45,10 @@ fn start(profile: &Profile) -> Running {
     running
 }
 
-/// What the items got, such as `down key-off`.
+/// What the items got until now, such as `down key-off`.
 fn inputs(running: &Running) -> Vec<String> {
     let mut inputs = Vec::new();
-    while let Ok(message) = running.heard.recv_timeout(Duration::from_millis(80)) {
+    for message in running.until_now() {
         inputs.push(match message {
             ToProvider::KeyDown { item } => format!("down {item}"),
             ToProvider::KeyUp { item } => format!("up {item}"),
@@ -202,7 +202,7 @@ fn own_actions_the_menu_and_links_go_with_it() {
         })
     };
     tap(true);
-    std::thread::sleep(Duration::from_millis(100));
+    running.strip_becomes(500, SHAPES);
     tap(false);
     running.strip_becomes(500, RED);
     assert_eq!(inputs(&running), [""; 0]);

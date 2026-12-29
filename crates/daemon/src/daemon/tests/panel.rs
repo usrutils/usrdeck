@@ -281,12 +281,8 @@ fn slideshows_wait_and_the_menu_for_holding_closes() {
     running.strip_becomes(400, SHAPES);
     running.open(&running.deck, "timer");
     // Longer than a slide.
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_millis(1600) {
-        if let Ok(message) = running.heard.recv_timeout(Duration::from_millis(50)) {
-            panic!("{message:?}");
-        }
-    }
+    std::thread::sleep(Duration::from_millis(1600));
+    running.hears_nothing();
     running.panel("timer", PanelChange::Close);
     running.hears_event("timer", PanelEvent::Closed);
     // Without the menu.

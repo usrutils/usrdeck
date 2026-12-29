@@ -47,7 +47,7 @@ impl Running {
 
     #[track_caller]
     fn gets_nothing(&self) {
-        while let Ok(message) = self.heard.recv_timeout(Duration::from_millis(60)) {
+        for message in self.until_now() {
             let is_input = matches!(
                 message,
                 ToProvider::KeyDown { .. } | ToProvider::DialDown { .. }
@@ -100,14 +100,12 @@ fn a_free_dial_works_for_the_key() {
 
     // What is on the dial itself wins, a widget or an item.
     running.change(|new| new.pages[0].strip[0].dials = vec![1, 2]);
-    std::thread::sleep(Duration::from_millis(50));
     input(Input::DialTurn { dial: 2, steps: 1 });
     assert_eq!(running.gets(), turn("song", 2, false));
     running.change(|new| {
         let own = item("own", "fake/dial");
         new.pinned.dials.insert(2, own);
     });
-    std::thread::sleep(Duration::from_millis(50));
     input(Input::DialTurn { dial: 2, steps: 1 });
     assert_eq!(running.gets(), turn("own", 2, false));
 }
@@ -180,7 +178,6 @@ fn a_key_that_only_shows_something_is_free() {
     // Empty, so it shows what it does.
     running.key_becomes(5, SHAPES);
     let press = || {
-        std::thread::sleep(Duration::from_millis(50));
         running.deck.input(Input::KeyDown { key: 5 });
         running.deck.input(Input::KeyUp { key: 5 });
         [running.gets(), running.gets()]
@@ -279,7 +276,6 @@ fn a_dial_can_do_something_else_while_it_is_held_down() {
             extra(Gesture::TurnPressed, "seek"),
         ];
     });
-    std::thread::sleep(Duration::from_millis(100));
     // A press waits for the release, and is none after a turn.
     input(Input::DialDown { dial: 1 });
     running.gets_nothing();
@@ -330,7 +326,7 @@ fn an_action_can_keep_the_turns_of_a_pressed_dial() {
     let actions = vec![action(&song, true), action("fake/extra", false)];
     let message = FromProvider::Actions { actions };
     running.outbox.send(("fake".into(), message)).unwrap();
-    std::thread::sleep(Duration::from_millis(100));
+    running.until_mail_is_read();
     let input = |input| running.deck.input(input);
     input(Input::DialDown { dial: 1 });
     // It decides itself what a press is.
