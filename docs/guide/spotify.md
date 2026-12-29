@@ -52,6 +52,7 @@ If you give the widget an action of your own for turning it while pressed, that 
 | Progress | A bar, the background, a pie or nothing |
 | Show time left | At the end of the bar, from 150 pixels on. In wide widgets it takes the place of the length |
 | Background | The cover, large and dim, a [visualizer](visualizer.md) that moves with the sound of this player, or both. Off at first |
+| Color of the visualizer | From the cover, like the progress, or a color of its own. New widgets start with [the colors of the cover](visualizer.md#cover-colors). Widgets from before this setting keep the color of the progress |
 | Shape of the visualizer, Strength | Under Advanced |
 | Progress color | Under Advanced. Empty means the accent color |
 | Invert text over it | Under Advanced, for progress in the background. The color is brighter then, and the text over it turns black or white |

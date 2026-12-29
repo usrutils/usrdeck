@@ -48,6 +48,7 @@ fn field(key: &str, label: &str, default: Value, kind: FieldKind) -> Field {
         needs: None,
         ask: false,
         only: None,
+        first: None,
         kind,
     }
 }
@@ -147,6 +148,24 @@ pub fn only(field: Field, key: &str, value: &str) -> Field {
         values: vec![value.into()],
     });
     Field { only, ..field }
+}
+
+/// The same for several values.
+pub fn only_any(field: Field, key: &str, values: &[&str]) -> Field {
+    let only = Some(Only {
+        key: key.into(),
+        values: values.iter().map(|value| json!(value)).collect(),
+    });
+    Field { only, ..field }
+}
+
+/// New items begin with this. The default stays what it means when nothing was chosen, so items
+/// from before the setting existed look as they always did.
+pub fn first(field: Field, value: &str) -> Field {
+    Field {
+        first: Some(json!(value)),
+        ..field
+    }
 }
 
 /// `page` is an address below the guide, such as `clock/#formats`.

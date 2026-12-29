@@ -1032,6 +1032,7 @@ fn plugin_shots() {
         advanced: false,
         help: (key == "id").then(|| "https://deck.usrutils.org/guide/discord/".into()),
         needs: None,
+        first: None,
         kind: FieldKind::Text {
             placeholder: String::new(),
         },
@@ -1248,6 +1249,7 @@ fn block_shots() {
                         advanced: false,
                         help: None,
                         needs: None,
+                        first: None,
                         kind: usrdeck_core::action::FieldKind::Program {
                             placeholder: "firefox".into(),
                             files: false,
@@ -1546,5 +1548,45 @@ fn span_shots() {
             this.hold_span(KeySize::default(), cx);
         });
         shots.take("span-held");
+    }
+}
+
+/// The widget of a player with a visualizer behind it, and the visualizer on a key.
+#[test]
+#[ignore = "needs a simulated deck, see above"]
+fn color_shots() {
+    for (theme, width) in [("dark", 1180.), ("light", 760.)] {
+        let mut shots = Shots::new(theme, width, 1300.);
+        for (name, color) in [("cover", "cover"), ("own", "own")] {
+            shots.act(|this, _, cx| {
+                let info = this.info("spotify/now").unwrap().clone();
+                let mut item = new_item(&info);
+                item.settings["behind"] = "both".into();
+                item.settings["eq_color"] = color.into();
+                let spot = Spot::Widget(item.id.clone());
+                this.document.change_raw_page(|page| {
+                    page.strip = vec![usrdeck_core::model::Widget {
+                        x: 0,
+                        width: 400,
+                        dials: Vec::new(),
+                        item,
+                    }];
+                });
+                this.changed(cx);
+                this.select(vec![spot], cx);
+            });
+            shots.settle(20);
+            shots.take(&format!("color-{name}"));
+        }
+        shots.act(|this, _, cx| {
+            let info = this.info("builtin/equalizer").unwrap().clone();
+            this.document.change_raw_page(|page| {
+                page.keys.insert(0, new_item(&info));
+            });
+            this.changed(cx);
+            this.select(vec![Spot::Key(0)], cx);
+        });
+        shots.settle(20);
+        shots.take("color-key");
     }
 }

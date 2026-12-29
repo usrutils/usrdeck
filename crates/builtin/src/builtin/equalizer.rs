@@ -13,7 +13,7 @@ use crate::equalizer::{self, FRAME, Paint};
 use crate::fields;
 use crate::known::Known;
 use crate::listen::{Ear, Source};
-use crate::pen::{ACCENT, Pen, area};
+use crate::pen::{Pen, area};
 use crate::player::{self, Song, Watch};
 use crate::spectrum::BANDS;
 use crate::worker::{switch, text};
@@ -21,17 +21,22 @@ use crate::worker::{switch, text};
 pub fn info(apps: &Known) -> ActionInfo {
     let options = apps.options(&[("", "Everything on the default output")]);
     let color = fields::color("progress_color", "Color", "");
+    let color = fields::note(color, "Empty for the accent color");
+    // A new one does not begin with the colors of the cover, because it would load covers that
+    // nobody asked for. The widgets of a player have them already.
+    let mut colors: Vec<_> = equalizer::color_fields(("one", "One color"), false).collect();
+    colors.push(fields::only(color, "eq_color", "one"));
     let mut settings = vec![
         fields::note(
             fields::choice("app", "Listen to", &options),
             "Apps are in the list once they have played something",
         ),
-        fields::note(color, "Empty for the accent color"),
         fields::note(
             fields::switch("cover", "Cover of the song", false),
             "Dim behind the bars, from the player you listen to",
         ),
     ];
+    settings.splice(1..1, colors);
     settings.extend(equalizer::fields());
     settings.push(player::drift());
     let mut info = fields::action(
@@ -94,7 +99,8 @@ impl Action for Equalizer {
     }
 
     fn wants_cover(&self) -> Option<Source> {
-        self.has_cover.then(|| self.source.clone())
+        let is_wanted = self.has_cover || self.paint.wants_cover();
+        is_wanted.then(|| self.source.clone())
     }
 
     fn watch(&mut self, watch: Option<Watch>) {
@@ -103,24 +109,26 @@ impl Action for Equalizer {
     }
 
     fn draw(&mut self, pen: &mut Pen, _now: Now) {
+        let now = Instant::now();
         if let Some(watch) = &self.watch {
-            let now = Instant::now();
             watch.update(&mut self.song, self.drift, now);
-            player::cover_behind(pen, &self.song, now);
+            if self.has_cover {
+                player::cover_behind(pen, &self.song, now);
+            }
             if let Some(until) = self.song.waits(now) {
                 pen.wake(until - now);
             }
         }
-        let bands = self.ear.as_ref().and_then(|ear| ear.bands(Instant::now()));
+        let bands = self.ear.as_ref().and_then(|ear| ear.bands(now));
         if bands.is_some() {
             pen.wake(FRAME);
         }
-        let color = pen.dress.tone(ACCENT);
         let at = area(0.0, 0.0, pen.width, pen.height);
         // A row of keys is as wide as the strip, but nothing else is on it.
         let behind = !pen.is_on_keys && equalizer::is_behind(pen.width, pen.height);
         let bands = bands.unwrap_or([0.0; BANDS]);
-        self.paint.draw(pen, at, &bands, &color, behind);
+        let tones = &self.song.tones;
+        self.paint.draw_with(pen, at, &bands, tones, behind, now);
     }
 }
 

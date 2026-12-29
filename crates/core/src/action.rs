@@ -135,6 +135,10 @@ pub struct Field {
     /// editor leads to that one then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs: Option<String>,
+    /// What a new item gets instead of the default. For a setting that came later: items from
+    /// before have no value, and the default has to be what they always did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<Value>,
     #[serde(flatten)]
     pub kind: FieldKind,
 }
@@ -147,6 +151,11 @@ pub struct Only {
 }
 
 impl Field {
+    /// The value in a new item.
+    pub fn in_new(&self) -> &Value {
+        self.first.as_ref().unwrap_or(&self.default)
+    }
+
     /// Whether it means something with these settings. `fields` are all of the action.
     pub fn counts(&self, settings: &Value, fields: &[Self]) -> bool {
         self.only.as_ref().is_none_or(|only| {
@@ -292,6 +301,7 @@ mod tests {
                 advanced: false,
                 help: None,
                 needs: None,
+                first: None,
                 ask: false,
                 only: None,
                 kind: FieldKind::Switch,

@@ -661,7 +661,7 @@ pub fn repeat_icon(repeat: Repeat) -> (&'static str, &'static str) {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::dress::Dress;
     use crate::pen::tests::{check, save};
@@ -671,7 +671,7 @@ mod tests {
     use crate::player::state::{Players, Status};
     use usrdeck_core::draw::Drawing;
 
-    fn playing(title: &str) -> Players {
+    pub fn playing(title: &str) -> Players {
         let mut players = players_of(3_725_000_000);
         let track = Track {
             title: title.into(),

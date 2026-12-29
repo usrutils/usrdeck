@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use super::dj;
 use super::pausing::Pausing;
 use super::state::Player;
+use super::tones::{Glide, Tones};
 
 /// About what the daemon draws at most.
 pub const FRAME: Duration = Duration::from_millis(33);
@@ -141,9 +142,19 @@ pub struct Scene {
     /// The cover of the DJ moves while the player plays, see `dj`.
     drifts: bool,
     pub pausing: Pausing,
+    /// For the bars of a visualizer, see `tones`.
+    pub tones: Glide,
 }
 
 impl Scene {
+    /// After `update`, with the colors of the cover that it was given. Those of the last track stay
+    /// as long as its cover does.
+    pub fn tint(&mut self, tones: Option<Tones>, now: Instant) {
+        if !self.waits {
+            self.tones.update(tones, now);
+        }
+    }
+
     /// Which picture of the moving cover is due. None when the cover of the DJ stands still.
     pub fn moment(&self, now: Instant) -> Option<u32> {
         self.drifts.then(|| dj::moment(self.pausing.passed(now)))

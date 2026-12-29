@@ -328,9 +328,9 @@ fn fresh(info: &ActionInfo) -> Item {
     // runs at once.
     let with_default = info.fields.iter().filter(|field| {
         let is_code = matches!(field.kind, FieldKind::Code { .. });
-        !is_code && !field.default.is_null()
+        !is_code && !field.in_new().is_null()
     });
-    let settings = with_default.map(|field| (field.key.clone(), field.default.clone()));
+    let settings = with_default.map(|field| (field.key.clone(), field.in_new().clone()));
     Item {
         id: new_id(),
         action: info.id.clone(),

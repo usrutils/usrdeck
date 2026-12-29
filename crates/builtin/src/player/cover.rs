@@ -17,6 +17,7 @@ use ureq::tls::TlsConfig;
 use usrdeck_core::paths;
 
 use super::bus::Track;
+use super::tones::Tones;
 
 /// Spotify's DJ speaks between the songs and has no cover that says so. This one is our own.
 static DJ: LazyLock<String> = LazyLock::new(|| {
@@ -178,6 +179,13 @@ pub fn load(address: &str) -> Option<PathBuf> {
             Some(path)
         }
     }
+}
+
+/// The path as text, and the colors of the picture.
+pub fn with_tones(address: &str) -> Option<(String, Option<Tones>)> {
+    let path = load(address)?;
+    let tones = Tones::of_file(&path);
+    Some((path.to_string_lossy().into_owned(), tones))
 }
 
 /// For a page, which cannot read files. None when it is too large.

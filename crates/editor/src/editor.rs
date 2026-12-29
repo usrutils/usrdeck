@@ -1740,8 +1740,8 @@ fn new_item(action: &ActionInfo) -> Item {
     let settings = action
         .fields
         .iter()
-        .filter(|field| !field.default.is_null())
-        .map(|field| (field.key.clone(), field.default.clone()))
+        .map(|field| (field.key.clone(), field.in_new().clone()))
+        .filter(|(_, value)| !value.is_null())
         .collect();
     Item {
         id: spot::new_id(),

@@ -208,7 +208,10 @@ fn a_cover_is_waited_for() {
     let file = std::env::temp_dir().join(format!("usrdeck-cover-{}", std::process::id()));
     std::fs::write(&file, b"\x89PNG\r\n\x1a\n").unwrap();
     let path = file.to_string_lossy().into_owned();
-    stage.engine.covers.insert(art.into(), Cover::Ready(path));
+    stage
+        .engine
+        .covers
+        .insert(art.into(), Cover::Ready(path, None));
     stage.engine.send_covers();
     std::fs::remove_file(&file).unwrap();
     let cover = stage.answer().unwrap().unwrap();

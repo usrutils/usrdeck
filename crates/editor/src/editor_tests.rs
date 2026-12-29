@@ -21,6 +21,7 @@ pub(super) fn field(key: &str, default: serde_json::Value, kind: FieldKind) -> F
         advanced: false,
         help: None,
         needs: None,
+        first: None,
         kind,
         ask: false,
         only: None,

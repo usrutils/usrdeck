@@ -107,6 +107,13 @@ fn address((width, height): (u32, u32), kind: ColorType, pixels: &[u8]) -> Strin
     format!("data:image/png;base64,{}", STANDARD.encode(file))
 }
 
+/// From left to right.
+pub fn colors() -> [[u8; 3]; 3] {
+    let mut fields = FIELDS.each_ref();
+    fields.sort_by(|one, two| one.at.0.total_cmp(&two.at.0));
+    fields.map(|field| field.color.map(|channel| channel as u8))
+}
+
 /// Pixels of a cover. The renderer makes it as large as it has to be.
 const SIDE: u32 = 48;
 

@@ -236,7 +236,7 @@ impl Engine {
         self.pages.covers = waiting;
         for (id, art) in ready {
             let picture = match self.covers.get(&art) {
-                Some(Cover::Ready(path)) => cover::as_address(path.as_ref()),
+                Some(Cover::Ready(path, _)) => cover::as_address(path.as_ref()),
                 _ => None,
             };
             self.out.answer(id, Ok(picture.into()));

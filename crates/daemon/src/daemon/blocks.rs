@@ -137,6 +137,7 @@ fn own_condition(
         advanced: false,
         help: None,
         needs: None,
+        first: None,
         kind: FieldKind::Choice {
             options: options.collect(),
             search: None,

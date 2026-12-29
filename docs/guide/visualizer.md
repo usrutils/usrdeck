@@ -17,10 +17,11 @@ You can use it in these places:
 | Setting | |
 |---|---|
 | Listen to | Everything on the default output, or one app. An app is in the list once it has played something |
-| Color | Empty means the accent color |
+| Color of the visualizer | One color, or [the colors of the cover](#cover-colors) |
+| Color | For one color. Empty means the accent color |
 | Cover of the song | The cover of what plays, dim behind the bars. Off at first |
 | Shape of the visualizer | Bars, mirrored bars or a wave |
-| Strength | How much of the color you see, in percent. 0 chooses it: 25 behind other widgets, so text over it stays readable, and 85 for a widget of its own. A widget as wide as the whole strip counts as a background, a row of keys does not |
+| Strength | How much of the color you see, in percent. 0 chooses it: 25 behind other widgets, so text over it stays readable, and 85 for a widget of its own. With the colors of the cover it is 35 and 100, because none of them is as bright as white. A widget as wide as the whole strip counts as a background, a row of keys does not |
 
 The bars use their whole height for quiet music too. The volume of the player makes little difference.
 
@@ -41,6 +42,14 @@ In a terminal it is `usrdeckctl item resize key1 --columns all`, or `--columns 3
 With **Cover of the song** the bars lie over the cover, on a key, in a widget and behind the whole strip. It is the cover of the app you listen to. For the default output it is that of the player that plays.
 
 usrdeck gets the cover from the player, as for the Spotify widget, so this works with players that tell what they play (MPRIS). Without a cover the background stays black. The picture changes only with the song.
+
+## Colors of the cover { #cover-colors }
+
+With **Color of the visualizer** set to "From the cover", the bars have two or three colors of the cover, which run softly from left to right. Dark colors get lighter and nearly white ones a little darker, so you can see the bars and read the text over them. A cover in black and white gives a light gray. When the next song starts, the colors change with the cover in half a second.
+
+This works for this widget and for the ones of [Spotify](spotify.md) and Tidal. Without a cover, the bars have the accent color or the one you chose. While Spotify's DJ speaks, they have the colors of its background.
+
+usrdeck works the colors out on your computer, once for each cover. The widgets of Spotify and Tidal show the cover anyway, so nothing more is loaded for them. This widget does not start with the colors of the cover, because it has to load the cover for them.
 
 ## What it listens to { #privacy }
 

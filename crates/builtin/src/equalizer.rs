@@ -3,12 +3,15 @@
 
 //! Draws the bars of the sound, for the widget and for the background of others.
 
+use std::time::Instant;
+
 use serde_json::Value;
 use usrdeck_core::action::Field;
 use usrdeck_core::draw::Area;
 
 use crate::fields;
-use crate::pen::{Pen, area, faded};
+use crate::pen::{ACCENT, Pen, area, faded};
+use crate::player::tones::{Glide, Tones};
 use crate::spectrum::{BANDS, Bands};
 use crate::worker::{number, text};
 
@@ -18,6 +21,9 @@ pub const FRAME: std::time::Duration = std::time::Duration::from_millis(40);
 /// Text over bars of any color has to stay readable, also over white ones.
 const BEHIND: f32 = 0.25;
 const ALONE: f32 = 0.85;
+/// The same for colors of a cover. None of them is as bright as white, so there can be more of it
+/// and the text is as readable as over white bars.
+const TONES: (f32, f32) = (0.35, 1.0);
 
 /// A widget as wide as the whole strip. Nobody tells whether something lies over it, but it is
 /// nearly always the background then.
@@ -33,11 +39,40 @@ pub enum Style {
     Wave,
 }
 
-#[derive(Clone, Copy, Debug)]
+/// Where the color of the bars comes from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum Coat {
+    /// The accent color, or that of the widget.
+    #[default]
+    One,
+    Cover,
+    Own(String),
+}
+
+/// One color, or many from left to right.
+#[derive(Clone, Copy)]
+enum Ink<'a> {
+    One(&'a str),
+    Many(&'a Tones),
+}
+
+impl Ink<'_> {
+    fn at(self, place: f32, strength: f32) -> String {
+        match self {
+            Self::One(color) => faded(color, strength),
+            Self::Many(tones) => faded(&tones.at(place), strength),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct Paint {
     pub style: Style,
+    coat: Coat,
     /// From 0 to 1, how much of the color there is. None: what suits the place.
     strength: Option<f32>,
+    /// From 0 to 1, for bars that come or go.
+    part: f32,
 }
 
 pub fn fields() -> [Field; 2] {
@@ -56,6 +91,35 @@ pub fn fields() -> [Field; 2] {
     ]
 }
 
+/// `one` is the first choice, which is what the bars did before there were others. The color of
+/// the user is asked for where the widget has none already.
+pub fn color_fields(one: (&str, &str), has_own: bool) -> impl Iterator<Item = Field> {
+    let mut options = vec![one, ("cover", "From the cover")];
+    if has_own {
+        options.push(("own", "Own color"));
+    }
+    let choice = fields::choice("eq_color", "Color of the visualizer", &options);
+    let own = fields::color("eq_own", "Own color", "");
+    let own = fields::only(
+        fields::note(own, "Empty for the accent color"),
+        "eq_color",
+        "own",
+    );
+    [
+        Some(fields::note(
+            if has_own {
+                fields::first(choice, "cover")
+            } else {
+                choice
+            },
+            "Up to three colors of the cover, light enough to see. They change with the song",
+        )),
+        has_own.then_some(own),
+    ]
+    .into_iter()
+    .flatten()
+}
+
 impl Paint {
     pub fn new(settings: &Value) -> Self {
         Self {
@@ -64,26 +128,82 @@ impl Paint {
                 "wave" => Style::Wave,
                 _ => Style::Bars,
             },
+            coat: match text(settings, "eq_color", "") {
+                "cover" => Coat::Cover,
+                "own" => match text(settings, "eq_own", "").trim() {
+                    "" => Coat::Own(ACCENT.into()),
+                    color => Coat::Own(color.into()),
+                },
+                _ => Coat::One,
+            },
             strength: match number(settings, "eq_strength", 0.0) {
                 0.0 => None,
                 strength => Some((strength / 100.0).clamp(0.05, 1.0) as f32),
             },
+            part: 1.0,
         }
+    }
+
+    pub fn wants_cover(&self) -> bool {
+        self.coat == Coat::Cover
     }
 
     /// Bars that come or go, from 0 to 1.
-    pub fn weaker(self, part: f32, behind: bool) -> Self {
-        let usual = if behind { BEHIND } else { ALONE };
-        Self {
-            strength: Some(self.strength.unwrap_or(usual) * part.clamp(0.0, 1.0)),
-            ..self
+    pub fn weaker(self, part: f32) -> Self {
+        let part = self.part * part.clamp(0.0, 1.0);
+        Self { part, ..self }
+    }
+
+    fn strength(&self, ink: Ink, behind: bool) -> f32 {
+        let (under, alone) = match ink {
+            Ink::One(_) => (BEHIND, ALONE),
+            Ink::Many(_) => TONES,
+        };
+        let usual = if behind { under } else { alone };
+        self.strength.unwrap_or(usual) * self.part
+    }
+
+    /// In the color that was chosen. While the cover changes, the old bars are under the new ones,
+    /// each as strong as it takes for both together to be as strong as always.
+    pub fn draw_with(
+        &self,
+        pen: &mut Pen,
+        at: Area,
+        bands: &Bands,
+        glide: &Glide,
+        behind: bool,
+        now: Instant,
+    ) {
+        let one = match &self.coat {
+            Coat::Own(color) => color.clone(),
+            _ => pen.dress.tone(ACCENT),
+        };
+        if self.coat != Coat::Cover {
+            let ink = Ink::One(&one);
+            self.layer(pen, at, bands, ink, self.strength(ink, behind));
+            return;
         }
+        let ink = glide.tones().map_or(Ink::One(&one), Ink::Many);
+        let mut strength = self.strength(ink, behind);
+        if let Some((old, seen)) = glide.leaving(now) {
+            strength *= seen;
+            let old = old.map_or(Ink::One(&one), Ink::Many);
+            let under = self.strength(old, behind) * (1.0 - seen) / (1.0 - strength).max(0.001);
+            self.layer(pen, at, bands, old, under);
+            pen.wake(FRAME);
+        }
+        self.layer(pen, at, bands, ink, strength);
+    }
+
+    /// In one color.
+    #[cfg(test)]
+    pub fn draw(&self, pen: &mut Pen, at: Area, bands: &Bands, color: &str, behind: bool) {
+        let ink = Ink::One(color);
+        self.layer(pen, at, bands, ink, self.strength(ink, behind));
     }
 
     /// Low bars stay when it is quiet, so there is always something to see.
-    pub fn draw(&self, pen: &mut Pen, at: Area, bands: &Bands, color: &str, behind: bool) {
-        let usual = if behind { BEHIND } else { ALONE };
-        let color = faded(color, self.strength.unwrap_or(usual));
+    fn layer(&self, pen: &mut Pen, at: Area, bands: &Bands, ink: Ink, strength: f32) {
         match self.style {
             Style::Bars | Style::Mirror => {
                 let count = ((at.width / 16.0).round() as usize).clamp(8, BANDS);
@@ -97,6 +217,7 @@ impl Paint {
                         Style::Mirror => (at.height - height) / 2.0,
                         _ => at.height - height,
                     };
+                    let color = ink.at((number as f32 + 0.5) / count as f32, strength);
                     pen.fill(area(at.x + x, at.y + y, end - x, height), &color, 2.0);
                 }
             }
@@ -110,6 +231,7 @@ impl Paint {
                     let height = (smooth(bands, place) * at.height * 0.92).max(3.0);
                     let width = step.min(at.width - x);
                     let place = area(at.x + x, at.y + at.height - height, width, height);
+                    let color = ink.at((x + step / 2.0) / at.width, strength);
                     pen.fill(place, &color, 0.0);
                 }
             }

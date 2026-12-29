@@ -12,6 +12,7 @@ use std::time::Instant;
 use super::bus::{Bus, News, Track};
 use super::scene::{Art, Change, Scene};
 use super::state::{Player, Players, base};
+use super::tones::Tones;
 use super::{AGAIN, cover};
 use crate::audio::lock;
 use crate::listen::Source;
@@ -19,13 +20,13 @@ use crate::worker::spawn;
 
 enum Event {
     News(News),
-    Cover(String, Option<String>),
+    Cover(String, Option<(String, Option<Tones>)>),
     Stop,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 enum Picture {
-    Ready(String),
+    Ready(String, Option<Tones>),
     Missing,
     Loading,
 }
@@ -67,7 +68,7 @@ impl Watch {
             return;
         };
         let art = match picture {
-            Picture::Ready(path) => Art::Ready(path),
+            Picture::Ready(path, _) => Art::Ready(path),
             Picture::Missing => Art::Missing,
             Picture::Loading => Art::Waiting,
         };
@@ -79,6 +80,11 @@ impl Watch {
             pauses: false,
         };
         scene.update(player, art, &how, now);
+        let tones = match picture {
+            Picture::Ready(_, tones) => tones.clone(),
+            Picture::Missing | Picture::Loading => None,
+        };
+        scene.tint(tones, now);
     }
 }
 
@@ -127,7 +133,9 @@ impl Desk {
                     if let Some((wanted, picture)) = &mut self.picture
                         && *wanted == address
                     {
-                        *picture = path.map_or(Picture::Missing, Picture::Ready);
+                        *picture = path.map_or(Picture::Missing, |(path, tones)| {
+                            Picture::Ready(path, tones)
+                        });
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {
@@ -191,7 +199,7 @@ impl Desk {
 
     fn picture(&mut self, track: &Track) -> Picture {
         if let Some(own) = cover::own(track) {
-            return Picture::Ready(own.into());
+            return Picture::Ready(own.into(), Some(Tones::of_dj()));
         }
         let art = &track.art;
         if art.is_empty() {
@@ -205,7 +213,7 @@ impl Desk {
         self.picture = Some((art.clone(), Picture::Loading));
         let (events, art) = (self.events.clone(), art.clone());
         spawn("cover", move || {
-            let path = cover::load(&art).map(|path| path.to_string_lossy().into_owned());
+            let path = cover::with_tones(&art);
             let _ = events.send(Event::Cover(art, path));
         });
         Picture::Loading
@@ -259,7 +267,7 @@ mod tests {
         assert!(!plays(&mut desk, "spotify", "Up Next", Status::Plays));
         assert!(!plays(&mut desk, "firefox", "Video", Status::Paused));
         let seen = |desk: &Desk| lock(&desk.seen).clone().unwrap();
-        assert!(matches!(seen(&desk).picture, Picture::Ready(_)));
+        assert!(matches!(seen(&desk).picture, Picture::Ready(..)));
         assert!(plays(&mut desk, "spotify", "Song", Status::Paused));
         assert!(plays(&mut desk, "firefox", "Video", Status::Plays));
         assert_eq!(seen(&desk).player.name, "firefox");

@@ -12,6 +12,7 @@ mod pausing;
 mod scene;
 mod service;
 pub mod state;
+pub mod tones;
 mod view;
 mod watch;
 
@@ -39,6 +40,7 @@ pub use scene::Scene as Song;
 use scene::{Art, Change, Scene, Shown};
 pub use service::{SPOTIFY, Service, TIDAL};
 use state::{Player, Players};
+use tones::Tones;
 use view::Touch;
 pub use view::cover_behind;
 pub use watch::Watch;
@@ -56,7 +58,7 @@ const FALLS: Duration = Duration::from_millis(900);
 
 pub enum Own {
     News(Number, News),
-    Cover(String, Option<String>),
+    Cover(String, Option<(String, Option<Tones>)>),
     /// It is loud again, so the bars behind this item move.
     Heard(String),
 }
@@ -108,6 +110,14 @@ fn infos(service: &Service, known: &Known) -> Vec<ActionInfo> {
         fields::choice("behind", "Background", &behind),
         "The visualizer moves with the sound of this player",
     ));
+    let one = ("progress", "Like the progress");
+    settings.extend(equalizer::color_fields(one, true).map(|field| {
+        // The shape and the strength are under Advanced, but this is what most people look for.
+        match field.only {
+            None => fields::only_any(field, "behind", &["equalizer", "both"]),
+            Some(_) => field,
+        }
+    }));
     let drift = || service.has_dj.then(drift);
     settings.extend(dress::progress_fields());
     settings.extend(equalizer::fields().map(fields::advanced));
@@ -322,7 +332,7 @@ impl Hearing {
 
 enum Cover {
     Loading,
-    Ready(String),
+    Ready(String, Option<Tones>),
     Missing,
 }
 
@@ -376,7 +386,8 @@ impl Engine {
                 Ok(Event::Host(message)) => self.host(*message, Instant::now()),
                 Ok(Event::Own(Own::News(number, news))) => self.told(number, news, Instant::now()),
                 Ok(Event::Own(Own::Cover(address, path))) => {
-                    let cover = path.map_or(Cover::Missing, Cover::Ready);
+                    let cover =
+                        path.map_or(Cover::Missing, |(path, tones)| Cover::Ready(path, tones));
                     self.covers.insert(address, cover);
                     self.send_covers();
                     self.draw_all(Instant::now());
@@ -781,14 +792,14 @@ impl Engine {
         pen.passed = now.saturating_duration_since(item.since);
         let player = self.players.find(item.player());
         if let Some(player) = player {
-            let art = match (
+            let (art, tones) = match (
                 cover::own(&player.track),
                 self.covers.get(&player.track.art),
             ) {
-                (Some(own), _) => Art::Ready(own),
-                (None, Some(Cover::Ready(path))) => Art::Ready(path),
-                (None, Some(Cover::Missing)) => Art::Missing,
-                (None, Some(Cover::Loading) | None) => Art::Waiting,
+                (Some(own), _) => (Art::Ready(own), Some(Tones::of_dj())),
+                (None, Some(Cover::Ready(path, tones))) => (Art::Ready(path), tones.clone()),
+                (None, Some(Cover::Missing)) => (Art::Missing, None),
+                (None, Some(Cover::Loading) | None) => (Art::Waiting, None),
             };
             let back = self.back.as_ref();
             let back = back.is_some_and(|(name, at)| *name == player.name && now < *at + BACK);
@@ -802,6 +813,7 @@ impl Engine {
                     && switch(&item.settings, "pauses", true),
             };
             item.scene.update(player, art, &how, now);
+            item.scene.tint(tones, now);
             if item.shows_cover() {
                 item.due = item.scene.waits(now);
             }
@@ -943,8 +955,7 @@ impl Engine {
         self.covers.insert(art.clone(), Cover::Loading);
         let own = self.own.clone();
         spawn("cover", move || {
-            let path = cover::load(&art).map(|path| path.to_string_lossy().into_owned());
-            let _ = own.send(Event::Own(Own::Cover(art, path)));
+            let _ = own.send(Event::Own(Own::Cover(art.clone(), cover::with_tones(&art))));
         });
     }
 }
@@ -990,14 +1001,14 @@ fn behind<W: Fn() + Send + 'static>(
     let bands = hearing.ear.bands(now);
     if let Some(bands) = bands {
         let at = crate::pen::area(0.0, 0.0, pen.width, pen.height);
-        let color = pen.dress.tone(ACCENT);
         // They rise and fall softly, and are gone when they are low.
         let speed = item.scene.pausing.speed(now);
         let mut paint = Paint::new(&item.settings);
         if speed < 1.0 {
-            paint = paint.weaker(speed * 3.0, true);
+            paint = paint.weaker(speed * 3.0);
         }
-        paint.draw(pen, at, &bands.map(|band| band * speed), &color, true);
+        let bands = bands.map(|band| band * speed);
+        paint.draw_with(pen, at, &bands, &item.scene.tones, true, now);
         pen.wake(equalizer::FRAME);
     } else if !player.plays() {
         item.ear = None;
@@ -1469,7 +1480,7 @@ mod tests {
     fn a_new_track_waits_for_its_cover() {
         let mut stage = Stage::new("now", Place::Strip, (400, 100));
         stage.animate();
-        let ready = |name: &str| Cover::Ready(format!("/{name}.png"));
+        let ready = |name: &str| Cover::Ready(format!("/{name}.png"), None);
         let covers = &mut stage.engine.covers;
         covers.insert("https://example.com/one".into(), ready("one"));
         covers.insert("https://example.com/two".into(), Cover::Loading);
@@ -1506,7 +1517,7 @@ mod tests {
         let covers = &mut stage.engine.covers;
         covers.insert(
             "https://example.com/one".into(),
-            Cover::Ready("/one.png".into()),
+            Cover::Ready("/one.png".into(), None),
         );
         covers.insert("https://example.com/two".into(), Cover::Loading);
         stage.engine.hear(track("one"), stage.now);
@@ -1577,7 +1588,7 @@ mod tests {
             stage
                 .engine
                 .covers
-                .insert(address, Cover::Ready(cover.into()));
+                .insert(address, Cover::Ready(cover.into(), None));
             stage.engine.hear(track("one"), stage.now);
             let first = stage.last_drawing();
             assert!(!says(&first, "play") && !says(&first, "pause"), "{action}");

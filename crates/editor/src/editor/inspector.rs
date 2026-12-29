@@ -765,7 +765,8 @@ impl Editor {
     /// What a color without a value means. Our own actions take the accent color then.
     fn empty_color(&self, key: &SettingKey) -> &'static str {
         let owner = self.owner(key.extra.as_deref());
-        if owner.is_some_and(|item| item.action.starts_with("builtin/")) {
+        let ours = ["builtin/", "spotify/", "tidal/"];
+        if owner.is_some_and(|item| ours.iter().any(|name| item.action.starts_with(name))) {
             "Accent color"
         } else {
             "Automatic"
