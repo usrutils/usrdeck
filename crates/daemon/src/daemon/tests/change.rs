@@ -91,24 +91,25 @@ impl Running {
         self.deck.input(Input::Tap { x, y: 50, long });
     }
 
-    /// Everything until now that is no `Show` or `Hide`.
+    /// Every input that a widget got until now. A press of key 0 goes the same way behind them, so
+    /// all of them are there when it arrives, however long the daemon was busy before.
     fn inputs(&self) -> Vec<ToProvider> {
+        self.press_key(0);
         let mut inputs = Vec::new();
-        while let Ok(message) = self.heard.recv_timeout(Duration::from_millis(80)) {
+        loop {
             use ToProvider::{DialDown, DialTurn, DialUp, KeyDown, KeyUp, Tap};
-            if matches!(
-                message,
-                DialDown { .. }
-                    | DialTurn { .. }
-                    | DialUp { .. }
-                    | KeyDown { .. }
-                    | KeyUp { .. }
-                    | Tap { .. }
-            ) {
-                inputs.push(message);
+            match self.hear() {
+                KeyDown { item } if item == "fixed" => {}
+                KeyUp { item } if item == "fixed" => return inputs,
+                message @ (DialDown { .. }
+                | DialTurn { .. }
+                | DialUp { .. }
+                | KeyDown { .. }
+                | KeyUp { .. }
+                | Tap { .. }) => inputs.push(message),
+                _ => {}
             }
         }
-        inputs
     }
 }
 
@@ -120,8 +121,6 @@ fn a_key_goes_around_and_the_widgets_do_not_hear_it() {
     running.press_key(1);
     running.key_becomes(1, RED);
     assert_eq!(running.inputs(), []);
-    running.press_key(0);
-    assert_eq!(running.inputs().len(), 2);
 }
 
 #[test]
@@ -164,12 +163,13 @@ fn a_tap_changes_it_and_holding_is_for_the_widget() {
     // Only the press, so the widget keeps its taps.
     let mut pages = profile(vec![page()]);
     pages.pages[0].shows[1].changes_on = vec![Gesture::Press];
-    running.call(Call::SaveProfile(pages));
-    std::thread::sleep(Duration::from_millis(50));
+    running.call(Call::SaveProfile(pages.clone()));
+    // At once: it waits for the new page and does not get lost.
     running.tap_at(600, false);
     let inputs = running.inputs();
+    assert_eq!(running.saved(), pages);
     assert!(
-        matches!(&inputs[..], [ToProvider::Tap { long: false, .. }]),
+        matches!(&inputs[..], [ToProvider::Tap { item, long: false, .. }] if item == "wide-blue"),
         "{inputs:?}"
     );
 }
